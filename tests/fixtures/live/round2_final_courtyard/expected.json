@@ -1,0 +1,32 @@
+{
+  "20261112T155935_415019.png": {
+    "scene": null,
+    "locators": {
+      "庭院灯笼/加成": {
+        "hit": true,
+        "box": [
+          370,
+          56,
+          16,
+          16
+        ]
+      },
+      "庭院灯笼/庭院灯笼": {
+        "hit": true,
+        "box": [
+          665,
+          155,
+          23,
+          14
+        ]
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement.",
+    "crop": [
+      340,
+      20,
+      390,
+      210
+    ]
+  }
+}

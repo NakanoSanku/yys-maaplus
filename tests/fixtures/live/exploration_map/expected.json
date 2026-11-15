@@ -1,0 +1,65 @@
+{
+  "20261112T155330_066213.png": {
+    "scene": "EXPLORE_MAP",
+    "locators": {
+      "探索/探索界面": {
+        "hit": true,
+        "box": [
+          1084,
+          594,
+          24,
+          28
+        ]
+      },
+      "探索/式神录": {
+        "hit": true,
+        "box": [
+          792,
+          646,
+          41,
+          38
+        ]
+      },
+      "探索/探索阵容上锁": {
+        "hit": true,
+        "box": [
+          895,
+          651,
+          23,
+          33
+        ]
+      },
+      "探索/阵容未上锁": {
+        "hit": false
+      },
+      "探索/小怪": {
+        "hit": true,
+        "box": [
+          924,
+          259,
+          45,
+          48
+        ]
+      },
+      "探索/大怪": {
+        "hit": false
+      },
+      "探索/探索按钮": {
+        "hit": false
+      },
+      "探索/探索退出按钮": {
+        "hit": true,
+        "box": [
+          31,
+          28,
+          45,
+          30
+        ]
+      },
+      "探索/探索_退出确认": {
+        "hit": false
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement."
+  }
+}

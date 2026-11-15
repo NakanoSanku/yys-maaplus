@@ -1,0 +1,23 @@
+{
+  "20261112T162819_373382.png": {
+    "scene": "MAIL",
+    "review": "Mail contains messages; read and delete controls visible but never pressed; no claim button. Close visually reviewed.",
+    "locators": {
+      "领取邮箱/一键已读": {
+        "hit": true
+      },
+      "领取邮箱/删除已读": {
+        "hit": true
+      },
+      "领取邮箱/红叉": {
+        "hit": true
+      },
+      "领取邮箱/一键领取": {
+        "hit": false
+      },
+      "领取邮箱/全部领取确定": {
+        "hit": false
+      }
+    }
+  }
+}

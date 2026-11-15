@@ -1,0 +1,564 @@
+"""Dedicated per-device worker built on MaaPlus InstanceManager."""
+from __future__ import annotations
+
+from dataclasses import replace
+from contextlib import contextmanager
+from pathlib import Path
+import threading
+from typing import Any, Callable
+
+from maaplus import InstanceManager
+
+from ..bootstrap import _build_app, device_lease, resolve_device_identity
+from ..diagnostics import install_live_observer
+from ..settings import Settings, load as load_settings
+from ..tasks import find_task, register_tasks
+from .config_store import prepare_task_settings, resolve_config_path, validate_toml_text
+from .paths import validate_adb_path
+from .safety import require_config_approval
+from .runtime import ConsoleScheduler
+from .synchronization import serialized_control
+from .state_paths import initialize_device_state
+from ..persistence import journal_scope, Journal
+from .logs import (
+    ConsoleTraceSession,
+    DeviceLogStore,
+    EventBroadcaster,
+    bind_device_thread,
+    log_context,
+    unbind_device_threads,
+)
+from .models import DeviceConfig, QueueItem, now_iso
+from .pool import (
+    ManagedAppProxy,
+    QueueProgressReader,
+    SkipTaskInterrupt,
+    encode_screenshot_png,
+    extract_report_path,
+)
+
+
+class DeviceWorker:
+    """Dedicated single-thread worker executing one device's queue via InstanceManager."""
+
+    def __init__(
+        self,
+        device: DeviceConfig,
+        *,
+        workspace_dir: Path,
+        fleet: InstanceManager,
+        log_store: DeviceLogStore,
+        broadcaster: EventBroadcaster,
+        pop_next_item: Callable[[str], QueueItem | None],
+        on_item_updated: Callable[[str, QueueItem], None],
+        on_item_finished: Callable[[str, QueueItem], None],
+        app_builder: Callable[..., Any] | None = None,
+        idle_capture_fn: Callable[[DeviceConfig, Path], bytes] | None = None,
+        identity_resolver: Callable[[DeviceConfig], str] | None = None,
+    ) -> None:
+        self._device = device
+        self._workspace_dir = workspace_dir
+        self._fleet = fleet
+        self._log_store = log_store
+        self._broadcaster = broadcaster
+        self._pop_next_item = pop_next_item
+        self._on_item_updated = on_item_updated
+        self._on_item_finished = on_item_finished
+        self._app_builder = app_builder
+        self._idle_capture_fn = idle_capture_fn
+        self._identity_resolver = identity_resolver or (lambda dev: resolve_device_identity(dev.serial, dev.adb_path))
+
+        self._lock = threading.Lock()
+        self._control_lock = threading.RLock()
+        self._condition = threading.Condition(self._lock)
+        self._tick_lock = threading.Lock()
+        self._state = 'idle'
+        self._last_error = ''
+        self._current_item: QueueItem | None = None
+        self._active_app: Any = None
+        self._raw_screenshot_fn: Callable[[], Any] | None = None
+        self._progress_reader: Any = None
+        self._in_tick = False
+        self._stop_requested = False
+        self._skip_requested = False
+        self._pause_requested = False
+        self._thread: threading.Thread | None = None
+        self._closed = False
+        self._last_screenshot_png: bytes | None = None
+        self._last_screenshot_at = ''
+
+    def update_device(self, device: DeviceConfig) -> None:
+        with self._lock:
+            self._device = device
+
+    def status_snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            current = self._current_item.to_dict() if self._current_item else None
+            return {
+                'device_id': self._device.id,
+                'state': self._state,
+                'last_error': self._last_error,
+                'current_item': current,
+                'has_screenshot': self._last_screenshot_png is not None,
+                'last_screenshot_at': self._last_screenshot_at,
+                'connection': 'connected' if self._active_app is not None else 'disconnected',
+            }
+
+    def cached_screenshot(self) -> tuple[bytes | None, str]:
+        with self._lock:
+            return self._last_screenshot_png, self._last_screenshot_at
+
+    def _emit_state(self) -> None:
+        self._broadcaster.publish({'type': 'device_state', **self.status_snapshot()})
+
+    def _set_state(self, new_state: str, *, error: str | None = None) -> None:
+        with self._lock:
+            self._state = new_state
+            if error is not None:
+                self._last_error = error
+        self._emit_state()
+
+    def start(self) -> bool:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError('Worker is closed')
+            if not self._device.enabled:
+                raise RuntimeError('设备已禁用，请先启用设备')
+            if self._thread is not None and self._thread.is_alive():
+                return False
+            self._stop_requested = False
+            self._skip_requested = False
+            self._pause_requested = False
+            self._last_error = ''
+            self._state = 'starting'
+            thread = threading.Thread(
+                target=self._run_loop,
+                name=f'yys-worker-{self._device.id}',
+                daemon=True,
+            )
+            self._thread = thread
+            thread.start()
+        self._emit_state()
+        return True
+
+    @serialized_control
+    def pause(self) -> str:
+        with self._lock:
+            if self._state in ('idle', 'error', 'stopping'):
+                return self._state
+            if self._state == 'paused':
+                return 'paused'
+            self._pause_requested = True
+            app = self._active_app
+            in_tick = self._in_tick
+            self._state = 'pausing'
+        self._emit_state()
+        if app is not None:
+            try:
+                self._fleet.pause(self._device.id)
+            except Exception:
+                app.pause()
+            if not in_tick and getattr(app, 'running', False) and getattr(app, 'paused', False):
+                item_copy = None
+                with self._lock:
+                    if self._pause_requested and not self._stop_requested and not self._in_tick:
+                        self._state = 'paused'
+                        if self._current_item is not None and self._current_item.status == 'running':
+                            self._current_item.status = 'paused'
+                            item_copy = self._current_item
+                if item_copy is not None:
+                    self._notify_item(self._device.id, item_copy)
+                self._emit_state()
+        return self.status_snapshot()['state']
+
+    @serialized_control
+    def resume(self) -> str:
+        with self._lock:
+            if self._state not in ('pausing', 'paused'):
+                return self._state
+            self._pause_requested = False
+            app = self._active_app
+            self._state = 'running' if app is not None and app.running else 'starting'
+            item_copy = None
+            if self._current_item is not None and self._current_item.status == 'paused':
+                self._current_item.status = 'running'
+                item_copy = self._current_item
+        if item_copy is not None:
+            self._notify_item(self._device.id, item_copy)
+        if app is not None:
+            try:
+                self._fleet.resume(self._device.id)
+            except Exception:
+                app.resume()
+        self._emit_state()
+        return self.status_snapshot()['state']
+
+    @serialized_control
+    def stop(self, *, wait: bool = False, timeout: float | None = None) -> str:
+        with self._lock:
+            thread = self._thread
+            if thread is None or not thread.is_alive():
+                self._stop_requested = False
+                self._pause_requested = False
+                self._state = 'idle'
+                return 'idle'
+            self._stop_requested = True
+            self._pause_requested = False
+            app = self._active_app
+            self._state = 'stopping'
+        self._emit_state()
+        if app is not None:
+            try:
+                self._fleet.stop(self._device.id, wait=False)
+            except Exception:
+                app.stop()
+        if wait and thread is not None:
+            thread.join(timeout=timeout)
+        return self.status_snapshot()['state']
+
+    @serialized_control
+    def skip_current(self) -> bool:
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                return False
+            if self._current_item is None or self._current_item.status not in ('running', 'paused'):
+                return False
+            self._skip_requested = True
+            self._pause_requested = False
+            app = self._active_app
+        if app is not None:
+            try:
+                self._fleet.stop(self._device.id, wait=False)
+            except Exception:
+                app.stop()
+        return True
+
+    def join(self, timeout: float | None = None) -> None:
+        with self._lock:
+            thread = self._thread
+        if thread is not None:
+            thread.join(timeout=timeout)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+        self.stop(wait=False)
+
+    def capture_screenshot(self) -> dict[str, Any]:
+        """Capture PNG screenshot from existing controller between ticks or skip cleanly."""
+        with self._lock:
+            app = self._active_app
+            device = self._device
+        if app is not None:
+            if not self._tick_lock.acquire(timeout=0.05):
+                return {'captured': False, 'skipped': True, 'reason': 'tick_busy', 'captured_at': now_iso()}
+            try:
+                with self._lock:
+                    if self._in_tick:
+                        return {'captured': False, 'skipped': True, 'reason': 'tick_busy', 'captured_at': now_iso()}
+                with self._lock:
+                    if self._active_app is not app or getattr(app, 'closed', False):
+                        return {'captured': False, 'skipped': True, 'reason': 'worker_idle', 'captured_at': now_iso()}
+                    shot_fn = self._raw_screenshot_fn
+                if shot_fn is None:
+                    runtime = getattr(app, 'runtime', None) or getattr(getattr(app, 'scheduler', None), 'runtime', None)
+                    shot_fn = getattr(runtime, 'screenshot', None)
+                if shot_fn is None:
+                    return {'captured': False, 'skipped': True, 'reason': 'no_runtime', 'captured_at': now_iso()}
+                png = encode_screenshot_png(shot_fn())
+            finally:
+                self._tick_lock.release()
+            captured_at = now_iso()
+            with self._lock:
+                self._last_screenshot_png = png
+                self._last_screenshot_at = captured_at
+            return {'captured': True, 'skipped': False, 'captured_at': captured_at, 'size': len(png)}
+
+        if self._idle_capture_fn is None:
+            return {'captured': False, 'skipped': True, 'reason': 'worker_idle', 'captured_at': now_iso()}
+        identity = self._identity_resolver(device)
+        try:
+            with device_lease(identity):
+                png = self._idle_capture_fn(device, self._workspace_dir)
+        except RuntimeError as error:
+            # A held lease means a CLI run or another alias of this emulator owns the device.
+            busy = '另一个 live' in str(error)
+            return {'captured': False, 'skipped': True, 'reason': 'device_busy' if busy else 'capture_failed',
+                    'message': str(error), 'captured_at': now_iso()}
+        captured_at = now_iso()
+        with self._lock:
+            self._last_screenshot_png = png
+            self._last_screenshot_at = captured_at
+        return {'captured': True, 'skipped': False, 'captured_at': captured_at, 'size': len(png)}
+
+    def _run_loop(self) -> None:
+        final_state = 'idle'
+        final_error = ''
+        device = self._device
+        with log_context(device_id=device.id, store=self._log_store):
+            try:
+                identity = self._identity_resolver(device)
+                device = replace(device, identity=identity)
+                with device_lease(identity):
+                    while True:
+                        with self._lock:
+                            if self._stop_requested:
+                                break
+                            self._skip_requested = False
+                        item = self._pop_next_item(device.id)
+                        if item is None:
+                            break
+                        self._execute_item(device, item)
+            except Exception as exc:
+                final_state = 'error'
+                final_error = str(exc)
+                self._log_store.append(device.id, level='ERROR', logger_name='yys.console', message=f'工作线程异常: {exc}')
+            finally:
+                with self._lock:
+                    self._active_app = None
+                    self._current_item = None
+                    self._raw_screenshot_fn = None
+                    self._progress_reader = None
+                    self._in_tick = False
+                    self._pause_requested = False
+                    self._stop_requested = False
+                    self._skip_requested = False
+                    self._state = final_state
+                    if final_error:
+                        self._last_error = final_error
+                self._emit_state()
+
+    def _notify_item(self, device_id: str, item: QueueItem, *, finished: bool = False) -> None:
+        with self._lock:
+            snapshot = QueueItem.from_dict(item.to_dict())
+        callback = self._on_item_finished if finished else self._on_item_updated
+        callback(device_id, snapshot)
+
+    def _build_device_app(self, device: DeviceConfig, settings: Settings, *, debug_images: str, trace: ConsoleTraceSession) -> Any:
+        if self._app_builder is not None:
+            return self._app_builder(device=device, settings=settings, debug_images=debug_images, trace=trace)
+        app, _address, _adb = _build_app(settings, serial=device.serial or None, debug_images=debug_images, trace=trace)
+        return app
+
+    def _instrument_app(self, app: Any, item: QueueItem) -> Any:
+        self._raw_screenshot_fn = app.scheduler.runtime.screenshot
+
+        def started_control() -> None:
+            bind_device_thread(self._device.id, task_name=item.task_name, store=self._log_store)
+            with self._lock:
+                stop = self._stop_requested or self._skip_requested
+                pause = self._pause_requested
+                self._state = 'stopping' if stop else 'paused' if pause else 'running'
+                if pause and not stop:
+                    item.status = 'paused'
+            if stop:
+                app.stop()
+            elif pause:
+                self._fleet.pause(self._device.id)
+            self._notify_item(self._device.id, item)
+            self._emit_state()
+
+        def started() -> None:
+            with self._control_lock:
+                started_control()
+
+        @contextmanager
+        def tick_scope(task_name):
+            bind_device_thread(self._device.id, task_name=task_name, store=self._log_store)
+            # A pause arriving after scheduler selection must still prevent the next tick.
+            with self._condition:
+                while self._pause_requested and not (self._stop_requested or self._skip_requested):
+                    self._condition.wait(timeout=0.05)
+            with self._tick_lock:
+                with self._lock:
+                    allowed = not (self._stop_requested or self._skip_requested)
+                    self._in_tick = allowed
+                try:
+                    yield allowed
+                finally:
+                    reader = self._progress_reader
+                    progress = int(getattr(reader, 'completed', item.completed)) if reader is not None else item.completed
+                    with self._lock:
+                        self._in_tick = False
+                        changed = progress != item.completed
+                        item.completed = progress
+                        paused = self._pause_requested and not self._stop_requested
+                        if paused:
+                            self._state = 'paused'
+                            item.status = 'paused'
+                    if changed or paused:
+                        self._notify_item(self._device.id, item)
+                        self._emit_state()
+
+        app.scheduler = ConsoleScheduler.wrap(app.scheduler, tick_scope=tick_scope, on_started=started)
+        return app
+
+    def _execute_item(self, device: DeviceConfig, item: QueueItem) -> None:
+        with self._lock:
+            item.status = 'running'
+            item.started_at = item.started_at or now_iso()
+            item.error = ''
+            self._current_item = item
+        self._notify_item(device.id, item)
+
+        try:
+            spec = find_task(item.task)
+        except ValueError as exc:
+            with self._lock:
+                item.status = 'failed'
+                item.error = str(exc)
+                item.finished_at = now_iso()
+            self._notify_item(device.id, item, finished=True)
+            return
+
+        runs_root = self._workspace_dir / '.maaplus/runs'
+        trace = ConsoleTraceSession(runs_root, device_id=device.id, log_store=self._log_store, broadcaster=self._broadcaster, task_name=spec.name)
+        with self._lock:
+            item.run_id = trace.run_id
+        registered_fleet = False
+        app: Any = None
+
+        with log_context(device_id=device.id, task_name=spec.name, store=self._log_store):
+            try:
+                with self._lock:
+                    if self._stop_requested or self._skip_requested:
+                        raise SkipTaskInterrupt()
+                config_path = resolve_config_path(device.config_file, self._workspace_dir)
+                raw_toml = config_path.read_text(encoding='utf-8-sig')
+                settings = validate_toml_text(raw_toml, config_path)
+                validate_adb_path(settings.device.adb_path, self._workspace_dir)
+                if device.serial and settings.device.serial != device.serial and not device.safe_mode:
+                    settings = replace(settings, device=replace(settings.device, serial=device.serial))
+                if device.adb_path and settings.device.adb_path != device.adb_path:
+                    settings = replace(settings, device=replace(settings.device, adb_path=device.adb_path))
+
+                effective_settings, overrides = prepare_task_settings(
+                    settings, spec, item.times, device_serial=device.serial, safe_mode=device.safe_mode,
+                )
+                require_config_approval(config_path, raw_toml, settings, spec.key)
+                debug_images = 'hits' if device.safe_mode else 'on_failure'
+                app = self._build_device_app(device, effective_settings, debug_images=debug_images, trace=trace)
+                task_app = self._instrument_app(app, item)
+                with self._lock:
+                    self._active_app = app
+                state_root = initialize_device_state(self._workspace_dir, device.identity)
+                with journal_scope(state_root):
+                    tasks = register_tasks(task_app, effective_settings, overrides=overrides)
+                if device.safe_mode:
+                    install_live_observer(app, spec)
+                identity = device.identity or device.serial or device.id
+                self._fleet.register(device.id, identity, app)
+                registered_fleet = True
+
+                def run_managed(interval: int = 0, raise_on_failure: bool = True) -> None:
+                    # Start and control requests share this lock. Scheduler initialization
+                    # resets pause/stop flags, so the on_started safe point reapplies them.
+                    with self._lock:
+                        if self._stop_requested or self._skip_requested:
+                            raise SkipTaskInterrupt()
+                        self._state = 'pausing' if self._pause_requested else 'starting'
+                        self._fleet.start(device.id, interval=interval)
+                    self._emit_state()
+                    self._fleet.wait(device.id)
+                    with self._lock:
+                        if self._skip_requested or self._stop_requested:
+                            raise SkipTaskInterrupt()
+                    if raise_on_failure:
+                        app.raise_for_failures()
+
+                if spec.key == 'scroll':
+                    from ..scroll import ScrollQueue
+
+                    self._progress_reader = QueueProgressReader(item)
+                    results = ScrollQueue(effective_settings.scroll).run(
+                        ManagedAppProxy(app, run_managed), tasks, interval=effective_settings.device.interval_ms,
+                    )
+                    with self._lock:
+                        item.completed = results['completed_rounds']
+                        item.result = results
+                elif spec.key == 'daily':
+                    from ..daily import DailyQueue
+
+                    self._progress_reader = QueueProgressReader(item)
+                    results = DailyQueue(effective_settings.daily, journal=Journal('daily', root=state_root)).run(
+                        ManagedAppProxy(app, run_managed), tasks, interval=effective_settings.device.interval_ms,
+                    )
+                    with self._lock:
+                        item.completed = sum(r.get('status') == 'completed' for r in results['results'].values())
+                        item.result = results
+                else:
+                    handle, handler = tasks[spec.key]
+                    self._progress_reader = handler
+                    handle.submit()
+                    run_managed(interval=effective_settings.device.interval_ms, raise_on_failure=True)
+                    with self._lock:
+                        item.completed = int(getattr(handler, 'completed', item.completed))
+                    result_obj = getattr(handler, 'result', None)
+                    if result_obj is not None and hasattr(result_obj, 'json'):
+                        with self._lock:
+                            item.result = result_obj.json()
+                        from ..flows.common import Status
+
+                        if getattr(result_obj, 'status', None) is Status.FAILED:
+                            raise RuntimeError(getattr(result_obj, 'reason', '') or 'flow failed')
+
+                with self._lock:
+                    if self._skip_requested:
+                        item.status = 'skipped'
+                        item.error = 'skipped by user'
+                    elif self._stop_requested:
+                        item.status = 'cancelled'
+                        item.error = 'stopped by user'
+                    else:
+                        item.status = 'done'
+            except SkipTaskInterrupt:
+                with self._lock:
+                    item.status = 'skipped' if self._skip_requested else 'cancelled'
+                    item.error = 'skipped by user' if self._skip_requested else 'stopped by user'
+            except Exception as exc:
+                with self._lock:
+                    if self._skip_requested:
+                        item.status = 'skipped'
+                        item.error = 'skipped by user'
+                    elif self._stop_requested:
+                        item.status = 'cancelled'
+                        item.error = 'stopped by user'
+                    else:
+                        item.status = 'failed'
+                        item.error = str(exc)
+                        self._last_error = str(exc)
+                report = extract_report_path(app)
+                if report:
+                    with self._lock:
+                        item.report_path = report
+            finally:
+                with self._lock:
+                    item.finished_at = now_iso()
+                try:
+                    trace.write(f'task.{"done" if item.status == "done" else item.status}',
+                                task=item.task_name, completed=item.completed,
+                                status=item.status, error=item.error)
+                except Exception:
+                    pass
+                with self._tick_lock:
+                    with self._lock:
+                        self._active_app = None
+                        self._current_item = None
+                        self._raw_screenshot_fn = None
+                        self._progress_reader = None
+                    if registered_fleet:
+                        try:
+                            self._fleet.remove(device.id, wait=True)
+                        except Exception:
+                            pass
+                    if app is not None and not registered_fleet:
+                        try:
+                            app.close()
+                        except Exception:
+                            pass
+                try:
+                    trace.close()
+                except Exception:
+                    pass
+                unbind_device_threads(device.id)
+                self._notify_item(device.id, item, finished=True)

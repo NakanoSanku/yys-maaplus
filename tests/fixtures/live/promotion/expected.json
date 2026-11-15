@@ -1,0 +1,44 @@
+{
+  "20261112T151137_893777.png": {
+    "scene": "SKIN_PROMOTION",
+    "locators": {
+      "庭院灯笼/加成": {
+        "hit": false
+      },
+      "业原火/业原火式神录": {
+        "hit": false
+      },
+      "业原火/御魂选择界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒挑战界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒之塔": {
+        "hit": false
+      },
+      "御灵/御灵选择界面": {
+        "hit": false
+      },
+      "LiveUI/skin_promotion": {
+        "hit": true,
+        "box": [
+          480,
+          20,
+          346,
+          58
+        ]
+      },
+      "LiveUI/skin_promotion_close": {
+        "hit": true,
+        "box": [
+          1183,
+          41,
+          33,
+          32
+        ]
+      }
+    },
+    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned."
+  }
+}

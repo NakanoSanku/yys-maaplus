@@ -1,0 +1,44 @@
+{
+  "20261112T151513_048298.png": {
+    "scene": "SOUL_SELECTION",
+    "locators": {
+      "庭院灯笼/加成": {
+        "hit": false
+      },
+      "业原火/业原火式神录": {
+        "hit": false
+      },
+      "业原火/御魂选择界面": {
+        "hit": true,
+        "box": [
+          1194,
+          641,
+          29,
+          30
+        ]
+      },
+      "觉醒副本/觉醒挑战界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒之塔": {
+        "hit": false
+      },
+      "御灵/御灵选择界面": {
+        "hit": false
+      },
+      "LiveUI/skin_promotion": {
+        "hit": false
+      },
+      "业原火/业原火返回": {
+        "hit": true,
+        "box": [
+          20,
+          23,
+          39,
+          34
+        ]
+      }
+    },
+    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned."
+  }
+}

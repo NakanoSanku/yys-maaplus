@@ -1,0 +1,25 @@
+{
+  "model": "PP-OCRv6_small",
+  "repository": "https://github.com/MaaXYZ/MaaCommonAssets",
+  "revision": "dabcd4681ac990dc4361de26416d986abd80e4aa",
+  "files": {
+    "det.onnx": {
+      "url": "https://raw.githubusercontent.com/MaaXYZ/MaaCommonAssets/dabcd4681ac990dc4361de26416d986abd80e4aa/OCR/ppocr_v6/small/det.onnx",
+      "bytes": 9893172,
+      "sha256": "66c0f34caaf432553710fd9973a7134d8cf924db7109310c3d2562dcc39b209d",
+      "git_blob_sha1": "1b6cd44fed65c3f8b8186c8baaee85198d15df35"
+    },
+    "rec.onnx": {
+      "url": "https://raw.githubusercontent.com/MaaXYZ/MaaCommonAssets/dabcd4681ac990dc4361de26416d986abd80e4aa/OCR/ppocr_v6/small/rec.onnx",
+      "bytes": 21146753,
+      "sha256": "7dcf6298d77d2a6eb44c1ebeed990826ca895a9c68d955a3eace00763d052949",
+      "git_blob_sha1": "1acdeb6a697ef98fdacc0365f184bf601168838c"
+    },
+    "keys.txt": {
+      "url": "https://raw.githubusercontent.com/MaaXYZ/MaaCommonAssets/dabcd4681ac990dc4361de26416d986abd80e4aa/OCR/ppocr_v6/small/keys.txt",
+      "bytes": 74947,
+      "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
+      "git_blob_sha1": "270082aa29aec1ff3ac74d0d575c90399216f74d"
+    }
+  }
+}

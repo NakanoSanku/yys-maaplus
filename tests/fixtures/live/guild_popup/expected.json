@@ -1,0 +1,23 @@
+{
+  "20261112T155116_422350.png": {
+    "scene": null,
+    "locators": {
+      "寮突/进攻": {
+        "hit": true,
+        "box": [
+          606,
+          362,
+          110,
+          38
+        ]
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement.",
+    "crop": [
+      570,
+      330,
+      190,
+      100
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "20261112T155736_992026.png": {
+    "scene": null,
+    "locators": {
+      "结算/settlements/探索结算": {
+        "hit": true,
+        "box": [
+          67,
+          58,
+          23,
+          16
+        ]
+      },
+      "结算/settlements/探索结算_图色": {
+        "hit": true,
+        "box": [
+          68,
+          58,
+          25,
+          25
+        ]
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement.",
+    "crop": [
+      15,
+      10,
+      180,
+      115
+    ]
+  }
+}

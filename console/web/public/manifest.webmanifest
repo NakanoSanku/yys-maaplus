@@ -1,0 +1,17 @@
+{
+  "name": "YYS-MaaPlus 控制台",
+  "short_name": "阴阳师控制台",
+  "description": "YYS-MaaPlus 本地与局域网控制台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

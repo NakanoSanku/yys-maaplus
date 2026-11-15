@@ -1,0 +1,158 @@
+{
+  "20261112T154418_080256.png": {
+    "scene": "PERSONAL_BREAKTHROUGH",
+    "locators": {
+      "个人突破/达摩": {
+        "hit": true,
+        "box": [
+          603,
+          602,
+          25,
+          33
+        ]
+      },
+      "进入突破界面/个人突破": {
+        "hit": true,
+        "box": [
+          885,
+          587,
+          29,
+          25
+        ]
+      },
+      "进入突破界面/寮突": {
+        "hit": true,
+        "box": [
+          1209,
+          382,
+          46,
+          94
+        ]
+      },
+      "进入突破界面/寮突一": {
+        "hit": false
+      },
+      "个人突破/刷新": {
+        "hit": true,
+        "box": [
+          984,
+          580,
+          133,
+          42
+        ]
+      },
+      "个人突破/阵容上锁": {
+        "hit": true,
+        "box": [
+          824,
+          581,
+          22,
+          32
+        ]
+      },
+      "个人突破/阵容解锁": {
+        "hit": false
+      },
+      "个人突破/突破无票": {
+        "hit": false
+      },
+      "个人突破/个突_进攻": {
+        "hit": false
+      },
+      "退出突破界面/退出": {
+        "hit": true,
+        "box": [
+          1186,
+          113,
+          39,
+          39
+        ]
+      },
+      "PersonalCells/defeated_0": {
+        "hit": true,
+        "box": [
+          403,
+          168,
+          56,
+          54
+        ]
+      },
+      "PersonalCells/defeated_1": {
+        "hit": true,
+        "box": [
+          735,
+          168,
+          56,
+          54
+        ]
+      },
+      "PersonalCells/defeated_2": {
+        "hit": true,
+        "box": [
+          1067,
+          168,
+          56,
+          54
+        ]
+      },
+      "PersonalCells/defeated_3": {
+        "hit": true,
+        "box": [
+          403,
+          303,
+          56,
+          54
+        ]
+      },
+      "PersonalCells/defeated_4": {
+        "hit": true,
+        "box": [
+          735,
+          303,
+          56,
+          54
+        ]
+      },
+      "PersonalCells/defeated_5": {
+        "hit": false
+      },
+      "PersonalCells/defeated_6": {
+        "hit": false
+      },
+      "PersonalCells/defeated_7": {
+        "hit": false
+      },
+      "PersonalCells/defeated_8": {
+        "hit": false
+      },
+      "PersonalCells/failed_0": {
+        "hit": false
+      },
+      "PersonalCells/failed_1": {
+        "hit": false
+      },
+      "PersonalCells/failed_2": {
+        "hit": false
+      },
+      "PersonalCells/failed_3": {
+        "hit": false
+      },
+      "PersonalCells/failed_4": {
+        "hit": false
+      },
+      "PersonalCells/failed_5": {
+        "hit": false
+      },
+      "PersonalCells/failed_6": {
+        "hit": false
+      },
+      "PersonalCells/failed_7": {
+        "hit": false
+      },
+      "PersonalCells/failed_8": {
+        "hit": false
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement."
+  }
+}

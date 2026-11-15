@@ -1,0 +1,11 @@
+configs=44 images=664 locators=982 skipped=9
+{"color_template": 75, "multi_color": 122, "template": 785}
+SKIP src/config/契灵.json:创建: missing image: ./img/副本/契灵/创建.bmp
+SKIP src/config/活动.json:活动挑战: missing image: ./img/活动/活动挑战.bmp
+SKIP src/config/活动.json:活动挑战通用: missing image: ./img/活动/活动挑战通用.bmp
+SKIP src/config/活动二.json:确认获得式神: missing image: ./img/活动/活动二/确认获得式神.bmp
+SKIP src/config/活动二.json:活动主界面: missing image: ./img/活动/活动主界面.bmp
+SKIP src/config/活动二.json:活动二级界面: missing image: ./img/活动/活动二级界面.bmp
+SKIP src/config/活动二.json:签到红叉: missing image: ./img/活动/签到红叉.bmp
+SKIP src/config/活动二.json:活动挑战: missing image: ./img/活动/活动挑战.bmp
+SKIP src/config/活动二.json:活动挑战四: missing image: ./img/活动/活动挑战四.bmp

@@ -1,0 +1,188 @@
+[device]
+serial = "127.0.0.1:16384"
+adb_path = "adb"
+package = ""
+interval_ms = 500
+[guards]
+invitations = "refuse"
+auto_login = false
+auto_confirm_kicked = false
+restart_on_disconnect = false
+[solo]
+times = 1
+buffs = []
+
+[daily]
+# 2026-11-13 实测通过的日常流程；share 因模拟器未装微信关闭，shop/weekly_shop 为只读
+order = ["mail", "signin", "courtyard_bonus", "agency", "flower", "bond", "illustration", "shop", "weekly_shop"]
+signin = true
+agency = true
+mail = true
+share = false
+bounty = false
+exploration = false
+digui = false
+bond = true
+flower = true
+shop = true
+weekly_shop = true
+illustration = true
+courtyard_bonus = true
+
+[shop]
+read_only = true
+[weekly_shop]
+read_only = true
+[foster]
+read_only = true
+strategy = "all_cards"
+max_pages = 10
+retry_seconds = 1800
+[bounty]
+times = 2
+max_battles = 2
+owned_only = true
+[sougenbi]
+times = 1
+buffs = []
+[spirit]
+times = 1
+buffs = []
+[awakening]
+times = 1
+buffs = []
+[personal]
+preset_enabled = false
+mark = false
+times = 1
+max_attacks = 3
+strategy = "off"
+buffs = []
+[guild]
+preset_enabled = false
+mark = false
+times = 1
+max_attacks = 2
+buffs = []
+[exploration]
+times = 1
+chapter = 28
+max_battles = 3
+max_entries = 1
+fodder = "off"
+buffs = []
+
+# Round 4 安全验收值；次数之外还有实际进攻上限。
+[team]
+times = 1
+max_attacks = 1
+role = "member"
+size = 2
+create_room = false
+invite_friends = false
+auto_invite = false
+accept_invites = false
+preset_enabled = false
+buffs = []
+[digui]
+times = 1
+max_attacks = 1
+extreme = false
+failure_retries = 0
+preset_enabled = false
+share_reward = false
+[secret]
+times = 1
+max_attacks = 1
+preset_enabled = false
+mark = false
+share_reward = false
+buffs = []
+[qiling]
+times = 1
+max_attacks = 1
+mode = "single"
+auto_summon = false
+intermediate_compass = false
+create_room = false
+invite_friends = false
+auto_invite = false
+accept_invites = false
+preset_enabled = false
+max_searches = 1
+[hero_experience]
+times = 1
+max_attacks = 1
+stop_at_max_level = true
+suppress_boost_reminder = false
+preset_enabled = false
+buffs = []
+[hero_skill]
+times = 1
+max_attacks = 1
+upgrade_skill = false
+preset_enabled = false
+[scroll]
+times = 1
+exploration_times = 1
+personal_times = 1
+guild = false
+random_rest = true
+[liudao]
+times = 1
+
+# Round 5：仅离线准备，尚未实机验收；所有资源/社交开关关闭。
+[liudao_jue]
+times = 1
+shop_buy = false
+summon_shop = false
+double_chest = false
+boss_timeout = false
+[dark_domain]
+times = 1
+timed_battle = false
+enable_snake = false
+only_snake = false
+[investigation]
+times = 1
+max_attacks = 1
+preset_enabled = false
+[duel]
+times = 1
+max_attacks = 1
+mark = false
+[hyakki]
+times = 1
+max_attacks = 1
+[ultra]
+times = 1
+max_attacks = 1
+auto_summon = false
+[dojo]
+times = 1
+max_attacks = 1
+mark = false
+[lbs]
+times = 1
+max_attacks = 1
+create_room = false
+mark = false
+[monthly]
+times = 1
+max_attacks = 1
+page_title = "" # 必须先填人工核对的当期活动标题；空值在连接前拒绝，不猜活动。
+preset_enabled = false
+timed_exit = false
+[golden]
+times = 1
+max_attacks = 1
+enabled = false # 旧清单已注释；活动可能过期。当前安全命令在连接前拒绝。
+preset_enabled = false
+timed_exit = false
+[event_phase2]
+times = 1
+max_attacks = 1
+enabled = false # 与黄金之河相同，需后续确认活动可用才显式开启。
+page_title = ""
+preset_enabled = false
+timed_exit = false

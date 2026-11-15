@@ -1,0 +1,23 @@
+{
+  "20261112T154402_749578.png": {
+    "scene": null,
+    "locators": {
+      "进入突破界面/结界突破": {
+        "hit": true,
+        "box": [
+          258,
+          638,
+          48,
+          46
+        ]
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement.",
+    "crop": [
+      230,
+      610,
+      110,
+      100
+    ]
+  }
+}

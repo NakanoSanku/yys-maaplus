@@ -1,0 +1,38 @@
+{
+  "20261112T155307_214762.png": {
+    "scene": "EXPLORE_CHAPTER",
+    "locators": {
+      "探索/探索按钮": {
+        "hit": true,
+        "box": [
+          1083,
+          581,
+          93,
+          86
+        ]
+      },
+      "探索/探索退出按钮": {
+        "hit": true,
+        "box": [
+          21,
+          22,
+          45,
+          30
+        ]
+      },
+      "探索/探索主界面加成": {
+        "hit": true,
+        "box": [
+          491,
+          44,
+          26,
+          21
+        ]
+      },
+      "探索/探索界面": {
+        "hit": false
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement."
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "20261113T145531_506806.png": {
+    "review": "2026-11-13 live 英杰经验本 鬼兵演武 page; reviewed by eye",
+    "locators": {
+      "LiveUI/hero_experience_label": {
+        "hit": true,
+        "box": [
+          30,
+          403,
+          158,
+          28
+        ]
+      },
+      "LiveUI/hero_skill_label": {
+        "hit": false
+      }
+    },
+    "crop": [
+      0,
+      375,
+      260,
+      135
+    ]
+  },
+  "20261113T145702_289956.png": {
+    "review": "2026-11-13 live 英杰技能本 兵藏秘境 page; reviewed by eye",
+    "locators": {
+      "LiveUI/hero_skill_label": {
+        "hit": true,
+        "box": [
+          32,
+          425,
+          46,
+          55
+        ]
+      },
+      "LiveUI/hero_experience_label": {
+        "hit": false
+      }
+    },
+    "crop": [
+      0,
+      375,
+      260,
+      135
+    ]
+  }
+}

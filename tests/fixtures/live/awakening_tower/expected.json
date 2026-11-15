@@ -1,0 +1,41 @@
+{
+  "20261112T151407_439143.png": {
+    "scene": "AWAKENING_TOWER",
+    "locators": {
+      "觉醒副本/觉醒之塔": {
+        "hit": true,
+        "box": [
+          248,
+          27,
+          34,
+          28
+        ]
+      },
+      "觉醒副本/选择火麒麟": {
+        "hit": true,
+        "box": [
+          248,
+          27,
+          34,
+          28
+        ]
+      },
+      "觉醒副本/觉醒界面返回": {
+        "hit": true,
+        "box": [
+          24,
+          23,
+          35,
+          33
+        ]
+      }
+    },
+    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned. Round 2: region-only positive regression; full-scene negatives covered by retained full frames.",
+    "crop": [
+      0,
+      0,
+      312,
+      86
+    ]
+  }
+}

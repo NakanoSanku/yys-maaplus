@@ -1,0 +1,79 @@
+{
+  "qiling_select_20261113.png": {
+    "review": "2026-11-13 live 契灵之境 main page, current navy title bar; reviewed by eye",
+    "locators": {
+      "LiveUI/qiling_title": {
+        "hit": true,
+        "box": [
+          150,
+          22,
+          145,
+          36
+        ]
+      }
+    },
+    "crop": [
+      0,
+      0,
+      420,
+      100
+    ]
+  },
+  "hero_skill_transition_20261113.png": {
+    "review": "2026-11-13 live 英杰技能本 transition frame (title 兵藏秘境 ends in 境); must not be 契灵之境",
+    "locators": {
+      "LiveUI/qiling_title": {
+        "hit": false
+      }
+    },
+    "crop": [
+      0,
+      0,
+      420,
+      100
+    ]
+  },
+  "qiling_map_20261113.png": {
+    "review": "2026-11-13 live 契灵之境 map, 探查 ×6 button; reviewed by eye",
+    "locators": {
+      "LiveUI/qiling_search": {
+        "hit": true,
+        "box": [
+          1145,
+          595,
+          85,
+          45
+        ]
+      }
+    },
+    "crop": [
+      1100,
+      560,
+      180,
+      120
+    ]
+  },
+  "map_counts_20261113.png": {
+    "review": "2026-11-13 live 契灵之境 平安京 map strip: 镇墓兽 +, 火灵 +, 茨球 +, 小黑 ×1; reviewed by eye",
+    "crop": [
+      180,
+      510,
+      830,
+      60
+    ],
+    "locators": {
+      "OCR/qiling_count_0": {
+        "count": 0
+      },
+      "OCR/qiling_count_1": {
+        "count": 0
+      },
+      "OCR/qiling_count_2": {
+        "count": 0
+      },
+      "OCR/qiling_count_3": {
+        "count": 1
+      }
+    }
+  }
+}

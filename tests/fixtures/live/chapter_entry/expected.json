@@ -1,0 +1,23 @@
+{
+  "20261112T155247_105877.png": {
+    "scene": null,
+    "locators": {
+      "探索/第二十八章": {
+        "hit": true,
+        "box": [
+          1088,
+          458,
+          63,
+          24
+        ]
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement.",
+    "crop": [
+      1050,
+      435,
+      150,
+      80
+    ]
+  }
+}

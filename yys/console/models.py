@@ -1,0 +1,249 @@
+"""Shared console dataclasses, state constants, and atomic JSON helpers."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+from typing import Any
+import uuid
+
+
+WORKER_STATES = (
+    'idle',
+    'starting',
+    'running',
+    'pausing',
+    'paused',
+    'stopping',
+    'error',
+)
+
+QUEUE_STATUSES = (
+    'pending',
+    'running',
+    'paused',
+    'done',
+    'failed',
+    'cancelled',
+    'skipped',
+)
+
+TERMINAL_QUEUE_STATUSES = {'done', 'failed', 'cancelled', 'skipped'}
+
+SCHEDULE_KINDS = ('daily', 'interval', 'once')
+
+
+def now_dt() -> datetime:
+    return datetime.now().astimezone()
+
+
+def now_iso() -> str:
+    return now_dt().isoformat(timespec='seconds')
+
+
+def new_id(prefix: str) -> str:
+    clean = ''.join(ch for ch in prefix.lower() if ch.isalnum() or ch in ('-', '_'))
+    stem = clean.strip('_-') or 'item'
+    return f'{stem}-{uuid.uuid4().hex[:8]}'
+
+
+def read_json(path: Path, default: Any) -> Any:
+    if not path.is_file():
+        return default
+    raw = path.read_text(encoding='utf-8')
+    if not raw.strip():
+        return default
+    return json.loads(raw)
+
+
+def write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f'.{path.name}.{uuid.uuid4().hex[:8]}.tmp')
+    encoded = json.dumps(payload, ensure_ascii=False, indent=2)
+    tmp_path.write_text(encoded + '\n', encoding='utf-8')
+    os.replace(tmp_path, path)
+
+
+@dataclass
+class DeviceConfig:
+    id: str
+    name: str
+    serial: str
+    adb_path: str = 'adb'
+    config_file: str = 'config.toml'
+    enabled: bool = True
+    safe_mode: bool = False
+    identity: str = ''
+    last_error: str = ''
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> DeviceConfig:
+        return cls(
+            id=str(raw['id']),
+            name=str(raw.get('name') or raw['id']),
+            serial=str(raw.get('serial') or ''),
+            adb_path=str(raw.get('adb_path') or 'adb'),
+            config_file=str(raw.get('config_file') or 'config.toml'),
+            enabled=bool(raw.get('enabled', True)),
+            safe_mode=bool(raw.get('safe_mode', False)),
+            identity=str(raw.get('identity') or ''),
+            last_error=str(raw.get('last_error') or ''),
+        )
+
+
+@dataclass
+class QueueItem:
+    id: str
+    task: str
+    task_name: str = ''
+    times: int | None = None
+    options: dict[str, Any] = field(default_factory=dict)
+    status: str = 'pending'
+    completed: int = 0
+    result: dict[str, Any] | None = None
+    error: str = ''
+    report_path: str = ''
+    created_at: str = ''
+    started_at: str = ''
+    finished_at: str = ''
+    schedule_id: str = ''
+    attempt_id: str = ''
+    run_id: str = ''
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> QueueItem:
+        raw_times = raw.get('times')
+        times = int(raw_times) if raw_times is not None else None
+        return cls(
+            id=str(raw['id']),
+            task=str(raw['task']),
+            task_name=str(raw.get('task_name') or raw['task']),
+            times=times,
+            options=dict(raw.get('options') or {}),
+            status=str(raw.get('status') or 'pending'),
+            completed=int(raw.get('completed') or 0),
+            result=raw.get('result'),
+            error=str(raw.get('error') or ''),
+            report_path=str(raw.get('report_path') or ''),
+            created_at=str(raw.get('created_at') or ''),
+            started_at=str(raw.get('started_at') or ''),
+            finished_at=str(raw.get('finished_at') or ''),
+            schedule_id=str(raw.get('schedule_id') or ''),
+            attempt_id=str(raw.get('attempt_id') or ''),
+            run_id=str(raw.get('run_id') or ''),
+        )
+
+
+@dataclass
+class QueuePreset:
+    id: str
+    name: str
+    items: list[dict[str, Any]] = field(default_factory=list)
+    created_at: str = ''
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> QueuePreset:
+        return cls(
+            id=str(raw['id']),
+            name=str(raw['name']),
+            items=[dict(item) for item in raw.get('items') or []],
+            created_at=str(raw.get('created_at') or ''),
+        )
+
+
+@dataclass
+class ScheduleRule:
+    id: str
+    name: str
+    device_id: str
+    kind: str = 'daily'
+    time_hhmm: str = '08:00'
+    weekdays: list[int] = field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6])
+    interval_minutes: int = 60
+    run_at: str = ''
+    target_type: str = 'task'
+    target_key: str = ''
+    times: int | None = None
+    options: dict[str, Any] = field(default_factory=dict)
+    auto_start: bool = True
+    enabled: bool = True
+    last_run_at: str = ''
+    next_run_at: str = ''
+    missed_at: str = ''
+    missed_reason: str = ''
+    last_error: str = ''
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> ScheduleRule:
+        raw_times = raw.get('times')
+        times = int(raw_times) if raw_times is not None else None
+        weekdays = [int(day) for day in raw.get('weekdays', [0, 1, 2, 3, 4, 5, 6])]
+        return cls(
+            id=str(raw['id']),
+            name=str(raw.get('name') or raw.get('target_key') or raw['id']),
+            device_id=str(raw['device_id']),
+            kind=str(raw.get('kind') or 'daily'),
+            time_hhmm=str(raw.get('time_hhmm') or '08:00'),
+            weekdays=weekdays,
+            interval_minutes=int(raw.get('interval_minutes', 60)),
+            run_at=str(raw.get('run_at') or ''),
+            target_type=str(raw.get('target_type') or 'task'),
+            target_key=str(raw.get('target_key') or ''),
+            times=times,
+            options=dict(raw.get('options') or {}),
+            auto_start=bool(raw.get('auto_start', True)),
+            enabled=bool(raw.get('enabled', True)),
+            last_run_at=str(raw.get('last_run_at') or ''),
+            next_run_at=str(raw.get('next_run_at') or ''),
+            missed_at=str(raw.get('missed_at') or ''),
+            missed_reason=str(raw.get('missed_reason') or ''),
+            last_error=str(raw.get('last_error') or ''),
+        )
+
+
+@dataclass
+class FosterScheduleConfig:
+    auto_refoster: bool = False
+    device_id: str = ''
+    auto_start: bool = True
+    last_triggered_due: str = ''
+    missed_due_at: str = ''
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> FosterScheduleConfig:
+        return cls(
+            auto_refoster=bool(raw.get('auto_refoster', False)),
+            device_id=str(raw.get('device_id') or ''),
+            auto_start=bool(raw.get('auto_start', True)),
+            last_triggered_due=str(raw.get('last_triggered_due') or ''),
+            missed_due_at=str(raw.get('missed_due_at') or ''),
+        )
+
+
+@dataclass
+class DiscoveredAliasGroup:
+    identity: str
+    addresses: list[str]
+    adb_path: str
+    selected_address: str
+    model: str = ''
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)

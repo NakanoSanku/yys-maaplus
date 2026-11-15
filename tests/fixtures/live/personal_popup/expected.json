@@ -1,0 +1,26 @@
+{
+  "20261112T154828_459275.png": {
+    "scene": null,
+    "locators": {
+      "个人突破/个突_进攻": {
+        "hit": true,
+        "box": [
+          995,
+          504,
+          110,
+          38
+        ]
+      },
+      "个人突破/达摩": {
+        "hit": false
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement.",
+    "crop": [
+      560,
+      470,
+      600,
+      190
+    ]
+  }
+}

@@ -1,0 +1,59 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { Theme } from '@astryxdesign/core/theme';
+import { defaultThemeSlug, themes } from '../../astryx-themes.js';
+import { SchedulesView } from '../views/SchedulesView';
+import type { Device, SchedulesState, TaskCatalogEntry } from '../api/types';
+
+const mocks = vi.hoisted(() => ({ save: vi.fn(), foster: vi.fn() }));
+vi.mock('../api/client', () => ({ consoleApi: { upsertSchedule: mocks.save, updateFosterSchedule: mocks.foster } }));
+const device: Device = {
+  id: 'd1', name: '主机', serial: 'fake', adb_path: 'adb', config_file: 'config.toml', identity: 'fake',
+  enabled: true, safe_mode: false, last_error: '', queue_length: 0, pending_count: 0, next_schedule_at: '',
+  worker: { device_id: 'd1', state: 'idle', last_error: '', current_item: null, has_screenshot: false, last_screenshot_at: '' },
+};
+const tasks: TaskCatalogEntry[] = [{ key: 'mail', name: '领取邮箱', scene: '庭院', start_hint: '庭院',
+  enabled_by_default: true, takes_times: false, category: 'routine' }];
+const schedules: SchedulesState = {
+  rules: [], missed: [], foster: { auto_refoster: false, device_id: 'd1', auto_start: false,
+    last_triggered_due: '', missed_due_at: '', exists: false, path: '', next_due_epoch: 0, next_due_at: '', reason: '' },
+};
+const props = { devices: [device], tasks, presets: [], schedules, onRefresh: vi.fn().mockResolvedValue(undefined), onNotify: vi.fn() };
+const wrap = (children: React.ReactNode) => <Theme theme={themes[defaultThemeSlug]} mode="light">{children}</Theme>;
+beforeEach(() => { vi.clearAllMocks(); mocks.save.mockResolvedValue({}); mocks.foster.mockResolvedValue({}); });
+
+it.each(['每天几点', '每隔多久', '只一次'])('saves %s with valid zero-based weekdays', async (choice) => {
+  render(wrap(<SchedulesView {...props} />));
+  fireEvent.click(screen.getByRole('button', { name: '新建计划' }));
+  fireEvent.click(screen.getByRole('radio', { name: choice }));
+  fireEvent.click(screen.getByRole('button', { name: '保存计划' }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({
+    weekdays: [0, 1, 2, 3, 4, 5, 6], enabled: true, target_key: 'mail', times: 1,
+  })));
+});
+
+it('edits selected weekdays without enabling a disabled rule or silently making it daily', async () => {
+  const rules: SchedulesState['rules'] = [{ id: 'r1', name: '周末邮箱', device_id: 'd1', enabled: false,
+    kind: 'daily', time_hhmm: '08:00', weekdays: [5, 6], interval_minutes: 1, run_at: '',
+    target_type: 'task', target_key: 'mail', times: 1, options: {}, auto_start: false,
+    next_run_at: '', last_run_at: '', missed_at: '', missed_reason: '', last_error: '' }];
+  render(wrap(<SchedulesView {...props} schedules={{ ...schedules, rules }} />));
+  fireEvent.click(screen.getByRole('button', { name: '计划列表' }));
+  expect(screen.getByText(/每周六、日/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+  expect(screen.getByRole('checkbox', { name: '周六' })).toBeChecked();
+  fireEvent.click(screen.getByRole('checkbox', { name: '周六' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存计划' }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ weekdays: [6], enabled: false })));
+});
+
+it('does not erase unsaved foster choices when device progress or a fresh snapshot arrives', async () => {
+  const { rerender } = render(wrap(<SchedulesView {...props} />));
+  fireEvent.click(screen.getByRole('button', { name: '计划列表' }));
+  fireEvent.click(screen.getByRole('switch', { name: '开启到期自动续签' }));
+  fireEvent.click(screen.getByRole('switch', { name: '到期后立即自动运行' }));
+  rerender(wrap(<SchedulesView {...props} devices={[{ ...device, pending_count: 3 }]}
+    schedules={{ ...schedules, foster: { ...schedules.foster } }} />));
+  fireEvent.click(screen.getByRole('button', { name: '保存寄养设置' }));
+  await waitFor(() => expect(mocks.foster).toHaveBeenCalledWith({ auto_refoster: true, auto_start: true, device_id: 'd1' }));
+});

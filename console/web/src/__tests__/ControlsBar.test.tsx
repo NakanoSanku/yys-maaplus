@@ -1,0 +1,149 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { Theme } from '@astryxdesign/core/theme';
+import { describe, expect, it, vi } from 'vitest';
+import { defaultThemeSlug, themes } from '../../astryx-themes.js';
+import type { Device, WorkerState } from '../api/types';
+import { ControlsBar } from '../components/ControlsBar';
+
+function makeDevice(state: WorkerState, completed = 0, times: number | null = 10, safeMode = false): Device {
+  return {
+    id: 'dev1',
+    name: '测试设备',
+    serial: '127.0.0.1:16384',
+    adb_path: 'adb',
+    config_file: 'config.toml',
+    enabled: true,
+    safe_mode: safeMode,
+    identity: 'emulator-5554',
+    last_error: '',
+    queue_length: 1,
+    pending_count: state === 'idle' ? 1 : 0,
+    next_schedule_at: '',
+    worker: {
+      device_id: 'dev1',
+      state,
+      last_error: '',
+      has_screenshot: false,
+      last_screenshot_at: '',
+      current_item:
+        state === 'idle'
+          ? null
+          : {
+              id: 'item1',
+              task: 'solo',
+              task_name: '单人副本',
+              times,
+              options: {},
+              status: state === 'paused' ? 'paused' : 'running',
+              completed,
+              result: null,
+              error: '',
+              report_path: '',
+              created_at: '',
+              started_at: '',
+              finished_at: '',
+              schedule_id: '',
+            },
+    },
+  };
+}
+
+function renderBar(state: WorkerState, completed = 0, times: number | null = 10, safeMode = false) {
+  const onStart = vi.fn();
+  const onPause = vi.fn();
+  const onResume = vi.fn();
+  const onStop = vi.fn();
+  const onSkip = vi.fn();
+  const onToggleSafeMode = vi.fn();
+  const device = makeDevice(state, completed, times, safeMode);
+  const view = render(
+    <Theme theme={themes[defaultThemeSlug]} mode="light">
+      <ControlsBar
+        device={device}
+        snapshot={device.worker}
+        onStart={onStart}
+        onPause={onPause}
+        onResume={onResume}
+        onStop={onStop}
+        onSkip={onSkip}
+        onToggleSafeMode={onToggleSafeMode}
+      />
+    </Theme>,
+  );
+  return { ...view, onStart, onPause, onResume, onStop, onSkip, onToggleSafeMode };
+}
+
+describe('ControlsBar', () => {
+  it.each(['running', 'starting', 'error'] as const)('matches the primary action to %s', (state) => {
+    const handlers = renderBar(state);
+    const label = state === 'running' ? '暂停' : state === 'starting' ? '启动中…' : '开始';
+    const primary = screen.getByRole('button', { name: label });
+    fireEvent.click(primary);
+    if (state === 'running') expect(handlers.onPause).toHaveBeenCalledOnce();
+    if (state === 'error') expect(handlers.onStart).toHaveBeenCalledOnce();
+    if (state === 'starting') {
+      expect(primary).toHaveAttribute('aria-disabled', 'true');
+      expect(handlers.onStart).not.toHaveBeenCalled();
+    }
+  });
+  it('shows single Start button in idle state without duplicate pause/resume clutter', () => {
+    const { onStart } = renderBar('idle', 0, 10, true);
+    expect(screen.getByText('空闲')).toBeInTheDocument();
+    expect(screen.getAllByText('安全试运行').length).toBeGreaterThan(0);
+
+    const startBtn = screen.getByRole('button', { name: '开始' });
+    expect(startBtn).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('button', { name: '暂停' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '继续' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '停止' })).toHaveAttribute('aria-disabled', 'true');
+
+    fireEvent.click(startBtn);
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows plain pausing copy without tick jargon and keeps Stop enabled', () => {
+    renderBar('pausing', 3, 10);
+    expect(screen.getByText('暂停中')).toBeInTheDocument();
+    expect(screen.queryByText(/tick/i)).not.toBeInTheDocument();
+    expect(screen.getByText('3 / 10 次')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '暂停中…' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: '停止' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('shows Resume in paused state and Skip inside overflow menu', async () => {
+    const { onResume, onSkip } = renderBar('paused', 4, 10);
+    expect(screen.getByText('已暂停')).toBeInTheDocument();
+
+    const resumeBtn = screen.getByRole('button', { name: '继续' });
+    expect(resumeBtn).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(resumeBtn);
+    expect(onResume).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '更多控制' }));
+    const skipItem = await screen.findByText('跳过当前任务');
+    fireEvent.click(skipItem);
+    expect(onSkip).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables controls in stopping state', () => {
+    renderBar('stopping', 5, 10);
+    expect(screen.getByText('停止中')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '停止中…' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: '停止' })).toHaveAttribute('aria-disabled', 'true');
+  });
+  it.each(['idle', 'running', 'paused', 'starting', 'pausing', 'stopping', 'error'] as const)(
+    'phone primary label/action matches %s', (state) => {
+      const device = makeDevice(state), start = vi.fn(), pause = vi.fn(), resume = vi.fn();
+      render(<Theme theme={themes[defaultThemeSlug]} mode="light"><ControlsBar device={device}
+        snapshot={device.worker} isPhone onStart={start} onPause={pause} onResume={resume}
+        onStop={vi.fn()} onSkip={vi.fn()} onToggleSafeMode={vi.fn()} /></Theme>);
+      const labels = { idle: '开始', running: '暂停', paused: '继续', starting: '启动中…', pausing: '暂停中…', stopping: '停止中…', error: '开始' };
+      const primary = screen.getByRole('button', { name: labels[state] });
+      fireEvent.click(primary);
+      expect(start).toHaveBeenCalledTimes(state === 'idle' || state === 'error' ? 1 : 0);
+      expect(pause).toHaveBeenCalledTimes(state === 'running' ? 1 : 0);
+      expect(resume).toHaveBeenCalledTimes(state === 'paused' ? 1 : 0);
+      expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument();
+    });
+
+});

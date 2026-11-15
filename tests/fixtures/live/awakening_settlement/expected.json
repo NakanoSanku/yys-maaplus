@@ -1,0 +1,23 @@
+{
+  "20261112T151939_777599.png": {
+    "scene": null,
+    "locators": {
+      "结算/settlements/觉醒副本结算": {
+        "hit": true,
+        "box": [
+          400,
+          571,
+          19,
+          23
+        ]
+      }
+    },
+    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned. Round 2: region-only positive regression; full-scene negatives covered by retained full frames.",
+    "crop": [
+      370,
+      541,
+      79,
+      83
+    ]
+  }
+}

@@ -1,0 +1,127 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import numpy as np
+import pytest
+from PIL import Image
+from maa.controller import CustomController
+from maa.pipeline import JCustomRecognition
+from maa.tasker import Tasker
+from maa.toolkit import Toolkit
+from maaplus import Runtime, Tick, UI, locator_name
+from yys.bootstrap import RESOURCE, load_resource
+from yys.recognition import ColorTemplate, MultiColor, color_check, multi_color
+from yys.ui import locator
+
+
+def test_multicolor_rgb_bgr_offsets_and_roi_boundary():
+    image=np.zeros((20,30,3),dtype=np.uint8)
+    image[8,10]=(0,0,255)
+    image[6,7]=(0,255,0)
+    p={'first':'#ff0000','points':[[-3,-2,'#00ff00']], 'tolerance':0}
+    assert multi_color(image,(10,8,1,1),p) == (10,8,20,12)
+    assert multi_color(image,(11,8,1,1),p) is None
+    image[6,7]=(0,254,0)
+    assert multi_color(image,(10,8,1,1),p) is None
+    p['tolerance']=1
+    assert multi_color(image,(10,8,1,1),p) is not None
+
+
+def test_negative_offsets_cannot_wrap_numpy_array():
+    image=np.zeros((5,5,3),dtype=np.uint8)
+    image[0,0]=(0,0,255)
+    image[-1,-1]=(0,255,0)
+    assert multi_color(image,(0,0,1,1),{'first':'#ff0000','points':[[-1,-1,'#00ff00']], 'tolerance':0}) is None
+
+
+def test_color_template_grid_ratio_and_single_first_color_search():
+    template=np.full((12,12,3),[1,100,230],dtype=np.int16)
+    image=np.zeros((30,30,3),dtype=np.uint8)
+    image[5:17,6:18]=template
+    assert color_check(image,template,(6,5,12,12),0,9,.7)
+    image[5:17,6:18]=0
+    image[7,8]=template[0,0]
+    assert color_check(image,template,(6,5,12,12),0,1,.7)
+    assert not color_check(image,template,(6,5,12,12),0,9,.7)
+
+
+class MemoryController(CustomController):
+    """Native ABI test controller; no OS/device APIs, input forbidden."""
+    def connect(self): return True
+    def request_uuid(self): return 'yys-offline-fixture'
+    def screencap(self): raise AssertionError('direct fixture recognition must not capture')
+    def start_app(self,*a): raise AssertionError('input forbidden')
+    stop_app=start_app
+    click=start_app
+    swipe=start_app
+    touch_down=start_app
+    touch_move=start_app
+    touch_up=start_app
+    click_key=start_app
+    input_text=start_app
+    key_down=start_app
+    key_up=start_app
+
+
+@pytest.fixture(scope='module')
+def native_runtime():
+    Toolkit.init_option(str(RESOURCE.parent/'.maaplus/native-tests'), {'save_on_error':True})
+    controller=MemoryController()
+    assert controller.post_connection().wait().succeeded
+    resource=load_resource()
+    tasker=Tasker()
+    assert tasker.bind(resource,controller)
+    runtime=Runtime(tasker=tasker,controller=controller)
+    yield runtime
+    runtime.stop()
+
+
+@pytest.mark.parametrize('group,key', [('单人挑战','单人御魂觉醒'), ('准备','准备')])
+@pytest.mark.native
+def test_native_maafw_template_and_color_callback_with_synthetic_fixture(native_runtime,tmp_path,group,key):
+    loc=locator(group,key)
+    path=loc.template[0] if hasattr(loc,'template') else loc.custom_recognition_param['templates'][0]
+    with Image.open(RESOURCE/'image'/path) as im:
+        template=np.asarray(im.convert('RGB'))[:,:,::-1]
+    height,width=template.shape[:2]
+    x,y=loc.roi[0]+2,loc.roi[1]+2
+    image=np.zeros((720,1280,3),dtype=np.uint8)
+    image[y:y+height,x:x+width]=template
+    # Keep an inspectable fixture on disk, explicitly synthetic (not a real game screenshot).
+    fixture=tmp_path/'synthetic.png'
+    Image.fromarray(image[:,:,::-1]).save(fixture)
+    tick=Tick(native_runtime,image)
+    hit=tick.match(loc)
+    assert hit, locator_name(loc)
+    assert hit.box[:2] == (x,y)
+    assert tick.match(loc) is hit
+    assert not Tick(native_runtime,np.zeros_like(image)).match(loc)
+
+
+@pytest.mark.native
+def test_native_multicolor_registered_and_traceable(native_runtime):
+    class SyntheticUI(UI):
+        DOTS=JCustomRecognition(roi=(0,0,100,100),custom_recognition='LegacyMultiColor',
+                               custom_recognition_param={'first':'#ff0000','points':[[2,3,'#00ff00']], 'tolerance':0})
+    image=np.zeros((720,1280,3),dtype=np.uint8)
+    image[20,30]=(0,0,255)
+    image[23,32]=(0,255,0)
+    hit=Tick(native_runtime,image).match(SyntheticUI.DOTS)
+    assert hit and hit.box==(30,20,25,25)
+    assert locator_name(SyntheticUI.DOTS)=='SyntheticUI.DOTS'
+
+
+@pytest.mark.native
+def test_native_multicolor_multiple_results_are_available_through_tick(native_runtime):
+    loc=JCustomRecognition(roi=(0,0,200,100),custom_recognition='LegacyMultiColor',
+                          custom_recognition_param={'first':'#ff0000','points':[[2,3,'#00ff00']],
+                              'tolerance':0,'macMax':3,'maskWidth':30,'maskHeight':18,
+                              'estimateWidth':20,'estimateHeight':10})
+    image=np.zeros((720,1280,3),dtype=np.uint8)
+    for x in (30,100):
+        image[20,x]=(0,0,255)
+        image[23,x+2]=(0,255,0)
+    original=image.copy()
+    hit=Tick(native_runtime,image).match(loc)
+    assert hit.boxes==((30,20,20,10),(100,20,20,10))
+    assert np.array_equal(image,original)

@@ -1,0 +1,453 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ResponsiveConfirm } from '../components/ResponsiveConfirm';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { NumberInput } from '@astryxdesign/core/NumberInput';
+import { Selector } from '@astryxdesign/core/Selector';
+import { Switch } from '@astryxdesign/core/Switch';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { consoleApi } from '../api/client';
+import type { ConfigView, Device, SafetyWarning } from '../api/types';
+import { formatActionableError } from '../utils/labels';
+
+export interface ConfigEditorViewProps {
+  devices: Device[];
+  canAdmin?: boolean;
+  onNotify: (msg: string, isError?: boolean) => void;
+}
+
+type DraftPatch = Record<string, Record<string, unknown>>;
+
+function strVal(obj: Record<string, unknown> | undefined, key: string, fallback = ''): string {
+  const v = obj?.[key];
+  return typeof v === 'string' ? v : fallback;
+}
+
+function numVal(obj: Record<string, unknown> | undefined, key: string, fallback = 0): number {
+  const v = obj?.[key];
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+function boolVal(obj: Record<string, unknown> | undefined, key: string, fallback = false): boolean {
+  const v = obj?.[key];
+  return typeof v === 'boolean' ? v : fallback;
+}
+
+const BATTLE_SECTIONS = [
+  { key: 'solo', label: '单人御魂/觉醒 (solo)' },
+  { key: 'sougenbi', label: '业原火 (sougenbi)' },
+  { key: 'spirit', label: '御灵 (spirit)' },
+  { key: 'awakening', label: '觉醒 (awakening)' },
+  { key: 'guild', label: '寮突破 (guild)' },
+  { key: 'exploration', label: '探索 (exploration)' },
+  { key: 'team', label: '组队 (team)' },
+  { key: 'digui', label: '地鬼 (digui)' },
+  { key: 'secret', label: '秘闻 (secret)' },
+  { key: 'qiling', label: '契灵 (qiling)' },
+];
+
+export function ConfigEditorView({
+  devices,
+  canAdmin = true,
+  onNotify,
+}: ConfigEditorViewProps) {
+  const [targetValue, setTargetValue] = useState('default');
+  const [modeTab, setModeTab] = useState('form');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [view, setView] = useState<ConfigView | null>(null);
+  const [rawText, setRawText] = useState('');
+  const [draft, setDraft] = useState<DraftPatch>({});
+  const [errorMsg, setErrorMsg] = useState('');
+  const [pendingWarnings, setPendingWarnings] = useState<SafetyWarning[]>([]);
+  const [pendingSource, setPendingSource] = useState<'form' | 'raw' | null>(null);
+  const pendingPayload = useRef<Parameters<typeof consoleApi.saveConfig>[0] | null>(null);
+  const loadRequest = useRef(0);
+
+  const targetOptions = useMemo(() => {
+    const base = [{ value: 'default', label: '默认配置文件 (config.toml)' }];
+    const perDevice = devices.map((d) => ({
+      value: `dev:${d.id}`,
+      label: `${d.name} (${d.config_file})`,
+    }));
+    return [...base, ...perDevice];
+  }, [devices]);
+
+  const loadConfig = async (target: string) => {
+    const request = ++loadRequest.current;
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const params = target.startsWith('dev:')
+        ? { device_id: target.slice(4) }
+        : { config_file: 'config.toml' };
+      const data = await consoleApi.getConfig(params);
+      if (request !== loadRequest.current) return;
+      setView(data);
+      setRawText(data.raw_toml ?? '');
+      setDraft(data.settings ?? {});
+      if (data.validation_error) {
+        setErrorMsg(`当前文件校验异常：${data.validation_error}`);
+      }
+    } catch (err) {
+      if (request !== loadRequest.current) return;
+      setErrorMsg(err instanceof Error ? err.message : '加载配置失败');
+    } finally {
+      if (request === loadRequest.current) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setPendingWarnings([]);
+    setPendingSource(null);
+    pendingPayload.current = null;
+    void loadConfig(targetValue);
+    return () => { loadRequest.current += 1; };
+  }, [targetValue]);
+
+  const setField = (section: string, key: string, value: unknown) => {
+    setDraft((prev) => ({
+      ...prev,
+      [section]: {
+        ...(prev[section] ?? {}),
+        [key]: value,
+      },
+    }));
+  };
+
+  const targetParams = () =>
+    targetValue.startsWith('dev:')
+      ? { device_id: targetValue.slice(4) }
+      : { config_file: 'config.toml' };
+
+  const submitSave = async (source: 'form' | 'raw', confirmed: boolean) => {
+    const request = loadRequest.current;
+    setSaving(true);
+    setErrorMsg('');
+    try {
+      const payload = confirmed && pendingPayload.current ? { ...pendingPayload.current, confirmed: true } : {
+        ...targetParams(),
+        ...(source === 'raw' ? { raw_toml: rawText } : { patch: draft }),
+        confirmed,
+      };
+      const res = await consoleApi.saveConfig(payload);
+      if (request !== loadRequest.current) return;
+      if (res.requires_confirmation && !confirmed) {
+        setPendingWarnings(res.warnings);
+        setPendingSource(source);
+        pendingPayload.current = payload;
+        return;
+      }
+      setPendingWarnings([]);
+      setPendingSource(null);
+      pendingPayload.current = null;
+      if (res.raw_toml !== undefined) setRawText(res.raw_toml);
+      if (res.settings !== undefined) setDraft(res.settings);
+      setView((prev) =>
+        prev
+          ? {
+              ...prev,
+              exists: true,
+              has_backup: Boolean(res.backup_path) || prev.has_backup,
+              raw_toml: res.raw_toml ?? prev.raw_toml,
+              settings: res.settings ?? prev.settings,
+              validation_error: '',
+            }
+          : prev,
+      );
+      onNotify(
+        res.backup_path
+          ? `配置已保存并创建备份 (${res.backup_path})`
+          : '配置已校验并保存',
+      );
+    } catch (err) {
+      if (request !== loadRequest.current) return;
+      setErrorMsg(formatActionableError(err, '保存配置失败'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCreateExample = async () => {
+    const request = loadRequest.current;
+    const devFile = targetValue.startsWith('dev:')
+      ? devices.find((d) => d.id === targetValue.slice(4))?.config_file
+      : 'config.toml';
+    const configFile = devFile || 'config.toml';
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const res = await consoleApi.createConfigFromExample(configFile);
+      if (request !== loadRequest.current) return;
+      onNotify(
+        res.already_exists
+          ? `检测到 ${configFile} 已存在，已保留原文件`
+          : `已从示例模板生成 ${configFile}`,
+      );
+      await loadConfig(targetValue);
+    } catch (err) {
+      if (request !== loadRequest.current) return;
+      setErrorMsg(formatActionableError(err, '创建配置失败'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const devSec = draft?.device;
+  const guardSec = draft?.guards;
+  const shopSec = draft?.shop;
+  const weeklySec = draft?.weekly_shop;
+  const fosterSec = draft?.foster;
+  const bountySec = draft?.bounty;
+  const personalSec = draft?.personal;
+  const explorationSec = draft?.exploration;
+
+  return (
+    <div className="console-page">
+      <div className="console-section-header">
+        <div>
+          <h2 className="console-title">运行参数配置</h2>
+          <p className="console-subtitle">
+            保存前会自动校验并备份旧配置；调整敏感开关时会二次确认
+          </p>
+        </div>
+        <div className="console-row">
+          <div style={{ width: 280 }}>
+            <Selector
+              label="目标配置文件"
+              isLabelHidden
+              size="sm"
+              options={targetOptions}
+              value={targetValue}
+              onChange={setTargetValue}
+            />
+          </div>
+          <Button
+            label="重新加载"
+            size="sm"
+            variant="secondary"
+            isLoading={loading}
+            onClick={() => void loadConfig(targetValue)}
+          />
+        </div>
+      </div>
+
+      {!canAdmin && (
+        <Banner
+          status="info"
+          title="运行参数配置为只读"
+          description="创建或保存 TOML 配置文件涉及修改电脑本机文件，请在电脑上操作。"
+        />
+      )}
+
+      {view && (
+        <div className="console-row" style={{ flexWrap: 'wrap' }}>
+          <Badge label={view.exists ? '已生成配置' : '使用默认模板预览'} variant="neutral" />
+          <Badge
+            label={view.has_backup ? '已有备份' : '暂无备份'}
+            variant={view.has_backup ? 'success' : 'neutral'}
+          />
+          {!view.exists && canAdmin && (
+            <Button
+              label="从示例创建配置文件"
+              size="sm"
+              variant="secondary"
+              isDisabled={loading}
+              onClick={() => void handleCreateExample()}
+            />
+          )}
+          <span className="console-mono console-muted">{view.path}</span>
+        </div>
+      )}
+
+      {errorMsg && <Banner status="error" title="配置校验或读写提示" description={errorMsg} />}
+
+      <div className="console-row-between">
+        <span className="console-muted">常用设置已整理为下方表单，通常无需直接修改源码。</span>
+        <Switch
+          label="高级：编辑原始 TOML"
+          size="sm"
+          value={modeTab === 'raw'}
+          onChange={(checked) => setModeTab(checked ? 'raw' : 'form')}
+        />
+      </div>
+
+      {modeTab === 'form' ? (
+        <div className="console-col" style={{ gap: 16 }}>
+          <Card padding={4}>
+            <div className="console-col" style={{ gap: 12 }}>
+              <strong>设备与连接</strong>
+              <div className="console-grid-cards">
+                <TextInput isDisabled={!canAdmin}
+                  label="连接地址 (device.serial)"
+                  value={strVal(devSec, 'serial')}
+                  onChange={(v) => setField('device', 'serial', v)}
+                />
+                <TextInput isDisabled={!canAdmin}
+                  label="包名 (device.package)"
+                  value={strVal(devSec, 'package')}
+                  onChange={(v) => setField('device', 'package', v)}
+                />
+                <TextInput isDisabled={!canAdmin}
+                  label="ADB 路径 (device.adb_path)"
+                  value={strVal(devSec, 'adb_path', 'adb')}
+                  onChange={(v) => setField('device', 'adb_path', v)}
+                />
+                <NumberInput isDisabled={!canAdmin}
+                  label="轮询间隔 ms (device.interval_ms)"
+                  value={numVal(devSec, 'interval_ms', 800)}
+                  min={100}
+                  max={10000}
+                  isIntegerOnly
+                  onChange={(v) => setField('device', 'interval_ms', v)}
+                />
+              </div>
+            </div>
+          </Card>
+
+          <Card padding={4}>
+            <div className="console-col" style={{ gap: 12 }}>
+              <strong>消费保护与守护安全开关</strong>
+              <div className="console-grid-cards">
+                <div className="console-col" style={{ gap: 10 }}>
+                  <Switch isDisabled={!canAdmin}
+                    label="杂货商店只读不买 (shop.read_only)"
+                    value={boolVal(shopSec, 'read_only', true)}
+                    onChange={(v) => setField('shop', 'read_only', v)}
+                  />
+                  <Switch isDisabled={!canAdmin}
+                    label="每周商店只读不买 (weekly_shop.read_only)"
+                    value={boolVal(weeklySec, 'read_only', true)}
+                    onChange={(v) => setField('weekly_shop', 'read_only', v)}
+                  />
+                  <Switch isDisabled={!canAdmin}
+                    label="结界寄养只读不放 (foster.read_only)"
+                    value={boolVal(fosterSec, 'read_only', true)}
+                    onChange={(v) => setField('foster', 'read_only', v)}
+                  />
+                  <Switch isDisabled={!canAdmin}
+                    label="悬赏封印仅做已有式神 (bounty.owned_only)"
+                    value={boolVal(bountySec, 'owned_only', true)}
+                    onChange={(v) => setField('bounty', 'owned_only', v)}
+                  />
+                </div>
+                <div className="console-col" style={{ gap: 10 }}>
+                  <Switch isDisabled={!canAdmin}
+                    label="断线自动重新登录 (guards.auto_login)"
+                    value={boolVal(guardSec, 'auto_login', true)}
+                    onChange={(v) => setField('guards', 'auto_login', v)}
+                  />
+                  <Switch isDisabled={!canAdmin}
+                    label="顶号弹窗自动确认 (guards.auto_confirm_kicked)"
+                    value={boolVal(guardSec, 'auto_confirm_kicked', false)}
+                    onChange={(v) => setField('guards', 'auto_confirm_kicked', v)}
+                  />
+                  <Switch isDisabled={!canAdmin}
+                    label="断线后重启客户端 (guards.restart_on_disconnect)"
+                    value={boolVal(guardSec, 'restart_on_disconnect', false)}
+                    onChange={(v) => setField('guards', 'restart_on_disconnect', v)}
+                  />
+                  <Selector isDisabled={!canAdmin}
+                    label="个人突破策略 (personal.strategy)"
+                    options={[
+                      { value: 'normal', label: 'normal (正常推进)' },
+                      { value: 'keep', label: 'keep (保级控勋章)' },
+                      { value: 'drop', label: 'drop (降级刷勋章)' },
+                    ]}
+                    value={strVal(personalSec, 'strategy', 'normal')}
+                    onChange={(v) => setField('personal', 'strategy', v)}
+                  />
+                  <Selector isDisabled={!canAdmin}
+                    label="探索狗粮轮换 (exploration.fodder)"
+                    options={[
+                      { value: 'off', label: 'off (关闭)' },
+                      { value: 'normal', label: 'normal (N卡狗粮)' },
+                      { value: 'white', label: 'white (白蛋)' },
+                    ]}
+                    value={strVal(explorationSec, 'fodder', 'off')}
+                    onChange={(v) => setField('exploration', 'fodder', v)}
+                  />
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          <Card padding={4}>
+            <div className="console-col" style={{ gap: 12 }}>
+              <strong>常用战斗默认次数 (times)</strong>
+              <div className="console-grid-cards">
+                {BATTLE_SECTIONS.map((item) => (
+                  <NumberInput isDisabled={!canAdmin}
+                    key={item.key}
+                    label={item.label}
+                    value={numVal(draft[item.key], 'times', 0)}
+                    min={0}
+                    max={9999}
+                    isIntegerOnly
+                    onChange={(v) => setField(item.key, 'times', v)}
+                  />
+                ))}
+              </div>
+            </div>
+          </Card>
+
+          <div className="console-row" style={{ justifyContent: 'flex-end' }}>
+            <Button
+              label={canAdmin ? '保存配置（自动备份 .bak）' : '请在电脑上操作'}
+              variant="primary"
+              isLoading={saving}
+              isDisabled={!canAdmin}
+              onClick={() => void submitSave('form', false)}
+            />
+          </div>
+        </div>
+      ) : (
+        <Card padding={4}>
+          <div className="console-col" style={{ gap: 12 }}>
+            <textarea
+              className="console-textarea"
+              value={rawText}
+              readOnly={!canAdmin}
+              onChange={(e) => setRawText(e.target.value)}
+              spellCheck={false}
+            />
+            <div className="console-row" style={{ justifyContent: 'flex-end' }}>
+              <Button
+                label={canAdmin ? '校验并保存 TOML（自动备份 .bak）' : '请在电脑上操作'}
+                variant="primary"
+                isLoading={saving}
+                isDisabled={!canAdmin}
+                onClick={() => void submitSave('raw', false)}
+              />
+            </div>
+          </div>
+        </Card>
+      )}
+
+      <ResponsiveConfirm
+        isOpen={pendingWarnings.length > 0 && pendingSource !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingWarnings([]);
+            setPendingSource(null);
+          }
+        }}
+        title="检测到高风险或安全保护变更"
+        description={pendingWarnings
+          .map((w) => `• ${w.label} (${String(w.old_value)} → ${String(w.new_value)})：${w.reason}`)
+          .join('\n')}
+        cancelLabel="返回修改"
+        actionLabel="确认仍然保存"
+        actionVariant="destructive"
+        isActionLoading={saving}
+        onAction={async () => {
+          if (pendingSource) {
+            await submitSave(pendingSource, true);
+          }
+        }}
+      />
+    </div>
+  );
+}

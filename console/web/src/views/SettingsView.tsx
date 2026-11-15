@@ -1,0 +1,178 @@
+import { Suspense, lazy, useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { Tab, TabList } from '@astryxdesign/core/TabList';
+import type { ThemeMode } from '@astryxdesign/core/theme';
+import type { Device, TaskCatalogEntry, UiConfig } from '../api/types';
+import { ConfigEditorView } from './ConfigEditorView';
+import { DevicesDiscoveryView } from './DevicesDiscoveryView';
+import { GuideSettingsTab } from './GuideSettingsTab';
+
+const LazyLanAccessTab = lazy(() => import('./LanAccessTab'));
+const LazyStorageTab = lazy(() => import('./StorageTab'));
+
+export type SettingsTabKey = 'devices' | 'config' | 'guide' | 'lan' | 'storage' | 'about';
+
+export interface SettingsViewProps {
+  initialTab?: SettingsTabKey;
+  devices: Device[];
+  tasks: TaskCatalogEntry[];
+  uiConfig: UiConfig;
+  wsConnected: boolean;
+  canAdmin?: boolean;
+  remote?: boolean;
+  themeMode?: ThemeMode;
+  onToggleTheme?: () => void;
+  onRefresh: () => Promise<void>;
+  onOpenDeviceOnHome: (deviceId: string) => void;
+  onUiConfigSaved: (next: UiConfig) => void;
+  onReopenGuide: () => void;
+  onResetTips: () => void;
+  onNotify: (msg: string, isError?: boolean) => void;
+}
+
+export function SettingsView({
+  initialTab = 'devices',
+  devices,
+  tasks,
+  uiConfig,
+  wsConnected,
+  canAdmin = true,
+  remote = false,
+  themeMode = 'light',
+  onToggleTheme,
+  onRefresh,
+  onOpenDeviceOnHome,
+  onUiConfigSaved,
+  onReopenGuide,
+  onResetTips,
+  onNotify,
+}: SettingsViewProps) {
+  const resolvedInitial: SettingsTabKey =
+    remote && initialTab === 'lan' ? 'devices' : initialTab;
+  const [tab, setTab] = useState<SettingsTabKey>(resolvedInitial);
+
+  return (
+    <div className="console-page" data-testid="settings-view">
+      <div className="console-section-header">
+        <div>
+          <h2 className="console-title">设置</h2>
+          <p className="console-subtitle">管理模拟器设备、运行参数、常用卡片与新手引导</p>
+        </div>
+      </div>
+
+      <TabList
+        value={tab}
+        onChange={(next) => setTab(next as SettingsTabKey)}
+        overflow="scroll"
+        hasDivider
+      >
+        <Tab value="devices" label="设备" />
+        <Tab value="config" label="配置" />
+        <Tab value="guide" label="引导与提示" />
+        {!remote && <Tab value="lan" label="手机访问" />}
+        <Tab value="storage" label="存储" />
+        <Tab value="about" label="关于" />
+      </TabList>
+
+      {tab === 'devices' && (
+        <DevicesDiscoveryView
+          devices={devices}
+          canAdmin={canAdmin}
+          onRefresh={onRefresh}
+          onOpenWorkspace={onOpenDeviceOnHome}
+          onNotify={onNotify}
+        />
+      )}
+
+      {tab === 'config' && (
+        <ConfigEditorView devices={devices} canAdmin={canAdmin} onNotify={onNotify} />
+      )}
+
+      {tab === 'guide' && (
+        <GuideSettingsTab
+          uiConfig={uiConfig}
+          tasks={tasks}
+          canAdmin={canAdmin}
+          onUiConfigSaved={onUiConfigSaved}
+          onReopenGuide={onReopenGuide}
+          onResetTips={onResetTips}
+          onNotify={onNotify}
+        />
+      )}
+
+      {tab === 'lan' && !remote && (
+        <Suspense
+          fallback={
+            <Card padding={4}>
+              <div className="console-muted">正在加载手机访问设置…</div>
+            </Card>
+          }
+        >
+          <LazyLanAccessTab onNotify={onNotify} />
+        </Suspense>
+      )}
+
+      {tab === 'storage' && (
+        <Suspense
+          fallback={
+            <Card padding={4}>
+              <div className="console-muted">正在统计占用空间…</div>
+            </Card>
+          }
+        >
+          <LazyStorageTab canAdmin={canAdmin} onNotify={onNotify} />
+        </Suspense>
+      )}
+
+      {tab === 'about' && (
+        <Card padding={5} data-testid="settings-about-card">
+          <div className="console-col" style={{ gap: 12 }}>
+            <h3 className="panel-title">关于 YYS-MaaPlus 本地控制台</h3>
+            <p className="console-muted">
+              {remote
+                ? '当前通过局域网配对访问电脑端控制台，支持操控任务与查看画面日志；本机敏感配置请在电脑上操作。'
+                : '本控制台运行在你的电脑本地（127.0.0.1），只通过本地 ADB 与模拟器通信，不会把账号或配置上传到任何外部服务器。'}
+            </p>
+            <div className="about-info-grid">
+              <div className="about-info-row">
+                <span className="console-muted">实时连接状态</span>
+                <strong>{wsConnected ? '已连接' : '连接中 / 重试中'}</strong>
+              </div>
+              <div className="about-info-row">
+                <span className="console-muted">访问权限</span>
+                <strong>{canAdmin ? '电脑本机（完整权限）' : '手机遥控（运维控制）'}</strong>
+              </div>
+              <div className="about-info-row">
+                <span className="console-muted">界面偏好保存位置</span>
+                <span className="console-mono">.maaplus/console/ui.json</span>
+              </div>
+              <div className="about-info-row">
+                <span className="console-muted">配置安全机制</span>
+                <span>保存前自动检验并生成备份文件（.bak）</span>
+              </div>
+            </div>
+            <div className="console-row">
+              <Button
+                label="重新查看新手引导"
+                variant="secondary"
+                size="sm"
+                onClick={onReopenGuide}
+              />
+              {onToggleTheme && (
+                <Button
+                  label={themeMode === 'dark' ? '切换浅色主题' : '切换深色主题'}
+                  variant="ghost"
+                  size="sm"
+                  onClick={onToggleTheme}
+                />
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+export default SettingsView;

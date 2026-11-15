@@ -1,0 +1,74 @@
+{
+  "20261112T151527_839954.png": {
+    "scene": "SOUGENBI",
+    "locators": {
+      "庭院灯笼/加成": {
+        "hit": false
+      },
+      "业原火/业原火式神录": {
+        "hit": true,
+        "box": [
+          939,
+          106,
+          174,
+          57
+        ]
+      },
+      "业原火/御魂选择界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒挑战界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒之塔": {
+        "hit": false
+      },
+      "御灵/御灵选择界面": {
+        "hit": false
+      },
+      "LiveUI/skin_promotion": {
+        "hit": false
+      },
+      "业原火/业原火挑战": {
+        "hit": true,
+        "box": [
+          939,
+          106,
+          174,
+          57
+        ]
+      },
+      "业原火/选择痴之阵": {
+        "hit": true,
+        "box": [
+          939,
+          106,
+          174,
+          57
+        ]
+      },
+      "业原火/业原火解锁": {
+        "hit": true,
+        "box": [
+          705,
+          657,
+          18,
+          26
+        ]
+      },
+      "业原火/业原火上锁": {
+        "hit": false
+      },
+      "业原火/业原火返回": {
+        "hit": true,
+        "box": [
+          20,
+          23,
+          39,
+          34
+        ]
+      }
+    },
+    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned."
+  }
+}

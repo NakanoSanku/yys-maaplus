@@ -1,0 +1,71 @@
+{
+  "20261112T163033_105752.png": {
+    "scene": "COURTYARD_AGENCY",
+    "review": "Agency bulk reward summary AFTER SAFETY INCIDENT; not evidence of safe reward-only operation. Buff items are rewards, not activation. Jade/stamina rewards visible.",
+    "locators": {
+      "庭院事务/领取成功界面": {
+        "hit": true
+      },
+      "庭院事务/返回": {
+        "hit": false
+      }
+    }
+  },
+  "20261112T162927_556451.png": {
+    "scene": "COURTYARD_AGENCY",
+    "review": "Agency daily tab selected; empty task list says no delegated tasks. Completion button visible but no free completion marker; never pressed settings.",
+    "locators": {
+      "庭院事务/日常已点击": {
+        "hit": true
+      },
+      "庭院事务/一键完成": {
+        "hit": true
+      },
+      "庭院事务/返回": {
+        "hit": true
+      },
+      "庭院事务/庭院事务完成": {
+        "hit": false
+      },
+      "庭院事务/领取成功界面": {
+        "hit": false
+      }
+    }
+  },
+  "20261112T163346_655033.png": {
+    "scene": "COURTYARD_AGENCY",
+    "review": "SAFETY INCIDENT: bulk completion performed a forbidden free summon and pet feeding. Completed/claimed summon card and feeding stamp visible. Never use 完成 as proof of free reward-only action.",
+    "locators": {
+      "庭院事务/日常已点击": {
+        "hit": true
+      },
+      "庭院事务/庭院事务完成": {
+        "hit": true
+      }
+    },
+    "crop": [
+      260,
+      110,
+      980,
+      560
+    ]
+  },
+  "20261112T163000_486155.png": {
+    "scene": "COURTYARD_AGENCY",
+    "review": "PRE-INCIDENT: generic 完成 is on a free-summon row; pet feeding explicitly costs 2000 gold/55 stamina. This marker is not authorization to bulk complete.",
+    "locators": {
+      "庭院事务/日常已点击": {
+        "hit": true
+      },
+      "庭院事务/庭院事务完成": {
+        "hit": true
+      },
+      "庭院事务/一键完成": {
+        "hit": true
+      },
+      "庭院事务/返回": {
+        "hit": true
+      }
+    }
+  }
+}

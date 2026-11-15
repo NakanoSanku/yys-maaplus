@@ -1,0 +1,17 @@
+{
+  "20261112T163420_179180.png": {
+    "scene": "COURTYARD",
+    "review": "Final Round 3 courtyard visually confirmed at 16:34:20; no device inputs afterward.",
+    "locators": {
+      "庭院灯笼/加成": {
+        "hit": true
+      },
+      "庭院事务/庭院事务": {
+        "hit": true
+      },
+      "领取邮箱/邮箱入口图片": {
+        "hit": true
+      }
+    }
+  }
+}

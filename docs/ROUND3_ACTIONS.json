@@ -1,0 +1,423 @@
+{
+  "live_window_local": [
+    "2026-11-12 16:18:53 +07:00",
+    "2026-11-12 16:34:20 +07:00"
+  ],
+  "safety_incident": "Agency bulk completion caused a forbidden free summon and completed pet feeding. Live verification stopped. No clean safety outcome claimed.",
+  "events": [
+    {
+      "schema": 1,
+      "run_id": "36c8748931ed4d48a776a5a2b2040380",
+      "sequence": 1,
+      "timestamp": "2026-11-12T09:19:02.188425+00:00",
+      "event": "task.requested",
+      "task": "探索",
+      "priority": 10,
+      "trigger": "submit"
+    },
+    {
+      "schema": 1,
+      "run_id": "36c8748931ed4d48a776a5a2b2040380",
+      "sequence": 238,
+      "timestamp": "2026-11-12T09:19:07.062447+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        677,
+        162
+      ],
+      "duration_ms": 82,
+      "pre_delay_ms": 79,
+      "post_delay_ms": 323
+    },
+    {
+      "schema": 1,
+      "run_id": "36c8748931ed4d48a776a5a2b2040380",
+      "sequence": 713,
+      "timestamp": "2026-11-12T09:19:16.117518+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        1122,
+        484
+      ],
+      "duration_ms": 55,
+      "pre_delay_ms": 73,
+      "post_delay_ms": 202
+    },
+    {
+      "schema": 1,
+      "run_id": "36c8748931ed4d48a776a5a2b2040380",
+      "sequence": 881,
+      "timestamp": "2026-11-12T09:19:19.630288+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        1106,
+        622
+      ],
+      "duration_ms": 48,
+      "pre_delay_ms": 51,
+      "post_delay_ms": 205
+    },
+    {
+      "schema": 1,
+      "run_id": "36c8748931ed4d48a776a5a2b2040380",
+      "sequence": 1680,
+      "timestamp": "2026-11-12T09:19:35.075702+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        931,
+        267
+      ],
+      "duration_ms": 49,
+      "pre_delay_ms": 52,
+      "post_delay_ms": 301
+    },
+    {
+      "schema": 1,
+      "run_id": "36c8748931ed4d48a776a5a2b2040380",
+      "sequence": 2334,
+      "timestamp": "2026-11-12T09:19:49.373003+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        1043,
+        411
+      ],
+      "duration_ms": 55,
+      "pre_delay_ms": 51,
+      "post_delay_ms": 303
+    },
+    {
+      "schema": 1,
+      "run_id": "36c8748931ed4d48a776a5a2b2040380",
+      "sequence": 2482,
+      "timestamp": "2026-11-12T09:19:52.394536+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        986,
+        562
+      ],
+      "duration_ms": 86,
+      "pre_delay_ms": 95,
+      "post_delay_ms": 334
+    },
+    {
+      "schema": 1,
+      "run_id": "36c8748931ed4d48a776a5a2b2040380",
+      "sequence": 3181,
+      "timestamp": "2026-11-12T09:20:06.608669+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        931,
+        423
+      ],
+      "duration_ms": 79,
+      "pre_delay_ms": 84,
+      "post_delay_ms": 344
+    },
+    {
+      "schema": 1,
+      "run_id": "36c8748931ed4d48a776a5a2b2040380",
+      "sequence": 19552,
+      "timestamp": "2026-11-12T09:25:07.802432+00:00",
+      "event": "task.failed",
+      "task": "探索",
+      "attempt": 1,
+      "retries": 0,
+      "retry_scheduled": false,
+      "error": {
+        "type": "TimeoutError",
+        "message": "Exploration BATTLE timed out; inspect screen before continuing"
+      },
+      "traceback": "Traceback (most recent call last):\n  File \"D:\\UserData\\Documents\\MaaPlus\\maaplus\\scheduler.py\", line 650, in run\n    result = self._tick(task, execution)\n  File \"D:\\UserData\\Documents\\MaaPlus\\maaplus\\scheduler.py\", line 453, in _tick\n    result = task.handler(tick)\n  File \"D:\\UserData\\Documents\\MaaPlus\\maaplus\\routing.py\", line 123, in __call__\n    return self.handler(tick)\n           ~~~~~~~~~~~~^^^^^^\n  File \"D:\\UserData\\Documents\\yys-maaplus\\yys\\handlers\\exploration.py\", line 80, in __call__\n    raise TimeoutError(f'Exploration {run.phase.name} timed out; inspect screen before continuing')\nTimeoutError: Exploration BATTLE timed out; inspect screen before continuing\n",
+      "report_path": "D:\\UserData\\Documents\\yys-maaplus\\.maaplus\\runs\\36c8748931ed4d48a776a5a2b2040380\\failures\\20261112T092507747106Z-探索\\summary.md"
+    },
+    {
+      "schema": 1,
+      "run_id": "4ac09a95902f442d911a67612f3b93f8",
+      "sequence": 201,
+      "timestamp": "2026-11-12T09:26:28.750276+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        43,
+        45
+      ],
+      "duration_ms": 52,
+      "pre_delay_ms": 94,
+      "post_delay_ms": 281
+    },
+    {
+      "schema": 1,
+      "run_id": "d27139e532b84338aac04a0a4ed72be0",
+      "sequence": 186,
+      "timestamp": "2026-11-12T09:26:41.828314+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        807,
+        405
+      ],
+      "duration_ms": 65,
+      "pre_delay_ms": 79,
+      "post_delay_ms": 230
+    },
+    {
+      "schema": 1,
+      "run_id": "7c847eeeb2db42b3a7f387a19aa76594",
+      "sequence": 191,
+      "timestamp": "2026-11-12T09:27:34.893530+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        38,
+        45
+      ],
+      "duration_ms": 70,
+      "pre_delay_ms": 71,
+      "post_delay_ms": 281
+    },
+    {
+      "schema": 1,
+      "run_id": "f6c4cfa67e394e6f8b296824fb675ede",
+      "sequence": 241,
+      "timestamp": "2026-11-12T09:27:57.674618+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        48,
+        36
+      ],
+      "duration_ms": 60,
+      "pre_delay_ms": 85,
+      "post_delay_ms": 285
+    },
+    {
+      "schema": 1,
+      "run_id": "8fdb41ef8275495d85080ad717181086",
+      "sequence": 246,
+      "timestamp": "2026-11-12T09:28:17.183257+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        1159,
+        35
+      ],
+      "duration_ms": 49,
+      "pre_delay_ms": 65,
+      "post_delay_ms": 203
+    },
+    {
+      "schema": 1,
+      "run_id": "b73b09e40f2747d0be927690e091b39e",
+      "sequence": 1,
+      "timestamp": "2026-11-12T09:29:02.169955+00:00",
+      "event": "task.requested",
+      "task": "领取邮箱",
+      "priority": 10,
+      "trigger": "submit"
+    },
+    {
+      "schema": 1,
+      "run_id": "b73b09e40f2747d0be927690e091b39e",
+      "sequence": 178,
+      "timestamp": "2026-11-12T09:29:04.677890+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        1169,
+        118
+      ],
+      "duration_ms": 73,
+      "pre_delay_ms": 54,
+      "post_delay_ms": 361
+    },
+    {
+      "schema": 1,
+      "run_id": "86d011450fc64544881300858d717b48",
+      "sequence": 246,
+      "timestamp": "2026-11-12T09:29:24.684120+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        808,
+        402
+      ],
+      "duration_ms": 77,
+      "pre_delay_ms": 95,
+      "post_delay_ms": 232
+    },
+    {
+      "schema": 1,
+      "run_id": "54d1f8d8eb6d4662bce5b211a0213c9e",
+      "sequence": 1,
+      "timestamp": "2026-11-12T09:30:04.666950+00:00",
+      "event": "task.requested",
+      "task": "庭院事务",
+      "priority": 10,
+      "trigger": "submit"
+    },
+    {
+      "schema": 1,
+      "run_id": "54d1f8d8eb6d4662bce5b211a0213c9e",
+      "sequence": 340,
+      "timestamp": "2026-11-12T09:30:11.838822+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        1139,
+        615
+      ],
+      "duration_ms": 57,
+      "pre_delay_ms": 90,
+      "post_delay_ms": 329
+    },
+    {
+      "schema": 1,
+      "run_id": "54d1f8d8eb6d4662bce5b211a0213c9e",
+      "sequence": 483,
+      "timestamp": "2026-11-12T09:30:14.860407+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        500,
+        417
+      ],
+      "duration_ms": 41,
+      "pre_delay_ms": 75,
+      "post_delay_ms": 338
+    },
+    {
+      "schema": 1,
+      "run_id": "54d1f8d8eb6d4662bce5b211a0213c9e",
+      "sequence": 650,
+      "timestamp": "2026-11-12T09:30:17.628194+00:00",
+      "event": "task.failed",
+      "task": "庭院事务",
+      "attempt": 1,
+      "retries": 0,
+      "retry_scheduled": false,
+      "error": {
+        "type": "ValueError",
+        "message": "未知结算: 获得奖励"
+      },
+      "traceback": "Traceback (most recent call last):\n  File \"D:\\UserData\\Documents\\MaaPlus\\maaplus\\scheduler.py\", line 650, in run\n    result = self._tick(task, execution)\n  File \"D:\\UserData\\Documents\\MaaPlus\\maaplus\\scheduler.py\", line 453, in _tick\n    result = task.handler(tick)\n  File \"D:\\UserData\\Documents\\MaaPlus\\maaplus\\routing.py\", line 123, in __call__\n    return self.handler(tick)\n           ~~~~~~~~~~~~^^^^^^\n  File \"D:\\UserData\\Documents\\yys-maaplus\\yys\\flows\\common.py\", line 36, in __call__\n    return self._script(tick)\n           ~~~~~~~~~~~~^^^^^^\n  File \"D:\\UserData\\Documents\\MaaPlus\\maaplus\\scripts.py\", line 187, in handler\n    yielded = next(run.generator)\n  File \"D:\\UserData\\Documents\\yys-maaplus\\yys\\flows\\agency.py\", line 28, in run\n    if step(s.tick, success=('通用达摩奖励', '获得奖励'), failure=()) is not Outcome.NONE:\n       ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\UserData\\Documents\\yys-maaplus\\yys\\steps\\settlement.py\", line 32, in step\n    for variant in expand(name):\n                   ~~~~~~^^^^^^\n  File \"D:\\UserData\\Documents\\yys-maaplus\\yys\\steps\\settlement.py\", line 25, in expand\n    raise ValueError(f'未知结算: {name}')\nValueError: 未知结算: 获得奖励\n",
+      "report_path": "D:\\UserData\\Documents\\yys-maaplus\\.maaplus\\runs\\54d1f8d8eb6d4662bce5b211a0213c9e\\failures\\20261112T093017606982Z-庭院事务\\summary.md"
+    },
+    {
+      "schema": 1,
+      "run_id": "39aba358711d4e66ab5c99ce2a34d03d",
+      "sequence": 61,
+      "timestamp": "2026-11-12T09:30:29.981557+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        34,
+        41
+      ],
+      "duration_ms": 50,
+      "pre_delay_ms": 93,
+      "post_delay_ms": 239
+    },
+    {
+      "schema": 1,
+      "run_id": "025242319bd64252b24859518a9dae7e",
+      "sequence": 1,
+      "timestamp": "2026-11-12T09:31:02.590134+00:00",
+      "event": "task.requested",
+      "task": "庭院事务",
+      "priority": 10,
+      "trigger": "submit"
+    },
+    {
+      "schema": 1,
+      "run_id": "025242319bd64252b24859518a9dae7e",
+      "sequence": 375,
+      "timestamp": "2026-11-12T09:31:09.845985+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        1243,
+        457
+      ],
+      "duration_ms": 60,
+      "pre_delay_ms": 56,
+      "post_delay_ms": 315
+    },
+    {
+      "schema": 1,
+      "run_id": "025242319bd64252b24859518a9dae7e",
+      "sequence": 613,
+      "timestamp": "2026-11-12T09:31:14.610204+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        40,
+        33
+      ],
+      "duration_ms": 53,
+      "pre_delay_ms": 66,
+      "post_delay_ms": 303
+    },
+    {
+      "schema": 1,
+      "run_id": "4b678f7805e74768952594c6acb09568",
+      "sequence": 246,
+      "timestamp": "2026-11-12T09:33:10.860379+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        806,
+        400
+      ],
+      "duration_ms": 66,
+      "pre_delay_ms": 82,
+      "post_delay_ms": 318
+    },
+    {
+      "schema": 1,
+      "run_id": "1cb5765377ec4ebb9f39f6cabe953577",
+      "sequence": 1,
+      "timestamp": "2026-11-12T09:33:40.626767+00:00",
+      "event": "task.requested",
+      "task": "reviewed step",
+      "priority": 0,
+      "trigger": "submit"
+    },
+    {
+      "schema": 1,
+      "run_id": "1cb5765377ec4ebb9f39f6cabe953577",
+      "sequence": 188,
+      "timestamp": "2026-11-12T09:33:44.489651+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        1169,
+        132
+      ],
+      "duration_ms": 63,
+      "pre_delay_ms": 54,
+      "post_delay_ms": 223
+    },
+    {
+      "schema": 1,
+      "run_id": "b4673c5694984b218a644f268528c976",
+      "sequence": 61,
+      "timestamp": "2026-11-12T09:34:13.981798+00:00",
+      "event": "controller.action",
+      "action": "click",
+      "point": [
+        45,
+        38
+      ],
+      "duration_ms": 80,
+      "pre_delay_ms": 60,
+      "post_delay_ms": 325
+    }
+  ]
+}

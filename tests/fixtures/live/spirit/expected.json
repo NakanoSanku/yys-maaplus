@@ -1,0 +1,128 @@
+{
+  "20261112T151707_094120.png": {
+    "scene": "SPIRIT",
+    "locators": {
+      "庭院灯笼/加成": {
+        "hit": false
+      },
+      "业原火/业原火式神录": {
+        "hit": false
+      },
+      "业原火/御魂选择界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒挑战界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒之塔": {
+        "hit": false
+      },
+      "御灵/御灵选择界面": {
+        "hit": false
+      },
+      "LiveUI/skin_promotion": {
+        "hit": false
+      },
+      "御灵/御灵挑战按钮": {
+        "hit": true,
+        "box": [
+          1049,
+          588,
+          97,
+          86
+        ]
+      },
+      "御灵/御灵一层_已选择": {
+        "hit": true,
+        "box": [
+          159,
+          122,
+          25,
+          25
+        ]
+      },
+      "御灵/御灵三层_已选择": {
+        "hit": false
+      },
+      "御灵/御灵阵容解锁": {
+        "hit": true,
+        "box": [
+          701,
+          657,
+          26,
+          26
+        ]
+      },
+      "御灵/御灵阵容上锁": {
+        "hit": false
+      },
+      "御灵/御灵界面返回": {
+        "hit": true,
+        "box": [
+          24,
+          23,
+          35,
+          33
+        ]
+      }
+    },
+    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned."
+  },
+  "20261112T152501_574705.png": {
+    "scene": "SPIRIT",
+    "locators": {
+      "庭院灯笼/加成": {
+        "hit": false
+      },
+      "业原火/业原火式神录": {
+        "hit": false
+      },
+      "业原火/御魂选择界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒挑战界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒之塔": {
+        "hit": false
+      },
+      "御灵/御灵选择界面": {
+        "hit": false
+      },
+      "LiveUI/skin_promotion": {
+        "hit": false
+      },
+      "御灵/御灵挑战按钮": {
+        "hit": true,
+        "box": [
+          1049,
+          588,
+          97,
+          86
+        ]
+      },
+      "御灵/选择御灵三层": {
+        "hit": true,
+        "box": [
+          1049,
+          588,
+          97,
+          86
+        ]
+      },
+      "御灵/御灵一层_已选择": {
+        "hit": false
+      },
+      "御灵/御灵三层_已选择": {
+        "hit": true,
+        "box": [
+          100,
+          367,
+          91,
+          25
+        ]
+      }
+    },
+    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned."
+  }
+}

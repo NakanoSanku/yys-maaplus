@@ -1,0 +1,155 @@
+"""Only evidenced stable scenes are routable. Battle/settlement remain handler-private."""
+from enum import Enum
+from maaplus import GraphNavigator
+from .ui import GROUPS, any_hit, click, click_any, locator
+from .ui.live import LiveUI, close_skin_promotion
+
+
+class Scene(Enum):
+    COURTYARD = '庭院'
+    EXPLORE = '探索主界面'
+    SOUL_SELECTION = '御魂选择界面'
+    SOUGENBI = '业原火挑战'
+    SPIRIT_SELECTION = '御灵选择界面'
+    SPIRIT = '御灵挑战'
+    AWAKENING_TOWER = '觉醒之塔'
+    AWAKENING = '觉醒挑战'
+    SOLO = '用户选定的单人挑战页'
+    SKIN_PROMOTION = '狮歌粤韵皮肤推广'
+    PERSONAL_BREAKTHROUGH = '个人突破'
+    GUILD_BREAKTHROUGH = '寮突'
+    EXPLORE_MAP = '探索章节'
+    EXPLORE_CHAPTER = '探索章节挑战页'
+    EXPLORE_EXIT_CONFIRM = '确认退出探索'
+    # TODO: remaining names are not registered without reviewed live markers.
+    MAIL = '邮箱'
+    SHOP = '商店'
+    WEEKLY_SHOP = '每周商店'
+    COURTYARD_AGENCY = '庭院事务'
+    BOUNTY = '悬赏封印'
+    GUILD = '阴阳寮'
+    BARRIER = '结界'
+    FOSTER = '好友寄养'
+    FOSTER_TIME = '寄养剩余时间'
+    FOSTER_LIST = '寄养好友列表'
+    FOSTER_FRIEND = '好友结界'
+    FRIEND_BARRIER = '好友结界主页'  # friend's barrier main page, left after a foster attempt
+    SHOP_GIFT = '礼包日常'
+    SHOP_DIALOG = '购买弹窗'
+    GUILD_INFO = '寮信息'
+    SHRINE = '神社'
+    MERIT_SHOP = '功勋商店'
+    BOUNTY_LOCATION = '悬赏发现地点'
+    BOUNTY_FRAGMENT = '悬赏式神碎片挑战'
+    GALLERY = '图鉴'
+    PAINTING = '首领绘卷'
+    SHARE = '绘卷分享'
+    FRIENDS = '好友'
+    JIWEN = '吉闻'
+    FLOWER = '花合战'
+    SIGNIN = '每日一签'
+    PRESET = '预设阵容'
+    SOUL_CLEANUP = '清理御魂'
+    SECRET = '秘闻副本'
+    LIUDAO = '月之海'  # 六道之门; entered by the task itself, not a graph scene
+    LIUDAO_JUE = '孔雀国'  # metadata only; task-owned screens, no generic graph classifier
+    SIX_PATHS = '六道'
+    CONTRACT = '契灵'
+    DARK_REALM = '狭间暗域'
+    ACTIVITY = '活动'
+    DIGUI = '地域鬼王首页'
+    DIGUI_CHALLENGE = '地域鬼王挑战'
+    SECRET_SELECT = '秘闻选择'
+    SECRET_STORY = '秘闻剧情'
+    HERO_TRIAL = '英杰试炼'
+    HERO_EXPERIENCE = '英杰经验挑战'
+    HERO_SKILL = '英杰技能挑战'
+    CONTRACT_SELECT = '契灵选择'
+    CONTRACT_SUMMON = '契灵召唤'
+    CONTRACT_TEAM = '契灵队伍'
+    TEAM_SELECT = '组队副本选择'
+    TEAM_CREATE = '创建队伍确认'
+    TEAM_ROOM = '组队房间'
+    TEAM_EXIT = '退出组队确认'
+
+
+SOLO_CHALLENGES = ('单人御魂觉醒', '灵染试炼', '幻境挑战', '挑战_彼世', '式神挑战')
+LANTERNS = ('初语谧景', '笔墨山河图色', '庭院灯笼', '狐栖归处', '笔墨山河', '龙庭庭院',
+            '暖春翠庭', '望月幽庭', '雪夜华庭', '枫色秋庭', '远洋航海', '织梦莲庭',
+            '缘结之庭', '琼夜淬光', '云景庭院', '治武兵道', '茨球灯笼', '茨球氪金')
+
+
+def create_navigator(settings):
+    navigator = GraphNavigator[Scene]()
+    from .routes.daily import register_scenes, register_links
+    register_scenes(navigator)
+    from .routes.dungeons import register_scenes as dungeon_scenes, register_links as dungeon_links
+    navigator.scene(Scene.SKIN_PROMOTION, LiveUI.skin_promotion)
+    navigator.scene(Scene.EXPLORE_EXIT_CONFIRM, lambda tick: bool(
+        tick.match(locator('探索', '探索退出战斗')) and tick.match(locator('探索', '探索_退出确认'))
+    ))
+    navigator.scene(Scene.EXPLORE_CHAPTER, locator('探索', '探索按钮'))
+    navigator.scene(Scene.EXPLORE_MAP, lambda tick: bool(
+        tick.match(locator('探索', '探索界面')) and tick.match(locator('探索', '式神录'))
+    ))
+    navigator.scene(Scene.PERSONAL_BREAKTHROUGH, lambda tick: bool(
+        tick.match(locator('个人突破', '达摩')) and tick.match(locator('进入突破界面', '个人突破'))
+    ))
+    navigator.scene(Scene.GUILD_BREAKTHROUGH, locator('进入突破界面', '寮突一'))
+    navigator.scene(Scene.SPIRIT, lambda tick: bool(
+        tick.match(LiveUI.spirit_title) and tick.match(locator('御灵', '御灵挑战按钮'))
+    ))
+    # Reviewed exploration exit markers outrank the shared legacy team-exit title.
+    dungeon_scenes(navigator)
+    # Specific markers before generic challenge templates (which can overlap).
+    definitions = (
+        (Scene.SOUGENBI, '业原火', '业原火式神录'),
+        (Scene.SPIRIT_SELECTION, '御灵', '御灵选择界面'),
+        (Scene.AWAKENING_TOWER, '觉醒副本', '觉醒之塔'),
+        (Scene.AWAKENING, '觉醒副本', '觉醒挑战界面'),
+        (Scene.SOUL_SELECTION, '业原火', '御魂选择界面'),
+        (Scene.EXPLORE, '加成管理', '探索主界面加成'),
+        (Scene.COURTYARD, '庭院灯笼', '加成'),
+    )
+    for scene, group, key in definitions:
+        navigator.scene(scene, locator(group, key))
+    navigator.scene(Scene.SOLO, lambda tick: any_hit(tick, '单人挑战', SOLO_CHALLENGES))
+    navigator.link(Scene.SKIN_PROMOTION, Scene.COURTYARD, close_skin_promotion)
+
+    def link(source, target, group, key):
+        navigator.link(source, target, lambda tick: click(tick, group, key))
+
+    navigator.link(Scene.COURTYARD, Scene.EXPLORE, lambda tick: click_any(tick, '庭院灯笼', LANTERNS))
+    link(Scene.EXPLORE, Scene.COURTYARD, '进入突破界面', '返回庭院')
+    link(Scene.EXPLORE, Scene.PERSONAL_BREAKTHROUGH, '进入突破界面', '结界突破')
+    link(Scene.PERSONAL_BREAKTHROUGH, Scene.GUILD_BREAKTHROUGH, '进入突破界面', '寮突')
+    link(Scene.GUILD_BREAKTHROUGH, Scene.PERSONAL_BREAKTHROUGH, '进入突破界面', '个人突破一')
+    link(Scene.PERSONAL_BREAKTHROUGH, Scene.EXPLORE, '退出突破界面', '退出')
+    link(Scene.GUILD_BREAKTHROUGH, Scene.EXPLORE, '退出突破界面', '退出')
+    from .exploration.entry import ChapterEntry
+    navigator.link(Scene.EXPLORE, Scene.EXPLORE_CHAPTER, ChapterEntry(settings.exploration.chapter))
+    link(Scene.EXPLORE_CHAPTER, Scene.EXPLORE_MAP, '探索', '探索按钮')
+    link(Scene.EXPLORE_MAP, Scene.EXPLORE_EXIT_CONFIRM, '探索', '探索退出按钮')
+    link(Scene.EXPLORE_EXIT_CONFIRM, Scene.EXPLORE_CHAPTER, '探索', '探索_退出确认')
+    link(Scene.EXPLORE_CHAPTER, Scene.EXPLORE, '探索', '探索退出按钮')
+    link(Scene.EXPLORE, Scene.SOUL_SELECTION, '业原火', '御魂入口')
+    link(Scene.SOUL_SELECTION, Scene.SOUGENBI, '业原火', '御魂选择界面')
+    link(Scene.SOUGENBI, Scene.EXPLORE, '业原火', '业原火返回')
+    link(Scene.SOUL_SELECTION, Scene.EXPLORE, '业原火', '业原火返回')
+    link(Scene.EXPLORE, Scene.SPIRIT_SELECTION, '御灵', '御灵入口')
+    # Source: 御灵.js enterChallengePage; source data is x1,y1,x2,y2.
+    left, top, right, bottom = GROUPS['御灵'].DATA['白藏主选择区域']
+    navigator.link(
+        Scene.SPIRIT_SELECTION, Scene.SPIRIT,
+        lambda tick: tick.click_area((left, top, right - left, bottom - top)),
+    )
+    link(Scene.SPIRIT, Scene.EXPLORE, '御灵', '御灵界面返回')
+    link(Scene.SPIRIT_SELECTION, Scene.EXPLORE, '御灵', '御灵界面返回')
+    link(Scene.EXPLORE, Scene.AWAKENING_TOWER, '觉醒副本', '觉醒入口')
+    link(Scene.AWAKENING_TOWER, Scene.AWAKENING, '觉醒副本', '选择' + settings.awakening.kirin)
+    link(Scene.AWAKENING, Scene.EXPLORE, '觉醒副本', '觉醒界面返回')
+    link(Scene.AWAKENING_TOWER, Scene.EXPLORE, '觉醒副本', '觉醒界面返回')
+    # SOLO deliberately has no invented entry/exit. It is not a preemption safe point.
+    register_links(navigator)
+    dungeon_links(navigator, settings)
+    return navigator

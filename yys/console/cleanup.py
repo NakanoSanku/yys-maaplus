@@ -1,0 +1,114 @@
+"""Console wiring for automatic `.maaplus` cleanup: settings file, daily timer, status."""
+from __future__ import annotations
+
+from dataclasses import asdict
+from pathlib import Path
+import threading
+import time
+from typing import Any, Callable
+
+from ..maintenance import CleanupPolicy, run_cleanup, storage_usage
+from .models import read_json, write_json
+
+CLEANUP_INTERVAL_SECONDS = 24 * 3600
+FIRST_RUN_DELAY_SECONDS = 120
+
+
+class CleanupManager:
+    """Runs the cleanup once shortly after start and then daily; one run at a time."""
+
+    def __init__(self, workspace_dir: Path, *, on_finished: Callable[[dict[str, Any]], None] | None = None,
+                 clock: Callable[[], float] = time.time) -> None:
+        self._maaplus = workspace_dir / '.maaplus'
+        self._path = self._maaplus / 'console/cleanup.json'
+        self._on_finished = on_finished
+        self._clock = clock
+        self._run_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # --- persisted settings -------------------------------------------------
+    def _load(self) -> dict[str, Any]:
+        try:
+            raw = read_json(self._path, {})
+        except (OSError, ValueError):
+            raw = {}
+        return raw if isinstance(raw, dict) else {}
+
+    def _policy(self, raw: dict[str, Any]) -> CleanupPolicy:
+        try:
+            return CleanupPolicy.from_dict(raw.get('policy'))
+        except ValueError:
+            return CleanupPolicy()
+
+    def status(self) -> dict[str, Any]:
+        with self._state_lock:
+            raw = self._load()
+        return {
+            'enabled': bool(raw.get('enabled', True)),
+            'policy': asdict(self._policy(raw)),
+            'defaults': asdict(CleanupPolicy()),
+            'last_result': raw.get('last_result'),
+            'running': self._run_lock.locked(),
+            'usage': storage_usage(self._maaplus) if self._maaplus.is_dir() else {},
+        }
+
+    def save_settings(self, payload: Any) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError('清理设置格式不正确')
+        enabled = payload.get('enabled', True)
+        if not isinstance(enabled, bool):
+            raise ValueError('enabled 必须是 true 或 false')
+        policy = CleanupPolicy.from_dict(payload.get('policy') or {})
+        with self._state_lock:
+            raw = self._load()
+            raw['enabled'] = enabled
+            raw['policy'] = asdict(policy)
+            write_json(self._path, raw)
+        return self.status()
+
+    # --- running ------------------------------------------------------------
+    def run_now(self, *, dry_run: bool = False) -> dict[str, Any]:
+        if not self._run_lock.acquire(blocking=False):
+            raise RuntimeError('清理正在进行，请稍后再试')
+        try:
+            with self._state_lock:
+                policy = self._policy(self._load())
+            result = run_cleanup(self._maaplus, policy, dry_run=dry_run, now=self._clock()).to_dict()
+            if not dry_run:
+                with self._state_lock:
+                    raw = self._load()
+                    raw['last_result'] = {k: v for k, v in result.items() if k != 'actions'}
+                    write_json(self._path, raw)
+            if self._on_finished is not None:
+                try:
+                    self._on_finished(result)
+                except Exception:
+                    pass
+            return result
+        finally:
+            self._run_lock.release()
+
+    def start_background(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._loop, name='console-cleanup', daemon=True)
+        self._thread.start()
+
+    def stop_background(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        if self._stop.wait(FIRST_RUN_DELAY_SECONDS):
+            return
+        while not self._stop.is_set():
+            with self._state_lock:
+                enabled = bool(self._load().get('enabled', True))
+            if enabled:
+                try:
+                    self.run_now()
+                except Exception:
+                    pass
+            if self._stop.wait(CLEANUP_INTERVAL_SECONDS):
+                return

@@ -1,0 +1,614 @@
+"""Thin FastAPI HTTP and WebSocket transport over ConsoleService."""
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Sequence
+
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import HTTPConnection
+
+from ..bootstrap import ROOT
+from .auth import (
+    ADMIN_ONLY_DETAIL,
+    LanAuthManager,
+    SESSION_COOKIE_NAME,
+    SESSION_IDLE_TTL_SECONDS,
+    discover_private_ipv4_addresses,
+    format_pairing_urls,
+    is_allowed_origin,
+    is_loopback_client,
+)
+from .service import ConsoleService
+
+
+# All other writes default to administrator-only, including routes added later.
+OPERATOR_WRITES = frozenset({
+    ('POST', '/api/auth/pair'),
+    ('POST', '/api/devices/{device_id}/queue'),
+    ('POST', '/api/devices/{device_id}/queue/reorder'),
+    ('POST', '/api/devices/{device_id}/queue/clear'),
+    ('POST', '/api/devices/{device_id}/queue/{item_id}/retry'),
+    ('DELETE', '/api/devices/{device_id}/queue/{item_id}'),
+    ('POST', '/api/presets'), ('DELETE', '/api/presets/{preset_id}'),
+    ('POST', '/api/devices/{device_id}/presets/{preset_id}/apply'),
+    *(( 'POST', f'/api/devices/{{device_id}}/{action}')
+      for action in ('start', 'pause', 'resume', 'stop', 'skip')),
+    *(( 'POST', f'/api/global/{action}')
+      for action in ('start', 'pause', 'resume', 'stop', 'skip')),
+    ('POST', '/api/devices/{device_id}/screenshot/capture'),
+    ('DELETE', '/api/devices/{device_id}/logs'),
+    ('POST', '/api/schedules'), ('DELETE', '/api/schedules/{rule_id}'),
+    ('POST', '/api/schedules/foster'), ('POST', '/api/schedules/missed/clear'),
+})
+
+
+def require_admin(request: Request) -> None:
+    if not _request_is_loopback(request):
+        raise HTTPException(status_code=403, detail=ADMIN_ONLY_DETAIL)
+
+
+def require_write_permission(request: HTTPConnection) -> None:
+    if request.scope['type'] != 'http':
+        return
+    route = request.scope['route']
+    method = request.scope['method']
+    if (route.path.startswith('/api/') and method not in ('GET', 'HEAD', 'OPTIONS')
+            and (method, route.path) not in OPERATOR_WRITES):
+        require_admin(request)
+
+
+def _default_dist_dir() -> Path:
+    return ROOT / 'console/web/dist'
+
+
+def _request_is_loopback(connection: Request | WebSocket) -> bool:
+    client = connection.client
+    return is_loopback_client(client.host if client else None)
+
+
+def _set_session_cookie(response: Response, session_id: str) -> None:
+    response.set_cookie(key=SESSION_COOKIE_NAME, value=session_id, httponly=True,
+                        samesite='strict', path='/', secure=False,
+                        max_age=SESSION_IDLE_TTL_SECONDS)
+
+
+def create_app(
+    service: ConsoleService | None = None,
+    *,
+    workspace_dir: Path | None = None,
+    dist_dir: Path | None = None,
+    owns_service: bool | None = None,
+    lan: bool = False,
+    lan_ips: Sequence[str] | None = None,
+    bind_host: str | None = None,
+    port: int = 8765,
+    auth_manager: LanAuthManager | None = None,
+) -> FastAPI:
+    """Create the FastAPI application exposing REST, WebSocket, and built SPA UI."""
+    if service is None:
+        from .capture import adb_idle_capture
+        # Idle devices have no task controller; the preview takes one screencap under the lease.
+        service = ConsoleService(workspace_dir=workspace_dir, idle_capture_fn=adb_idle_capture)
+        owns_service = True if owns_service is None else owns_service
+    resolved_service = service
+    should_close_service = (service is None) if owns_service is None else owns_service
+    web_dist = (dist_dir or _default_dist_dir()).resolve()
+    resolved_lan = bool(auth_manager.lan_enabled) if auth_manager is not None else bool(lan)
+    resolved_auth = auth_manager or LanAuthManager(lan=resolved_lan)
+    resolved_lan_ips = (
+        list(lan_ips)
+        if lan_ips is not None
+        else (discover_private_ipv4_addresses(bind_host=bind_host) if resolved_lan else [])
+    )
+
+    base_allowed_hosts = ['127.0.0.1', 'localhost', '[::1]', 'testserver']
+    if resolved_lan:
+        extra_hosts = list(resolved_lan_ips)
+        if bind_host:
+            stripped = bind_host.strip()
+            if stripped not in ('0.0.0.0', '::', '[::]'):
+                extra_hosts.append(stripped)
+                if ':' in stripped and not stripped.startswith('['):
+                    extra_hosts.append(f'[{stripped}]')
+        allowed_hosts = list(dict.fromkeys([*base_allowed_hosts, *extra_hosts]))
+    else:
+        allowed_hosts = base_allowed_hosts
+
+    active_remote_websockets: set[WebSocket] = set()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        loop = asyncio.get_running_loop()
+        resolved_service.broadcaster.attach_loop(loop)
+        try:
+            yield
+        finally:
+            resolved_service.broadcaster.attach_loop(None)
+            if should_close_service:
+                await asyncio.to_thread(resolved_service.close)
+
+    app = FastAPI(title='YYS MaaPlus Console', lifespan=lifespan,
+                  dependencies=[Depends(require_write_permission)])
+    app.state.console_service = resolved_service
+    app.state.lan_auth = resolved_auth
+
+    @app.middleware('http')
+    async def reject_foreign_origin_and_require_session(request: Request, call_next):
+        origin = request.headers.get('origin')
+        if not is_allowed_origin(origin, host_header=request.headers.get('host'), lan=resolved_lan,
+                                 scheme=request.url.scheme):
+            return JSONResponse(status_code=403, content={'detail': 'Foreign origin is not allowed'})
+
+        path = request.url.path
+        if (path == '/api' or path.startswith('/api/')) and path not in ('/api/auth/pair', '/api/auth/status'):
+            if not _request_is_loopback(request):
+                session_id = request.cookies.get(SESSION_COOKIE_NAME)
+                if not resolved_auth.validate_session(session_id):
+                    return JSONResponse(
+                        status_code=401,
+                        content={'detail': '未配对或登录已过期，请在电脑端打开配对链接重新配对'},
+                    )
+        response = await call_next(request)
+        if resolved_lan:
+            # Do not cache auth responses or propagate the landing URL's token
+            # as a Referer while the SPA is still loading.
+            response.headers['Cache-Control'] = 'no-store'
+            response.headers['Referrer-Policy'] = 'no-referrer'
+            if path.startswith('/api/') and path != '/api/auth/pair' and not _request_is_loopback(request):
+                session_id = request.cookies.get(SESSION_COOKIE_NAME)
+                if session_id and resolved_auth.validate_session(session_id, touch=False):
+                    # Cookie lifetime must slide with server idle expiry, rather
+                    # than signing an active operator out seven days after pairing.
+                    _set_session_cookie(response, session_id)
+        return response
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+
+    def _call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError, TypeError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get('/api/auth/status')
+    def get_auth_status(request: Request) -> dict[str, Any]:
+        is_local = _request_is_loopback(request)
+        paired = True if is_local else resolved_auth.validate_session(request.cookies.get(SESSION_COOKIE_NAME))
+        return {
+            'lan': resolved_auth.lan_enabled,
+            'remote': not is_local,
+            'paired': paired,
+            'can_admin': is_local,
+        }
+
+    @app.post('/api/auth/pair')
+    def pair_remote_client(
+        request: Request,
+        response: Response,
+        payload: dict[str, Any] = Body(...),
+    ) -> dict[str, Any]:
+        token = payload.get('token') if isinstance(payload, dict) else None
+        client_host = request.client.host if request.client else None
+        result = resolved_auth.attempt_pair(token, client_host)
+        if not result.ok:
+            raise HTTPException(status_code=result.status_code, detail=result.detail)
+        assert result.session_id is not None
+        _set_session_cookie(response, result.session_id)
+        is_local = _request_is_loopback(request)
+        return {
+            'ok': True,
+            'lan': resolved_auth.lan_enabled,
+            'remote': not is_local,
+            'paired': True,
+            'can_admin': is_local,
+        }
+
+    @app.get('/api/auth/lan-info', dependencies=[Depends(require_admin)])
+    def get_lan_info() -> dict[str, Any]:
+        urls = (
+            format_pairing_urls(resolved_lan_ips, port, resolved_auth.pairing_token)
+            if resolved_auth.lan_enabled
+            else []
+        )
+        return {
+            'lan': resolved_auth.lan_enabled,
+            'urls': urls,
+            'session_count': resolved_auth.session_count(),
+        }
+
+    @app.post('/api/auth/revoke-all', dependencies=[Depends(require_admin)])
+    async def revoke_all_sessions() -> dict[str, Any]:
+        new_token = resolved_auth.revoke_all()
+        for ws in list(active_remote_websockets):
+            try:
+                await ws.close(code=1008)
+            except Exception:
+                pass
+        active_remote_websockets.clear()
+        urls = format_pairing_urls(resolved_lan_ips, port, new_token) if resolved_auth.lan_enabled else []
+        return {
+            'lan': resolved_auth.lan_enabled,
+            'urls': urls,
+            'session_count': resolved_auth.session_count(),
+        }
+
+    @app.get('/api/health')
+    def health() -> dict[str, Any]:
+        return {'status': 'ok', 'clients': resolved_service.broadcaster.client_count()}
+
+    @app.get('/api/snapshot')
+    def snapshot() -> dict[str, Any]:
+        return resolved_service.snapshot()
+
+    @app.get('/api/tasks')
+    def list_tasks() -> dict[str, Any]:
+        return {'tasks': resolved_service.list_tasks()}
+
+    @app.get('/api/devices')
+    def list_devices() -> dict[str, Any]:
+        return {'devices': resolved_service.list_devices()}
+
+    @app.post('/api/devices/discover', dependencies=[Depends(require_admin)])
+    def discover(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        adb_path = str(payload.get('adb_path') or 'adb')
+        return {'groups': _call(resolved_service.discover, adb_path=adb_path)}
+
+    @app.post('/api/devices', dependencies=[Depends(require_admin)])
+    def add_device(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _call(resolved_service.add_device, payload)
+
+    @app.patch('/api/devices/{device_id}', dependencies=[Depends(require_admin)])
+    def update_device(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _call(resolved_service.update_device, device_id, payload)
+
+    @app.delete('/api/devices/{device_id}', dependencies=[Depends(require_admin)])
+    def delete_device(device_id: str) -> dict[str, Any]:
+        _call(resolved_service.delete_device, device_id)
+        return {'ok': True}
+
+    @app.get('/api/devices/{device_id}/queue')
+    def get_queue(device_id: str) -> dict[str, Any]:
+        return {'items': _call(resolved_service.get_queue, device_id)}
+
+    @app.post('/api/devices/{device_id}/queue')
+    def enqueue(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        item = _call(
+            resolved_service.enqueue,
+            device_id,
+            task=str(payload.get('task') or ''),
+            times=payload.get('times'),
+            options=payload.get('options'),
+        )
+        return {'item': item}
+
+    @app.post('/api/devices/{device_id}/queue/reorder')
+    def reorder_queue(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        ordered = [str(x) for x in payload.get('ordered_ids') or []]
+        return {'items': _call(resolved_service.reorder_queue, device_id, ordered)}
+
+    @app.post('/api/devices/{device_id}/queue/clear')
+    def clear_queue(device_id: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        only_finished = bool(payload.get('only_finished', False))
+        return {'items': _call(resolved_service.clear_queue, device_id, only_finished=only_finished)}
+
+    @app.post('/api/devices/{device_id}/queue/{item_id}/retry')
+    def retry_queue_item(device_id: str, item_id: str) -> dict[str, Any]:
+        return {'items': _call(resolved_service.retry_queue_item, device_id, item_id)}
+
+    @app.delete('/api/devices/{device_id}/queue/{item_id}')
+    def remove_queue_item(device_id: str, item_id: str) -> dict[str, Any]:
+        return {'items': _call(resolved_service.remove_queue_item, device_id, item_id)}
+
+    @app.get('/api/presets')
+    def list_presets() -> dict[str, Any]:
+        return {'presets': resolved_service.list_presets()}
+
+    @app.post('/api/presets')
+    def save_preset(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _call(
+            resolved_service.save_preset,
+            str(payload.get('name') or ''),
+            list(payload.get('items') or []),
+            preset_id=str(payload.get('id') or ''),
+        )
+
+    @app.delete('/api/presets/{preset_id}')
+    def delete_preset(preset_id: str) -> dict[str, Any]:
+        _call(resolved_service.delete_preset, preset_id)
+        return {'ok': True}
+
+    @app.post('/api/devices/{device_id}/presets/{preset_id}/apply')
+    def apply_preset(device_id: str, preset_id: str) -> dict[str, Any]:
+        return {'items': _call(resolved_service.apply_preset, device_id, preset_id)}
+
+    @app.post('/api/devices/{device_id}/start')
+    def start_device(device_id: str) -> dict[str, Any]:
+        return _call(resolved_service.start_device, device_id)
+
+    @app.post('/api/devices/{device_id}/pause')
+    def pause_device(device_id: str) -> dict[str, Any]:
+        return _call(resolved_service.pause_device, device_id)
+
+    @app.post('/api/devices/{device_id}/resume')
+    def resume_device(device_id: str) -> dict[str, Any]:
+        return _call(resolved_service.resume_device, device_id)
+
+    @app.post('/api/devices/{device_id}/stop')
+    def stop_device(device_id: str) -> dict[str, Any]:
+        return _call(resolved_service.stop_device, device_id)
+
+    @app.post('/api/devices/{device_id}/skip')
+    def skip_device(device_id: str) -> dict[str, Any]:
+        return _call(resolved_service.skip_device, device_id)
+
+    @app.post('/api/global/start')
+    def start_all() -> dict[str, Any]:
+        return {'started': _call(resolved_service.start_all)}
+
+    @app.post('/api/global/pause')
+    def pause_all() -> dict[str, Any]:
+        resolved_service.pause_all()
+        return {'ok': True}
+
+    @app.post('/api/global/resume')
+    def resume_all() -> dict[str, Any]:
+        resolved_service.resume_all()
+        return {'ok': True}
+
+    @app.post('/api/global/stop')
+    def stop_all() -> dict[str, Any]:
+        resolved_service.stop_all(wait=False)
+        return {'ok': True}
+
+    @app.post('/api/global/skip')
+    def skip_all() -> dict[str, Any]:
+        return {'results': _call(resolved_service.skip_all)}
+
+    @app.post('/api/devices/{device_id}/screenshot/capture')
+    def capture_screenshot(device_id: str) -> dict[str, Any]:
+        return _call(resolved_service.capture_screenshot, device_id)
+
+    @app.get('/api/devices/{device_id}/screenshot')
+    def get_screenshot(device_id: str) -> Response:
+        png, captured_at = _call(resolved_service.get_screenshot_png, device_id)
+        if png is None:
+            raise HTTPException(status_code=404, detail='No screenshot available yet')
+        return Response(
+            content=png,
+            media_type='image/png',
+            headers={'Cache-Control': 'no-store', 'X-Captured-At': captured_at},
+        )
+
+    @app.get('/api/devices/{device_id}/logs')
+    def get_logs(
+        device_id: str,
+        after_seq: int = Query(0, ge=0),
+        limit: int = Query(500, ge=0, le=20000),
+        level: str = Query(''),
+        task: str = Query(''),
+        search: str = Query(''),
+    ) -> dict[str, Any]:
+        entries = _call(
+            resolved_service.query_logs,
+            device_id,
+            after_seq=after_seq,
+            limit=limit,
+            level=level,
+            task=task,
+            search=search,
+        )
+        return {'entries': entries}
+
+    @app.get('/api/devices/{device_id}/logs/download')
+    def download_logs(
+        device_id: str,
+        level: str = Query(''),
+        task: str = Query(''),
+        search: str = Query(''),
+    ) -> PlainTextResponse:
+        text = _call(resolved_service.export_logs, device_id, level=level, task=task, search=search)
+        headers = {'Content-Disposition': f'attachment; filename="yys-logs-{device_id}.txt"'}
+        return PlainTextResponse(content=text, headers=headers)
+
+    @app.delete('/api/devices/{device_id}/logs')
+    def clear_logs(device_id: str) -> dict[str, Any]:
+        _call(resolved_service._ensure_device, device_id)
+        resolved_service.log_store.clear(device_id)
+        return {'ok': True}
+
+    @app.get('/api/schedules')
+    def list_schedules() -> dict[str, Any]:
+        return resolved_service.list_schedules()
+
+    @app.get('/api/timeline')
+    def get_timeline(
+        device_id: str = Query('all'),
+        hours: int = Query(24, ge=1, le=168),
+    ) -> dict[str, Any]:
+        return _call(resolved_service.get_timeline, device_id=device_id, hours=hours)
+
+    @app.post('/api/schedules')
+    def upsert_schedule(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _call(resolved_service.upsert_schedule, payload)
+
+    @app.delete('/api/schedules/{rule_id}')
+    def delete_schedule(rule_id: str) -> dict[str, Any]:
+        _call(resolved_service.delete_schedule, rule_id)
+        return {'ok': True}
+
+    @app.post('/api/schedules/foster')
+    def update_foster(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _call(
+            resolved_service.update_foster_schedule,
+            auto_refoster=bool(payload.get('auto_refoster', False)),
+            device_id=str(payload.get('device_id') or ''),
+            auto_start=bool(payload.get('auto_start', True)),
+        )
+
+    @app.post('/api/schedules/missed/clear')
+    def clear_missed() -> dict[str, Any]:
+        resolved_service.clear_missed_schedules()
+        return {'ok': True}
+
+    @app.get('/api/config')
+    def get_config(device_id: str = Query(''), config_file: str = Query('')) -> dict[str, Any]:
+        return _call(resolved_service.get_config, device_id=device_id, config_file=config_file)
+
+    @app.post('/api/config', dependencies=[Depends(require_admin)])
+    def save_config(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _call(
+            resolved_service.save_config,
+            device_id=str(payload.get('device_id') or ''),
+            config_file=str(payload.get('config_file') or ''),
+            raw_toml=payload.get('raw_toml'),
+            patch=payload.get('patch'),
+            confirmed=payload.get('confirmed') is True,
+        )
+
+    @app.post('/api/config/from-example', dependencies=[Depends(require_admin)])
+    def create_config_from_example(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        config_file = payload.get('config_file')
+        if config_file is not None and not isinstance(config_file, str):
+            raise HTTPException(status_code=400, detail='config_file must be a string')
+        return _call(
+            resolved_service.create_config_from_example,
+            config_file=config_file or 'config.toml',
+        )
+
+    @app.get('/api/maintenance')
+    def get_maintenance() -> dict[str, Any]:
+        return _call(resolved_service.cleanup.status)
+
+    @app.put('/api/maintenance', dependencies=[Depends(require_admin)])
+    def save_maintenance(payload: Any = Body(...)) -> dict[str, Any]:
+        return _call(resolved_service.cleanup.save_settings, payload)
+
+    @app.post('/api/maintenance/run', dependencies=[Depends(require_admin)])
+    async def run_maintenance(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        dry_run = payload.get('dry_run', False)
+        if not isinstance(dry_run, bool):
+            raise HTTPException(status_code=400, detail='dry_run 必须是 true 或 false')
+        try:
+            return await asyncio.to_thread(resolved_service.cleanup.run_now, dry_run=dry_run)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get('/api/ui-config')
+    def get_ui_config() -> dict[str, Any]:
+        return _call(resolved_service.get_ui_config)
+
+    @app.put('/api/ui-config', dependencies=[Depends(require_admin)])
+    def save_ui_config(payload: Any = Body(...)) -> dict[str, Any]:
+        return _call(resolved_service.save_ui_config, payload)
+
+    @app.get('/api/history')
+    def list_history(limit: int = Query(100, ge=1, le=500), task: str = Query(''),
+                     device_id: str = Query('')) -> dict[str, Any]:
+        return {'items': resolved_service.list_history(limit=limit, task=task, device_id=device_id)}
+
+    @app.get('/api/history/assets/{run_id}/{asset_path:path}')
+    def get_history_asset(run_id: str, asset_path: str) -> FileResponse:
+        try:
+            target = resolved_service.get_failure_asset(run_id, asset_path)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return FileResponse(target)
+
+    @app.websocket('/api/ws')
+    async def websocket_endpoint(websocket: WebSocket, device_id: str | None = Query(default=None)) -> None:
+        origin = websocket.headers.get('origin')
+        if not is_allowed_origin(origin, host_header=websocket.headers.get('host'), lan=resolved_lan,
+                                 scheme=websocket.url.scheme):
+            await websocket.close(code=1008)
+            return
+        is_remote = not _request_is_loopback(websocket)
+        if is_remote:
+            session_id = websocket.cookies.get(SESSION_COOKIE_NAME)
+            if not resolved_auth.validate_session(session_id):
+                await websocket.close(code=1008)
+                return
+        await websocket.accept()
+        if is_remote:
+            active_remote_websockets.add(websocket)
+        client_id, queue = resolved_service.broadcaster.subscribe(device_id=device_id)
+        try:
+            async def send_snapshot() -> None:
+                snapshot = resolved_service.snapshot()
+                await websocket.send_json({'type': 'snapshot', **snapshot})
+                ids = [device_id] if device_id else [dev['id'] for dev in snapshot['devices']]
+                for dev_id in ids:
+                    backlog = resolved_service.log_store.query(dev_id, limit=20000)
+                    await websocket.send_json({'type': 'log_backlog', 'device_id': dev_id,
+                                               'entries': backlog, 'replace': True})
+
+            await send_snapshot()
+
+            async def _reader() -> None:
+                try:
+                    while True:
+                        msg = await websocket.receive_text()
+                        if msg == 'ping':
+                            resolved_service.broadcaster._push_nonblocking(queue, {'type': 'pong'})
+                except (WebSocketDisconnect, RuntimeError):
+                    pass
+
+            reader_task = asyncio.create_task(_reader())
+            try:
+                while True:
+                    wait_next = asyncio.create_task(queue.get())
+                    done, _pending = await asyncio.wait(
+                        {reader_task, wait_next},
+                        timeout=30,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if is_remote and not resolved_auth.validate_session(session_id, touch=False):
+                        wait_next.cancel()
+                        await websocket.close(code=1008)
+                        break
+                    if not done:
+                        wait_next.cancel()
+                        continue
+                    if reader_task in done:
+                        wait_next.cancel()
+                        break
+                    event = wait_next.result()
+                    if event['type'] == 'resync_required':
+                        await send_snapshot()
+                    else:
+                        await websocket.send_json(event)
+            finally:
+                reader_task.cancel()
+                if 'wait_next' in locals():
+                    wait_next.cancel()
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            active_remote_websockets.discard(websocket)
+            resolved_service.broadcaster.unsubscribe(client_id)
+
+    @app.get('/')
+    @app.get('/{full_path:path}')
+    def spa_entry(full_path: str = ''):
+        if full_path == 'api' or full_path.startswith('api/'):
+            raise HTTPException(status_code=404, detail='API endpoint not found')
+        if web_dist.is_dir() and full_path:
+            candidate = (web_dist / full_path).resolve()
+            if candidate.is_relative_to(web_dist) and candidate.is_file():
+                return FileResponse(candidate)
+        index_html = web_dist / 'index.html'
+        if index_html.is_file():
+            return FileResponse(index_html)
+        return JSONResponse(
+            status_code=503,
+            content={'detail': 'Web console UI is not built yet. Build console/web first.'},
+        )
+
+    return app

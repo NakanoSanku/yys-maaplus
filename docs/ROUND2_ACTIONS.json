@@ -1,0 +1,582 @@
+[
+  {
+    "run_id": "a7fccc85d2894b4fbdfa3b08953eaaf6",
+    "start": "2026-11-12T08:43:32.065808+00:00",
+    "tasks": [],
+    "actions": [],
+    "lifecycle": []
+  },
+  {
+    "run_id": "adeaf8eb08b2452db83ba7fa4dafddbc",
+    "start": "2026-11-12T08:43:57.359435+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:43:59.570682+00:00",
+        "action": "click",
+        "point": [
+          671,
+          157
+        ],
+        "duration_ms": 54
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "b9f14e7e99fe44eba5cd3b73e3defda3",
+    "start": "2026-11-12T08:44:15.853305+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:44:16.429956+00:00",
+        "action": "click",
+        "point": [
+          268,
+          675
+        ],
+        "duration_ms": 62
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "28a2071b01b246a483cadaa8be8033c7",
+    "start": "2026-11-12T08:44:41.767775+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:44:42.421814+00:00",
+        "action": "click",
+        "point": [
+          1215,
+          439
+        ],
+        "duration_ms": 46
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "a9e39ca8efb74bf1a485b63aa3f31e12",
+    "start": "2026-11-12T08:47:54.438839+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:47:55.312600+00:00",
+        "action": "click",
+        "point": [
+          1232,
+          335
+        ],
+        "duration_ms": 56
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "d34693443651453d82f282475983700a",
+    "start": "2026-11-12T08:48:15.297620+00:00",
+    "tasks": [],
+    "actions": [],
+    "lifecycle": []
+  },
+  {
+    "run_id": "f3d7b9b6f5a243199da5bc89deec5190",
+    "start": "2026-11-12T08:48:24.640996+00:00",
+    "tasks": [
+      "个人突破"
+    ],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:48:27.827792+00:00",
+        "action": "click",
+        "point": [
+          1020,
+          321
+        ],
+        "duration_ms": 57
+      }
+    ],
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-12T08:48:24.640996+00:00",
+        "event": "task.requested",
+        "task": "个人突破"
+      },
+      {
+        "timestamp": "2026-11-12T08:48:59.221992+00:00",
+        "event": "task.failed",
+        "task": "个人突破",
+        "error": {
+          "type": "TimeoutError",
+          "message": "个人突破: SELECT timed out; no repeated attack"
+        }
+      }
+    ]
+  },
+  {
+    "run_id": "b35ffc0feb264a1890f767498982318d",
+    "start": "2026-11-12T08:49:23.078554+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:49:23.593557+00:00",
+        "action": "click",
+        "point": [
+          637,
+          78
+        ],
+        "duration_ms": 48
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "6b13853b270847d4a5ac1db6cb75412e",
+    "start": "2026-11-12T08:49:31.881434+00:00",
+    "tasks": [],
+    "actions": [],
+    "lifecycle": []
+  },
+  {
+    "run_id": "88c2af4da20643ec8c7400045dc987d3",
+    "start": "2026-11-12T08:49:38.754988+00:00",
+    "tasks": [
+      "个人突破"
+    ],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:49:42.069421+00:00",
+        "action": "click",
+        "point": [
+          1052,
+          326
+        ],
+        "duration_ms": 84
+      },
+      {
+        "timestamp": "2026-11-12T08:49:44.899404+00:00",
+        "action": "click",
+        "point": [
+          1030,
+          534
+        ],
+        "duration_ms": 71
+      },
+      {
+        "timestamp": "2026-11-12T08:50:23.600080+00:00",
+        "action": "click",
+        "point": [
+          1061,
+          436
+        ],
+        "duration_ms": 60
+      },
+      {
+        "timestamp": "2026-11-12T08:50:29.626427+00:00",
+        "action": "click",
+        "point": [
+          1163,
+          405
+        ],
+        "duration_ms": 45
+      }
+    ],
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-12T08:49:38.754988+00:00",
+        "event": "task.requested",
+        "task": "个人突破"
+      },
+      {
+        "timestamp": "2026-11-12T08:50:34.442294+00:00",
+        "event": "task.tick",
+        "task": "个人突破",
+        "result": "DONE"
+      }
+    ]
+  },
+  {
+    "run_id": "fd197b338d334443aed043b887c36ef9",
+    "start": "2026-11-12T08:50:50.447128+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:50:51.378685+00:00",
+        "action": "click",
+        "point": [
+          1245,
+          453
+        ],
+        "duration_ms": 67
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "4e343b0365e84172aa8354076ccffd42",
+    "start": "2026-11-12T08:51:03.715926+00:00",
+    "tasks": [],
+    "actions": [],
+    "lifecycle": []
+  },
+  {
+    "run_id": "25c8b0b46cda4cb6a0e70922706d400c",
+    "start": "2026-11-12T08:51:12.502022+00:00",
+    "tasks": [
+      "寮突"
+    ],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:51:15.785422+00:00",
+        "action": "click",
+        "point": [
+          707,
+          234
+        ],
+        "duration_ms": 70
+      },
+      {
+        "timestamp": "2026-11-12T08:51:18.639424+00:00",
+        "action": "click",
+        "point": [
+          650,
+          380
+        ],
+        "duration_ms": 88
+      },
+      {
+        "timestamp": "2026-11-12T08:52:06.047070+00:00",
+        "action": "click",
+        "point": [
+          1105,
+          465
+        ],
+        "duration_ms": 61
+      }
+    ],
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-12T08:51:12.502022+00:00",
+        "event": "task.requested",
+        "task": "寮突"
+      },
+      {
+        "timestamp": "2026-11-12T08:52:13.981841+00:00",
+        "event": "task.tick",
+        "task": "寮突",
+        "result": "DONE"
+      }
+    ]
+  },
+  {
+    "run_id": "f2c298298c3a4c70b6a835e0f57223a5",
+    "start": "2026-11-12T08:52:25.507999+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:52:26.249913+00:00",
+        "action": "click",
+        "point": [
+          1209,
+          135
+        ],
+        "duration_ms": 80
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "091f78bee50644b880312111f8e476e6",
+    "start": "2026-11-12T08:52:44.770134+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:52:45.408264+00:00",
+        "action": "click",
+        "point": [
+          1131,
+          177
+        ],
+        "duration_ms": 58
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "72207e65fcbd4d37a7355d3107006312",
+    "start": "2026-11-12T08:53:04.909541+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:53:05.539069+00:00",
+        "action": "click",
+        "point": [
+          1124,
+          507
+        ],
+        "duration_ms": 48
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "f6e1bd86eec147b0abe0026e0ff50c06",
+    "start": "2026-11-12T08:53:27.784675+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:53:28.393338+00:00",
+        "action": "click",
+        "point": [
+          1112,
+          639
+        ],
+        "duration_ms": 44
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "5bfed904a5f14506b2cced8562d89f66",
+    "start": "2026-11-12T08:53:52.186784+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:53:52.735143+00:00",
+        "action": "click",
+        "point": [
+          49,
+          44
+        ],
+        "duration_ms": 61
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "5957236c427c4c6a9b5dc179ee93e4fa",
+    "start": "2026-11-12T08:54:25.710830+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:54:26.705541+00:00",
+        "action": "click",
+        "point": [
+          814,
+          407
+        ],
+        "duration_ms": 90
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "16f9b7d7c2194304aa3665eccb300a87",
+    "start": "2026-11-12T08:54:41.197498+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:54:42.240616+00:00",
+        "action": "click",
+        "point": [
+          52,
+          38
+        ],
+        "duration_ms": 73
+      }
+    ],
+    "lifecycle": []
+  },
+  {
+    "run_id": "f2d42691cd6e4623a4ddf2c2f9f3c19a",
+    "start": "2026-11-12T08:56:46.377681+00:00",
+    "tasks": [],
+    "actions": [],
+    "lifecycle": []
+  },
+  {
+    "run_id": "449686a269bc4485b3a1fafef71e90e2",
+    "start": "2026-11-12T08:57:01.949310+00:00",
+    "tasks": [
+      "探索"
+    ],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:57:06.375273+00:00",
+        "action": "click",
+        "point": [
+          1196,
+          515
+        ],
+        "duration_ms": 79
+      },
+      {
+        "timestamp": "2026-11-12T08:57:10.061026+00:00",
+        "action": "click",
+        "point": [
+          1128,
+          596
+        ],
+        "duration_ms": 43
+      },
+      {
+        "timestamp": "2026-11-12T08:57:25.394779+00:00",
+        "action": "click",
+        "point": [
+          904,
+          394
+        ],
+        "duration_ms": 64
+      },
+      {
+        "timestamp": "2026-11-12T08:57:39.795251+00:00",
+        "action": "click",
+        "point": [
+          1074,
+          369
+        ],
+        "duration_ms": 84
+      },
+      {
+        "timestamp": "2026-11-12T08:57:42.657792+00:00",
+        "action": "click",
+        "point": [
+          1177,
+          328
+        ],
+        "duration_ms": 44
+      },
+      {
+        "timestamp": "2026-11-12T08:57:45.444071+00:00",
+        "action": "click",
+        "point": [
+          1085,
+          416
+        ],
+        "duration_ms": 53
+      },
+      {
+        "timestamp": "2026-11-12T08:57:59.397714+00:00",
+        "action": "click",
+        "point": [
+          945,
+          272
+        ],
+        "duration_ms": 52
+      },
+      {
+        "timestamp": "2026-11-12T08:58:13.907614+00:00",
+        "action": "click",
+        "point": [
+          1164,
+          376
+        ],
+        "duration_ms": 81
+      },
+      {
+        "timestamp": "2026-11-12T08:58:16.801237+00:00",
+        "action": "click",
+        "point": [
+          957,
+          488
+        ],
+        "duration_ms": 58
+      },
+      {
+        "timestamp": "2026-11-12T08:58:19.577930+00:00",
+        "action": "click",
+        "point": [
+          1065,
+          434
+        ],
+        "duration_ms": 59
+      },
+      {
+        "timestamp": "2026-11-12T08:58:33.368608+00:00",
+        "action": "click",
+        "point": [
+          1193,
+          284
+        ],
+        "duration_ms": 66
+      },
+      {
+        "timestamp": "2026-11-12T08:58:47.844718+00:00",
+        "action": "click",
+        "point": [
+          1058,
+          386
+        ],
+        "duration_ms": 60
+      },
+      {
+        "timestamp": "2026-11-12T08:58:50.834396+00:00",
+        "action": "click",
+        "point": [
+          1111,
+          365
+        ],
+        "duration_ms": 47
+      },
+      {
+        "timestamp": "2026-11-12T08:59:02.460155+00:00",
+        "action": "click",
+        "point": [
+          53,
+          49
+        ],
+        "duration_ms": 88
+      },
+      {
+        "timestamp": "2026-11-12T08:59:05.292007+00:00",
+        "action": "click",
+        "point": [
+          803,
+          413
+        ],
+        "duration_ms": 56
+      },
+      {
+        "timestamp": "2026-11-12T08:59:12.825128+00:00",
+        "action": "click",
+        "point": [
+          33,
+          29
+        ],
+        "duration_ms": 43
+      }
+    ],
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-12T08:57:01.949310+00:00",
+        "event": "task.requested",
+        "task": "探索"
+      },
+      {
+        "timestamp": "2026-11-12T08:59:20.644452+00:00",
+        "event": "task.tick",
+        "task": "探索",
+        "result": "DONE"
+      }
+    ]
+  },
+  {
+    "run_id": "0d53ef46592f44fb8de13445b474512f",
+    "start": "2026-11-12T08:59:30.469389+00:00",
+    "tasks": [],
+    "actions": [
+      {
+        "timestamp": "2026-11-12T08:59:32.155318+00:00",
+        "action": "click",
+        "point": [
+          49,
+          43
+        ],
+        "duration_ms": 87
+      }
+    ],
+    "lifecycle": []
+  }
+]

@@ -1,0 +1,101 @@
+{
+  "20261112T151027_589417.png": {
+    "scene": "COURTYARD",
+    "locators": {
+      "庭院灯笼/加成": {
+        "hit": true,
+        "box": [
+          370,
+          56,
+          16,
+          16
+        ]
+      },
+      "业原火/业原火式神录": {
+        "hit": false
+      },
+      "业原火/御魂选择界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒挑战界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒之塔": {
+        "hit": false
+      },
+      "御灵/御灵选择界面": {
+        "hit": false
+      },
+      "LiveUI/skin_promotion": {
+        "hit": false
+      },
+      "庭院灯笼/庭院灯笼": {
+        "hit": true,
+        "box": [
+          712,
+          151,
+          23,
+          14
+        ]
+      },
+      "庭院灯笼/初语谧景": {
+        "hit": false
+      },
+      "庭院灯笼/笔墨山河图色": {
+        "hit": false
+      },
+      "庭院灯笼/茨球灯笼": {
+        "hit": false
+      },
+      "庭院灯笼/茨球氪金": {
+        "hit": false
+      },
+      "庭院灯笼/笔墨山河": {
+        "hit": false
+      },
+      "庭院灯笼/望月幽庭": {
+        "hit": false
+      },
+      "庭院灯笼/雪夜华庭": {
+        "hit": false
+      },
+      "庭院灯笼/云景庭院": {
+        "hit": false
+      },
+      "庭院灯笼/狐栖归处": {
+        "hit": false
+      },
+      "庭院灯笼/龙庭庭院": {
+        "hit": false
+      },
+      "庭院灯笼/暖春翠庭": {
+        "hit": false
+      },
+      "庭院灯笼/枫色秋庭": {
+        "hit": true,
+        "box": [
+          701,
+          165,
+          32,
+          42
+        ]
+      },
+      "庭院灯笼/远洋航海": {
+        "hit": false
+      },
+      "庭院灯笼/织梦莲庭": {
+        "hit": false
+      },
+      "庭院灯笼/琼夜淬光": {
+        "hit": false
+      },
+      "庭院灯笼/缘结之庭": {
+        "hit": false
+      },
+      "庭院灯笼/治武兵道": {
+        "hit": false
+      }
+    },
+    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned."
+  }
+}

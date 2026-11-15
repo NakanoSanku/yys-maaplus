@@ -1,0 +1,23 @@
+{
+  "20261112T155027_580626.png": {
+    "scene": null,
+    "locators": {
+      "结算/settlements/个突达摩结算": {
+        "hit": true,
+        "box": [
+          518,
+          586,
+          37,
+          24
+        ]
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement.",
+    "crop": [
+      450,
+      530,
+      180,
+      140
+    ]
+  }
+}

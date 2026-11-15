@@ -1,0 +1,74 @@
+{
+  "20261112T151418_551378.png": {
+    "scene": "AWAKENING",
+    "locators": {
+      "庭院灯笼/加成": {
+        "hit": false
+      },
+      "业原火/业原火式神录": {
+        "hit": false
+      },
+      "业原火/御魂选择界面": {
+        "hit": false
+      },
+      "觉醒副本/觉醒挑战界面": {
+        "hit": true,
+        "box": [
+          248,
+          25,
+          35,
+          34
+        ]
+      },
+      "觉醒副本/觉醒之塔": {
+        "hit": false
+      },
+      "御灵/御灵选择界面": {
+        "hit": false
+      },
+      "LiveUI/skin_promotion": {
+        "hit": false
+      },
+      "觉醒副本/觉醒挑战按钮": {
+        "hit": true,
+        "box": [
+          1139,
+          591,
+          102,
+          87
+        ]
+      },
+      "觉醒副本/觉醒阵容上锁": {
+        "hit": true,
+        "box": [
+          703,
+          656,
+          23,
+          30
+        ]
+      },
+      "觉醒副本/觉醒阵容解锁": {
+        "hit": false
+      },
+      "觉醒副本/觉醒界面返回": {
+        "hit": true,
+        "box": [
+          24,
+          23,
+          35,
+          33
+        ]
+      },
+      "御灵/御灵挑战按钮": {
+        "hit": true,
+        "box": [
+          1140,
+          588,
+          97,
+          86
+        ]
+      }
+    },
+    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned."
+  }
+}

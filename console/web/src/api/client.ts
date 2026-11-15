@@ -1,0 +1,412 @@
+import type {
+  AuthStatus,
+  ConfigView,
+  ConsoleSnapshot,
+  ConsoleWsEvent,
+  CreateConfigFromExampleResponse,
+  DeviceConfig,
+  DiscoveredAliasGroup,
+  HistoryItem,
+  LanInfo,
+  LogEntry,
+  PresetItemSpec,
+  QueueItem,
+  QueuePreset,
+  SaveConfigResponse,
+  ScheduleRule,
+  SchedulesState,
+  ScreenshotCaptureResult,
+  SkipResult,
+  TimelineResponse,
+  UiConfig,
+  WorkerSnapshot, CleanupPolicy, CleanupResult, MaintenanceStatus } from './types';
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    if (res.status === 401 && !url.startsWith('/api/auth/')) {
+      window.dispatchEvent(new Event('console-session-expired'));
+    }
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      const body = (await res.json()) as { detail?: string };
+      if (body?.detail) {
+        detail = body.detail;
+      }
+    } catch {
+      // ignore non-json error bodies
+    }
+    throw new ApiError(res.status, detail);
+  }
+  return (await res.json()) as T;
+}
+
+export const consoleApi = {
+  getAuthStatus: () => requestJson<AuthStatus>('/api/auth/status'),
+
+  pair: (token: string) =>
+    requestJson<AuthStatus & { ok: boolean }>('/api/auth/pair', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
+
+  getLanInfo: () => requestJson<LanInfo>('/api/auth/lan-info'),
+
+  revokeAllSessions: () => requestJson<LanInfo>('/api/auth/revoke-all', { method: 'POST' }),
+
+  getSnapshot: () => requestJson<ConsoleSnapshot>('/api/snapshot'),
+
+  discoverDevices: (adbPath = 'adb') =>
+    requestJson<{ groups: DiscoveredAliasGroup[] }>('/api/devices/discover', {
+      method: 'POST',
+      body: JSON.stringify({ adb_path: adbPath }),
+    }),
+
+  addDevice: (payload: {
+    id?: string;
+    name: string;
+    serial: string;
+    adb_path?: string;
+    config_file?: string;
+    enabled?: boolean;
+    safe_mode?: boolean;
+    identity?: string;
+  }) =>
+    requestJson<DeviceConfig>('/api/devices', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateDevice: (
+    deviceId: string,
+    payload: Partial<{
+      name: string;
+      serial: string;
+      adb_path: string;
+      config_file: string;
+      enabled: boolean;
+      safe_mode: boolean;
+      identity: string;
+    }>,
+  ) =>
+    requestJson<DeviceConfig>(`/api/devices/${encodeURIComponent(deviceId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteDevice: (deviceId: string) =>
+    requestJson<{ ok: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}`, {
+      method: 'DELETE',
+    }),
+
+  getQueue: (deviceId: string) =>
+    requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/queue`),
+
+  enqueue: (
+    deviceId: string,
+    payload: { task: string; times?: number | null; options?: Record<string, unknown> },
+  ) =>
+    requestJson<{ item: QueueItem }>(`/api/devices/${encodeURIComponent(deviceId)}/queue`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  reorderQueue: (deviceId: string, orderedIds: string[]) =>
+    requestJson<{ items: QueueItem[] }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/queue/reorder`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ ordered_ids: orderedIds }),
+      },
+    ),
+
+  clearQueue: (deviceId: string, onlyFinished = false) =>
+    requestJson<{ items: QueueItem[] }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/queue/clear`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ only_finished: onlyFinished }),
+      },
+    ),
+
+  retryQueueItem: (deviceId: string, itemId: string) =>
+    requestJson<{ items: QueueItem[] }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/queue/${encodeURIComponent(itemId)}/retry`,
+      { method: 'POST' },
+    ),
+
+  removeQueueItem: (deviceId: string, itemId: string) =>
+    requestJson<{ items: QueueItem[] }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/queue/${encodeURIComponent(itemId)}`,
+      { method: 'DELETE' },
+    ),
+
+  savePreset: (payload: { id?: string; name: string; items: PresetItemSpec[] }) =>
+    requestJson<QueuePreset>('/api/presets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deletePreset: (presetId: string) =>
+    requestJson<{ ok: boolean }>(`/api/presets/${encodeURIComponent(presetId)}`, {
+      method: 'DELETE',
+    }),
+
+  applyPreset: (deviceId: string, presetId: string) =>
+    requestJson<{ items: QueueItem[] }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/presets/${encodeURIComponent(presetId)}/apply`,
+      { method: 'POST' },
+    ),
+
+  controlDevice: (deviceId: string, action: 'start' | 'pause' | 'resume' | 'stop' | 'skip') =>
+    requestJson<WorkerSnapshot | SkipResult>(
+      `/api/devices/${encodeURIComponent(deviceId)}/${action}`,
+      { method: 'POST' },
+    ),
+
+  controlGlobal: (action: 'start' | 'pause' | 'resume' | 'stop' | 'skip') =>
+    requestJson<Record<string, unknown>>(`/api/global/${action}`, { method: 'POST' }),
+
+  captureScreenshot: (deviceId: string) =>
+    requestJson<ScreenshotCaptureResult>(
+      `/api/devices/${encodeURIComponent(deviceId)}/screenshot/capture`,
+      { method: 'POST' },
+    ),
+
+  screenshotUrl: (deviceId: string, cacheKey: string | number) =>
+    `/api/devices/${encodeURIComponent(deviceId)}/screenshot?v=${encodeURIComponent(String(cacheKey))}`,
+
+  getLogs: (
+    deviceId: string,
+    params?: { after_seq?: number; limit?: number; level?: string; task?: string; search?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.after_seq !== undefined) qs.set('after_seq', String(params.after_seq));
+    if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+    if (params?.level) qs.set('level', params.level);
+    if (params?.task) qs.set('task', params.task);
+    if (params?.search) qs.set('search', params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{ entries: LogEntry[] }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/logs${suffix}`,
+    );
+  },
+
+  logsDownloadUrl: (
+    deviceId: string,
+    params?: { level?: string; task?: string; search?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.level) qs.set('level', params.level);
+    if (params?.task) qs.set('task', params.task);
+    if (params?.search) qs.set('search', params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return `/api/devices/${encodeURIComponent(deviceId)}/logs/download${suffix}`;
+  },
+
+  clearLogs: (deviceId: string) =>
+    requestJson<{ ok: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/logs`, {
+      method: 'DELETE',
+    }),
+
+  listSchedules: () => requestJson<SchedulesState>('/api/schedules'),
+
+  upsertSchedule: (payload: Partial<ScheduleRule> & { device_id: string }) =>
+    requestJson<ScheduleRule>('/api/schedules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteSchedule: (ruleId: string) =>
+    requestJson<{ ok: boolean }>(`/api/schedules/${encodeURIComponent(ruleId)}`, {
+      method: 'DELETE',
+    }),
+
+  updateFosterSchedule: (payload: {
+    auto_refoster: boolean;
+    device_id: string;
+    auto_start: boolean;
+  }) =>
+    requestJson<SchedulesState['foster']>('/api/schedules/foster', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  clearMissedSchedules: () =>
+    requestJson<{ ok: boolean }>('/api/schedules/missed/clear', { method: 'POST' }),
+
+  getTimeline: (deviceId = 'all', hours = 24) => {
+    const qs = new URLSearchParams({
+      device_id: deviceId,
+      hours: String(hours),
+    });
+    return requestJson<TimelineResponse>(`/api/timeline?${qs.toString()}`);
+  },
+
+  getConfig: (params: { device_id?: string; config_file?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.device_id) qs.set('device_id', params.device_id);
+    if (params.config_file) qs.set('config_file', params.config_file);
+    return requestJson<ConfigView>(`/api/config?${qs.toString()}`);
+  },
+
+  saveConfig: (payload: {
+    device_id?: string;
+    config_file?: string;
+    raw_toml?: string;
+    patch?: Record<string, unknown>;
+    confirmed?: boolean;
+  }) =>
+    requestJson<SaveConfigResponse>('/api/config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  createConfigFromExample: (configFile = 'config.toml') =>
+    requestJson<CreateConfigFromExampleResponse>('/api/config/from-example', {
+      method: 'POST',
+      body: JSON.stringify({ config_file: configFile }),
+    }),
+
+  getUiConfig: () => requestJson<UiConfig>('/api/ui-config'),
+
+  getMaintenance: () => requestJson<MaintenanceStatus>('/api/maintenance'),
+
+  saveMaintenance: (payload: { enabled: boolean; policy: CleanupPolicy }) =>
+    requestJson<MaintenanceStatus>('/api/maintenance', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  runMaintenance: (dryRun: boolean) =>
+    requestJson<CleanupResult>('/api/maintenance/run', {
+      method: 'POST',
+      body: JSON.stringify({ dry_run: dryRun }),
+    }),
+
+  saveUiConfig: (payload: Partial<UiConfig>) =>
+    requestJson<UiConfig>('/api/ui-config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  listHistory: (limit = 100, task = '', deviceId = '') => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (task) query.set('task', task);
+    if (deviceId) query.set('device_id', deviceId);
+    return requestJson<{ items: HistoryItem[] }>(`/api/history?${query}`);
+  },
+
+  historyAssetUrl: (runId: string, relPath: string) => {
+    const encodedPath = relPath
+      .split('/')
+      .map((part) => encodeURIComponent(part))
+      .join('/');
+    return `/api/history/assets/${encodeURIComponent(runId)}/${encodedPath}`;
+  },
+};
+
+export interface WsConnectionHandlers {
+  onEvent: (event: ConsoleWsEvent) => void;
+  onStatusChange?: (connected: boolean) => void;
+  onUnauthorized?: () => void;
+}
+
+export function connectConsoleWs(handlers: WsConnectionHandlers): () => void {
+  let closedByUser = false;
+  let socket: WebSocket | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let pingTimer: ReturnType<typeof setInterval> | null = null;
+
+  const cleanupTimers = () => {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (pingTimer !== null) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+  };
+
+  const open = () => {
+    if (closedByUser) return;
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${window.location.host}/api/ws`);
+    socket = ws;
+
+    ws.onopen = () => {
+      handlers.onStatusChange?.(true);
+      pingTimer = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send('ping');
+        }
+      }, 20000);
+    };
+
+    ws.onmessage = (msg) => {
+      try {
+        const parsed = JSON.parse(String(msg.data)) as ConsoleWsEvent;
+        handlers.onEvent(parsed);
+      } catch {
+        // ignore malformed payloads
+      }
+    };
+
+    ws.onclose = async (event) => {
+      cleanupTimers();
+      handlers.onStatusChange?.(false);
+      if (event?.code === 1008) {
+        closedByUser = true;
+        handlers.onUnauthorized?.();
+        return;
+      }
+      if (!closedByUser) {
+        // A rejected HTTP upgrade is reported as 1006 by browsers, not the
+        // server's pre-accept 1008. Check HTTP auth before retrying that socket.
+        try {
+          const auth = await consoleApi.getAuthStatus();
+          if (closedByUser) return;
+          if (!auth.paired) {
+            closedByUser = true;
+            handlers.onUnauthorized?.();
+            return;
+          }
+        } catch {
+          // A network outage still uses the ordinary reconnect backoff.
+        }
+        if (closedByUser) return;
+        reconnectTimer = setTimeout(open, 2000);
+      }
+    };
+
+    ws.onerror = () => {
+      ws.close();
+    };
+  };
+
+  open();
+
+  return () => {
+    closedByUser = true;
+    cleanupTimers();
+    socket?.close();
+  };
+}

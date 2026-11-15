@@ -1,0 +1,44 @@
+{
+  "20261112T155354_382103.png": {
+    "scene": "EXPLORE_EXIT_CONFIRM",
+    "locators": {
+      "探索/探索退出战斗": {
+        "hit": true,
+        "box": [
+          592,
+          308,
+          53,
+          32
+        ]
+      },
+      "探索/探索_退出确认": {
+        "hit": true,
+        "box": [
+          715,
+          387,
+          118,
+          36
+        ]
+      },
+      "探索/探索界面": {
+        "hit": true,
+        "box": [
+          1084,
+          594,
+          24,
+          28
+        ]
+      },
+      "探索/小怪": {
+        "hit": true,
+        "box": [
+          1160,
+          268,
+          45,
+          48
+        ]
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement."
+  }
+}

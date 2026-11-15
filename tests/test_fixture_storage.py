@@ -1,0 +1,35 @@
+import json
+from pathlib import Path
+from PIL import Image
+from tools.promote_fixture import promote
+
+
+def test_every_committed_png_is_annotated_and_budgeted():
+    root = Path('tests/fixtures/live')
+    annotated = set()
+    for manifest in root.rglob('expected.json'):
+        records = json.loads(manifest.read_text(encoding='utf-8'))
+        for name, expected in records.items():
+            path = manifest.parent / name
+            assert path.is_file()
+            assert expected['locators'] and expected['review']
+            with Image.open(path) as image:
+                assert image.size == tuple(expected['crop'][2:]) if 'crop' in expected else image.size == (1280, 720)
+            annotated.add(path)
+    assert annotated == set(root.rglob('*.png'))
+    assert sum(p.stat().st_size for p in root.rglob('*') if p.is_file()) < 25_000_000
+
+
+def test_promotion_is_explicit_and_crop_pixels_are_lossless(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / 'source.png'
+    original = Image.new('RGB', (100, 80), (12, 54, 89))
+    original.putpixel((15, 25), (33, 44, 55))
+    original.save(source)
+    annotation = tmp_path / 'annotation.json'
+    annotation.write_text(json.dumps({'scene': None, 'locators': {'test/button': {'hit': True}}, 'review': 'reviewed'}))
+    promote(source, annotation, 'button', (10, 20, 30, 40))
+    result = Image.open('tests/fixtures/live/button/source.png')
+    assert result.tobytes() == original.crop((10, 20, 40, 60)).tobytes()
+    expected = json.loads(Path('tests/fixtures/live/button/expected.json').read_text())
+    assert expected['source.png']['crop'] == [10, 20, 30, 40]

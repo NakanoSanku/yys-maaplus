@@ -1,0 +1,106 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { Theme } from '@astryxdesign/core/theme';
+import { describe, expect, it } from 'vitest';
+import { defaultThemeSlug, themes } from '../../astryx-themes.js';
+import type { LogEntry } from '../api/types';
+import { VirtualizedLogPane } from '../components/VirtualizedLogPane';
+
+function makeEntries(count: number): LogEntry[] {
+  const result: LogEntry[] = [];
+  for (let i = 1; i <= count; i++) {
+    const isErr = i % 100 === 0;
+    result.push({
+      seq: i,
+      ts: '2026-11-14T10:00:00.000+08:00',
+      device_id: 'dev1',
+      level: isErr ? 'ERROR' : 'INFO',
+      logger: 'yys.test',
+      task: isErr ? 'solo' : 'daily',
+      message: isErr ? `ERR_TOKEN_${i} failed` : `Normal tick line ${i}`,
+      kind: 'log',
+      event: '',
+      fields: {},
+    });
+  }
+  return result;
+}
+
+describe('VirtualizedLogPane', () => {
+  it('keeps filtered rows visible when auto-scroll is paused far down the buffer', () => {
+    render(<Theme theme={themes[defaultThemeSlug]} mode="dark">
+      <VirtualizedLogPane deviceId="dev1" entries={makeEntries(20000)} />
+    </Theme>);
+    const viewport = screen.getByTestId('log-viewport');
+    viewport.scrollTop = 100000;
+    fireEvent.scroll(viewport);
+    expect(screen.getByRole('switch', { name: '自动滚动' })).not.toBeChecked();
+    fireEvent.change(screen.getByPlaceholderText('筛选关键词或任务名...'),
+      { target: { value: 'ERR_TOKEN_19900' } });
+    expect(screen.getByText('ERR_TOKEN_19900 failed')).toBeInTheDocument();
+    expect(viewport.scrollTop).toBe(0);
+  });
+  it('virtualizes 20000 log lines and filters by search text', () => {
+    const entries = makeEntries(20000);
+    render(
+      <Theme theme={themes[defaultThemeSlug]} mode="light">
+        <VirtualizedLogPane deviceId="dev1" entries={entries} />
+      </Theme>,
+    );
+
+    expect(screen.getByText('20000 / 20000 条')).toBeInTheDocument();
+    const initialRows = screen.getAllByTestId('virtualized-log-row');
+    expect(initialRows.length).toBeGreaterThan(0);
+    expect(initialRows.length).toBeLessThan(80);
+
+    const searchInput = screen.getByPlaceholderText('筛选关键词或任务名...');
+    fireEvent.change(searchInput, { target: { value: 'ERR_TOKEN_19900' } });
+
+    expect(screen.getByText('1 / 20000 条')).toBeInTheDocument();
+    expect(screen.getByText('ERR_TOKEN_19900 failed')).toBeInTheDocument();
+  });
+
+  it('pauses auto-scroll when scrolled upward away from bottom', () => {
+    const entries = makeEntries(500);
+    render(
+      <Theme theme={themes[defaultThemeSlug]} mode="light">
+        <VirtualizedLogPane deviceId="dev1" entries={entries} />
+      </Theme>,
+    );
+
+    const switchInput = screen.getByRole('switch', { name: '自动滚动' });
+    expect(switchInput).toBeChecked();
+
+    const viewport = screen.getByTestId('log-viewport');
+    Object.defineProperty(viewport, 'clientHeight', { value: 440, configurable: true });
+    viewport.scrollTop = 0;
+    fireEvent.scroll(viewport);
+
+    expect(switchInput).not.toBeChecked();
+  });
+
+  it('keeps auto-scroll enabled when new log rows append and scroll event lands at bottom', () => {
+    const initial = makeEntries(100);
+    const { rerender } = render(
+      <Theme theme={themes[defaultThemeSlug]} mode="light">
+        <VirtualizedLogPane deviceId="dev1" entries={initial} />
+      </Theme>,
+    );
+
+    const switchInput = screen.getByRole('switch', { name: '自动滚动' });
+    expect(switchInput).toBeChecked();
+
+    const viewport = screen.getByTestId('log-viewport');
+    Object.defineProperty(viewport, 'clientHeight', { value: 360, configurable: true });
+    const next = makeEntries(105);
+    rerender(
+      <Theme theme={themes[defaultThemeSlug]} mode="light">
+        <VirtualizedLogPane deviceId="dev1" entries={next} />
+      </Theme>,
+    );
+
+    // Simulate async browser scroll landing near bottom target after append.
+    viewport.scrollTop = 105 * 24 - 360;
+    fireEvent.scroll(viewport);
+    expect(switchInput).toBeChecked();
+  });
+});

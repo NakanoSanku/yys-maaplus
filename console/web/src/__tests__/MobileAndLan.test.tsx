@@ -1,0 +1,697 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Theme } from '@astryxdesign/core/theme';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readThemePreference } from '../guide/storage';
+import { defaultThemeSlug, themes } from '../../astryx-themes.js';
+
+const mocks = vi.hoisted(() => ({
+  getAuthStatus: vi.fn(),
+  pair: vi.fn(),
+  getLanInfo: vi.fn(),
+  revokeAllSessions: vi.fn(),
+  snapshot: vi.fn(),
+  getUiConfig: vi.fn(),
+  saveUiConfig: vi.fn(),
+  getQueue: vi.fn(),
+  getLogs: vi.fn(),
+  connect: vi.fn(),
+  controlDevice: vi.fn(),
+  globalControl: vi.fn(),
+  updateDevice: vi.fn(),
+  enqueue: vi.fn(),
+  reorderQueue: vi.fn(),
+  removeQueueItem: vi.fn(),
+  retryQueueItem: vi.fn(),
+  clearQueue: vi.fn(),
+  listPresets: vi.fn(),
+  applyPreset: vi.fn(),
+  savePreset: vi.fn(),
+  deletePreset: vi.fn(),
+  capture: vi.fn(),
+  clearLogs: vi.fn(),
+  listHistory: vi.fn(),
+  getConfig: vi.fn(),
+  discoverDevices: vi.fn(),
+  toast: vi.fn(),
+}));
+
+vi.mock('../api/client', () => ({
+  ApiError: class ApiError extends Error {
+    status: number;
+    constructor(status: number, message: string) {
+      super(message);
+      this.status = status;
+    }
+  },
+  consoleApi: {
+    getAuthStatus: mocks.getAuthStatus,
+    pair: mocks.pair,
+    getLanInfo: mocks.getLanInfo,
+    revokeAllSessions: mocks.revokeAllSessions,
+    getSnapshot: mocks.snapshot,
+    getUiConfig: mocks.getUiConfig,
+    saveUiConfig: mocks.saveUiConfig,
+    getQueue: mocks.getQueue,
+    getLogs: mocks.getLogs,
+    controlDevice: mocks.controlDevice,
+    globalControl: mocks.globalControl,
+    updateDevice: mocks.updateDevice,
+    enqueue: mocks.enqueue,
+    reorderQueue: mocks.reorderQueue,
+    removeQueueItem: mocks.removeQueueItem,
+    retryQueueItem: mocks.retryQueueItem,
+    clearQueue: mocks.clearQueue,
+    listPresets: mocks.listPresets,
+    applyPreset: mocks.applyPreset,
+    savePreset: mocks.savePreset,
+    deletePreset: mocks.deletePreset,
+    captureScreenshot: mocks.capture,
+    clearLogs: mocks.clearLogs,
+    listHistory: mocks.listHistory,
+    getConfig: mocks.getConfig,
+    discoverDevices: mocks.discoverDevices,
+    screenshotUrl: (id: string, v?: string | number) => `/api/devices/${id}/screenshot?v=${v ?? ''}`,
+    logsDownloadUrl: (id: string) => `/api/devices/${id}/logs/download`,
+  },
+  connectConsoleWs: (...args: unknown[]) => mocks.connect(...args),
+}));
+
+vi.mock('@astryxdesign/core/Toast', async () => {
+  const actual = await vi.importActual<typeof import('@astryxdesign/core/Toast')>('@astryxdesign/core/Toast');
+  return { ...actual, useToast: () => mocks.toast };
+});
+
+import App from '../App';
+import { ControlsBar } from '../components/ControlsBar';
+import { QueuePanel } from '../components/QueuePanel';
+import { DEFAULT_UI_CONFIG } from '../guide/defaults';
+import { useBreakpoint } from '../hooks/useBreakpoint';
+import { encodeQrMatrix, renderQrPathD } from '../utils/qrSvg';
+import { HistoryView } from '../views/HistoryView';
+import { StrictMode } from 'react';
+
+function makeDevice(id: string, name: string, safeMode = false) {
+  return {
+    id,
+    name,
+    serial: '127.0.0.1:16384',
+    adb_path: 'adb',
+    config_file: safeMode ? 'config.live.toml' : 'config.toml',
+    identity: `id-${id}`,
+    enabled: true,
+    safe_mode: safeMode,
+    queue_length: 0,
+    pending_count: 0,
+    next_schedule_at: '',
+    last_error: '',
+    worker: {
+      device_id: id,
+      state: 'idle' as const,
+      last_error: '',
+      current_item: null,
+      has_screenshot: true,
+      last_screenshot_at: '2026-11-14T12:00:00+08:00',
+    },
+  };
+}
+
+const SAMPLE_TASKS = [
+  {
+    key: 'daily',
+    name: '一键日常',
+    category: 'routine' as const,
+    scene: '日常总管',
+    takes_times: false,
+    enabled_by_default: true,
+    start_hint: '从庭院开始',
+    supports_options: false,
+  },
+  {
+    key: 'solo',
+    name: '单人御魂',
+    category: 'battle' as const,
+    scene: '御魂',
+    takes_times: true,
+    enabled_by_default: true,
+    start_hint: '组队或挑战界面',
+    supports_options: true,
+  },
+];
+
+const EMPTY_SCHEDULES = {
+  rules: [],
+  foster: {
+    auto_refoster: false,
+    device_id: '',
+    auto_start: false,
+    last_triggered_due: '',
+    missed_due_at: '',
+    exists: false,
+    path: '',
+    next_due_epoch: 0,
+    next_due_at: '',
+    reason: '',
+  },
+  missed: [],
+};
+
+const originalMatchMedia = window.matchMedia;
+let mockViewportWidth = 1280;
+const mediaListeners = new Set<() => void>();
+
+function installViewportMock(width: number) {
+  mockViewportWidth = width;
+  Object.defineProperty(window, 'innerWidth', {
+    configurable: true,
+    writable: true,
+    value: width,
+  });
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string): MediaQueryList => {
+      const computeMatches = () => {
+        const maxMatch = query.match(/\(max-width:\s*(\d+)px\)/);
+        const minMatch = query.match(/\(min-width:\s*(\d+)px\)/);
+        const ltMatch = query.match(/\(width\s*<\s*(\d+)px\)/);
+        const lteMatch = query.match(/\(width\s*<=\s*(\d+)px\)/);
+        const gtMatch = query.match(/\(width\s*>\s*(\d+)px\)/);
+        const gteMatch = query.match(/\(width\s*>=\s*(\d+)px\)/);
+        let matches = true;
+        if (maxMatch) matches = matches && mockViewportWidth <= Number(maxMatch[1]);
+        if (minMatch) matches = matches && mockViewportWidth >= Number(minMatch[1]);
+        if (ltMatch) matches = matches && mockViewportWidth < Number(ltMatch[1]);
+        if (lteMatch) matches = matches && mockViewportWidth <= Number(lteMatch[1]);
+        if (gtMatch) matches = matches && mockViewportWidth > Number(gtMatch[1]);
+        if (gteMatch) matches = matches && mockViewportWidth >= Number(gteMatch[1]);
+        return matches;
+      };
+      const mql: MediaQueryList = {
+        get matches() {
+          return computeMatches();
+        },
+        media: query,
+        onchange: null,
+        addListener: (cb: ((this: MediaQueryList, ev: MediaQueryListEvent) => unknown) | null) => {
+          if (cb) mediaListeners.add(cb as () => void);
+        },
+        removeListener: (cb: ((this: MediaQueryList, ev: MediaQueryListEvent) => unknown) | null) => {
+          if (cb) mediaListeners.delete(cb as () => void);
+        },
+        addEventListener: (_type: string, cb: EventListenerOrEventListenerObject) => {
+          if (typeof cb === 'function') mediaListeners.add(cb as () => void);
+        },
+        removeEventListener: (_type: string, cb: EventListenerOrEventListenerObject) => {
+          if (typeof cb === 'function') mediaListeners.delete(cb as () => void);
+        },
+        dispatchEvent: () => true,
+      };
+      return mql;
+    },
+  });
+}
+
+function setViewportAndNotify(width: number) {
+  mockViewportWidth = width;
+  Object.defineProperty(window, 'innerWidth', {
+    configurable: true,
+    writable: true,
+    value: width,
+  });
+  mediaListeners.forEach((cb) => cb());
+}
+
+function BreakpointProbe() {
+  const bp = useBreakpoint();
+  return <div data-testid="bp-probe">{`${bp.tier}|${bp.isPhone}|${bp.isTablet}|${bp.isDesktop}`}</div>;
+}
+
+describe('Mobile layout and LAN pairing flows', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+    mediaListeners.clear();
+    window.history.replaceState(null, '', '/');
+    installViewportMock(1280);
+
+    mocks.getAuthStatus.mockResolvedValue({
+      lan: false,
+      remote: false,
+      paired: true,
+      can_admin: true,
+    });
+    mocks.pair.mockResolvedValue({ ok: true, lan: true, remote: true, paired: true, can_admin: false });
+    mocks.getLanInfo.mockResolvedValue({
+      lan: false,
+      urls: [],
+      session_count: 0,
+    });
+    mocks.revokeAllSessions.mockResolvedValue({
+      lan: true,
+      urls: ['http://192.168.1.50:8765/?pair=newtok'],
+      session_count: 0,
+    });
+    mocks.snapshot.mockResolvedValue({
+      tasks: SAMPLE_TASKS,
+      devices: [makeDevice('d1', '主机', false)],
+      presets: [],
+      schedules: EMPTY_SCHEDULES,
+      queues: { d1: [] },
+    });
+    mocks.getUiConfig.mockResolvedValue(DEFAULT_UI_CONFIG);
+    mocks.getQueue.mockResolvedValue({ items: [] });
+    mocks.getLogs.mockResolvedValue({ entries: [] });
+    mocks.connect.mockReturnValue(() => {});
+    mocks.capture.mockResolvedValue({ captured: true, skipped: false, captured_at: '2026-11-14T12:05:00+08:00' });
+    mocks.listHistory.mockResolvedValue({ items: [] });
+    mocks.getConfig.mockResolvedValue({
+      path: 'config.toml',
+      exists: true,
+      has_backup: false,
+      raw_toml: '[device]\nserial = "127.0.0.1:16384"\n',
+      settings: { device: { serial: '127.0.0.1:16384' }, guards: {}, shop: {} },
+      validation_error: '',
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: originalMatchMedia,
+    });
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('does not reopen the full-screen log sheet on a phone from the remembered desktop preference', async () => {
+    localStorage.setItem('yys-console-logs-open', 'true');
+    installViewportMock(360);
+    render(<App />);
+    await screen.findByTestId('mobile-bottom-nav');
+    await screen.findByText('查看日志');
+    expect(screen.queryByText('实时日志')).not.toBeInTheDocument();
+    expect(localStorage.getItem('yys-console-logs-open')).toBe('true');
+  });
+
+  it('follows the system colour scheme until the user picks a theme', () => {
+    const realMatch = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (q: string) => ({ ...realMatch('(min-width: 0px)'), matches: q.includes('prefers-color-scheme: dark'), media: q }),
+    });
+    expect(readThemePreference()).toBe('dark');
+    localStorage.setItem('yys-console-theme', 'light');
+    expect(readThemePreference()).toBe('light');
+  });
+
+  it('useBreakpoint distinguishes phone (<768), tablet (768-1023), and desktop (>=1024)', () => {
+    installViewportMock(360);
+    render(<BreakpointProbe />);
+    expect(screen.getByTestId('bp-probe')).toHaveTextContent('phone|true|false|false');
+
+    act(() => setViewportAndNotify(800));
+    expect(screen.getByTestId('bp-probe')).toHaveTextContent('tablet|false|true|false');
+
+    act(() => setViewportAndNotify(1200));
+    expect(screen.getByTestId('bp-probe')).toHaveTextContent('desktop|false|false|true');
+  });
+
+  it('renders phone bottom tab nav, compact header device selector (>1), card order, fullscreen screenshot viewer, and log drawer', async () => {
+    installViewportMock(360);
+    mocks.snapshot.mockResolvedValue({
+      tasks: SAMPLE_TASKS,
+      devices: [makeDevice('d1', '大号', false), makeDevice('d2', '小号', false)],
+      presets: [],
+      schedules: EMPTY_SCHEDULES,
+      queues: { d1: [], d2: [] },
+    });
+    mocks.getLogs.mockResolvedValue({
+      entries: [
+        {
+          seq: 1,
+          ts: '2026-11-14T12:00:01+08:00',
+          level: 'INFO',
+          logger: 'yys.worker',
+          task: 'daily',
+          event: 'tick',
+          message: '这是一条比较长的测试日志信息用于验证移动端自动换行展示效果',
+        },
+      ],
+    });
+
+    render(<App />);
+    const bottomNav = await screen.findByTestId('mobile-bottom-nav');
+    expect(bottomNav).toBeInTheDocument();
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+
+    // Header device selector appears when >1 devices
+    expect(await screen.findByRole('combobox', { name: '切换设备' })).toBeInTheDocument();
+
+    // Verify top-to-bottom section order in HomeView on phone
+    const workspace = screen.getByTestId('home-device-workspace');
+    const childrenIds = Array.from(workspace.children).map((el) =>
+      el.getAttribute('data-testid') || el.textContent?.slice(0, 12) || 'block',
+    );
+    const controlsIdx = workspace.innerHTML.indexOf('controls-bar');
+    const quickIdx = workspace.innerHTML.indexOf('常用任务');
+    const progressIdx = workspace.innerHTML.indexOf('current-task-card');
+    const shotIdx = workspace.innerHTML.indexOf('screenshot-card');
+    const queueIdx = workspace.innerHTML.indexOf('queue-panel');
+    const logsIdx = workspace.innerHTML.indexOf('mobile-logs-entry-card');
+    expect(controlsIdx).toBeGreaterThan(-1);
+    expect(controlsIdx).toBeLessThan(quickIdx);
+    expect(quickIdx).toBeLessThan(progressIdx);
+    expect(progressIdx).toBeLessThan(shotIdx);
+    expect(shotIdx).toBeLessThan(queueIdx);
+    expect(queueIdx).toBeLessThan(logsIdx);
+    void childrenIds;
+
+    // Explicit fullscreen screenshot button opens fullscreen dialog
+    fireEvent.click(screen.getByRole('button', { name: '全屏查看' }));
+    expect(await screen.findByTestId('screenshot-fullscreen-dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+
+    // Log drawer opens and filters are collapsed behind "筛选" button
+    fireEvent.click(screen.getByRole('button', { name: /查看日志/ }));
+    expect(await screen.findByTestId('mobile-log-drawer')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('筛选关键词或任务名...')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    expect(await screen.findByPlaceholderText('筛选关键词或任务名...')).toBeInTheDocument();
+
+    // Switch bottom nav tabs cleanly
+    fireEvent.click(screen.getByRole('button', { name: '记录' }));
+    expect(await screen.findByText('执行记录')).toBeInTheDocument();
+  });
+
+  it('queues contextual tips strictly one at a time in priority order', async () => {
+    installViewportMock(1280);
+    mocks.snapshot.mockResolvedValue({
+      tasks: SAMPLE_TASKS,
+      devices: [makeDevice('d1', '主机', true)],
+      presets: [],
+      schedules: EMPTY_SCHEDULES,
+      queues: { d1: [] },
+    });
+
+    render(<App />);
+    // Only safe_mode tip shows first (not start_button or quick_actions simultaneously)
+    expect(await screen.findByTestId('contextual-tip-safe_mode')).toBeInTheDocument();
+    expect(screen.queryByTestId('contextual-tip-start_button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('contextual-tip-quick_actions')).not.toBeInTheDocument();
+
+    // Dismiss safe_mode -> start_button becomes active
+    fireEvent.click(screen.getByRole('button', { name: /不再提示/ }));
+    expect(await screen.findByTestId('contextual-tip-start_button')).toBeInTheDocument();
+    expect(screen.queryByTestId('contextual-tip-safe_mode')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('contextual-tip-quick_actions')).not.toBeInTheDocument();
+
+    // Dismiss start_button -> quick_actions becomes active
+    fireEvent.click(screen.getByRole('button', { name: /不再提示/ }));
+    expect(await screen.findByTestId('contextual-tip-quick_actions')).toBeInTheDocument();
+    expect(screen.queryByTestId('contextual-tip-start_button')).not.toBeInTheDocument();
+  });
+
+  it('automatically strips ?pair= from URL, calls pair endpoint, and handles unpaired PairingGate', async () => {
+    installViewportMock(360);
+    window.history.replaceState(null, '', '/?pair=secret-pair-token-xyz&foo=1');
+    mocks.getAuthStatus
+      .mockResolvedValue({ lan: true, remote: true, paired: true, can_admin: false });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(mocks.pair).toHaveBeenCalledWith('secret-pair-token-xyz');
+    });
+    expect(window.location.search).toBe('?foo=1');
+    expect(await screen.findByTestId('home-device-workspace')).toBeInTheDocument();
+  });
+
+  it('shows PairingGate when remote session is unpaired and authenticates via manual token submit', async () => {
+    installViewportMock(360);
+    mocks.getAuthStatus
+      .mockResolvedValueOnce({ lan: true, remote: true, paired: false, can_admin: false })
+      .mockResolvedValueOnce({ lan: true, remote: true, paired: true, can_admin: false });
+
+    render(<App />);
+    expect(await screen.findByTestId('pairing-gate')).toBeInTheDocument();
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+    expect(mocks.connect).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('配对令牌'), { target: { value: 'manual-tok' } });
+    fireEvent.click(screen.getByRole('button', { name: '立即配对' }));
+
+    await waitFor(() => {
+      expect(mocks.pair).toHaveBeenCalledWith('manual-tok');
+    });
+    expect(await screen.findByTestId('home-device-workspace')).toBeInTheDocument();
+  });
+
+  it('hides LAN settings tab and blocks admin controls for paired remote sessions', async () => {
+    installViewportMock(360);
+    mocks.getAuthStatus.mockResolvedValue({
+      lan: true,
+      remote: true,
+      paired: true,
+      can_admin: false,
+    });
+    mocks.snapshot.mockResolvedValue({
+      tasks: SAMPLE_TASKS,
+      devices: [makeDevice('d1', '主机', true)],
+      presets: [],
+      schedules: EMPTY_SCHEDULES,
+      queues: { d1: [] },
+    });
+
+    render(<App />);
+    await screen.findByTestId('home-device-workspace');
+    // Remote phone shows "请在电脑上操作" note in ControlsBar
+    expect(screen.getByText(/请在电脑上操作/)).toBeInTheDocument();
+
+    // Settings hides "手机访问" tab and shows read-only admin notices
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    expect(await screen.findByTestId('settings-view')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '手机访问' })).not.toBeInTheDocument();
+    expect(screen.getByText(/设备管理仅限电脑端操作/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '配置' }));
+    expect(await screen.findByText(/运行参数配置为只读/)).toBeInTheDocument();
+  });
+
+  it('shows desktop LAN pairing QR + URLs and revokes all remote sessions on click', async () => {
+    installViewportMock(1280);
+    mocks.getLanInfo.mockResolvedValue({
+      lan: true,
+      urls: ['http://192.168.1.50:8765/?pair=tok123'],
+      session_count: 2,
+    });
+
+    render(<App />);
+    await screen.findByTestId('home-device-workspace');
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    fireEvent.click(await screen.findByRole('button', { name: '手机访问' }));
+
+    expect(await screen.findByTestId('lan-qr-code')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '手机扫码配对二维码' })).toBeInTheDocument();
+    expect(screen.getByText('http://192.168.1.50:8765/?pair=tok123')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '断开所有手机' }));
+    await waitFor(() => {
+      expect(mocks.revokeAllSessions).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByText('http://192.168.1.50:8765/?pair=newtok')).toBeInTheDocument();
+  });
+
+  it('renders per-row MoreMenu on QueuePanel and card list on HistoryView in phone mode', async () => {
+    installViewportMock(360);
+    mocks.listHistory.mockResolvedValue({
+      items: [
+        {
+          id: 'h1',
+          timestamp: '2026-11-14T11:00:00+08:00',
+          task: 'daily',
+          task_name: '一键日常',
+          outcome: 'done',
+          completed: 1,
+          times: 1,
+          device_id: 'd1',
+          device_name: '主机',
+          source: 'queue',
+          run_id: 'r1',
+          report_path: '',
+          error: '',
+          failures: [],
+        },
+      ],
+    });
+
+    const onRemove = vi.fn();
+    render(
+      <Theme theme={themes[defaultThemeSlug]} mode="light">
+        <ControlsBar
+          device={makeDevice('d1', '主机', true)}
+          snapshot={{
+            device_id: 'd1',
+            state: 'idle',
+            last_error: '',
+            current_item: null,
+            has_screenshot: false,
+            last_screenshot_at: '',
+          }}
+          isPhone
+          canAdmin={false}
+          onStart={vi.fn()}
+          onPause={vi.fn()}
+          onResume={vi.fn()}
+          onStop={vi.fn()}
+          onSkip={vi.fn()}
+          onToggleSafeMode={vi.fn()}
+        />
+        <QueuePanel
+          deviceId="d1"
+          isPhone
+          items={[
+            {
+              id: 'q1',
+              task: 'daily',
+              task_name: '一键日常',
+              times: 1,
+              options: {},
+              status: 'pending',
+              completed: 0,
+              result: null,
+              error: '',
+              report_path: '',
+              created_at: '',
+              started_at: '',
+              finished_at: '',
+              schedule_id: '',
+            },
+          ]}
+          tasks={SAMPLE_TASKS}
+          presets={[]}
+          onEnqueue={vi.fn()}
+          onReorder={vi.fn()}
+          onRemove={onRemove}
+          onRetry={vi.fn()}
+          onClearFinished={vi.fn()}
+          onApplyPreset={vi.fn()}
+          onSavePreset={vi.fn()}
+          onDeletePreset={vi.fn()}
+        />
+        <HistoryView onNotify={vi.fn()} />
+      </Theme>,
+    );
+
+    expect(screen.getByRole('button', { name: '操作 一键日常' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '移除 一键日常' })).not.toBeInTheDocument();
+    expect(await screen.findByTestId('mobile-history-list')).toBeInTheDocument();
+  });
+
+  it('uses collapsed SideNav on tablet (768-1023px) without phone bottom tab bar', async () => {
+    installViewportMock(820);
+    render(<App />);
+    expect(await screen.findByTestId('home-device-workspace')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '首页' })).toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-bottom-nav')).not.toBeInTheDocument();
+  });
+
+  it('opens fullscreen screenshot viewer after 500ms long-press on preview image', async () => {
+    installViewportMock(360);
+    render(<App />);
+    const shotArea = await screen.findByRole('button', { name: '点击刷新游戏画面' });
+
+    fireEvent.pointerDown(shotArea, { button: 0 });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 560));
+    });
+    fireEvent.pointerUp(shotArea);
+
+    expect(await screen.findByTestId('screenshot-fullscreen-dialog')).toBeInTheDocument();
+  });
+
+  it('transitions back to PairingGate on WS 1008 unauthorized callback', async () => {
+    installViewportMock(360);
+    mocks.getAuthStatus.mockResolvedValue({
+      lan: true,
+      remote: true,
+      paired: true,
+      can_admin: false,
+    });
+    render(<App />);
+    await screen.findByTestId('home-device-workspace');
+    await act(async () => {
+      mocks.connect.mock.calls[0][0].onUnauthorized?.();
+    });
+    expect(await screen.findByTestId('pairing-gate')).toBeInTheDocument();
+  });
+
+  it('encodes QR matrix and SVG path for LAN pairing URLs', () => {
+    const matrix = encodeQrMatrix('http://192.168.1.50:8765/?pair=AbC123XyZ');
+    expect(matrix).not.toBeNull();
+    if (!matrix) throw new Error('expected non-null QR matrix');
+    expect(matrix.length).toBeGreaterThanOrEqual(21);
+    expect(matrix.length).toBe(matrix[0].length);
+    const pathD = renderQrPathD(matrix);
+    expect(pathD.length).toBeGreaterThan(100);
+    expect(pathD.startsWith('M')).toBe(true);
+  });
+  it('awaits a single URL exchange across StrictMode setup and reconnects after pairing', async () => {
+    window.history.replaceState(null, '', '/?pair=slow-token&foo=1#here');
+    let finish!: (value: unknown) => void;
+    mocks.pair.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    mocks.getAuthStatus.mockResolvedValue({ lan: true, remote: true, paired: false, can_admin: false });
+    render(<StrictMode><App /></StrictMode>);
+    await waitFor(() => expect(mocks.pair).toHaveBeenCalledTimes(1));
+    expect(window.location.search + window.location.hash).toBe('?foo=1#here');
+    expect(mocks.getAuthStatus).not.toHaveBeenCalled();
+    expect(mocks.connect).not.toHaveBeenCalled();
+    await act(async () => finish({ lan: true, remote: true, paired: true, can_admin: false }));
+    await screen.findByTestId('home-device-workspace');
+    expect(mocks.connect).toHaveBeenCalledTimes(1);
+    act(() => window.dispatchEvent(new Event('console-session-expired')));
+    await screen.findByTestId('pairing-gate');
+    mocks.pair.mockResolvedValue({ ok: true, lan: true, remote: true, paired: true, can_admin: false });
+    mocks.getAuthStatus.mockResolvedValue({ lan: true, remote: true, paired: true, can_admin: false });
+    fireEvent.change(screen.getByLabelText('配对令牌'), { target: { value: 'new-token' } });
+    fireEvent.click(screen.getByRole('button', { name: '立即配对' }));
+    await screen.findByTestId('home-device-workspace');
+    expect(mocks.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('strips a rejected token and fails closed when auth status cannot be obtained', async () => {
+    window.history.replaceState(null, '', '/?pair=bad&pair=also-bad&foo=1');
+    mocks.pair.mockRejectedValue({ status: 401, message: 'bad token' });
+    render(<App />);
+    await screen.findByTestId('pairing-gate');
+    expect(window.location.search).toBe('?foo=1');
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+    cleanup();
+    mocks.getAuthStatus.mockRejectedValue(new Error('network failed'));
+    render(<App />);
+    await screen.findByTestId('pairing-gate');
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+  });
+
+  it('disables remote desktop device edits and every editable config field', async () => {
+    mocks.getAuthStatus.mockResolvedValue({ lan: true, remote: true, paired: true, can_admin: false });
+    render(<App />);
+    await screen.findByTestId('home-device-workspace');
+    fireEvent.click(await screen.findByRole('button', { name: '设置' }));
+    expect(await screen.findByRole('button', { name: '编辑' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: '删除' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '配置' }));
+    await screen.findByText('运行参数配置为只读');
+    const risky = screen.getByRole('switch', { name: /断线自动重新登录/ });
+    expect(risky).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('textbox', { name: '连接地址 (device.serial)' })).toHaveAttribute('readonly');
+    fireEvent.click(risky);
+    expect(mocks.updateDevice).not.toHaveBeenCalled();
+    expect(mocks.saveUiConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '引导与提示' }));
+    expect(await screen.findByRole('switch', { name: '显示操作提示' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: '添加卡片' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+});

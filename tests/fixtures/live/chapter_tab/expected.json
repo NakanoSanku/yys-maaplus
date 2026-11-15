@@ -1,0 +1,23 @@
+{
+  "20261112T155229_283645.png": {
+    "scene": null,
+    "locators": {
+      "探索/玩法界面": {
+        "hit": true,
+        "box": [
+          1073,
+          324,
+          36,
+          16
+        ]
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement.",
+    "crop": [
+      1040,
+      290,
+      120,
+      90
+    ]
+  }
+}

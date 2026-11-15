@@ -1,0 +1,101 @@
+{
+  "20261112T154444_053166.png": {
+    "scene": "GUILD_BREAKTHROUGH",
+    "locators": {
+      "进入突破界面/寮突一": {
+        "hit": true,
+        "box": [
+          1209,
+          383,
+          42,
+          91
+        ]
+      },
+      "进入突破界面/个人突破一": {
+        "hit": true,
+        "box": [
+          1207,
+          258,
+          48,
+          95
+        ]
+      },
+      "寮突/寮突上锁": {
+        "hit": true,
+        "box": [
+          196,
+          596,
+          39,
+          42
+        ]
+      },
+      "寮突/击败无次数": {
+        "hit": false
+      },
+      "寮突/选择阴阳寮": {
+        "hit": false
+      },
+      "寮突/进攻": {
+        "hit": false
+      },
+      "退出突破界面/退出": {
+        "hit": true,
+        "box": [
+          1186,
+          113,
+          39,
+          39
+        ]
+      },
+      "GuildCells/defeated_0": {
+        "hit": false
+      },
+      "GuildCells/defeated_1": {
+        "hit": false
+      },
+      "GuildCells/defeated_2": {
+        "hit": false
+      },
+      "GuildCells/defeated_3": {
+        "hit": false
+      },
+      "GuildCells/defeated_4": {
+        "hit": false
+      },
+      "GuildCells/defeated_5": {
+        "hit": false
+      },
+      "GuildCells/defeated_6": {
+        "hit": false
+      },
+      "GuildCells/defeated_7": {
+        "hit": false
+      },
+      "GuildCells/failed_0": {
+        "hit": false
+      },
+      "GuildCells/failed_1": {
+        "hit": false
+      },
+      "GuildCells/failed_2": {
+        "hit": false
+      },
+      "GuildCells/failed_3": {
+        "hit": false
+      },
+      "GuildCells/failed_4": {
+        "hit": false
+      },
+      "GuildCells/failed_5": {
+        "hit": false
+      },
+      "GuildCells/failed_6": {
+        "hit": false
+      },
+      "GuildCells/failed_7": {
+        "hit": false
+      }
+    },
+    "review": "Round 2 2026-11-12 visual labels assigned before native box measurement."
+  }
+}

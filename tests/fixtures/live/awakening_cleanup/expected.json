@@ -1,0 +1,11 @@
+{
+  "20261112T151952_268451.png": {
+    "scene": "AWAKENING",
+    "locators": {
+      "单人挑战/单人御魂觉醒": {
+        "hit": true
+      }
+    },
+    "review": "Round 1 visually reviewed challenge return; explicit solo regression."
+  }
+}

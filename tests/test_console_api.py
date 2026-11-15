@@ -1,0 +1,126 @@
+"""FastAPI HTTP, WebSocket, history asset safety, and SPA serving tests."""
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+from yys.console.api import create_app
+from yys.console.service import ConsoleService
+
+
+def test_api_rest_websocket_history_and_static_spa(tmp_path):
+    (tmp_path / 'config.toml').write_text(
+        '[device]\nserial = "127.0.0.1:16384"\npackage = "com.netease.onmyoji"\n\n[shop]\nread_only = true\n',
+        encoding='utf-8',
+    )
+
+    # Seed a fake failure report & image under `.maaplus/runs/run123`
+    run_dir = tmp_path / '.maaplus/runs/run123'
+    fail_dir = run_dir / 'failures/step_01'
+    fail_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / 'run.jsonl').write_text('{"event": "task.fail", "task": "solo", "reason": "boom"}\n', encoding='utf-8')
+    (fail_dir / 'summary.md').write_text('# Failure\nboom', encoding='utf-8')
+    (fail_dir / 'summary.json').write_text('{"reason": "boom"}', encoding='utf-8')
+    (fail_dir / 'traceback.txt').write_text('Traceback...', encoding='utf-8')
+    (fail_dir / 'snap.png').write_bytes(b'\x89PNG\r\n\x1a\nfakepng')
+    (tmp_path / '.maaplus/secret.txt').write_text('secret', encoding='utf-8')
+
+    # Seed static frontend dist
+    dist_dir = tmp_path / 'dist'
+    dist_dir.mkdir()
+    (dist_dir / 'index.html').write_text('<!doctype html><div id="root">console</div>', encoding='utf-8')
+
+    adb_out = 'List of devices attached\nemulator-5554 device\n127.0.0.1:16384 device\n'
+
+    def fake_runner(cmd, **kwargs):
+        if cmd[1] == 'devices':
+            return SimpleNamespace(returncode=0, stdout=adb_out)
+        return SimpleNamespace(returncode=0, stdout='MUMU_HW_1\n')
+
+    svc = ConsoleService(
+        workspace_dir=tmp_path,
+        start_scheduler=False,
+        discovery_runner=fake_runner,
+    )
+    app = create_app(service=svc, dist_dir=dist_dir, owns_service=True)
+
+    with TestClient(app) as client:
+        # Static SPA & missing /api route
+        home = client.get('/')
+        assert home.status_code == 200
+        assert 'console' in home.text
+        assert client.get('/api/missing').status_code == 404
+
+        # Health & discovery
+        assert client.get('/api/health').json()['status'] == 'ok'
+        groups = client.post('/api/devices/discover', json={}).json()['groups']
+        assert len(groups) == 1
+        assert set(groups[0]['addresses']) == {'127.0.0.1:16384', 'emulator-5554'}
+
+        # Device CRUD + queue + preset
+        dev = client.post('/api/devices', json={'name': 'Main', 'serial': '127.0.0.1:16384'}).json()
+        dev_id = dev['id']
+        client.post(f'/api/devices/{dev_id}/queue', json={'task': 'solo', 'times': 3}).raise_for_status()
+        q = client.get(f'/api/devices/{dev_id}/queue').json()['items']
+        assert len(q) == 1 and q[0]['task'] == 'solo'
+
+        # Config validation + safety warning gate
+        cfg_view = client.get('/api/config', params={'device_id': dev_id}).json()
+        assert cfg_view['settings']['shop']['read_only'] is True
+
+        risky_res = client.post('/api/config', json={
+            'device_id': dev_id,
+            'patch': {'shop': {'read_only': False}},
+            'confirmed': False,
+        }).json()
+        assert risky_res['requires_confirmation'] is True
+        assert risky_res['saved'] is False
+
+        ok_res = client.post('/api/config', json={
+            'device_id': dev_id,
+            'patch': {'shop': {'read_only': False}},
+            'confirmed': True,
+        }).json()
+        assert ok_res['saved'] is True
+        assert Path(ok_res['backup_path']).is_file()
+
+        # History & safe failure asset serving
+        hist = client.get('/api/history').json()['items']
+        assert any(item['run_id'] == 'run123' for item in hist)
+        img_resp = client.get('/api/history/assets/run123/failures/step_01/snap.png')
+        assert img_resp.status_code == 200
+        assert img_resp.content.startswith(b'\x89PNG')
+        assert client.get('/api/history/assets/run123/..%2F..%2Fsecret.txt').status_code in (400, 404)
+
+        # Logs query & download + WebSocket live stream
+        svc.log_store.append(dev_id, level='INFO', task='单人御魂', message='hello-ws-log')
+        assert 'hello-ws-log' in client.get(f'/api/devices/{dev_id}/logs/download').text
+
+        with client.websocket_connect(f'/api/ws?device_id={dev_id}') as ws:
+            snap_msg = ws.receive_json()
+            assert snap_msg['type'] == 'snapshot'
+            backlog_msg = ws.receive_json()
+            assert backlog_msg['type'] == 'log_backlog'
+            assert any(e['message'] == 'hello-ws-log' for e in backlog_msg['entries'])
+
+            svc.log_store.append(dev_id, level='WARNING', task='单人御魂', message='live-log-event')
+            live_msg = ws.receive_json()
+            assert live_msg['type'] == 'log'
+            assert live_msg['entry']['message'] == 'live-log-event'
+
+            ws.send_text('ping')
+            pong_msg = ws.receive_json()
+            assert pong_msg['type'] == 'pong'
+
+
+def test_built_frontend_served_by_fastapi(tmp_path):
+    built_dist = Path(__file__).resolve().parents[1] / 'console/web/dist'
+    assert (built_dist / 'index.html').is_file()
+    svc = ConsoleService(workspace_dir=tmp_path, start_scheduler=False)
+    app = create_app(service=svc, owns_service=True)
+    with TestClient(app) as client:
+        resp = client.get('/')
+        assert resp.status_code == 200
+        assert 'YYS-MaaPlus Console' in resp.text
