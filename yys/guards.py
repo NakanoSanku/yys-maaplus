@@ -11,6 +11,43 @@ def maintenance_window():
     return china.weekday() == 2 and 7 * 60 <= china.hour * 60 + china.minute <= 9 * 60
 
 
+# --- Confirmation policy: default deny -------------------------------------------------------
+# Every task name must be in exactly one of the two sets below
+# (tests/test_confirmation_policy.py enforces it), so a new task cannot inherit the generic
+# 「不再提醒 → 确定」 click by omission.
+
+# Tasks where the generic guard may tick 不再提醒 / press 确定 (the legacy 单人挑战 behaviour).
+GENERIC_CONFIRM_TASKS = frozenset((
+    '单人副本', '业原火', '御灵', '单人觉醒', '个人突破', '寮突', '探索', '悬赏封印', '一键绘卷',
+    # Non-battle flows that had the generic behaviour before this list existed; kept as is.
+    '每日一签', '庭院事务', '领取邮箱', '分享蓝票', '羁绊', '花合战', '商店购买', '每周商店', '寄养',
+    '插画', '庭院加成', '一键每日',
+))
+# Tasks whose own scoped guards/hooks decide every confirmation; the generic guard never clicks.
+# 六道椒图's 购买万相赐福 prompt must be ticked and *cancelled* (Auto.js 六道椒图.js:1211-1216);
+# the generic branch would buy it.
+OWN_CONFIRM_TASKS = frozenset((
+    '组队战斗', '契灵', '英杰经验本', '英杰技能本', '地域鬼王', '秘闻副本', '六道椒图', '六道觉', '狭间暗域',
+    '探查', '斗技', '百鬼夜行', '超鬼王', '自动道馆', 'LBS现世', '每月活动', '黄金之河', '活动二阶段',
+))
+
+# Purchase prompts and the only tasks allowed to see them. Anywhere else the run stops with the
+# dialog untouched: an unexpected purchase prompt is never answered.
+PURCHASE_PROMPTS = (
+    (('六道椒图', '购买万相赐福'), frozenset({'六道椒图', '六道觉'})),
+    (('六道椒图', '是否购买'), frozenset({'六道椒图', '六道觉', '商店购买', '每周商店', '一键每日'})),
+    (('契灵', '购买鸣契石'), frozenset({'契灵'})),
+)
+
+
+def purchase_prompt_guard(tick):
+    task = tick.context.task_name
+    for key, owners in PURCHASE_PROMPTS:
+        if task not in owners and tick.match(locator(*key)):
+            return GuardResult.ABORT
+    return GuardResult.IGNORE
+
+
 def fatal_guard(tick, settings=None):
     # 自动奉纳会消耗资产，round 1 没有可验证的清理策略，明确停止。
     if any(tick.match(locator(group, key)) for group, key in (
@@ -52,13 +89,8 @@ def popup_guard(tick):
     if tick.match(locator('监听游戏异常', '结算失败')):
         click(tick, '监听游戏异常', '结算失败确认')
         return GuardResult.HANDLED
-    # 六道椒图 owns its 不再提醒 dialogs: the 购买万相赐福 prompt must be ticked and *cancelled*
-    # (Auto.js 六道椒图.js:1211-1216); the generic 不再提醒2 -> 确定 branch would buy it.
-    if tick.context.task_name in ('组队战斗', '契灵', '英杰经验本', '英杰技能本', '地域鬼王', '秘闻副本', '六道椒图',
-                                  '六道觉', '狭间暗域', '探查', '斗技', '百鬼夜行', '超鬼王',
-                                  '自动道馆', 'LBS现世', '每月活动', '黄金之河', '活动二阶段'):
-        # These task-specific confirmation policies are owned by their scoped
-        # guards/hooks; a shared checkbox template must not override a setting.
+    # Default deny: only tasks that opted in get the generic confirmation (see the sets above).
+    if tick.context.task_name not in GENERIC_CONFIRM_TASKS:
         return GuardResult.IGNORE
     # 不再提醒1 alone also matches the 「!」 icon on the 庭院事务 领取万华牌 row (live 2026-11-13,
     # clicked 7 times); the real checkbox sits in a dialog with a 确定 button.
@@ -165,6 +197,7 @@ class IllustrationDownloadGuard:
 def register_guards(app, settings):
     from .team_guards import team_dialog_guard
     app.guard('致命弹窗', lambda tick: fatal_guard(tick, settings), priority=1000, cadence=0, max_consecutive=1)
+    app.guard('意外购买弹窗', purchase_prompt_guard, priority=990, cadence=0, max_consecutive=1)
     app.guard('组队邀请策略', lambda tick: team_dialog_guard(tick, settings),
               priority=950, cadence=0, max_consecutive=10)
     # Slow checks must still block every affected tick, so cadence=0 for modal conditions.
