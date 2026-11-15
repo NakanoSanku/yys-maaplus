@@ -444,7 +444,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             break;
 
           case 'schedule_missed':
-            notify(`错过的计划：${event.name}（${event.missed_at}）`, true);
+            notify(event.reason ? `计划没有执行：${event.name}。${event.reason}` : `错过的计划：${event.name}（${event.missed_at}）`, true);
             void consoleApi
               .listSchedules()
               .then((next) => {

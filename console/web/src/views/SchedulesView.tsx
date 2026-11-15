@@ -299,8 +299,8 @@ export function SchedulesView({
           status="warning"
           container="card"
           collapsible={false}
-          title={`有 ${schedules.missed.length} 条计划在未开机期间错过时间`}
-          description={schedules.missed.map((m) => `${m.name}（${m.missed_at}）`).join('；')}
+          title={`有 ${schedules.missed.length} 条计划没有执行（不会自动补跑）`}
+          description={schedules.missed.map((m) => (m.reason ? `${m.name}：${m.reason}` : `${m.name}（${m.missed_at}）`)).join('；')}
           endContent={
             <Button label="知道了" variant="ghost" size="sm" onClick={() => void handleClearMissed()} />
           }
