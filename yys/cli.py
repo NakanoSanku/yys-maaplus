@@ -35,6 +35,25 @@ def doctor():
     return 1 if problems else 0
 
 
+def require_cli_approval(config_path: Path, settings, task: str, *, confirmed: bool) -> None:
+    """Same gate as the console worker: risky switches (inherited defaults included) need consent.
+
+    Consent is either the content-bound receipt written by the console's config editor, or
+    --confirm-risky for this one run. Runs before any device connection.
+    """
+    from .console.safety import active_safety_warnings, require_config_approval
+    raw = Path(config_path).read_text(encoding='utf-8-sig')
+    try:
+        require_config_approval(Path(config_path), raw, settings, task)
+    except ValueError:
+        keys = ', '.join(f"{w['key']}={w['new_value']}" for w in active_safety_warnings(settings, task))
+        if not confirmed:
+            raise ValueError(
+                f'{config_path}: 以下开关会消耗资源、进行社交或自动恢复操作（含省略时继承的默认值），需要先确认: {keys}。'
+                '请在控制台的配置编辑器里确认并保存，或加 --confirm-risky 仅确认本次运行。') from None
+        print(f'已通过 --confirm-risky 确认本次运行的开关: {keys}')
+
+
 def clean_command(*, dry_run: bool) -> int:
     from .bootstrap import ROOT
     from .maintenance import load_policy, run_cleanup
@@ -71,11 +90,13 @@ def main(argv=None):
     run.add_argument('--live-check', action='store_true', help='本轮安全设置、每任务最多三次、保存阶段截图')
     run.add_argument('--debug-images', action='store_true', help='每次识别都保存标注截图（明显变慢；--live-check 自动开启）；默认只在任务失败时写入最近 50 次识别')
     run.add_argument('--config', type=Path, default=Path('config.toml'))
+    run.add_argument('--confirm-risky', action='store_true', help='仅本次运行：确认配置中会消耗资源/社交/自动恢复的开关（不写入确认回执）')
     schedule = sub.add_parser('schedule', help='持久化寄养计划；保持进程运行')
     schedule.add_argument('task', choices=('foster', '寄养'))
     schedule.add_argument('--config', type=Path, default=Path('config.toml'))
     schedule.add_argument('--max-duration', type=int, help='optional wall-time limit in seconds')
     schedule.add_argument('--live-check', action='store_true')
+    schedule.add_argument('--confirm-risky', action='store_true')
     schedule.add_argument('--debug-images', action='store_true')
     schedule.set_defaults(times=1, serial=None)
     for command in ('capture', 'inspect', 'goto'):
@@ -122,6 +143,7 @@ def main(argv=None):
             raise ValueError('Non-battle flows execute once')
         if args.times is not None and args.times < 1:
             raise ValueError('--times 必须为正整数')
+        require_cli_approval(args.config, settings, spec.key, confirmed=args.confirm_risky)
         if args.live_check:
             from .diagnostics import validate_live_settings
             validate_live_settings(settings, spec, args.times)

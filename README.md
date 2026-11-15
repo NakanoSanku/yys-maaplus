@@ -130,6 +130,11 @@ uv run yys console --host 127.0.0.1 --port 8765
 
 ## 显式启动任务
 
+`yys run` / `yys schedule` 与控制台使用同一道确认检查：配置里（含省略时继承的默认值）只要有会消耗资源、
+进行社交或自动恢复的开关（如 `guards.auto_login`、`qiling.auto_summon`），连接设备前就会被拒绝并列出这些开关。
+两种确认方式：在控制台的配置编辑器里确认并保存（确认与文件内容绑定，改动后需重新确认），
+或在命令行加 `--confirm-risky`，只确认这一次运行。
+
 ```powershell
 Copy-Item config.example.toml config.toml
 # 修改 config.toml 后启动；实机验收使用 config.live.toml 的安全设置。
