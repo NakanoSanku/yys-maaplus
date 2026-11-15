@@ -114,6 +114,7 @@ class QueueItem:
     schedule_id: str = ''
     attempt_id: str = ''
     run_id: str = ''
+    occurrence_id: str = ''  # schedule hand-off key: one occurrence adds at most one batch
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -139,6 +140,7 @@ class QueueItem:
             schedule_id=str(raw.get('schedule_id') or ''),
             attempt_id=str(raw.get('attempt_id') or ''),
             run_id=str(raw.get('run_id') or ''),
+            occurrence_id=str(raw.get('occurrence_id') or ''),
         )
 
 

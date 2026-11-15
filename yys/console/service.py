@@ -124,6 +124,7 @@ class ConsoleService:
             on_foster_trigger=self._handle_foster_trigger,
             clock=clock,
             foster_state_root=self._foster_state_root,
+            is_delivered=self._occurrence_delivered,
         )
         self._emit_missed_notices()
         self.cleanup = CleanupManager(self.workspace_dir, on_finished=self._publish_cleanup)
@@ -459,32 +460,63 @@ class ConsoleService:
         times: int | None = None,
         options: dict[str, Any] | None = None,
         schedule_id: str = '',
+        occurrence_id: str = '',
     ) -> dict[str, Any]:
-        self._ensure_device(device_id)
-        spec = find_task(task)
-        if spec is None:
-            raise ValueError(f'未知任务: {task}')
-        if times is not None and (type(times) is not int or times < 1):
-            raise ValueError('times 必须 >= 1')
-        if options:
-            raise ValueError('Task options are not supported; use the validated config editor')
-        item = QueueItem(
-            id=new_id('q'),
-            task=spec.key,
-            task_name=spec.name,
-            times=int(times) if times is not None else None,
-            options=dict(options or {}),
-            status='pending',
-            created_at=now_iso(),
-            schedule_id=schedule_id,
+        added = self.enqueue_batch(
+            device_id, [{'task': task, 'times': times, 'options': options}],
+            schedule_id=schedule_id, occurrence_id=occurrence_id,
         )
+        return added[0] if added else {}
+
+    def enqueue_batch(
+        self,
+        device_id: str,
+        entries: list[dict[str, Any]],
+        *,
+        schedule_id: str = '',
+        occurrence_id: str = '',
+    ) -> list[dict[str, Any]]:
+        """Validate everything, then add all items with one save: all of the batch or none.
+
+        With an occurrence_id (a schedule firing), a batch already in the queue is not added
+        again; the call returns an empty list.
+        """
+        self._ensure_device(device_id)
+        items: list[QueueItem] = []
+        for entry in entries:
+            task, times, options = entry['task'], entry.get('times'), entry.get('options')
+            spec = find_task(task)
+            if spec is None:
+                raise ValueError(f'未知任务: {task}')
+            if times is not None and (type(times) is not int or times < 1):
+                raise ValueError('times 必须 >= 1')
+            if options:
+                raise ValueError('Task options are not supported; use the validated config editor')
+            items.append(QueueItem(
+                id=new_id('q'),
+                task=spec.key,
+                task_name=spec.name,
+                times=int(times) if times is not None else None,
+                options={},
+                status='pending',
+                created_at=now_iso(),
+                schedule_id=schedule_id,
+                occurrence_id=occurrence_id,
+            ))
         with self._lock:
+            if occurrence_id and any(item.occurrence_id == occurrence_id
+                                     for queue in self._queues.values() for item in queue):
+                return []
             queue = self._queues.setdefault(device_id, [])
-            queue.append(item)
-            self._save_queues_locked()
+            queue.extend(items)
+            try:
+                self._save_queues_locked()
+            except BaseException:
+                del queue[len(queue) - len(items):]
+                raise
             snapshot = [q.to_dict() for q in queue]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
-        return item.to_dict()
+        return [item.to_dict() for item in items]
 
     def remove_queue_item(self, device_id: str, item_id: str) -> list[dict[str, Any]]:
         self._ensure_device(device_id)
@@ -598,21 +630,13 @@ class ConsoleService:
             del self._presets[preset_id]
             self._save_queues_locked()
 
-    def apply_preset(self, device_id: str, preset_id: str) -> list[dict[str, Any]]:
+    def apply_preset(self, device_id: str, preset_id: str, *, occurrence_id: str = '') -> list[dict[str, Any]]:
         with self._lock:
             preset = self._presets.get(preset_id)
             if preset is None:
                 raise KeyError(f'Unknown preset: {preset_id}')
             items = list(preset.items)
-        added: list[dict[str, Any]] = []
-        for entry in items:
-            added.append(self.enqueue(
-                device_id,
-                task=entry['task'],
-                times=entry.get('times'),
-                options=entry.get('options'),
-            ))
-        return added
+        return self.enqueue_batch(device_id, items, occurrence_id=occurrence_id)
 
     # --- Controls & Screenshots ---
 
@@ -693,9 +717,14 @@ class ConsoleService:
 
     # --- Schedules & Foster ---
 
-    def _handle_schedule_trigger(self, rule: ScheduleRule) -> None:
+    def _occurrence_delivered(self, occurrence_id: str) -> bool:
+        with self._lock:
+            return any(item.occurrence_id == occurrence_id
+                       for queue in self._queues.values() for item in queue)
+
+    def _handle_schedule_trigger(self, rule: ScheduleRule, occurrence_id: str = '') -> None:
         if rule.target_type == 'preset':
-            self.apply_preset(rule.device_id, rule.target_key)
+            self.apply_preset(rule.device_id, rule.target_key, occurrence_id=occurrence_id)
         else:
             self.enqueue(
                 rule.device_id,
@@ -703,12 +732,14 @@ class ConsoleService:
                 times=rule.times,
                 options=rule.options,
                 schedule_id=rule.id,
+                occurrence_id=occurrence_id,
             )
         if rule.auto_start:
             self.start_device(rule.device_id)
 
-    def _handle_foster_trigger(self, foster_cfg: FosterScheduleConfig, due_iso: str) -> None:
-        self.enqueue(foster_cfg.device_id, task='foster', times=1, schedule_id='foster')
+    def _handle_foster_trigger(self, foster_cfg: FosterScheduleConfig, due_iso: str, occurrence_id: str = '') -> None:
+        self.enqueue(foster_cfg.device_id, task='foster', times=1, schedule_id='foster',
+                     occurrence_id=occurrence_id)
         if foster_cfg.auto_start:
             self.start_device(foster_cfg.device_id)
 

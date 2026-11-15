@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
+import logging
 import threading
 import math
 from typing import Any, Callable
@@ -10,6 +11,9 @@ from typing import Any, Callable
 from ..bootstrap import ROOT
 from .logs import EventBroadcaster
 from .models import FosterScheduleConfig, ScheduleRule, now_dt, read_json, write_json
+
+logger = logging.getLogger(__name__)
+UNDELIVERED_REASON = '计划已到点，但加入队列前控制台中断；没有自动补跑'
 
 
 def parse_iso_dt(value: str, *, default_tz: Any = None) -> datetime | None:
@@ -144,10 +148,11 @@ class ScheduleManager:
         workspace_dir: Path,
         *,
         broadcaster: EventBroadcaster,
-        on_trigger: Callable[[ScheduleRule], None],
-        on_foster_trigger: Callable[[FosterScheduleConfig, str], None],
+        on_trigger: Callable[[ScheduleRule, str], None],
+        on_foster_trigger: Callable[[FosterScheduleConfig, str, str], None],
         clock: Callable[[], datetime] | None = None,
         foster_state_root: Callable[[str], Path | None] | None = None,
+        is_delivered: Callable[[str], bool] | None = None,
     ) -> None:
         self._workspace_dir = workspace_dir
         self._path = workspace_dir / '.maaplus/console/schedules.json'
@@ -157,6 +162,10 @@ class ScheduleManager:
         self._clock = clock or now_dt
         self._custom_clock = clock is not None
         self._foster_state_root = foster_state_root or (lambda _device: None)
+        self._is_delivered = is_delivered or (lambda _occurrence_id: False)
+        # Outbox: occurrences recorded as fired (same atomic write) but not yet handed to the queue.
+        self._pending: list[dict[str, Any]] = []
+        self._last_loop_error = ''
 
         self._lock = threading.Lock()
         self._rules: dict[str, ScheduleRule] = {}
@@ -178,6 +187,7 @@ class ScheduleManager:
             'rules': [rule.to_dict() for rule in self._rules.values()],
             'foster': self._foster.to_dict(),
             'missed': self._missed_events,
+            'pending': self._pending,
         }
         write_json(self._path, payload)
 
@@ -231,9 +241,35 @@ class ScheduleManager:
                     'reason': f'控制台关闭期间错过了寄养到期时间 {due_key}',
                 })
 
+        # Occurrences that were recorded as fired but whose hand-off never finished (crash in
+        # between). Never re-run them after a restart; make each undelivered one visible.
+        for entry in raw.get('pending') or []:
+            occurrence_id = str(entry.get('occurrence_id') or '')
+            if not occurrence_id or self._is_delivered(occurrence_id):
+                continue
+            rule = loaded_rules.get(str(entry.get('rule_id') or ''))
+            if rule is not None:
+                rule.missed_at = str(entry.get('due_at') or '')
+                rule.missed_reason = UNDELIVERED_REASON
+            if entry.get('kind') == 'foster':
+                foster.missed_due_at = str(entry.get('due_at') or '')
+            self._missed_events.append(self._undelivered_notice(entry, UNDELIVERED_REASON))
+        self._pending = []
+
         self._rules = loaded_rules
         self._foster = foster
         self._save_locked()
+
+    @staticmethod
+    def _undelivered_notice(entry: dict[str, Any], reason: str) -> dict[str, Any]:
+        return {
+            'kind': str(entry.get('kind') or 'schedule'),
+            'rule_id': str(entry.get('rule_id') or ''),
+            'name': str(entry.get('name') or ''),
+            'device_id': str(entry.get('device_id') or ''),
+            'missed_at': str(entry.get('due_at') or ''),
+            'reason': reason,
+        }
 
     def start_background(self, *, poll_seconds: float = 5.0) -> None:
         with self._lock:
@@ -261,8 +297,12 @@ class ScheduleManager:
         while not self._stop_event.is_set():
             try:
                 self.tick()
-            except Exception:
-                pass
+                self._last_loop_error = ''
+            except Exception as exc:
+                # Log once per distinct error instead of every poll.
+                if repr(exc) != self._last_loop_error:
+                    self._last_loop_error = repr(exc)
+                    logger.exception('定时计划检查失败')
             self._stop_event.wait(timeout=poll_seconds)
 
     def list_state(self) -> dict[str, Any]:
@@ -342,19 +382,28 @@ class ScheduleManager:
         return self.list_state()['foster']
 
     def tick(self) -> list[str]:
-        """Evaluate due rules and foster due timer once; return fired IDs."""
+        """Evaluate due rules and foster due timer once; return fired IDs.
+
+        Hand-off: "fired" and "pending delivery" are recorded in one atomic write, the queue
+        de-duplicates by occurrence_id, and the pending entry is cleared after delivery. A crash
+        anywhere in between is detected at the next start and shown as a notice (never re-run).
+        """
         now = self._now()
         now_utc = now.astimezone(timezone.utc)
-        due_rules: list[ScheduleRule] = []
-        fire_foster: tuple[FosterScheduleConfig, str] | None = None
+        due_rules: list[tuple[ScheduleRule, dict[str, Any]]] = []
+        fire_foster: tuple[FosterScheduleConfig, str, dict[str, Any]] | None = None
 
         with self._lock:
-            changed = False
+            backup = ({key: rule.to_dict() for key, rule in self._rules.items()},
+                      self._foster.to_dict(), list(self._pending))
             for rule in self._rules.values():
                 if not rule.enabled or not rule.next_run_at:
                     continue
                 target_dt = parse_iso_dt(rule.next_run_at, default_tz=now.tzinfo)
                 if target_dt is not None and target_dt.astimezone(timezone.utc) <= now_utc:
+                    entry = {'occurrence_id': f'{rule.id}@{rule.next_run_at}', 'kind': 'schedule',
+                             'rule_id': rule.id, 'name': rule.name, 'device_id': rule.device_id,
+                             'due_at': rule.next_run_at}
                     rule.last_run_at = now.isoformat(timespec='seconds')
                     if rule.kind == 'once':
                         rule.enabled = False
@@ -362,8 +411,7 @@ class ScheduleManager:
                     else:
                         nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
                         rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
-                    due_rules.append(ScheduleRule.from_dict(rule.to_dict()))
-                    changed = True
+                    due_rules.append((ScheduleRule.from_dict(rule.to_dict()), entry))
 
             foster_state = read_foster_state(self._workspace_dir, tz=now.tzinfo,
                                            state_root=self._foster_state_root(self._foster.device_id))
@@ -372,15 +420,25 @@ class ScheduleManager:
                 due_dt = parse_iso_dt(due_iso, default_tz=now.tzinfo)
                 if due_dt is not None and due_dt.astimezone(timezone.utc) <= now_utc and not same_instant(self._foster.last_triggered_due, due_iso):
                     self._foster.last_triggered_due = due_iso
-                    fire_foster = (FosterScheduleConfig.from_dict(self._foster.to_dict()), due_iso)
-                    changed = True
-            if changed:
-                self._save_locked()
+                    entry = {'occurrence_id': f'foster@{due_iso}', 'kind': 'foster', 'rule_id': 'foster',
+                             'name': '寄养到期自动续期', 'device_id': self._foster.device_id, 'due_at': due_iso}
+                    fire_foster = (FosterScheduleConfig.from_dict(self._foster.to_dict()), due_iso, entry)
+            if due_rules or fire_foster is not None:
+                self._pending.extend(entry for _rule, entry in due_rules)
+                if fire_foster is not None:
+                    self._pending.append(fire_foster[2])
+                try:
+                    self._save_locked()
+                except BaseException:
+                    # Nothing was recorded, so nothing may be delivered: undo and retry next tick.
+                    self._rules = {key: ScheduleRule.from_dict(raw) for key, raw in backup[0].items()}
+                    self._foster = FosterScheduleConfig.from_dict(backup[1])
+                    self._pending = backup[2]
+                    raise
 
         fired: list[str] = []
-        for rule in due_rules:
-            try:
-                self._on_trigger(rule)
+        for rule, entry in due_rules:
+            if self._deliver(entry, lambda rule=rule, entry=entry: self._on_trigger(rule, entry['occurrence_id'])):
                 fired.append(rule.id)
                 self._broadcaster.publish({
                     'type': 'schedule_fired',
@@ -389,22 +447,47 @@ class ScheduleManager:
                     'device_id': rule.device_id,
                     'ts': now.isoformat(timespec='seconds'),
                 })
-            except Exception as exc:
-                with self._lock:
-                    if rule.id in self._rules:
-                        self._rules[rule.id].last_error = str(exc)
-                        self._save_locked()
 
         if fire_foster is not None:
-            foster_cfg, due_iso = fire_foster
-            self._on_foster_trigger(foster_cfg, due_iso)
-            fired.append('foster')
-            self._broadcaster.publish({
-                'type': 'schedule_fired',
-                'rule_id': 'foster',
-                'name': '寄养到期自动续期',
-                'device_id': foster_cfg.device_id,
-                'due_at': due_iso,
-            })
+            foster_cfg, due_iso, entry = fire_foster
+            if self._deliver(entry, lambda: self._on_foster_trigger(foster_cfg, due_iso, entry['occurrence_id'])):
+                fired.append('foster')
+                self._broadcaster.publish({
+                    'type': 'schedule_fired',
+                    'rule_id': 'foster',
+                    'name': '寄养到期自动续期',
+                    'device_id': foster_cfg.device_id,
+                    'due_at': due_iso,
+                })
 
         return fired
+
+    def _deliver(self, entry: dict[str, Any], hand_off: Callable[[], None]) -> bool:
+        """Run one hand-off; returns whether the occurrence reached the queue."""
+        occurrence_id = entry['occurrence_id']
+        error = ''
+        try:
+            hand_off()
+            delivered = True
+        except Exception as exc:
+            error = str(exc) or type(exc).__name__
+            delivered = self._is_delivered(occurrence_id)  # e.g. queued, but auto-start failed
+            logger.warning('计划 %s 交付失败: %s', entry['name'], error)
+        notice = None
+        with self._lock:
+            self._pending = [item for item in self._pending if item.get('occurrence_id') != occurrence_id]
+            rule = self._rules.get(entry['rule_id'])
+            if rule is not None:
+                rule.last_error = (f'已加入队列，但自动开始失败: {error}' if delivered else error) if error else ''
+            if not delivered:
+                reason = f'计划到点但没能加入队列: {error}'
+                if rule is not None:
+                    rule.missed_at, rule.missed_reason = entry['due_at'], reason
+                if entry['kind'] == 'foster':
+                    self._foster.missed_due_at = entry['due_at']
+                notice = self._undelivered_notice(entry, reason)
+                self._missed_events.append(notice)
+            self._save_locked()
+        if notice:
+            self._broadcaster.publish({'type': 'schedule_missed', **notice})
+        return delivered
