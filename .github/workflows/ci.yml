@@ -1,0 +1,43 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# pyproject.toml depends on MaaPlus as the sibling folder ../MaaPlus, so both
+# repositories are checked out side by side. Set the repository variable
+# MAAPLUS_REF to pin a MaaPlus branch, tag or commit; the default is main.
+jobs:
+  backend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: yys-maaplus
+      - uses: actions/checkout@v4
+        with:
+          repository: NakanoSanku/MaaPlus
+          ref: ${{ vars.MAAPLUS_REF || 'main' }}
+          path: MaaPlus
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --extra console
+        working-directory: yys-maaplus
+      - run: uv run pytest -q
+        working-directory: yys-maaplus
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: console/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: console/web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
