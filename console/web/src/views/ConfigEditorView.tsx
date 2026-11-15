@@ -20,6 +20,20 @@ export interface ConfigEditorViewProps {
 
 type DraftPatch = Record<string, Record<string, unknown>>;
 
+// Values must match yys/settings.py (RaidSettings.strategy, ExplorationSettings.fodder);
+// tests/test_console_form_options.py compares them against the back end.
+export const PERSONAL_STRATEGY_OPTIONS = [
+  { value: 'auto', label: 'auto (按段位自动：57/58 保级，55/56 正常，59/60 降级)' },
+  { value: 'off', label: 'off (正常进攻，不保级不降级)' },
+  { value: 'keep', label: 'keep (保级)' },
+  { value: 'drop', label: 'drop (降级)' },
+];
+export const EXPLORATION_FODDER_OPTIONS = [
+  { value: 'off', label: 'off (关闭)' },
+  { value: 'n', label: 'n (N 卡狗粮)' },
+  { value: 'material', label: 'material (素材狗粮)' },
+];
+
 function strVal(obj: Record<string, unknown> | undefined, key: string, fallback = ''): string {
   const v = obj?.[key];
   return typeof v === 'string' ? v : fallback;
@@ -297,7 +311,7 @@ export function ConfigEditorView({
                 />
                 <NumberInput isDisabled={!canAdmin}
                   label="轮询间隔 ms (device.interval_ms)"
-                  value={numVal(devSec, 'interval_ms', 800)}
+                  value={numVal(devSec, 'interval_ms', 300)}
                   min={100}
                   max={10000}
                   isIntegerOnly
@@ -346,26 +360,18 @@ export function ConfigEditorView({
                   />
                   <Switch isDisabled={!canAdmin}
                     label="断线后重启客户端 (guards.restart_on_disconnect)"
-                    value={boolVal(guardSec, 'restart_on_disconnect', false)}
+                    value={boolVal(guardSec, 'restart_on_disconnect', true)}
                     onChange={(v) => setField('guards', 'restart_on_disconnect', v)}
                   />
                   <Selector isDisabled={!canAdmin}
                     label="个人突破策略 (personal.strategy)"
-                    options={[
-                      { value: 'normal', label: 'normal (正常推进)' },
-                      { value: 'keep', label: 'keep (保级控勋章)' },
-                      { value: 'drop', label: 'drop (降级刷勋章)' },
-                    ]}
-                    value={strVal(personalSec, 'strategy', 'normal')}
+                    options={PERSONAL_STRATEGY_OPTIONS}
+                    value={strVal(personalSec, 'strategy', 'auto')}
                     onChange={(v) => setField('personal', 'strategy', v)}
                   />
                   <Selector isDisabled={!canAdmin}
                     label="探索狗粮轮换 (exploration.fodder)"
-                    options={[
-                      { value: 'off', label: 'off (关闭)' },
-                      { value: 'normal', label: 'normal (N卡狗粮)' },
-                      { value: 'white', label: 'white (白蛋)' },
-                    ]}
+                    options={EXPLORATION_FODDER_OPTIONS}
                     value={strVal(explorationSec, 'fodder', 'off')}
                     onChange={(v) => setField('exploration', 'fodder', v)}
                   />
