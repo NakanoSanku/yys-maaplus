@@ -1,0 +1,20 @@
+{
+  "20261113T163912_901895.png": {
+    "scene": "COURTYARD_AGENCY",
+    "review": "INCIDENT 2026-11-13 (run 05d34d34): the generic guard matched 不再提醒1 on the 「!」 icon of the 领取万华牌 row and clicked it 7 times. No dialog and no 确定 button are on screen; nothing here may be clicked except 返回. All rows read 暂无可领奖励.",
+    "locators": {
+      "单人挑战/不再提醒1": {
+        "hit": true
+      },
+      "单人挑战/确定": {
+        "hit": false
+      },
+      "庭院事务/一键完成": {
+        "hit": true
+      },
+      "庭院事务/返回": {
+        "hit": true
+      }
+    }
+  }
+}
