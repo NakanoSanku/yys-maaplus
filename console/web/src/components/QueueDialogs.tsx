@@ -36,7 +36,7 @@ export interface QueueDialogsProps {
     options?: Record<string, unknown>,
   ) => Promise<void> | void;
   onApplyPreset: (presetId: string) => Promise<void> | void;
-  onSavePreset: (name: string, items: PresetItemSpec[]) => Promise<void> | void;
+  onSavePreset: (name: string, items: PresetItemSpec[], rounds?: number) => Promise<void> | void;
   onDeletePreset: (presetId: string) => Promise<void> | void;
 }
 
@@ -60,6 +60,11 @@ export function QueueDialogs({
   const [times, setTimes] = useState<number>(1);
   const [submitting, setSubmitting] = useState(false);
   const [presetName, setPresetName] = useState('');
+  const [presetRounds, setPresetRounds] = useState(1);
+  const taskName = (key: string) => tasks.find((t) => t.key === key)?.name ?? key;
+  const describeItems = (preset: QueuePreset) =>
+    preset.items.map((item) => `${taskName(item.task)}${item.times && item.times > 1 ? ` ×${item.times}` : ''}`);
+  const selectedPlan = presets.find((p) => p.id === (tasks.find((t) => t.key === selectedKey)?.plan_id || ''));
 
   useEffect(() => {
     if (!addOpen) return;
@@ -131,7 +136,7 @@ export function QueueDialogs({
     if (!trimmed || savablePresetItems.length === 0) return;
     setSubmitting(true);
     try {
-      await onSavePreset(trimmed, savablePresetItems);
+      await onSavePreset(trimmed, savablePresetItems, Math.min(9999, Math.max(1, Math.trunc(presetRounds || 1))));
       setPresetName('');
       onPresetModalChange(null);
     } finally {
@@ -216,6 +221,13 @@ export function QueueDialogs({
                   )}
                 </div>
 
+                {selectedPlan && (
+                  <div className="console-muted" data-testid="plan-expansion-hint">
+                    「{selectedPlan.name}」是组合方案，加入后会展开成队列里的 {selectedPlan.items.length} 项：
+                    {describeItems(selectedPlan).join('、')}
+                    {(selectedPlan.rounds ?? 1) > 1 ? `；循环多轮，一轮跑完自动排入下一轮。` : '。'}
+                  </div>
+                )}
                 {selectedTask && (
                   <div className="task-picker-selected-box">
                     <Banner
@@ -274,7 +286,7 @@ export function QueueDialogs({
         <Layout
           header={
             <DialogHeader
-              title="应用任务预设"
+              title="应用组合方案"
               onOpenChange={(open) => !open && onPresetModalChange(null)}
               hasDivider
             />
@@ -285,18 +297,27 @@ export function QueueDialogs({
                 {presets.length === 0 ? (
                   <EmptyState
                     isCompact
-                    title="还没有预设"
-                    description="先往队列加好几个任务，再从右上菜单选「存为预设」即可。"
+                    title="还没有方案"
+                    description="先往队列加好几个任务，再从右上菜单选「存为方案」即可。"
                   />
                 ) : (
                   <div className="preset-list">
                     {presets.map((preset) => (
                       <div key={preset.id} className="preset-row">
                         <div>
-                          <div className="queue-row-name">{preset.name}</div>
-                          <div className="console-muted">
-                            包含 {preset.items.length} 个任务
+                          <div className="queue-row-name">
+                            {preset.name}
+                            {(preset.rounds ?? 1) > 1 && (
+                              <span className="console-muted"> · 循环 {preset.rounds} 轮</span>
+                            )}
                           </div>
+                          {preset.description && <div className="console-muted">{preset.description}</div>}
+                          <ol className="plan-items" data-testid={`plan-items-${preset.id}`}>
+                            {describeItems(preset).map((label, index) => (
+                              <li key={index}>{label}</li>
+                            ))}
+                          </ol>
+                          {preset.rest && <div className="console-muted">每隔几轮随机休息几分钟</div>}
                         </div>
                         <div className="console-inline-gap">
                           <Button
@@ -309,7 +330,7 @@ export function QueueDialogs({
                             }}
                           />
                           <IconButton
-                            label={`删除预设 ${preset.name}`}
+                            label={`删除方案 ${preset.name}`}
                             icon={<Trash2 size={14} />}
                             variant="ghost"
                             size="sm"
@@ -345,7 +366,7 @@ export function QueueDialogs({
         <Layout
           header={
             <DialogHeader
-              title="存为预设"
+              title="存为方案"
               onOpenChange={(open) => !open && onPresetModalChange(null)}
               hasDivider
             />
@@ -354,7 +375,7 @@ export function QueueDialogs({
             <LayoutContent>
               <div className="dialog-stack">
                 <TextInput
-                  label="预设名称"
+                  label="方案名称"
                   placeholder="例如：每日睡前套装"
                   value={presetName}
                   onChange={setPresetName}
@@ -362,6 +383,18 @@ export function QueueDialogs({
                 <div className="console-muted">
                   将保存当前队列中的 {savablePresetItems.length} 个待运行/运行中任务。
                 </div>
+                <label className="console-col" htmlFor="plan-rounds">
+                  <span>循环轮数（1 表示只跑一遍）</span>
+                  <input
+                    id="plan-rounds"
+                    className="feedback-textarea"
+                    type="number"
+                    min={1}
+                    max={9999}
+                    value={presetRounds}
+                    onChange={(event) => setPresetRounds(Number(event.target.value))}
+                  />
+                </label>
               </div>
             </LayoutContent>
           }
@@ -370,7 +403,7 @@ export function QueueDialogs({
               <div className="dialog-footer-actions">
                 <Button label="取消" variant="ghost" onClick={() => onPresetModalChange(null)} />
                 <Button
-                  label={submitting ? '保存中…' : '保存预设'}
+                  label={submitting ? '保存中…' : '保存方案'}
                   variant="primary"
                   isDisabled={submitting || !presetName.trim() || savablePresetItems.length === 0}
                   onClick={() => void handleSavePresetSubmit()}

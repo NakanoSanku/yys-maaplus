@@ -10,13 +10,11 @@ import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
-import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Plus, Trash2 } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import type {
   Device,
-  QueueItem,
   QueuePreset,
   ScheduleKind,
   ScheduleRule,
@@ -24,7 +22,6 @@ import type {
   TaskCatalogEntry,
   UiConfig,
 } from '../api/types';
-import { TimelineView } from '../components/TimelineView';
 import { ContextualTip } from '../guide/ContextualTip';
 import type { TipId } from '../guide/defaults';
 import { useBreakpoint } from '../hooks/useBreakpoint';
@@ -35,17 +32,13 @@ export interface SchedulesViewProps {
   tasks: TaskCatalogEntry[];
   presets: QueuePreset[];
   schedules: SchedulesState;
-  queuesByDevice?: Record<string, QueueItem[]>;
-  initialTab?: 'timeline' | 'list';
-  tabResetKey?: number;
-  timelineRevision?: number;
+  /** Rendered as a section of the home page instead of a page of its own. */
+  embedded?: boolean;
   uiConfig?: UiConfig;
   dismissedTips?: Set<TipId>;
   onDismissTip?: (id: TipId) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
-  onReorderQueue?: (deviceId: string, orderedIds: string[]) => Promise<void>;
-  onRemoveQueueItem?: (deviceId: string, itemId: string) => Promise<void>;
 }
 
 const WEEKDAY_NAMES = ['一', '二', '三', '四', '五', '六', '日'];
@@ -76,25 +69,27 @@ function defaultOnceDatetime(): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+// Tasks that can run in the middle of another task. Must match CUT_IN_KEYS in yys/tasks.py
+// (tests/test_console_form_options.py compares the two).
+export const CUT_IN_TASK_KEYS = new Set([
+  'sougenbi', 'spirit', 'awakening', 'personal', 'guild', 'exploration',
+  'signin', 'agency', 'mail', 'share', 'bond', 'flower', 'shop', 'weekly_shop',
+  'foster', 'bounty', 'illustration', 'courtyard_bonus',
+]);
+
 export function SchedulesView({
   devices,
   tasks,
   presets,
   schedules,
-  queuesByDevice = {},
-  initialTab = 'timeline',
-  tabResetKey,
-  timelineRevision = 0,
+  embedded = false,
   uiConfig,
   dismissedTips,
   onDismissTip,
   onRefresh,
   onNotify,
-  onReorderQueue,
-  onRemoveQueueItem,
 }: SchedulesViewProps) {
   const { isPhone } = useBreakpoint();
-  const [tab, setTab] = useState<'timeline' | 'list'>(initialTab);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>('');
   const [name, setName] = useState('');
@@ -109,13 +104,9 @@ export function SchedulesView({
   const [targetKey, setTargetKey] = useState(tasks[0]?.key ?? 'daily');
   const [times, setTimes] = useState(1);
   const [autoStart, setAutoStart] = useState(true);
+  const [cutIn, setCutIn] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (tabResetKey != null) {
-      setTab(initialTab);
-    }
-  }, [tabResetKey, initialTab]);
 
   const [fosterEnabled, setFosterEnabled] = useState(schedules.foster.auto_refoster);
   const [fosterDeviceId, setFosterDeviceId] = useState(
@@ -154,6 +145,7 @@ export function SchedulesView({
     setTargetKey(tasks[0]?.key ?? 'daily');
     setTimes(1);
     setAutoStart(true);
+    setCutIn(false);
     setModalOpen(true);
   };
 
@@ -171,6 +163,7 @@ export function SchedulesView({
     setTargetKey(rule.target_key);
     setTimes(rule.times ?? 1);
     setAutoStart(rule.auto_start);
+    setCutIn(Boolean(rule.cut_in));
     setModalOpen(true);
   };
 
@@ -184,7 +177,7 @@ export function SchedulesView({
       name.trim() ||
       (targetType === 'task'
         ? chosenTask?.name ?? '定时任务'
-        : presetById.get(targetKey)?.name ?? '定时预设');
+        : presetById.get(targetKey)?.name ?? '定时方案');
 
     setSaving(true);
     try {
@@ -206,6 +199,7 @@ export function SchedulesView({
               : 1
             : null,
         auto_start: autoStart,
+        cut_in: cutIn,
         enabled,
       });
       await onRefresh();
@@ -270,10 +264,14 @@ export function SchedulesView({
   const selectedTask = taskByKey.get(targetKey);
 
   return (
-    <div className="console-page" data-testid="schedules-view">
+    <div
+      className={embedded ? 'console-page home-schedules' : 'console-page'}
+      id={embedded ? 'home-schedules' : undefined}
+      data-testid="schedules-view"
+    >
       <div className="console-section-header">
         <div>
-          <h2 className="console-title">定时计划</h2>
+          {embedded ? <h3 className="panel-title">定时计划</h3> : <h2 className="console-title">定时计划</h2>}
           <p className="console-subtitle">到点自动加入队列并运行，适合每天定闹钟收菜或每隔几小时挂机</p>
         </div>
         <Button
@@ -307,33 +305,6 @@ export function SchedulesView({
         />
       )}
 
-      <TabList
-        value={tab}
-        onChange={(next) => setTab(next as 'timeline' | 'list')}
-        overflow="scroll"
-        hasDivider
-      >
-        <Tab value="timeline" label="时间轴" />
-        <Tab value="list" label="计划列表" />
-      </TabList>
-
-      {tab === 'timeline' ? (
-        <TimelineView
-          devices={devices}
-          tasks={tasks}
-          schedules={schedules}
-          queuesByDevice={queuesByDevice}
-          timelineRevision={timelineRevision}
-          onRefresh={onRefresh}
-          onNotify={onNotify}
-          onReorderQueue={onReorderQueue}
-          onRemoveQueueItem={onRemoveQueueItem}
-          onEditSchedule={openEditModal}
-          onToggleSchedule={handleToggleRule}
-          onOpenScheduleList={() => setTab('list')}
-        />
-      ) : (
-        <>
           {/* 寄养自动重挂 */}
           <Card padding={4}>
         <div className="panel-header-row">
@@ -395,7 +366,7 @@ export function SchedulesView({
               const targetLabel =
                 rule.target_type === 'task'
                   ? `${taskByKey.get(rule.target_key)?.name ?? rule.target_key} × ${rule.times ?? 1}`
-                  : `预设：${presetById.get(rule.target_key)?.name ?? rule.target_key}`;
+                  : `方案：${presetById.get(rule.target_key)?.name ?? rule.target_key}`;
 
               return (
                 <div key={rule.id} className="queue-row">
@@ -403,6 +374,7 @@ export function SchedulesView({
                     <div className="queue-row-title-line">
                       <span className="queue-row-name">{rule.name}</span>
                       <Badge label={KIND_LABELS[rule.kind]} variant="info" />
+                      {rule.cut_in && <Badge label="到点插队" variant="warning" />}
                       <Badge
                         label={rule.enabled ? '已启用' : '已暂停'}
                         variant={rule.enabled ? 'success' : 'neutral'}
@@ -444,8 +416,6 @@ export function SchedulesView({
           </div>
         )}
       </Card>
-        </>
-      )}
 
       <Dialog
         isOpen={modalOpen}
@@ -563,7 +533,7 @@ export function SchedulesView({
                     <SegmentedControlItem value="task" label="单个任务" />
                     <SegmentedControlItem
                       value="preset"
-                      label="任务预设"
+                      label="组合方案"
                       isDisabled={presets.length === 0}
                     />
                   </SegmentedControl>
@@ -591,7 +561,7 @@ export function SchedulesView({
                   </>
                 ) : (
                   <Selector
-                    label="选择预设"
+                    label="选择方案"
                     options={presetOptions}
                     value={targetKey}
                     onChange={setTargetKey}
@@ -603,6 +573,20 @@ export function SchedulesView({
                   value={autoStart}
                   onChange={setAutoStart}
                 />
+                <Switch
+                  label="到点插队（不等正在跑的任务结束）"
+                  value={cutIn}
+                  onChange={setCutIn}
+                />
+                {cutIn && (
+                  <p className="console-muted" data-testid="schedule-cut-in-hint">
+                    {targetType === 'preset'
+                      ? '方案包含多个任务：到点后整体排到等待队列最前面，在当前任务结束后立刻执行。'
+                      : !CUT_IN_TASK_KEYS.has(targetKey)
+                      ? '这个任务需要手动进入界面或由多个任务组成，无法中途插入：到点后排到等待队列最前面，在当前任务结束后立刻执行。'
+                      : '到点后，正在跑的探索、个人突破、寮突、业原火、御灵、觉醒会在这一轮结束时让出画面，本计划执行完再回去继续，次数不重算。其他任务不会被打断，本计划在它结束后立刻执行。'}
+                  </p>
+                )}
               </div>
             </LayoutContent>
           }

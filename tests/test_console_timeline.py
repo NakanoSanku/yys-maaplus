@@ -303,6 +303,8 @@ def test_timeline_estimates_history_median_default_and_unknown(tmp_path):
 
     svc = _make_service(tmp_path, now=now)
     try:
+        # Estimate of the composite task itself: without the plan, 'daily' is still one queue item.
+        svc.delete_preset('plan-daily')
         dev = svc.add_device({'id': 'dev1', 'name': '主力', 'serial': '127.0.0.1:16384'})
         svc.enqueue(dev['id'], task='solo', times=4)         # history median 25*4 = 100
         svc.enqueue(dev['id'], task='exploration', times=2)  # default 120*2 = 240

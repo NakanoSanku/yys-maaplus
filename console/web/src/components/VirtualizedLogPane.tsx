@@ -8,6 +8,7 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { SlidersHorizontal } from 'lucide-react';
 import { consoleApi } from '../api/client';
+import { FeedbackButton } from './FeedbackButton';
 import type { LogEntry } from '../api/types';
 
 export const LOG_ROW_HEIGHT = 24;
@@ -256,6 +257,7 @@ export function VirtualizedLogPane({
           <a href={downloadHref} download={`yys-logs-${deviceId}.txt`} style={{ textDecoration: 'none' }}>
             <Button label="下载" variant="secondary" size="sm" />
           </a>
+          {isPhone && <FeedbackButton deviceId={deviceId} isPhone />}
           {onClear && (
             <Button
               label="清空"

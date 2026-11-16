@@ -3,6 +3,25 @@ from dataclasses import dataclass
 from ..ui import locator, click
 
 
+def round_boundary(run, spec):
+    """End of a round on a settled page: another task (e.g. a due 寄养) may take the screen here.
+
+    The run keeps its counters. `resumed` restarts its phase clock, because the time another
+    task spent on screen is not time this phase was stuck.
+    """
+    from maaplus import CONTINUE, YIELD
+    if not spec.preemptible:
+        return CONTINUE
+    run.yielded = True
+    return YIELD
+
+
+def resumed(run, tick) -> None:
+    if getattr(run, 'yielded', False):
+        run.yielded = False
+        run.since = now(tick)
+
+
 def now(tick):
     return tick.context.elapsed_ms(monotonic())
 

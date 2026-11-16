@@ -24,7 +24,7 @@ ADMIN = {
 READS = {
     '/api/auth/status', '/api/health', '/api/snapshot', '/api/tasks', '/api/devices',
     '/api/devices/{device_id}/queue', '/api/presets', '/api/devices/{device_id}/screenshot',
-    '/api/devices/{device_id}/logs', '/api/devices/{device_id}/logs/download',
+    '/api/devices/{device_id}/logs', '/api/devices/{device_id}/logs/download', '/api/feedback/{filename}',
     '/api/schedules', '/api/timeline', '/api/config', '/api/ui-config', '/api/history',
     '/api/history/assets/{run_id}/{asset_path:path}', '/api/maintenance',
 }

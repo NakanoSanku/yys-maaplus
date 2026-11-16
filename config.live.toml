@@ -30,11 +30,19 @@ illustration = true
 courtyard_bonus = true
 
 [shop]
-read_only = true
+read_only = false
 [weekly_shop]
-read_only = true
+read_only = false
+# 旧版行为（2026-11-16 用户授权实际执行）
+[agency]
+one_click = true
+[bond]
+blessing = true
+blessing_text = "春风有信，花开有期"
+[illustration]
+confirm_enable = true
 [foster]
-read_only = true
+read_only = false
 strategy = "all_cards"
 max_pages = 10
 retry_seconds = 1800

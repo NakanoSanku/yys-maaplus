@@ -151,6 +151,43 @@ class FlowSettings:
 
 
 @dataclass(frozen=True)
+class AgencySettings(FlowSettings):
+    # Auto.js 庭院事务.js: 日常页签见到「完成」标记就点「一键完成」。一键完成会一起做
+    # 每日首抽免费（召唤）、宠物喂养（金币/寿司）、寮集体任务（交材料）；确认框点取消（最多 2 次）。
+    one_click: bool = False
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.one_click) is not bool:
+            raise ValueError('agency.one_click must be a boolean')
+
+
+@dataclass(frozen=True)
+class BondSettings(FlowSettings):
+    # Auto.js 一键每日.js 吉闻祝福：好友 → 吉闻 → 一键祝福，填入祝福语并提交（会向好友发送文字）。
+    blessing: bool = False
+    blessing_text: str = '春风有信，花开有期'
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.blessing) is not bool:
+            raise ValueError('bond.blessing must be a boolean')
+        if not isinstance(self.blessing_text, str) or not 1 <= len(self.blessing_text.strip()) <= 30:
+            raise ValueError('bond.blessing_text must be 1-30 characters')
+
+
+@dataclass(frozen=True)
+class IllustrationSettings(FlowSettings):
+    # Auto.js 领取邮箱.js: 出现「确定启用」（启用新插画）时点确认，再关掉分享/奖励界面。
+    confirm_enable: bool = False
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.confirm_enable) is not bool:
+            raise ValueError('illustration.confirm_enable must be a boolean')
+
+
+@dataclass(frozen=True)
 class DailySettings:
     order: tuple[str, ...] = DAILY_FLOWS
     signin: bool = True
@@ -499,12 +536,12 @@ class Settings:
     exploration: ExplorationSettings = field(default_factory=ExplorationSettings)
     daily: DailySettings = field(default_factory=DailySettings)
     signin: FlowSettings = field(default_factory=FlowSettings)
-    agency: FlowSettings = field(default_factory=FlowSettings)
+    agency: AgencySettings = field(default_factory=AgencySettings)
     mail: FlowSettings = field(default_factory=FlowSettings)
     share: FlowSettings = field(default_factory=FlowSettings)
-    bond: FlowSettings = field(default_factory=FlowSettings)
+    bond: BondSettings = field(default_factory=BondSettings)
     flower: FlowSettings = field(default_factory=FlowSettings)
-    illustration: FlowSettings = field(default_factory=FlowSettings)
+    illustration: IllustrationSettings = field(default_factory=IllustrationSettings)
     courtyard_bonus: FlowSettings = field(default_factory=FlowSettings)
     digui: DiguiSettings = field(default_factory=DiguiSettings)
     team: TeamSettings = field(default_factory=TeamSettings)

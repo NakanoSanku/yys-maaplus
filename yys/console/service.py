@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 from dataclasses import replace
+import random
 import threading
 from typing import Any, Callable
 
@@ -48,21 +49,14 @@ from .models import (
     read_json,
     write_json,
 )
+from . import plans
 from .pool import WorkerPool
 from .scheduler import ScheduleManager, same_instant
 
 
-DEFAULT_PRESETS = [
-    {
-        'id': 'preset-daily-oneclick',
-        'name': '一键日常',
-        'items': [
-            {'task': 'daily', 'times': 1},
-            {'task': 'foster', 'times': 1},
-        ],
-        'created_at': '',
-    },
-]
+# The first default preset wrapped the opaque composite task; it is replaced by the seeded plans.
+LEGACY_DEFAULT_PRESET = ('preset-daily-oneclick', [('daily', 1), ('foster', 1)])
+DEFAULT_PRESETS: list[dict[str, Any]] = []
 
 
 class ConsoleService:
@@ -97,6 +91,10 @@ class ConsoleService:
         self._devices: dict[str, DeviceConfig] = {}
         self._queues: dict[str, list[QueueItem]] = {}
         self._presets: dict[str, QueuePreset] = {}
+        self._plan_runs: dict[str, dict[str, Any]] = {}
+        self._plans_seeded = False
+        self._clock = clock or (lambda: datetime.now().astimezone())
+        self._rng = random.Random()
 
         self._load_devices()
         self._load_and_recover_queues()
@@ -177,6 +175,7 @@ class ConsoleService:
     def _load_and_recover_queues(self) -> None:
         raw = read_json(self._queues_path, {'queues': {}, 'presets': DEFAULT_PRESETS})
         recovered = False
+        interrupted: list[tuple[str, QueueItem]] = []
         with self._lock:
             self._queues = {}
             for dev_id, raw_items in (raw.get('queues') or {}).items():
@@ -188,6 +187,7 @@ class ConsoleService:
                         item.error = 'interrupted'
                         item.finished_at = item.finished_at or now_iso()
                         recovered = True
+                        interrupted.append((dev_id, item))
                         device = self._devices.get(dev_id)
                         append_queue_history(self.workspace_dir, {
                             **item.to_dict(), 'id': f'{item.id}-{item.attempt_id or "interrupted"}',
@@ -205,6 +205,28 @@ class ConsoleService:
             for p_raw in preset_rows:
                 preset = QueuePreset.from_dict(p_raw)
                 self._presets[preset.id] = preset
+            self._plan_runs = {str(k): dict(v) for k, v in (raw.get('plan_runs') or {}).items()}
+            # A plan task cut off by a restart ends its loop like any failure would; runs whose
+            # tasks are all gone from the queues can never advance again.
+            for dev_id, item in interrupted:
+                note = self._advance_plan_locked(dev_id, item)
+                if note:
+                    self.log_store.append(dev_id, level=note[0], logger_name='yys.console', kind='step',
+                                          event='plan.round', task=note[1], message=note[2])
+            live_groups = {q.group_id for queue in self._queues.values() for q in queue if q.group_id}
+            for group_id in [g for g in self._plan_runs if g not in live_groups]:
+                del self._plan_runs[group_id]
+                recovered = True
+            self._plans_seeded = bool(raw.get('plans_seeded'))
+            if not self._plans_seeded:
+                legacy_id, legacy_items = LEGACY_DEFAULT_PRESET
+                legacy = self._presets.get(legacy_id)
+                if legacy and [(i.get('task'), i.get('times')) for i in legacy.items] == legacy_items:
+                    del self._presets[legacy_id]
+                for row in plans.seed_plans(self._seed_settings()):
+                    self._presets.setdefault(row['id'], QueuePreset.from_dict(row))
+                self._plans_seeded = True
+                recovered = True
 
             if recovered or not self._queues_path.is_file():
                 self._save_queues_locked()
@@ -213,8 +235,20 @@ class ConsoleService:
         payload = {
             'queues': {dev_id: [item.to_dict() for item in items] for dev_id, items in self._queues.items()},
             'presets': [preset.to_dict() for preset in self._presets.values()],
+            'plan_runs': self._plan_runs,
+            'plans_seeded': self._plans_seeded,
         }
         write_json(self._queues_path, payload)
+
+    def _seed_settings(self) -> Settings:
+        """The first device's configuration decides what the seeded plans contain."""
+        for device in self._devices.values():
+            try:
+                path = resolve_config_path(device.config_file, self.workspace_dir)
+                return validate_toml_text(path.read_text(encoding='utf-8-sig'), path)
+            except (OSError, ValueError):
+                continue
+        return Settings()
 
     def _pop_next_pending(self, device_id: str) -> QueueItem | None:
         with self._lock:
@@ -244,8 +278,12 @@ class ConsoleService:
             if device and item.status == 'failed' and item.error:
                 device.last_error = item.error
                 self._save_devices_locked()
+            plan_note = self._advance_plan_locked(device_id, item)
             self._save_queues_locked()
             snapshot = [q.to_dict() for q in self._queues.get(device_id, [])]
+        if plan_note:
+            self.log_store.append(device_id, level=plan_note[0], logger_name='yys.console', kind='step',
+                                  event='plan.round', task=plan_note[1], message=plan_note[2])
         append_queue_history(
             self.workspace_dir,
             {
@@ -299,6 +337,8 @@ class ConsoleService:
                 'enabled_by_default': spec.enabled_by_default,
                 'takes_times': takes_times,
                 'category': category,
+                # Adding this "task" applies the plan of that id: its tasks are queued one by one.
+                'plan_id': plans.PLAN_FOR_TASK.get(spec.key, ''),
                 **get_task_info(spec.key),
             })
         return catalog
@@ -475,14 +515,18 @@ class ConsoleService:
         *,
         schedule_id: str = '',
         occurrence_id: str = '',
+        front: bool = False,
     ) -> list[dict[str, Any]]:
         """Validate everything, then add all items with one save: all of the batch or none.
 
         With an occurrence_id (a schedule firing), a batch already in the queue is not added
-        again; the call returns an empty list.
+        again; the call returns an empty list. `front` puts the batch ahead of everything still
+        waiting (right after what is running). 一键日常 / 一键绘卷 are plans: adding one queues
+        its tasks one by one as a group.
         """
         self._ensure_device(device_id)
         items: list[QueueItem] = []
+        runs: dict[str, dict[str, Any]] = {}
         for entry in entries:
             task, times, options = entry['task'], entry.get('times'), entry.get('options')
             spec = find_task(task)
@@ -492,31 +536,109 @@ class ConsoleService:
                 raise ValueError('times 必须 >= 1')
             if options:
                 raise ValueError('Task options are not supported; use the validated config editor')
-            items.append(QueueItem(
-                id=new_id('q'),
-                task=spec.key,
-                task_name=spec.name,
-                times=int(times) if times is not None else None,
-                options={},
-                status='pending',
-                created_at=now_iso(),
-                schedule_id=schedule_id,
-                occurrence_id=occurrence_id,
-            ))
+            with self._lock:
+                plan = self._presets.get(plans.PLAN_FOR_TASK.get(spec.key, ''))
+            if plan is not None and plan.items:
+                rounds = times if spec.key == 'scroll' and times else plan.rounds
+                items += self._open_run(runs, plan, device_id, rounds=rounds, schedule_id=schedule_id,
+                                        occurrence_id=occurrence_id)
+            else:
+                items.append(self._make_item(spec, times, {}, schedule_id, occurrence_id))
+        return self._commit_items(device_id, items, runs, occurrence_id=occurrence_id, front=front)
+
+    def _make_item(self, spec, times, options, schedule_id: str, occurrence_id: str, *,
+                   group: tuple[str, dict[str, Any]] | None = None) -> QueueItem:
+        return QueueItem(
+            id=new_id('q'), task=spec.key, task_name=spec.name,
+            times=int(times) if times is not None else None, options=dict(options or {}),
+            status='pending', created_at=now_iso(), schedule_id=schedule_id, occurrence_id=occurrence_id,
+            group_id=group[0] if group else '', group_name=group[1]['name'] if group else '',
+            round=group[1]['round'] if group else 0, rounds=group[1]['rounds'] if group else 0,
+        )
+
+    def _flatten_plan_items(self, preset: QueuePreset) -> list[dict[str, Any]]:
+        """A preset may still name 一键日常/一键绘卷 as an entry: put that plan's tasks in its place."""
+        flat: list[dict[str, Any]] = []
+        for entry in preset.items:
+            find_task(str(entry.get('task') or ''))
+            with self._lock:
+                inner = self._presets.get(plans.PLAN_FOR_TASK.get(entry.get('task'), ''))
+            if inner is not None and inner.id != preset.id and inner.items:
+                # 一键绘卷 ×N in a saved plan means N rounds of its tasks (as the composite task did).
+                repeat = entry.get('times') if entry.get('task') == 'scroll' and entry.get('times') else inner.rounds
+                for _ in range(max(1, int(repeat or 1))):
+                    flat += [dict(item) for item in inner.items]
+            else:
+                flat.append(dict(entry))
+        return flat
+
+    def _open_run(self, runs: dict[str, dict[str, Any]], preset: QueuePreset, device_id: str, *,
+                  rounds: int, schedule_id: str, occurrence_id: str) -> list[QueueItem]:
+        """Start a plan run and return the queue items of its first round."""
+        run = plans.new_run(name=preset.name, items=self._flatten_plan_items(preset), rounds=rounds,
+                            rest=preset.rest, device_id=device_id, schedule_id=schedule_id, rng=self._rng)
+        group_id = new_id('plan')
+        runs[group_id] = run
+        return [self._make_item(find_task(e['task']), e.get('times'), e.get('options'), schedule_id,
+                                occurrence_id, group=(group_id, run))
+                for e in plans.round_entries(run, now=self._clock(), rng=self._rng)]
+
+    def _commit_items(self, device_id: str, items: list[QueueItem], runs: dict[str, dict[str, Any]], *,
+                      occurrence_id: str, front: bool) -> list[dict[str, Any]]:
         with self._lock:
             if occurrence_id and any(item.occurrence_id == occurrence_id
                                      for queue in self._queues.values() for item in queue):
                 return []
             queue = self._queues.setdefault(device_id, [])
-            queue.extend(items)
+            position = len(queue)
+            if front:
+                position = next((i for i, old in enumerate(queue) if old.status == 'pending'), len(queue))
+            queue[position:position] = items
+            self._plan_runs.update(runs)
             try:
                 self._save_queues_locked()
             except BaseException:
-                del queue[len(queue) - len(items):]
+                del queue[position:position + len(items)]
+                for group_id in runs:
+                    self._plan_runs.pop(group_id, None)
                 raise
             snapshot = [q.to_dict() for q in queue]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         return [item.to_dict() for item in items]
+
+    def _advance_plan_locked(self, device_id: str, item: QueueItem) -> tuple[str, str, str] | None:
+        """A plan task ended: when it was the round's last one, queue the next round in its place."""
+        run = self._plan_runs.get(item.group_id) if item.group_id else None
+        if run is None:
+            return None
+        plans.note_finished(run, item, now=self._clock())
+        queue = self._queues.get(device_id, [])
+        if any(q.group_id == item.group_id and q.status not in TERMINAL_QUEUE_STATUSES for q in queue):
+            return None
+        name, done_round, rounds = run['name'], run['round'], run['rounds']
+        if run.get('broken'):
+            del self._plan_runs[item.group_id]
+            if rounds > 1:
+                return ('WARNING', name, f'「{name}」停在第 {done_round}/{rounds} 轮：{run["broken"]}，不再继续循环')
+            return None
+        if done_round >= rounds:
+            del self._plan_runs[item.group_id]
+            return ('INFO', name, f'「{name}」{rounds} 轮全部完成') if rounds > 1 else None
+        run['round'] = done_round + 1
+        entries = plans.round_entries(run, now=self._clock(), rng=self._rng)
+        new_items = [self._make_item(find_task(e['task']), e.get('times'), e.get('options'),
+                                     run.get('schedule_id', ''), '', group=(item.group_id, run))
+                     for e in entries]
+        if not new_items:
+            del self._plan_runs[item.group_id]
+            return None
+        last = max((i for i, q in enumerate(queue) if q.group_id == item.group_id), default=None)
+        if last is None:
+            last = next((i for i, q in enumerate(queue) if q.status == 'pending'), len(queue)) - 1
+        queue[last + 1:last + 1] = new_items
+        rest = new_items[0].options.get('rest_s')
+        tail = f'，先随机休息 {rest} 秒' if rest else ''
+        return ('INFO', name, f'「{name}」第 {run["round"]}/{rounds} 轮开始{tail}')
 
     def remove_queue_item(self, device_id: str, item_id: str) -> list[dict[str, Any]]:
         self._ensure_device(device_id)
@@ -528,6 +650,8 @@ class ConsoleService:
             if target.status in ('running', 'paused'):
                 raise ValueError('运行中或已暂停的任务请先停止或跳过')
             self._queues[device_id] = [item for item in queue if item.id != item_id]
+            if target.group_id and target.status not in TERMINAL_QUEUE_STATUSES:
+                self._plan_runs.pop(target.group_id, None)   # removing a waiting task ends the plan's loop
             self._save_queues_locked()
             snapshot = [q.to_dict() for q in self._queues[device_id]]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
@@ -564,6 +688,10 @@ class ConsoleService:
                 kept = [item for item in queue if item.status not in TERMINAL_QUEUE_STATUSES]
             else:
                 kept = [item for item in queue if item.status in ('running', 'paused')]
+            kept_ids = {item.id for item in kept}
+            for item in queue:
+                if item.id not in kept_ids and item.group_id and item.status not in TERMINAL_QUEUE_STATUSES:
+                    self._plan_runs.pop(item.group_id, None)
             self._queues[device_id] = kept
             self._save_queues_locked()
             snapshot = [q.to_dict() for q in kept]
@@ -597,10 +725,15 @@ class ConsoleService:
         with self._lock:
             return [preset.to_dict() for preset in self._presets.values()]
 
-    def save_preset(self, name: str, items: list[dict[str, Any]], *, preset_id: str = '') -> dict[str, Any]:
+    def save_preset(self, name: str, items: list[dict[str, Any]], *, preset_id: str = '',
+                    rounds: int = 1, rest: bool = False, description: str = '') -> dict[str, Any]:
         clean_name = name.strip()
         if not clean_name:
             raise ValueError('预设名称不能为空')
+        if type(rounds) is not int or not 1 <= rounds <= 9999:
+            raise ValueError('循环轮数必须是 1 到 9999 的整数')
+        if type(rest) is not bool:
+            raise ValueError('rest must be boolean')
         normalized_items: list[dict[str, Any]] = []
         for entry in items:
             spec = find_task(str(entry.get('task') or ''))
@@ -609,15 +742,19 @@ class ConsoleService:
             raw_times = entry.get('times')
             if raw_times is not None and (type(raw_times) is not int or raw_times < 1):
                 raise ValueError('Preset times must be a positive integer')
-            if entry.get('options'):
+            options = {key: value for key, value in dict(entry.get('options') or {}).items()
+                       if key != 'rest_s'}   # the per-round break is decided anew, not saved
+            # Only the marker that a 一键绘卷 task carries survives a round trip through the UI.
+            if options and options != {'profile': 'scroll'}:
                 raise ValueError('Task options are not supported; use the validated config editor')
             normalized_items.append({
                 'task': spec.key,
                 'times': int(raw_times) if raw_times is not None else None,
-                'options': dict(entry.get('options') or {}),
+                'options': options,
             })
         pid = preset_id.strip() or new_id('preset')
-        preset = QueuePreset(id=pid, name=clean_name, items=normalized_items, created_at=now_iso())
+        preset = QueuePreset(id=pid, name=clean_name, items=normalized_items, created_at=now_iso(),
+                             rounds=rounds, rest=rest, description=str(description or '')[:300])
         with self._lock:
             self._presets[preset.id] = preset
             self._save_queues_locked()
@@ -630,13 +767,18 @@ class ConsoleService:
             del self._presets[preset_id]
             self._save_queues_locked()
 
-    def apply_preset(self, device_id: str, preset_id: str, *, occurrence_id: str = '') -> list[dict[str, Any]]:
+    def apply_preset(self, device_id: str, preset_id: str, *, occurrence_id: str = '',
+                     front: bool = False, schedule_id: str = '') -> list[dict[str, Any]]:
+        """Queue the first round of a plan; later rounds follow as each round ends."""
+        self._ensure_device(device_id)
         with self._lock:
             preset = self._presets.get(preset_id)
             if preset is None:
                 raise KeyError(f'Unknown preset: {preset_id}')
-            items = list(preset.items)
-        return self.enqueue_batch(device_id, items, occurrence_id=occurrence_id)
+        runs: dict[str, dict[str, Any]] = {}
+        items = self._open_run(runs, preset, device_id, rounds=preset.rounds, schedule_id=schedule_id,
+                               occurrence_id=occurrence_id)
+        return self._commit_items(device_id, items, runs, occurrence_id=occurrence_id, front=front)
 
     # --- Controls & Screenshots ---
 
@@ -722,8 +864,27 @@ class ConsoleService:
             return any(item.occurrence_id == occurrence_id
                        for queue in self._queues.values() for item in queue)
 
+    def _cut_in(self, device_id: str, entry: dict[str, Any], *, schedule_id: str, occurrence_id: str) -> None:
+        """Put one task ahead of everything waiting and, if a task is running, run it inside that run."""
+        added = self.enqueue_batch(device_id, [entry], schedule_id=schedule_id,
+                                   occurrence_id=occurrence_id, front=True)
+        if not added:
+            return
+        try:
+            worker = self.pool.get(device_id)
+        except KeyError:
+            return
+        worker.interrupt(added[0]['task'], lambda: self._claim_pending(device_id, added[0]['id']),
+                         times=added[0]['times'])
+
     def _handle_schedule_trigger(self, rule: ScheduleRule, occurrence_id: str = '') -> None:
-        if rule.target_type == 'preset':
+        if rule.cut_in and rule.target_type == 'preset':
+            # A preset is several tasks: it goes to the front of the queue as a block.
+            self.apply_preset(rule.device_id, rule.target_key, occurrence_id=occurrence_id, front=True)
+        elif rule.cut_in:
+            self._cut_in(rule.device_id, {'task': rule.target_key, 'times': rule.times, 'options': rule.options},
+                         schedule_id=rule.id, occurrence_id=occurrence_id)
+        elif rule.target_type == 'preset':
             self.apply_preset(rule.device_id, rule.target_key, occurrence_id=occurrence_id)
         else:
             self.enqueue(
@@ -737,8 +898,22 @@ class ConsoleService:
         if rule.auto_start:
             self.start_device(rule.device_id)
 
+    def _claim_pending(self, device_id: str, item_id: str) -> QueueItem | None:
+        """Take one specific waiting item out of the queue order (it is about to run as a cut-in)."""
+        with self._lock:
+            for item in self._queues.get(device_id, []):
+                if item.id == item_id and item.status == 'pending':
+                    item.status = 'running'
+                    item.attempt_id = new_id('attempt')
+                    item.started_at = now_iso()
+                    self._save_queues_locked()
+                    return QueueItem.from_dict(item.to_dict())
+        return None
+
     def _handle_foster_trigger(self, foster_cfg: FosterScheduleConfig, due_iso: str, occurrence_id: str = '') -> None:
-        self.enqueue(foster_cfg.device_id, task='foster', times=1, schedule_id='foster',
+        # 寄养 is time-critical: it goes ahead of everything waiting, and if a task is running it
+        # cuts in at that task's next round boundary instead of waiting for the task to finish.
+        self._cut_in(foster_cfg.device_id, {'task': 'foster', 'times': 1}, schedule_id='foster',
                      occurrence_id=occurrence_id)
         if foster_cfg.auto_start:
             self.start_device(foster_cfg.device_id)
@@ -751,7 +926,7 @@ class ConsoleService:
 
     def upsert_schedule(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._ensure_device(str(payload.get('device_id') or ''))
-        for name in ('enabled', 'auto_start'):
+        for name in ('enabled', 'auto_start', 'cut_in'):
             if name in payload and type(payload[name]) is not bool:
                 raise ValueError(f'{name} must be boolean')
         if payload.get('times') is not None and (type(payload['times']) is not int or payload['times'] < 1):

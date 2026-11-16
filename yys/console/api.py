@@ -41,6 +41,7 @@ OPERATOR_WRITES = frozenset({
       for action in ('start', 'pause', 'resume', 'stop', 'skip')),
     ('POST', '/api/devices/{device_id}/screenshot/capture'),
     ('DELETE', '/api/devices/{device_id}/logs'),
+    ('POST', '/api/devices/{device_id}/feedback'),
     ('POST', '/api/schedules'), ('DELETE', '/api/schedules/{rule_id}'),
     ('POST', '/api/schedules/foster'), ('POST', '/api/schedules/missed/clear'),
 })
@@ -316,6 +317,9 @@ def create_app(
             str(payload.get('name') or ''),
             list(payload.get('items') or []),
             preset_id=str(payload.get('id') or ''),
+            rounds=payload.get('rounds', 1),
+            rest=payload.get('rest', False),
+            description=str(payload.get('description') or ''),
         )
 
     @app.delete('/api/presets/{preset_id}')
@@ -421,6 +425,18 @@ def create_app(
         _call(resolved_service._ensure_device, device_id)
         resolved_service.log_store.clear(device_id)
         return {'ok': True}
+
+    @app.post('/api/devices/{device_id}/feedback')
+    def create_feedback(device_id: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        from .feedback import build_feedback
+        description = str(payload.get('description') or '')[:5000]
+        return _call(build_feedback, resolved_service, device_id, description)
+
+    @app.get('/api/feedback/{filename}')
+    def download_feedback(filename: str) -> FileResponse:
+        from .feedback import resolve_feedback_file
+        target = _call(resolve_feedback_file, resolved_service.workspace_dir, filename)
+        return FileResponse(target, media_type='application/zip', filename=filename)
 
     @app.get('/api/schedules')
     def list_schedules() -> dict[str, Any]:

@@ -40,14 +40,24 @@ REGISTRY = (
 
 ROUND2_REGISTRY = (
     BattleSpec('个人突破', 'personal', Scene.PERSONAL_BREAKTHROUGH, '个人突破', ('达摩',),
-               ('阵容解锁',), ('阵容上锁',), ('个突加成结算', '个突达摩结算'), preemptible=False),
+               ('阵容解锁',), ('阵容上锁',), ('个突加成结算', '个突达摩结算')),
     BattleSpec('寮突', 'guild', Scene.GUILD_BREAKTHROUGH, '寮突', ('寮突一',),
-               ('寮突解锁',), ('寮突上锁',), ('寮突加成结算', '寮突达摩结算'), preemptible=False),
+               ('寮突解锁',), ('寮突上锁',), ('寮突加成结算', '寮突达摩结算')),
     BattleSpec('探索', 'exploration', Scene.EXPLORE_MAP, '探索', ('探索界面',),
-               ('阵容未上锁',), ('探索阵容上锁',), ('探索结算_图色', '探索结算'), preemptible=False),
+               ('阵容未上锁',), ('探索阵容上锁',), ('探索结算_图色', '探索结算')),
 )
+# 寄养 is time-critical (the slot is lost if nobody refosters), so it outranks everything else:
+# once due it takes the screen at the running task's next round boundary, then gives it back.
+INTERRUPT_PRIORITY = 50
+# Tasks that may run as a cut-in: they enter from anywhere through the navigation graph and end
+# on a page the graph can leave. Manual-entry tasks (单人副本, 六道) and composite ones
+# (一键每日, 一键绘卷) are not here; they wait their turn at the front of the queue instead.
+CUT_IN_KEYS = frozenset({'sougenbi', 'spirit', 'awakening', 'personal', 'guild', 'exploration',
+                         'signin', 'agency', 'mail', 'share', 'bond', 'flower', 'shop', 'weekly_shop',
+                         'foster', 'bounty', 'illustration', 'courtyard_bonus'})
 ROUND3_REGISTRY = tuple(
-    BattleSpec(name, key, scene, group, (), (), (), (), (), preemptible=False)
+    BattleSpec(name, key, scene, group, (), (), (), (), (), preemptible=False,
+               priority=INTERRUPT_PRIORITY if key == 'foster' else 10)
     for name, key, scene, group in (
         ('每日一签', 'signin', Scene.COURTYARD_AGENCY, '庭院事务'),
         ('庭院事务', 'agency', Scene.COURTYARD_AGENCY, '庭院事务'),
@@ -163,8 +173,10 @@ def register_flows(app, settings):
         elif spec.key in types:
             handler = types[spec.key](config, app.navigator)
             context = spec.scene
-            if spec.key in ('bond', 'illustration'):
+            if spec.key == 'illustration':
                 context = None
+            elif spec.key == 'bond':
+                context = Scene.COURTYARD
         else:
             raise ValueError(f'No flow implementation for {spec.key}')
         handle = app.task(spec.name, handler, context=context, priority=50 if spec.key == 'foster' else 10,

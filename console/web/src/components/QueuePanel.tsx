@@ -8,7 +8,7 @@ import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { PresetItemSpec, QueueItem, QueuePreset, TaskCatalogEntry } from '../api/types';
 import { QUEUE_STATUS_META, formatActionableError } from '../utils/labels';
-import { computePendingSwapOrder } from '../utils/timeline';
+import { computePendingSwapOrder } from '../utils/queueOrder';
 
 const LazyQueueDialogs = lazy(() => import('./QueueDialogs'));
 
@@ -30,7 +30,7 @@ export interface QueuePanelProps {
   onClearFinished: () => Promise<void> | void;
   onClearAll?: () => Promise<void> | void;
   onApplyPreset: (presetId: string) => Promise<void> | void;
-  onSavePreset: (name: string, items: PresetItemSpec[]) => Promise<void> | void;
+  onSavePreset: (name: string, items: PresetItemSpec[], rounds?: number) => Promise<void> | void;
   onDeletePreset: (presetId: string) => Promise<void> | void;
 }
 
@@ -87,7 +87,8 @@ export function QueuePanel({
         .map((item) => ({
           task: item.task,
           times: item.times,
-          options: item.options,
+          // rest_s is the plan's per-round break, chosen anew each run: not part of a saved plan.
+          options: Object.fromEntries(Object.entries(item.options ?? {}).filter(([key]) => key !== 'rest_s')),
         })),
     [items],
   );
@@ -116,12 +117,12 @@ export function QueuePanel({
             size="sm"
             items={[
               {
-                label: '应用预设',
+                label: '应用方案',
                 isDisabled: busy,
                 onClick: () => setPresetModal('apply'),
               },
               {
-                label: '存为预设',
+                label: '存为方案',
                 isDisabled: busy || savablePresetItems.length === 0,
                 onClick: () => setPresetModal('save'),
               },
@@ -151,7 +152,7 @@ export function QueuePanel({
           <EmptyState
             isCompact
             title="队列当前为空"
-            description="点击上方「常用任务」卡片，或点右上角「添加任务」加入要执行的项目。"
+            description="点右上角「添加任务」或「应用方案」加入要执行的项目。"
           />
         </div>
       ) : (
@@ -178,6 +179,12 @@ export function QueuePanel({
                         : `${item.completed > 0 ? item.completed : 0}/${item.times ?? 1} 次`}
                     </span>
                   </div>
+                  {item.group_name && (
+                    <div className="console-muted queue-row-plan" data-testid={`queue-plan-${item.id}`}>
+                      方案：{item.group_name}
+                      {(item.rounds ?? 0) > 1 ? ` · 第 ${item.round}/${item.rounds} 轮` : ''}
+                    </div>
+                  )}
                   {item.error && (
                     <div className="queue-row-error">{formatActionableError(item.error)}</div>
                   )}

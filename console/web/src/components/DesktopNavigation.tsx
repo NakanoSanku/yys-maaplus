@@ -1,6 +1,6 @@
 import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
-import { CalendarClock, History, Home, Settings } from 'lucide-react';
-type Page = 'home' | 'schedules' | 'history' | 'settings';
+import { Home, Settings } from 'lucide-react';
+type Page = 'home' | 'settings';
 export default function DesktopNavigation({ page, setPage, sideNavCollapsed, setSideNavCollapsed }: {
  page: Page; setPage: (page: Page) => void; sideNavCollapsed: boolean; setSideNavCollapsed: (value: boolean) => void;
 }) { return (
@@ -16,18 +16,6 @@ export default function DesktopNavigation({ page, setPage, sideNavCollapsed, set
                   icon={<Home size={16} />}
                   isSelected={page === 'home'}
                   onClick={() => setPage('home')}
-                />
-                <SideNavItem
-                  label="计划"
-                  icon={<CalendarClock size={16} />}
-                  isSelected={page === 'schedules'}
-                  onClick={() => setPage('schedules')}
-                />
-                <SideNavItem
-                  label="记录"
-                  icon={<History size={16} />}
-                  isSelected={page === 'history'}
-                  onClick={() => setPage('history')}
                 />
                 <SideNavItem
                   label="设置"

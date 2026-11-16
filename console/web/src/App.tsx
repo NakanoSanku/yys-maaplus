@@ -7,7 +7,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToastViewport, useToast } from '@astryxdesign/core/Toast';
 import { TopNav } from '@astryxdesign/core/TopNav';
 import { Theme, type ThemeMode } from '@astryxdesign/core/theme';
-import { CalendarClock, HelpCircle, History, Home, Moon, Settings, Sun } from 'lucide-react';
+import { HelpCircle, Home, Moon, Settings, Sun } from 'lucide-react';
 import { defaultThemeSlug, themes } from '../astryx-themes.js';
 import { connectConsoleWs, consoleApi } from './api/client';
 import { mergeLogEntries } from './api/logBuffer';
@@ -19,7 +19,6 @@ import type {
   PresetItemSpec,
   QueueItem,
   QueuePreset,
-  QuickActionConfig,
   SchedulesState,
   TaskCatalogEntry,
   UiConfig,
@@ -45,7 +44,6 @@ const LazyHomeView = lazy(() => import('./views/HomeView').then(module => ({ def
 const LazyDesktopNavigation = lazy(() => import('./components/DesktopNavigation'));
 const LazyFirstRunGuide = lazy(() => import('./guide/FirstRunGuide'));
 const LazySchedulesView = lazy(() => import('./views/SchedulesView'));
-const LazyHistoryView = lazy(() => import('./views/HistoryView'));
 const LazySettingsView = lazy(() => import('./views/SettingsView'));
 const LazyPairingGate = lazy(() => import('./components/PairingGate'));
 const LazyMobileDeviceSelector = lazy(() => import('./components/MobileDeviceSelector'));
@@ -58,12 +56,10 @@ function getHttpStatus(err: unknown): number | null {
   return null;
 }
 
-type PageKey = 'home' | 'schedules' | 'history' | 'settings';
+type PageKey = 'home' | 'settings';
 
 const NAV_ITEMS: Array<{ key: PageKey; label: string; title: string }> = [
   { key: 'home', label: '首页', title: 'YYS 控制台' },
-  { key: 'schedules', label: '计划', title: '定时计划' },
-  { key: 'history', label: '记录', title: '执行记录' },
   { key: 'settings', label: '设置', title: '系统设置' },
 ];
 
@@ -94,9 +90,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const { tier, isPhone } = useBreakpoint();
   const [sideNavCollapsed, setSideNavCollapsed] = useState(() => tier === 'tablet');
   const [page, setPage] = useState<PageKey>('home');
-  const [timelineRevision, setTimelineRevision] = useState(0);
-  const [schedulesTab, setSchedulesTab] = useState<'timeline' | 'list'>('timeline');
-  const [schedulesOpenNonce, setSchedulesOpenNonce] = useState(0);
   const [authState, setAuthState] = useState<AuthStatus | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [pairError, setPairError] = useState('');
@@ -171,16 +164,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     [toast],
   );
 
-  const bumpTimelineRevision = useCallback(() => {
-    setTimelineRevision((n) => n + 1);
-  }, []);
-
-  const openScheduleTimeline = useCallback(() => {
-    setSchedulesTab('timeline');
-    setSchedulesOpenNonce((n) => n + 1);
-    setPage('schedules');
-  }, []);
-
   const refreshSnapshot = useCallback(async () => {
     try {
       const snap = await consoleApi.getSnapshot();
@@ -193,7 +176,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
       setSelectedDeviceId((prev) =>
         snap.devices.some((d) => d.id === prev) ? prev : (snap.devices[0]?.id ?? ''),
       );
-      bumpTimelineRevision();
     } catch (err) {
       if (getHttpStatus(err) === 401) {
         setAuthState((prev) =>
@@ -351,7 +333,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             setSelectedDeviceId((prev) =>
               event.devices.some((d) => d.id === prev) ? prev : (event.devices[0]?.id ?? ''),
             );
-            bumpTimelineRevision();
             break;
 
           case 'devices_updated':
@@ -381,7 +362,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                   : d,
               ),
             );
-            bumpTimelineRevision();
             break;
 
           case 'queue_updated':
@@ -397,7 +377,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                   : d,
               ),
             );
-            bumpTimelineRevision();
             break;
 
           case 'log_backlog':
@@ -428,7 +407,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 true,
               );
             }
-            bumpTimelineRevision();
             break;
 
           case 'schedule_fired':
@@ -438,7 +416,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
               .getQueue(event.device_id)
               .then((res) => {
                 setQueuesByDevice((prev) => ({ ...prev, [event.device_id]: res.items }));
-                bumpTimelineRevision();
               })
               .catch(() => {});
             break;
@@ -449,7 +426,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
               .listSchedules()
               .then((next) => {
                 setSchedules(next);
-                bumpTimelineRevision();
               })
               .catch(() => {});
             break;
@@ -564,26 +540,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     });
   };
 
-  const handleQuickRun = async (
-    device: Device,
-    action: QuickActionConfig,
-    count: number,
-  ) => {
-    const wasIdle = device.worker?.state === 'idle';
-    await runDeviceOp(device.id, async () => {
-      await consoleApi.enqueue(device.id, { task: action.task_key, times: count });
-      const current = latestDevices.current.find((entry) => entry.id === device.id);
-      if (wasIdle && current?.worker?.state === 'idle') {
-        await consoleApi.controlDevice(device.id, 'start');
-        notify(`已加入并开始「${action.label}」`);
-      } else {
-        notify(`已加入排队「${action.label}」`);
-      }
-      await refreshDeviceData(device.id);
-      await refreshSnapshot();
-    });
-  };
-
   const handleEnqueue = async (
     deviceId: string,
     task: string,
@@ -593,7 +549,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     await runDeviceOp(deviceId, async () => {
       await consoleApi.enqueue(deviceId, { task, times, options });
       await refreshDeviceData(deviceId);
-      bumpTimelineRevision();
       notify('已加入任务队列');
     });
   };
@@ -602,7 +557,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.reorderQueue(deviceId, orderedIds);
       setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
-      bumpTimelineRevision();
     });
   };
 
@@ -610,7 +564,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.removeQueueItem(deviceId, itemId);
       setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
-      bumpTimelineRevision();
     });
   };
 
@@ -618,7 +571,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.retryQueueItem(deviceId, itemId);
       setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
-      bumpTimelineRevision();
     });
   };
 
@@ -626,7 +578,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.clearQueue(deviceId, onlyFinished);
       setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
-      bumpTimelineRevision();
     });
   };
 
@@ -634,16 +585,15 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.applyPreset(deviceId, presetId);
       setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
-      bumpTimelineRevision();
-      notify('预设已加入队列');
+      notify('方案已加入队列');
     });
   };
 
-  const handleSavePreset = async (name: string, items: PresetItemSpec[]) => {
+  const handleSavePreset = async (name: string, items: PresetItemSpec[], rounds = 1) => {
     try {
-      await consoleApi.savePreset({ name, items });
+      await consoleApi.savePreset({ name, items, rounds });
       await refreshSnapshot();
-      notify(`已保存预设「${name}」`);
+      notify(`已保存方案「${name}」`);
     } catch (err) {
       notify(formatActionableError(err), true);
     }
@@ -897,14 +847,11 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 busyDeviceId={busyDeviceId}
                 isPhone={isPhone}
                 canAdmin={canAdmin}
-                timelineRevision={timelineRevision}
-                onOpenTimeline={openScheduleTimeline}
                 onSelectDevice={setSelectedDeviceId}
                 onOpenGuideDeviceStep={() => handleOpenGuideAtStep(1)}
                 onGlobalControl={handleGlobalControl}
                 onDeviceControl={handleDeviceControl}
                 onToggleSafeMode={handleToggleSafeMode}
-                onQuickRun={handleQuickRun}
                 onEnqueue={handleEnqueue}
                 onReorderQueue={handleReorderQueue}
                 onRemoveQueueItem={handleRemoveQueueItem}
@@ -915,47 +862,20 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 onDeletePreset={handleDeletePreset}
                 onCaptureScreenshot={handleCaptureScreenshot}
                 onClearLogs={handleClearLogs}
+                schedulesSection={
+                  <Suspense fallback={<div className="console-muted">正在加载定时计划…</div>}>
+                    <LazySchedulesView
+                      embedded
+                      devices={devices}
+                      tasks={tasks}
+                      presets={presets}
+                      schedules={schedules}
+                      onRefresh={refreshSnapshot}
+                      onNotify={notify}
+                    />
+                  </Suspense>
+                }
               />
-              </Suspense>
-            )}
-
-            {page === 'schedules' && (
-              <Suspense
-                fallback={
-                  <div className="console-muted" style={{ padding: 24 }}>
-                    正在加载计划页面…
-                  </div>
-                }
-              >
-                <LazySchedulesView
-                  devices={devices}
-                  tasks={tasks}
-                  presets={presets}
-                  schedules={schedules}
-                  queuesByDevice={queuesByDevice}
-                  initialTab={schedulesTab}
-                  tabResetKey={schedulesOpenNonce}
-                  timelineRevision={timelineRevision}
-                  uiConfig={uiConfig}
-                  dismissedTips={dismissedTips}
-                  onDismissTip={handleDismissTip}
-                  onRefresh={refreshSnapshot}
-                  onNotify={notify}
-                  onReorderQueue={handleReorderQueue}
-                  onRemoveQueueItem={handleRemoveQueueItem}
-                />
-              </Suspense>
-            )}
-
-            {page === 'history' && (
-              <Suspense
-                fallback={
-                  <div className="console-muted" style={{ padding: 24 }}>
-                    正在加载记录页面…
-                  </div>
-                }
-              >
-                <LazyHistoryView onNotify={notify} />
               </Suspense>
             )}
 
@@ -1023,10 +943,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             const icon =
               item.key === 'home' ? (
                 <Home size={20} />
-              ) : item.key === 'schedules' ? (
-                <CalendarClock size={20} />
-              ) : item.key === 'history' ? (
-                <History size={20} />
               ) : (
                 <Settings size={20} />
               );

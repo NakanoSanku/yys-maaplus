@@ -5,6 +5,7 @@ from .state import Phase, ExitReason
 from ..navigation import Scene
 from ..steps.common import now
 from ..ui import any_hit, click, locator
+from ..logic import explain
 
 
 def step(tick, run, settings, navigator):
@@ -37,6 +38,7 @@ def step(tick, run, settings, navigator):
     elif action is search.SearchAction.SWIPE:
         search.swipe(tick)
         run.swipes += 1
+        explain(tick, f'画面里没有怪，向右滑动继续找（第 {run.swipes}/4 次）')
         run.stable_since = None
     elif action is search.SearchAction.BOSS:
         click(tick, '探索', '大怪')

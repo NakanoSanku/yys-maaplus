@@ -104,6 +104,32 @@ def foster_list_entry(tick):
     return bool(tick.click_area((1151, 58, 64, 57)))
 
 
+FRIEND_ENTER_RECLICK_MS = 3000
+
+
+def friend_barrier_entry(tick):
+    """Friend list -> friend's foster panel. Live 2026-11-16: the navigator tapped 进入结界2
+    again while the barrier was loading; the extra tap landed outside the panel that had just
+    opened and closed it. Wait between taps, like foster_list_entry."""
+    state = tick.state.setdefault('friend_barrier_entry', {'next': 0})
+    if now(tick) < state['next']:
+        return False
+    clicked = click(tick, '寄养', '进入结界2')
+    if clicked:
+        state['next'] = now(tick) + FRIEND_ENTER_RECLICK_MS
+    return clicked
+
+
+def friend_foster_panel(tick):
+    """Friend's barrier main page -> its foster panel: the 式神育成 board, at the same place as
+    in one's own barrier (BARRIER -> FOSTER)."""
+    state = tick.state.setdefault('friend_foster_panel', {'next': 0})
+    if now(tick) < state['next']:
+        return False
+    state['next'] = now(tick) + FRIEND_ENTER_RECLICK_MS
+    return bool(tick.click_area((599, 296, 31, 91)))
+
+
 def scroll_entry(tick, group, key):
     if group == '寄养' and click(tick, group, key):
         return True
@@ -140,7 +166,8 @@ def register_links(nav):
     nav.link(Scene.FOSTER, Scene.FOSTER_LIST, foster_list_entry)
     link(Scene.FOSTER_TIME, Scene.FOSTER, '寄养', '剩余时间')
     link(Scene.FOSTER_LIST, Scene.FOSTER, '寄养', '寄养返回')
-    link(Scene.FOSTER_LIST, Scene.FOSTER_FRIEND, '寄养', '进入结界2')
+    nav.link(Scene.FOSTER_LIST, Scene.FOSTER_FRIEND, friend_barrier_entry)
+    nav.link(Scene.FRIEND_BARRIER, Scene.FOSTER_FRIEND, friend_foster_panel)
     # Live 2026-11-14: 寄养返回 here leads to the friend's barrier main page, not the list.
     link(Scene.FOSTER_FRIEND, Scene.FRIEND_BARRIER, '寄养', '寄养返回')
     link(Scene.GUILD, Scene.GUILD_INFO, '每周商店', '寮信息')

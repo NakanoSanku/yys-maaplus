@@ -47,6 +47,8 @@ class ExploreRun:
     chest_return: Phase = Phase.SEARCH
     progress: battle.BattleProgress = field(default_factory=battle.BattleProgress)
     fodder: FodderReplacement | None = None
+    yielded: bool = False
+    reason: str = ''          # why the run stopped short of `times`, in words for the user
 
     def enter(self, phase, tick):
         self.phase = phase

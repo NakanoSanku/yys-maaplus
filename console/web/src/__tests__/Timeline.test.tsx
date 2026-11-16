@@ -1,7 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { Theme } from '@astryxdesign/core/theme';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultThemeSlug, themes } from '../../astryx-themes.js';
 import type {
   Device,
   HistoryItem,
@@ -59,9 +57,7 @@ vi.mock('../api/client', () => ({
 }));
 
 import App from '../App';
-import { NextUpCard } from '../components/NextUpCard';
 import { DEFAULT_UI_CONFIG } from '../guide/defaults';
-import { SchedulesView } from '../views/SchedulesView';
 
 const localIso = (year: number, month: number, day: number, hh: number, mm: number): string =>
   new Date(year, month - 1, day, hh, mm, 0).toISOString();
@@ -118,7 +114,7 @@ const SAMPLE_TASKS: TaskCatalogEntry[] = [
     summary: '自动刷取八岐大蛇十一层御魂。',
     stop_when: '完成设定次数或体力不足后结束。',
     start_screen: '庭院、探索地图或魂十一房间界面',
-    notes: '需先解锁魂十一并在游戏内配置好御魂预设队伍。',
+    notes: '需先解锁魂十一并在游戏内配置好御魂方案队伍。',
     verified: true,
   },
   {
@@ -442,12 +438,6 @@ const SAMPLE_HISTORY_ITEMS: HistoryItem[] = [
   },
 ];
 
-const wrap = (children: React.ReactNode) => (
-  <Theme theme={themes[defaultThemeSlug]} mode="light">
-    {children}
-  </Theme>
-);
-
 const originalMatchMedia = window.matchMedia;
 
 function setPhoneViewport(isPhoneWidth: boolean) {
@@ -473,7 +463,7 @@ function setPhoneViewport(isPhoneWidth: boolean) {
   });
 }
 
-describe('Timeline UI & NextUpCard', () => {
+describe('Home schedules section', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setPhoneViewport(false);
@@ -510,218 +500,18 @@ describe('Timeline UI & NextUpCard', () => {
     });
   });
 
-  it('NextUpCard renders running + next 3 items, warnings, and triggers onOpenTimeline', async () => {
-    const onOpenTimeline = vi.fn();
-    render(
-      wrap(
-        <NextUpCard
-          device={makeDevice('d1', '主机')}
-          tasks={SAMPLE_TASKS}
-          queueItems={SAMPLE_QUEUE_D1}
-          onOpenTimeline={onOpenTimeline}
-        />,
-      ),
-    );
-
-    const card = await screen.findByTestId('next-up-card');
-    expect(within(card).getByText('魂十一')).toBeInTheDocument();
-    expect(within(card).getByText(/进行中 · 约 10:15 结束/)).toBeInTheDocument();
-    expect(within(card).getByText(/约 10:15 开始 · 预计 5 分钟/)).toBeInTheDocument();
-    expect(within(card).getByText(/待点开始 · 预计 3 分钟/)).toBeInTheDocument();
-    expect(within(card).getByText(/默认禁用任务/)).toBeInTheDocument();
-    expect(within(card).queryByText('式神寄养')).not.toBeInTheDocument();
-
-    fireEvent.click(within(card).getByRole('button', { name: '查看完整时间轴' }));
-    expect(onOpenTimeline).toHaveBeenCalledTimes(1);
-  });
-
-  it('App Home -> 查看完整时间轴 navigates to 计划 and opens 时间轴 tab', async () => {
+  it('定时计划 is a section of the home page with the rule list only', async () => {
     render(<App />);
 
-    const nextUpBtn = await screen.findByRole('button', { name: '查看完整时间轴' });
-    fireEvent.click(nextUpBtn);
-
-    const timelineTab = await screen.findByRole('button', { name: '时间轴' });
-    expect(timelineTab).toHaveAttribute('aria-current', 'true');
-    expect(await screen.findByTestId('timeline-now-marker')).toBeInTheDocument();
-  });
-
-  it('TimelineView groups history, now marker, running, 今天/明天, badges, warnings, device filter & 60s refresh', async () => {
-    const intervalSpy = vi.spyOn(window, 'setInterval');
-    const devices = [makeDevice('d1', '主机'), makeDevice('d2', '副号')];
-    const onRefresh = vi.fn().mockResolvedValue(undefined);
-
-    render(
-      wrap(
-        <SchedulesView
-          devices={devices}
-          tasks={SAMPLE_TASKS}
-          presets={[]}
-          schedules={SAMPLE_SCHEDULES}
-          queuesByDevice={{ d1: SAMPLE_QUEUE_D1, d2: [] }}
-          onRefresh={onRefresh}
-          onNotify={vi.fn()}
-        />,
-      ),
-    );
-
-    expect(await screen.findByTestId('timeline-now-marker')).toHaveTextContent('现在 10:10');
-    expect(screen.getByTestId('timeline-group-history')).toBeInTheDocument();
-    expect(screen.getByTestId('timeline-group-running')).toBeInTheDocument();
-    expect(screen.getByTestId('timeline-day-今天')).toBeInTheDocument();
-    expect(screen.getByTestId('timeline-day-明天')).toBeInTheDocument();
-
-    expect(screen.getByText('计划:每日早课')).toBeInTheDocument();
-    expect(screen.getAllByText(/按历史平均/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/粗略估计/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/时长未知/).length).toBeGreaterThan(0);
-    expect(screen.getByText('需要点开始')).toBeInTheDocument();
-    expect(screen.getByText('前面任务未完成，会顺延')).toBeInTheDocument();
-    expect(screen.getByText('到期仅入队')).toBeInTheDocument();
-
-    // Check periodic refresh >= 60s and manual refresh
-    expect(intervalSpy.mock.calls.some((call) => Number(call[1]) >= 60_000)).toBe(true);
-    const initialCalls = mocks.getTimeline.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
-    await waitFor(() => expect(mocks.getTimeline.mock.calls.length).toBeGreaterThan(initialCalls));
-
-    // Device filter shown because devices.length > 1
-    const filterCombo = screen.getByRole('combobox', { name: '设备筛选' });
-    fireEvent.click(filterCombo);
-    fireEvent.click(await screen.findByRole('option', { name: '副号' }));
-    await waitFor(() => expect(mocks.getTimeline).toHaveBeenCalledWith('d2', 24));
-    intervalSpy.mockRestore();
-  });
-
-  it('Detail Drawer renders task metadata, parameters, last 5 runs, and executes queue, schedule, foster & history actions', async () => {
-    const onRefresh = vi.fn().mockResolvedValue(undefined);
-    const onReorderQueue = vi.fn().mockResolvedValue(undefined);
-    const onRemoveQueueItem = vi.fn().mockResolvedValue(undefined);
-
-    render(
-      wrap(
-        <SchedulesView
-          devices={[makeDevice('d1', '主机')]}
-          tasks={SAMPLE_TASKS}
-          presets={[]}
-          schedules={SAMPLE_SCHEDULES}
-          queuesByDevice={{ d1: SAMPLE_QUEUE_D1 }}
-          onRefresh={onRefresh}
-          onNotify={vi.fn()}
-          onReorderQueue={onReorderQueue}
-          onRemoveQueueItem={onRemoveQueueItem}
-        />,
-      ),
-    );
-
-    // 1) Open queue entry -> check metadata, params, 5 history rows, reorder & remove
-    fireEvent.click(await screen.findByTestId('timeline-card-queue-q-1'));
-    const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).getByText('做什么')).toBeInTheDocument();
-    expect(within(drawer).getByText('串联执行每日固定收菜流程。')).toBeInTheDocument();
-    expect(within(drawer).getByText('什么时候结束')).toBeInTheDocument();
-    expect(within(drawer).getByText('开始前停在')).toBeInTheDocument();
-    expect(within(drawer).getByText('注意事项')).toBeInTheDocument();
-    expect(within(drawer).getAllByText('已实测').length).toBeGreaterThan(0);
-    expect(within(drawer).getByText('skip_bounty=是')).toBeInTheDocument();
-
-    // Only 5 recent daily history rows rendered (even though 7 daily runs exist + 1 soul_11)
-    await waitFor(() => expect(mocks.listHistory).toHaveBeenCalledWith(5, 'daily', 'd1'));
-    expect(drawer.querySelectorAll('.timeline-history-row')).toHaveLength(5);
-
-    fireEvent.click(within(drawer).getByRole('button', { name: '下移' }));
-    await waitFor(() => expect(onReorderQueue).toHaveBeenCalledWith('d1', ['q-2', 'q-1']));
-
-    fireEvent.click(within(drawer).getByRole('button', { name: '删除' }));
-    const confirmDialog = await screen.findByRole('alertdialog');
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: '确认移除' }));
-    await waitFor(() => expect(onRemoveQueueItem).toHaveBeenCalledWith('d1', 'q-1'));
-
-    // 2) Open unverified task entry -> shows 未实测
-    fireEvent.click(await screen.findByTestId('timeline-card-queue-q-2'));
-    const unverifiedDrawer = await screen.findByRole('dialog');
-    expect(within(unverifiedDrawer).getAllByText('未实测').length).toBeGreaterThan(0);
-    fireEvent.click(within(unverifiedDrawer).getByRole('button', { name: '关闭' }));
-
-    // 3) Open schedule entry -> pause & edit rule
-    fireEvent.click(await screen.findByTestId('timeline-card-sched-r1'));
-    const schedDrawer = await screen.findByRole('dialog');
-    fireEvent.click(within(schedDrawer).getByRole('button', { name: '暂停此计划' }));
-    await waitFor(() =>
-      expect(mocks.upsertSchedule).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'r1', enabled: false }),
-      ),
-    );
-
-    fireEvent.click(within(schedDrawer).getByRole('button', { name: '编辑计划' }));
-    expect(await screen.findByRole('button', { name: '保存计划' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-
-    // 4) Open history failed entry -> view failure report inline (no nested drawer)
-    fireEvent.click(await screen.findByTestId('timeline-card-hist-h-fail'));
-    const histDrawer = await screen.findByRole('dialog');
-    const reportBtn = await within(histDrawer).findByRole('button', { name: '查看失败报告' });
-    fireEvent.click(reportBtn);
-    expect(await within(histDrawer).findByText('未匹配到探索灯笼')).toBeInTheDocument();
-    expect(within(histDrawer).getByText('TimeoutError: missing target')).toBeInTheDocument();
-    fireEvent.click(within(histDrawer).getByRole('button', { name: '关闭' }));
-
-    // 5) Open foster entry -> jump to 计划列表 tab
-    fireEvent.click(await screen.findByTestId('timeline-card-foster-1'));
-    const fosterDrawer = await screen.findByRole('dialog');
-    fireEvent.click(within(fosterDrawer).getByRole('button', { name: '管理寄养设置' }));
-    expect(await screen.findByRole('button', { name: '保存寄养设置' })).toBeInTheDocument();
-  });
-
-  it('opens full-screen detail sheet cleanly on phone viewport', async () => {
-    setPhoneViewport(true);
-    render(
-      wrap(
-        <SchedulesView
-          devices={[makeDevice('d1', '主机')]}
-          tasks={SAMPLE_TASKS}
-          presets={[]}
-          schedules={SAMPLE_SCHEDULES}
-          queuesByDevice={{ d1: SAMPLE_QUEUE_D1 }}
-          onRefresh={vi.fn().mockResolvedValue(undefined)}
-          onNotify={vi.fn()}
-        />,
-      ),
-    );
-
-    fireEvent.click(await screen.findByTestId('timeline-card-run-q-run'));
-    const dialog = await screen.findByRole('dialog');
-    expect(dialog).toBeInTheDocument();
-    expect(within(dialog).getByText('自动刷取八岐大蛇十一层御魂。')).toBeInTheDocument();
-  });
-
-  it('includes Chinese trace task names and orders the last five by actual time', async () => {
-    const sample = SAMPLE_HISTORY_ITEMS.find((item) => item.task === 'daily')!;
-    mocks.listHistory.mockResolvedValue({ items: [
-      { ...sample, id: 'old', task: '每日日常', timestamp: localIso(2026, 11, 15, 1, 0), duration_seconds: 11 },
-      { ...sample, id: 'new', task: '每日日常', timestamp: localIso(2026, 11, 15, 9, 0), duration_seconds: 22 },
-    ] });
-    render(wrap(<SchedulesView devices={[makeDevice('d1', '主机')]} tasks={SAMPLE_TASKS}
-      presets={[]} schedules={SAMPLE_SCHEDULES} queuesByDevice={{ d1: SAMPLE_QUEUE_D1 }}
-      onRefresh={vi.fn()} onNotify={vi.fn()} />));
-    fireEvent.click(await screen.findByTestId('timeline-card-queue-q-1'));
-    const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(dialog.querySelectorAll('.timeline-history-row')).toHaveLength(2));
-    expect(dialog.querySelector('.timeline-history-row')).toHaveTextContent('22 秒');
-  });
-
-  it('updates the open detail from refreshed entries and closes it if the entry disappears', async () => {
-    const props = { devices: [makeDevice('d1', '主机')], tasks: SAMPLE_TASKS, presets: [],
-      schedules: SAMPLE_SCHEDULES, queuesByDevice: { d1: SAMPLE_QUEUE_D1 },
-      onRefresh: vi.fn(), onNotify: vi.fn() };
-    const { rerender } = render(wrap(<SchedulesView {...props} timelineRevision={0} />));
-    fireEvent.click(await screen.findByTestId('timeline-card-run-q-run'));
-    const updated = SAMPLE_ENTRIES.map((entry) => entry.source === 'running' ? { ...entry, completed: 8 } : entry);
-    mocks.getTimeline.mockResolvedValue({ now: localIso(2026, 11, 15, 10, 10), entries: updated });
-    rerender(wrap(<SchedulesView {...props} timelineRevision={1} />));
-    await waitFor(() => expect(within(screen.getByRole('dialog')).getByText('8 / 10')).toBeInTheDocument());
-    mocks.getTimeline.mockResolvedValue({ now: localIso(2026, 11, 15, 10, 10), entries: [] });
-    rerender(wrap(<SchedulesView {...props} timelineRevision={2} />));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await screen.findByTestId('home-device-workspace');
+    expect(screen.queryByTestId('next-up-card')).not.toBeInTheDocument();
+    // No page of its own any more: the section sits inside the home workspace, rules first.
+    const section = await screen.findByTestId('schedules-view');
+    expect(screen.getByTestId('home-device-workspace')).toContainElement(section);
+    expect(screen.queryByRole('button', { name: '计划' })).not.toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: '新建计划' })).toBeInTheDocument();
+    expect(within(section).getByText('我的计划')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '时间轴' })).not.toBeInTheDocument();
   });
 });
+

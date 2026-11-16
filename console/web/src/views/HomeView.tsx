@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -13,15 +13,12 @@ import type {
   PresetItemSpec,
   QueueItem,
   QueuePreset,
-  QuickActionConfig,
   TaskCatalogEntry,
   UiConfig,
   WorkerSnapshot,
 } from '../api/types';
 import { ControlsBar, CurrentTaskProgress } from '../components/ControlsBar';
-import { NextUpCard } from '../components/NextUpCard';
 import { QueuePanel } from '../components/QueuePanel';
-import { QuickActionsGrid } from '../components/QuickActionsGrid';
 import { ContextualTip } from '../guide/ContextualTip';
 import type { TipId } from '../guide/defaults';
 import { useBreakpoint } from '../hooks/useBreakpoint';
@@ -50,8 +47,6 @@ export interface HomeViewProps {
   busyDeviceId: string | null;
   isPhone?: boolean;
   canAdmin?: boolean;
-  timelineRevision?: number;
-  onOpenTimeline?: () => void;
   onSelectDevice: (deviceId: string) => void;
   onOpenGuideDeviceStep: () => void;
   onGlobalControl: (action: 'start' | 'pause' | 'resume' | 'stop' | 'skip') => Promise<void> | void;
@@ -60,7 +55,6 @@ export interface HomeViewProps {
     action: 'start' | 'pause' | 'resume' | 'stop' | 'skip',
   ) => Promise<void> | void;
   onToggleSafeMode: (device: Device, next: boolean) => Promise<void> | void;
-  onQuickRun: (device: Device, action: QuickActionConfig, count: number) => Promise<void> | void;
   onEnqueue: (
     deviceId: string,
     task: string,
@@ -72,10 +66,12 @@ export interface HomeViewProps {
   onRetryQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
   onClearQueue: (deviceId: string, onlyFinished: boolean) => Promise<void> | void;
   onApplyPreset: (deviceId: string, presetId: string) => Promise<void> | void;
-  onSavePreset: (name: string, items: PresetItemSpec[]) => Promise<void> | void;
+  onSavePreset: (name: string, items: PresetItemSpec[], rounds?: number) => Promise<void> | void;
   onDeletePreset: (presetId: string) => Promise<void> | void;
   onCaptureScreenshot: (deviceId: string) => Promise<void> | void;
   onClearLogs: (deviceId: string) => Promise<void> | void;
+  /** 定时计划 (timeline + rules), shown under the queue. */
+  schedulesSection?: ReactNode;
 }
 
 function formatShortTime(ts?: string): string {
@@ -101,14 +97,11 @@ export function HomeView({
   busyDeviceId,
   isPhone: isPhoneProp,
   canAdmin = true,
-  timelineRevision = 0,
-  onOpenTimeline,
   onSelectDevice,
   onOpenGuideDeviceStep,
   onGlobalControl,
   onDeviceControl,
   onToggleSafeMode,
-  onQuickRun,
   onEnqueue,
   onReorderQueue,
   onRemoveQueueItem,
@@ -119,6 +112,7 @@ export function HomeView({
   onDeletePreset,
   onCaptureScreenshot,
   onClearLogs,
+  schedulesSection,
 }: HomeViewProps) {
   const breakpoint = useBreakpoint();
   const isPhone = isPhoneProp ?? breakpoint.isPhone;
@@ -198,9 +192,7 @@ export function HomeView({
 
   // Ensure at most one contextual tip renders at a time across every breakpoint.
   const eligibleTips: TipId[] = [
-    ...(activeDevice.safe_mode ? (['safe_mode'] as TipId[]) : []),
     'start_button',
-    'quick_actions',
     ...(logsOpen && !isPhone ? (['logs'] as TipId[]) : []),
   ];
   const activeTipId = eligibleTips.find((tipId) => !dismissedTips.has(tipId)) ?? null;
@@ -245,14 +237,6 @@ export function HomeView({
 
   const controlsElement = (
     <>
-      {activeTipId === 'safe_mode' && (
-        <ContextualTip
-          tipId="safe_mode"
-          uiConfig={uiConfig}
-          dismissedTips={dismissedTips}
-          onDismiss={onDismissTip}
-        />
-      )}
       {activeTipId === 'start_button' && (
         <ContextualTip
           tipId="start_button"
@@ -275,34 +259,6 @@ export function HomeView({
         onToggleSafeMode={(next) => void onToggleSafeMode(activeDevice, next)}
       />
     </>
-  );
-
-  const quickActionsCard = (
-    <Card padding={isPhone ? 3 : 4} variant="default">
-      <div className="panel-header-row">
-        <div>
-          <h3 className="panel-title">常用任务</h3>
-          <span className="console-muted">点击加入队列，空闲时自动开始</span>
-        </div>
-      </div>
-
-      {activeTipId === 'quick_actions' && (
-        <ContextualTip
-          tipId="quick_actions"
-          uiConfig={uiConfig}
-          dismissedTips={dismissedTips}
-          onDismiss={onDismissTip}
-        />
-      )}
-
-      <QuickActionsGrid
-        actions={uiConfig.quick_actions}
-        tasks={tasks}
-        workerState={snapshot.state}
-        disabled={isBusy}
-        onQuickRun={(action, count) => onQuickRun(activeDevice, action, count)}
-      />
-    </Card>
   );
 
   const queuePanelElement = (
@@ -406,16 +362,6 @@ export function HomeView({
 
       {controlsElement}
 
-      <NextUpCard
-        device={activeDevice}
-        tasks={tasks}
-        queueItems={queue}
-        timelineRevision={timelineRevision}
-        onOpenTimeline={onOpenTimeline}
-      />
-
-      {quickActionsCard}
-
       {isPhone ? (
         <>
           <Card padding={3} variant="default" data-testid="current-task-card">
@@ -425,6 +371,8 @@ export function HomeView({
           {screenshotCard}
 
           {queuePanelElement}
+
+          {schedulesSection}
 
           <Card padding={3} variant="default" data-testid="mobile-logs-entry-card">
             <button
@@ -458,6 +406,8 @@ export function HomeView({
             <div className="home-queue-col">{queuePanelElement}</div>
             <div className="home-screen-col">{screenshotCard}</div>
           </div>
+
+          {schedulesSection}
 
           <Card padding={3} variant="default" data-testid="logs-collapsible-card">
             <Collapsible

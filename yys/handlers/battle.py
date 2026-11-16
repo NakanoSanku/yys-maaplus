@@ -5,10 +5,12 @@ from enum import Enum, auto
 import logging
 from maaplus import CONTINUE, DONE, YIELD
 from ..steps.buffs import make_buff_script
-from ..steps.common import StableButton, auto_battle_step, lock_team_step, now, prepare_step
+from ..steps.common import (StableButton, auto_battle_step, lock_team_step, now, prepare_step,
+                            resumed, round_boundary)
 from ..steps.settlement import Outcome, step as settlement_step
 from ..steps.setup import make_setup
 from ..ui import click_any, locator
+from ..logic import PhaseTeller
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +40,7 @@ class BattleRun:
     since: float = 0
     error: str | None = None
     scripts: dict = field(default_factory=dict)
+    yielded: bool = False
     prepare: StableButton = field(default_factory=StableButton)
     auto: StableButton = field(default_factory=StableButton)
 
@@ -51,16 +54,48 @@ class BattleHandler:
         self.spec = spec
         self.settings = settings
         self.last_run = None
+        self._tell = PhaseTeller(self._describe)
+
+    def _describe(self, run, phase):
+        s, name = self.settings, self.spec.name
+        if phase is Phase.CONFIGURE:
+            return f'{name}：确认挑战页的设置（第 {run.completed + 1}/{s.times} 次之前）'
+        if phase is Phase.LOCK:
+            return '锁定阵容（lock_team 开启时，防止误换式神）' if s.lock_team else ''
+        if phase is Phase.BUFF:
+            buffs = '、'.join(map(str, s.buffs)) if s.buffs else ''
+            return f'开启加成：{buffs}' if buffs else '没有配置加成，跳过'
+        if phase is Phase.START:
+            return f'点「挑战」开始第 {run.completed + 1}/{s.times} 次（丢点击或没票都不会重复点）'
+        if phase is Phase.STARTING:
+            return '等进入战斗：准备阶段按钮稳定后点「准备」'
+        if phase is Phase.BATTLE:
+            return '战斗中，保持自动战斗'
+        if phase is Phase.SETTLEMENT:
+            return f'胜利，点掉结算；完成 {run.completed + 1}/{s.times} 次后决定是否继续'
+        if phase is Phase.FAILED_SETTLEMENT:
+            return '检测到失败结算：之后不再挑战，收尾后报错'
+        if phase is Phase.CLEANUP:
+            return f'收尾：关闭开启过的加成（完成 {run.completed}/{s.times} 次）'
+        if phase is Phase.FINISHED:
+            return f'{name}结束：完成 {run.completed}/{s.times} 次'
+        return ''
 
     @property
     def completed(self):
         return self.last_run.completed if self.last_run else 0
 
     def __call__(self, tick):
+        result = self._tick(tick)
+        self._tell(tick, tick.state['battle'])
+        return result
+
+    def _tick(self, tick):
         if 'battle' not in tick.state:
             tick.state['battle'] = BattleRun(since=now(tick))
         run = tick.state['battle']
         self.last_run = run
+        resumed(run, tick)
         if tick.state.pop('recovered_to_home', False):
             # Preserve confirmed completions; interrupted battles have no trusted result.
             run.scripts.clear()
@@ -133,7 +168,7 @@ class BattleHandler:
 
     def _safe(self, tick, run):
         run.enter(Phase.CONFIGURE, tick)
-        return YIELD if self.spec.preemptible else CONTINUE
+        return round_boundary(run, self.spec)
 
     def _start(self, tick, run):
         if click_any(tick, self.spec.group, self.spec.challenges):

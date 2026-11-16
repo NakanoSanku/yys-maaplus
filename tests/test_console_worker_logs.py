@@ -241,12 +241,12 @@ def test_log_ring_buffer_isolation_trace_forwarding_and_nonblocking_ws(tmp_path)
         assert all(e['device_id'] == 'dev-a' for e in a_entries)
 
         # TraceSession forwards task.* and guard.* cleanly
-        trace.write('task.start', task='单人御魂')
-        trace.write('guard.hit', task='单人御魂', reason='悬赏')
+        trace.write('task.tick', task='单人御魂', result='CONTINUE')
+        trace.write('guard.handled', task='单人御魂', guard='悬赏协作')
         trace.write('other.internal', foo='ignored')
         latest = store.query('dev-a', limit=10)
-        assert any(e['event'] == 'task.start' for e in latest)
-        assert any(e['event'] == 'guard.hit' for e in latest)
+        assert any(e['event'] == 'task.started' and e['message'] == '开始任务「单人御魂」' for e in latest)
+        assert any(e['event'] == 'guard.handled' and '悬赏协作' in e['message'] for e in latest)
         assert not any(e['event'] == 'other.internal' for e in latest)
 
         # Non-blocking queue drops oldest without stalling worker threads

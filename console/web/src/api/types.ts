@@ -29,6 +29,8 @@ export interface TaskCatalogEntry {
   start_screen?: string;
   notes?: string;
   verified?: boolean;
+  /** Set for 一键日常 / 一键绘卷: adding it queues the tasks of that plan one by one. */
+  plan_id?: string;
 }
 
 export interface QueueItem {
@@ -46,6 +48,11 @@ export interface QueueItem {
   started_at: string;
   finished_at: string;
   schedule_id: string;
+  /** Plan (组合方案) this item belongs to, and which round of it. */
+  group_id?: string;
+  group_name?: string;
+  round?: number;
+  rounds?: number;
 }
 
 export interface WorkerSnapshot {
@@ -93,6 +100,9 @@ export interface QueuePreset {
   name: string;
   items: PresetItemSpec[];
   created_at: string;
+  rounds?: number;
+  rest?: boolean;
+  description?: string;
 }
 
 export type ScheduleKind = 'daily' | 'interval' | 'once';
@@ -112,6 +122,8 @@ export interface ScheduleRule {
   options: Record<string, unknown>;
   auto_start: boolean;
   enabled: boolean;
+  /** Run at the due time inside the running task (at its next round boundary). */
+  cut_in?: boolean;
   last_run_at: string;
   next_run_at: string;
   missed_at: string;
@@ -369,4 +381,16 @@ export interface MaintenanceStatus {
   last_result: CleanupResult | null;
   running: boolean;
   usage: { runs?: number; native?: number; captures?: number };
+}
+
+export interface FeedbackBundle {
+  filename: string;
+  path: string;
+  size: number;
+  email: string;
+  subject: string;
+  body: string;
+  runs: string[];
+  skipped: string[];
+  download_url: string;
 }

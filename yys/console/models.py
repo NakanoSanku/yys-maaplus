@@ -115,6 +115,11 @@ class QueueItem:
     attempt_id: str = ''
     run_id: str = ''
     occurrence_id: str = ''  # schedule hand-off key: one occurrence adds at most one batch
+    # Set when the item belongs to a plan (组合方案): which plan run, and which round of it.
+    group_id: str = ''
+    group_name: str = ''
+    round: int = 0
+    rounds: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -141,6 +146,10 @@ class QueueItem:
             attempt_id=str(raw.get('attempt_id') or ''),
             run_id=str(raw.get('run_id') or ''),
             occurrence_id=str(raw.get('occurrence_id') or ''),
+            group_id=str(raw.get('group_id') or ''),
+            group_name=str(raw.get('group_name') or ''),
+            round=int(raw.get('round') or 0),
+            rounds=int(raw.get('rounds') or 0),
         )
 
 
@@ -150,6 +159,9 @@ class QueuePreset:
     name: str
     items: list[dict[str, Any]] = field(default_factory=list)
     created_at: str = ''
+    rounds: int = 1          # how many times the whole list is run
+    rest: bool = False       # random break every few rounds
+    description: str = ''
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -161,6 +173,9 @@ class QueuePreset:
             name=str(raw['name']),
             items=[dict(item) for item in raw.get('items') or []],
             created_at=str(raw.get('created_at') or ''),
+            rounds=max(1, int(raw.get('rounds') or 1)),
+            rest=bool(raw.get('rest', False)),
+            description=str(raw.get('description') or ''),
         )
 
 
@@ -180,6 +195,9 @@ class ScheduleRule:
     options: dict[str, Any] = field(default_factory=dict)
     auto_start: bool = True
     enabled: bool = True
+    # Run at the due time inside whatever is running (at its next round boundary) instead of
+    # after everything already in the queue.
+    cut_in: bool = False
     last_run_at: str = ''
     next_run_at: str = ''
     missed_at: str = ''
@@ -209,6 +227,7 @@ class ScheduleRule:
             options=dict(raw.get('options') or {}),
             auto_start=bool(raw.get('auto_start', True)),
             enabled=bool(raw.get('enabled', True)),
+            cut_in=bool(raw.get('cut_in', False)),
             last_run_at=str(raw.get('last_run_at') or ''),
             next_run_at=str(raw.get('next_run_at') or ''),
             missed_at=str(raw.get('missed_at') or ''),

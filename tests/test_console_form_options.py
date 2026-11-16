@@ -53,3 +53,12 @@ def test_form_shows_the_real_default_when_a_field_is_omitted(pattern, section, f
     actual = getattr(getattr(Settings(), section), field)
     expected = str(actual).lower() if isinstance(actual, bool) else str(actual)
     assert shown.group(1) == expected
+
+
+def test_schedule_form_cut_in_task_list_matches_the_back_end():
+    import re
+    from pathlib import Path
+    from yys.tasks import CUT_IN_KEYS
+    source = Path('console/web/src/views/SchedulesView.tsx').read_text(encoding='utf-8')
+    block = re.search(r'CUT_IN_TASK_KEYS = new Set\(\[(.*?)\]\)', source, re.S).group(1)
+    assert set(re.findall(r"'([a-z_]+)'", block)) == set(CUT_IN_KEYS)

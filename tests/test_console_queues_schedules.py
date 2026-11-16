@@ -223,7 +223,8 @@ def test_missed_schedules_reported_not_executed_and_foster_due_triggers_once(tmp
         assert 'iv-rule' in fired
         assert 'foster' in fired
         q = svc.get_queue('dev1')
-        assert [item['task'] for item in q] == ['awakening', 'foster']
+        # 寄养 is time-critical: it goes ahead of what is still waiting.
+        assert [item['task'] for item in q] == ['foster', 'awakening']
 
         # Second tick at same foster deadline must not duplicate foster enqueue
         fired2 = svc.scheduler.tick()

@@ -166,32 +166,7 @@ def test_risky_task_cannot_build_app_without_confirmation_even_with_safe_mode_of
         svc.close()
 
 
-@pytest.mark.parametrize('task', ['daily', 'scroll'])
-def test_composite_task_result_shape_and_counts(tmp_path, monkeypatch, task):
-    config = SAFE + '[daily]\norder=["mail"]\n[scroll]\ntimes=1\nrandom_rest=false\n'
-    def register(app, settings, overrides=None):
-        return {key: (app.task(key, lambda _tick: TaskResult.DONE), SimpleNamespace(completed=1))
-                for key in ('mail', 'exploration', 'personal')}
-    svc = build_service(tmp_path, monkeypatch, register=register, config=config)
-    save_raw_toml(tmp_path / 'config.toml', config, confirmed=True)
-    try:
-        svc.enqueue('d1', task=task, times=1)
-        svc.start_device('d1')
-        svc.pool.get('d1').join(3)
-        item = svc.get_queue('d1')[0]
-        assert item['status'] == 'done', item['error']
-        assert item['completed'] == 1
-        assert 'results' in item['result']
-        if task == 'daily':
-            assert item['result']['results']['mail']['status'] == 'completed'
-        else:
-            assert item['result']['completed_rounds'] == 1
-        history = svc.list_history()
-        assert len(history) == 1
-        assert history[0]['source'] == 'queue'
-        assert history[0]['run_id'] == item['run_id']
-    finally:
-        svc.close()
+# 一键日常 / 一键绘卷 are plans now: see tests/test_console_plans.py.
 
 
 def test_skip_before_task_claim_does_not_disappear(tmp_path, monkeypatch):

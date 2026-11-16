@@ -40,6 +40,7 @@ class RaidRun:
     prepare: StableButton = field(default_factory=StableButton)
     auto: StableButton = field(default_factory=StableButton)
     marking: Marking | None = None
+    yielded: bool = False
 
     def enter(self, phase, tick):
         self.phase = phase

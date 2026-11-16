@@ -444,7 +444,7 @@ export function DevicesDiscoveryView({
                   onChange={setFormEnabled}
                 />
                 <Switch
-                  label="默认开启安全试运行"
+                  label="安全试运行（每个任务最多 1～3 次，仅用于初次核对）"
                   value={formSafeMode}
                   onChange={setFormSafeMode}
                 />

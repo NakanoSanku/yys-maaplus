@@ -38,7 +38,6 @@ it('edits selected weekdays without enabling a disabled rule or silently making 
     target_type: 'task', target_key: 'mail', times: 1, options: {}, auto_start: false,
     next_run_at: '', last_run_at: '', missed_at: '', missed_reason: '', last_error: '' }];
   render(wrap(<SchedulesView {...props} schedules={{ ...schedules, rules }} />));
-  fireEvent.click(screen.getByRole('button', { name: '计划列表' }));
   expect(screen.getByText(/每周六、日/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '编辑' }));
   expect(screen.getByRole('checkbox', { name: '周六' })).toBeChecked();
@@ -49,11 +48,28 @@ it('edits selected weekdays without enabling a disabled rule or silently making 
 
 it('does not erase unsaved foster choices when device progress or a fresh snapshot arrives', async () => {
   const { rerender } = render(wrap(<SchedulesView {...props} />));
-  fireEvent.click(screen.getByRole('button', { name: '计划列表' }));
   fireEvent.click(screen.getByRole('switch', { name: '开启到期自动续签' }));
   fireEvent.click(screen.getByRole('switch', { name: '到期后立即自动运行' }));
   rerender(wrap(<SchedulesView {...props} devices={[{ ...device, pending_count: 3 }]}
     schedules={{ ...schedules, foster: { ...schedules.foster } }} />));
   fireEvent.click(screen.getByRole('button', { name: '保存寄养设置' }));
   await waitFor(() => expect(mocks.foster).toHaveBeenCalledWith({ auto_refoster: true, auto_start: true, device_id: 'd1' }));
+});
+
+it('saves the cut-in choice, keeps it off by default and shows it on the rule', async () => {
+  const rules: SchedulesState['rules'] = [{ id: 'r1', name: '午间邮箱', device_id: 'd1', enabled: true,
+    kind: 'daily', time_hhmm: '12:00', weekdays: [0, 1, 2, 3, 4, 5, 6], interval_minutes: 1, run_at: '',
+    target_type: 'task', target_key: 'mail', times: 1, options: {}, auto_start: true,
+    next_run_at: '', last_run_at: '', missed_at: '', missed_reason: '', last_error: '' }];
+  const { rerender } = render(wrap(<SchedulesView {...props} schedules={{ ...schedules, rules }} />));
+  expect(screen.queryByText('到点插队')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+  expect(screen.queryByTestId('schedule-cut-in-hint')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('switch', { name: /到点插队/ }));
+  expect(screen.getByTestId('schedule-cut-in-hint')).toHaveTextContent('次数不重算');
+  fireEvent.click(screen.getByRole('button', { name: '保存计划' }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1', cut_in: true })));
+
+  rerender(wrap(<SchedulesView {...props} schedules={{ ...schedules, rules: [{ ...rules[0], cut_in: true }] }} />));
+  expect(await screen.findByText('到点插队')).toBeInTheDocument();
 });

@@ -2,9 +2,9 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
+import { FeedbackButton } from './FeedbackButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
-import { Switch } from '@astryxdesign/core/Switch';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { Pause, Play, Square } from 'lucide-react';
 import type { Device, WorkerSnapshot, WorkerState } from '../api/types';
@@ -21,7 +21,7 @@ export interface ControlsBarProps {
   onResume: () => void;
   onStop: () => void;
   onSkip: () => void;
-  onToggleSafeMode: (next: boolean) => void;
+  onToggleSafeMode?: (next: boolean) => void;
 }
 
 function getPrimaryAction(
@@ -86,7 +86,7 @@ export function CurrentTaskProgress({ snapshot, deviceError = '' }: CurrentTaskP
           />
         ) : (
           <div className="console-muted" data-testid="controls-no-active-task">
-            当前没有正在执行的任务，点击常用任务或「添加任务」即可开始。
+            当前没有正在执行的任务，点队列右上角「添加任务」即可开始。
           </div>
         )}
       </div>
@@ -111,25 +111,19 @@ export function ControlsBar({
   snapshot,
   busy = false,
   isPhone = false,
-  canAdmin = true,
   onStart,
   onPause,
   onResume,
   onStop,
   onSkip,
-  onToggleSafeMode,
 }: ControlsBarProps) {
   const state = snapshot.state ?? device.worker?.state ?? 'idle';
   const meta = STATE_META[state] ?? STATE_META.idle;
   const isIdle = state === 'idle' || state === 'error';
-  const canToggleSafeMode = canAdmin && !busy && (state === 'idle' || state === 'error');
   const canStop = !busy && !isIdle && state !== 'stopping';
   const canSkip = !busy && (state === 'running' || state === 'paused');
 
   const primary = getPrimaryAction(state, busy, { onStart, onPause, onResume });
-  const safeDisabledMessage = !canAdmin
-    ? '远程手机会话不可修改安全开关，请在电脑上操作'
-    : '任务运行或暂停期间不可切换试运行模式';
 
   return (
     <Card
@@ -145,7 +139,7 @@ export function ControlsBar({
             <h2 className="controls-device-name">{device.name}</h2>
             <Badge label={meta.label} variant={meta.badgeVariant} />
             {device.safe_mode && (
-              <Tooltip content="安全试运行会限制默认本地端口并最多运行 1～3 次，适合初次核对界面与点击。">
+              <Tooltip content="安全试运行每次最多运行 1～3 次。可在「设备」页编辑这台设备时关闭。">
                 <span>
                   <Badge label="安全试运行" variant="info" />
                 </span>
@@ -157,24 +151,9 @@ export function ControlsBar({
               连接地址：{device.serial} · 配置文件：{device.config_file}
             </div>
           )}
-          {!canAdmin && (
-            <div className="console-muted controls-remote-hint" data-testid="controls-safe-mode-remote-hint">
-              安全试运行开关限制：请在电脑上操作
-            </div>
-          )}
         </div>
 
         <div className={isPhone ? 'controls-action-row is-phone' : 'controls-action-row'}>
-          {!isPhone && (
-            <Switch
-              label="安全试运行"
-              size="sm"
-              value={device.safe_mode}
-              isDisabled={!canToggleSafeMode}
-              disabledMessage={safeDisabledMessage}
-              onChange={(next) => onToggleSafeMode(next)}
-            />
-          )}
           <div className={isPhone ? 'controls-primary-wrap is-phone' : 'controls-primary-wrap'}>
             <Button
               label={primary.label}
@@ -219,6 +198,7 @@ export function ControlsBar({
               },
             ]}
           />
+          {!isPhone && <FeedbackButton deviceId={device.id} />}
         </div>
       </div>
 

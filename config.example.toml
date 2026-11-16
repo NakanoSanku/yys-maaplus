@@ -92,6 +92,14 @@ read_only = true # source's login gift can claim immediately; read-only does not
 [weekly_shop]
 read_only = true # inspect one product dialog and cancel, never All/Buy
 pages = ["特殊", "勋章", "友情页", "功勋商店"]
+# 以下三项打开后按 Auto.js 旧版实际执行，需在配置编辑器确认后才能运行。
+[agency]
+one_click = false # 旧版「一键完成」：会一起做每日首抽免费（召唤）、宠物喂养（金币/寿司）、寮集体任务；确认框点取消（最多 2 次）
+[bond]
+blessing = false # 旧版吉闻祝福：好友 → 吉闻 → 一键祝福，填入下面的祝福语并提交（会向好友发送文字）
+blessing_text = "春风有信，花开有期"
+[illustration]
+confirm_enable = false # 旧版：出现「确定启用」新插画时点确认
 [foster]
 read_only = true # final placement is irreversible for hours
 strategy = "all_cards" # all_cards / taiko_only / douyu_only

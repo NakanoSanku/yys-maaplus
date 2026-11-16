@@ -16,9 +16,9 @@ export interface ContextualTipDefinition {
 }
 
 export const GUIDE_FINISH_POINTERS: ReadonlyArray<{ title: string; detail: string }> = [
-  { title: '常用任务', detail: '在首页顶部点一下常用卡片即可开始，可随时增减次数。' },
-  { title: '计划', detail: '在「计划」里可设置每天几点、每隔多久或寄养到期提醒/重开。' },
-  { title: '设置', detail: '在「设置」里可更换设备、调整参数，或自定义常用卡片与操作提示。' },
+  { title: '任务队列', detail: '在首页队列点「添加任务」或「应用方案」，再点开始即可运行。' },
+  { title: '计划', detail: '在首页下方的「定时计划」里可设置每天几点、每隔多久或寄养到期提醒/重开。' },
+  { title: '设置', detail: '在「设置」里可更换设备、调整参数，或调整操作提示。' },
 ];
 
 export const GUIDE_EMPTY_DISCOVERY_CHECKLIST: ReadonlyArray<string> = [

@@ -16,3 +16,7 @@ console/web/node_modules/
 
 .npm-cache/
 console/web/.npm-cache/
+
+# Local runtime state: console approval receipts and editor backups
+*.console-approval
+*.bak

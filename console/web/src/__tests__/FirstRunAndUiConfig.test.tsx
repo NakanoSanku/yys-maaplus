@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultThemeSlug, themes } from '../../astryx-themes.js';
 import type { ConsoleSnapshot, Device, DiscoveredAliasGroup, TaskCatalogEntry, UiConfig } from '../api/types';
 import { App } from '../App';
-import { QuickActionsGrid } from '../components/QuickActionsGrid';
 import { DEFAULT_UI_CONFIG } from '../guide/defaults';
 import { resetMemoryStorageForTests } from '../guide/storage';
 import { GuideSettingsTab } from '../views/GuideSettingsTab';
@@ -295,56 +294,27 @@ describe('First-run guide, adaptive Home, tips & ui-config', () => {
     expect(mocks.controlGlobal).toHaveBeenCalledWith('start');
   });
 
-  it('quick-action cards enqueue configured count & auto-start when idle, and tips can be dismissed and reset', async () => {
-    const onQuickRun = vi.fn();
-    const { unmount } = render(
-      <Theme theme={themes[defaultThemeSlug]} mode="light">
-        <QuickActionsGrid
-          actions={[
-            { task_key: 'daily', label: '一键日常', default_count: 1 },
-            { task_key: 'exploration', label: '探索', default_count: 1 },
-          ]}
-          tasks={SAMPLE_TASKS}
-          workerState="idle"
-          onQuickRun={onQuickRun}
-        />
-      </Theme>,
-    );
-
-    // Increment exploration count from 1 -> 2, then click card
-    fireEvent.click(screen.getByRole('button', { name: '增加 探索 次数' }));
-    expect(screen.getByTestId('quick-count-1')).toHaveTextContent('2');
-    fireEvent.click(screen.getByRole('button', { name: /探索.*点击直接开始/ }));
-    expect(onQuickRun).toHaveBeenCalledWith(
-      { task_key: 'exploration', label: '探索', default_count: 1 },
-      2,
-    );
-    unmount();
-
+  it('tips can be dismissed and reset, and the 常用任务 cards are gone', async () => {
     // Dismissing tip in single-device App hides it; resetting restores it
     const dev1 = makeDevice('d1', '主机', true);
     mocks.snapshot.mockResolvedValue({ ...emptySnapshot, devices: [dev1] });
     render(<App />);
-    const safeTip = await screen.findByTestId('contextual-tip-safe_mode');
+    const safeTip = await screen.findByTestId('contextual-tip-start_button');
     expect(safeTip).toBeInTheDocument();
     fireEvent.click(within(safeTip).getByRole('button', { name: /不再提示/ }));
     await waitFor(() =>
-      expect(screen.queryByTestId('contextual-tip-safe_mode')).not.toBeInTheDocument(),
+      expect(screen.queryByTestId('contextual-tip-start_button')).not.toBeInTheDocument(),
     );
 
-    // Clicking quick action inside Home with an idle device enqueues and auto-starts.
-    fireEvent.click(screen.getByRole('button', { name: /探索.*点击直接开始/ }));
-    await waitFor(() =>
-      expect(mocks.enqueue).toHaveBeenCalledWith('d1', { task: 'exploration', times: 1 }),
-    );
-    expect(mocks.controlDevice).toHaveBeenCalledWith('d1', 'start');
+    expect(screen.queryByText('常用任务')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '记录' })).not.toBeInTheDocument();
 
     // Navigating to Settings -> 引导与提示 allows resetting dismissed tips & toggling global tips.
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     fireEvent.click(await screen.findByRole('button', { name: '引导与提示' }, { timeout: 4000 }));
     fireEvent.click(await screen.findByRole('button', { name: '重置所有提示' }));
     fireEvent.click(screen.getByRole('button', { name: '首页' }));
-    expect(await screen.findByTestId('contextual-tip-safe_mode')).toBeInTheDocument();
+    expect(await screen.findByTestId('contextual-tip-start_button')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     fireEvent.click(await screen.findByRole('button', { name: '引导与提示' }, { timeout: 4000 }));
@@ -357,7 +327,7 @@ describe('First-run guide, adaptive Home, tips & ui-config', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: '首页' }));
     await screen.findByTestId('home-device-workspace');
-    expect(screen.queryByTestId('contextual-tip-safe_mode')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('contextual-tip-start_button')).not.toBeInTheDocument();
   });
 
   it('edits and saves ui-config in Settings -> 引导与提示 and surfaces backend validation errors', async () => {
@@ -377,16 +347,11 @@ describe('First-run guide, adaptive Home, tips & ui-config', () => {
       </Theme>,
     );
 
-    fireEvent.change(screen.getAllByLabelText('显示名称')[0], { target: { value: '每天收菜' } });
+    expect(screen.queryByRole('button', { name: '添加卡片' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: '显示操作提示' }));
     fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
     await waitFor(() =>
-      expect(mocks.saveUiConfig).toHaveBeenCalledWith(
-        expect.objectContaining({
-          quick_actions: expect.arrayContaining([
-            expect.objectContaining({ task_key: 'daily', label: '每天收菜', default_count: 1 }),
-          ]),
-        }),
-      ),
+      expect(mocks.saveUiConfig).toHaveBeenCalledWith(expect.objectContaining({ tips_enabled: false })),
     );
     expect(onSaved).toHaveBeenCalled();
 
@@ -453,30 +418,6 @@ describe('UI simplification regressions', () => {
     expect(screen.getByRole('button', { name: '重试' })).not.toHaveAttribute('aria-disabled', 'true');
   });
 
-  it.each(['running', 'paused', 'pausing', 'starting', 'stopping', 'error'] as const)(
-    'quick action only enqueues while %s', async (state) => {
-      const device = makeDevice('d1', '主机');
-      device.worker.state = state;
-      mocks.snapshot.mockResolvedValue({ ...emptySnapshot, devices: [device] });
-      render(<App />);
-      fireEvent.click(await screen.findByRole('button', { name: /探索.*加入排队/ }));
-      await waitFor(() => expect(mocks.enqueue).toHaveBeenCalledWith('d1', { task: 'exploration', times: 1 }));
-      expect(mocks.controlDevice).not.toHaveBeenCalled();
-    },
-  );
-
-  it('does not use an idle closure to start after a pause arrives during enqueue', async () => {
-    const device = makeDevice('d1', '主机');
-    mocks.snapshot.mockResolvedValue({ ...emptySnapshot, devices: [device] });
-    let finish!: (value: unknown) => void;
-    mocks.enqueue.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: /探索.*点击直接开始/ }));
-    await act(async () => mocks.connect.mock.calls[0][0].onEvent({ type: 'device_state', ...device.worker, state: 'paused' }));
-    await act(async () => finish({ item: { id: 'new' } }));
-    expect(mocks.controlDevice).not.toHaveBeenCalled();
-  });
-
   it('guide trial adds to a paused queue without starting or resuming it', async () => {
     const props = guideProps(3);
     props.devices[0].worker.state = 'paused';
@@ -485,18 +426,6 @@ describe('UI simplification regressions', () => {
     await waitFor(() => expect(props.onStepChange).toHaveBeenCalledWith(4));
     expect(mocks.enqueue).toHaveBeenCalledWith('d1', { task: 'mail', times: 1 });
     expect(mocks.controlDevice).not.toHaveBeenCalled();
-  });
-
-  it('shows setup instructions for disabled-by-default quick tasks and disables unknown tasks', () => {
-    const task = { ...SAMPLE_TASKS[2], key: 'event', enabled_by_default: false };
-    const onRun = vi.fn();
-    render(themed(<QuickActionsGrid tasks={[task]} workerState="idle" onQuickRun={onRun}
-      actions={[{ task_key: 'event', label: '活动', default_count: 2 },
-        { task_key: 'unknown', label: '未知', default_count: 1 }]} />));
-    expect(screen.getByText(/默认未启用，请先/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /未知/ })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: /活动.*点击直接开始/ }));
-    expect(onRun).toHaveBeenCalledWith({ task_key: 'event', label: '活动', default_count: 2 }, 2);
   });
 
   it('renders the start tip and restores all UI defaults through the API', async () => {

@@ -1,4 +1,8 @@
-"""Dismiss existing agency rewards. Bulk completion is unconditionally disabled."""
+"""庭院事务. With `one_click` on, Auto.js 庭院事务.js: 日常页签 → 「完成」标记 → 一键完成 → 处理结果.
+
+Off (the default), only an already shown reward summary is dismissed: 一键完成 also runs
+每日首抽免费 (summon), 宠物喂养 (gold/sushi) and 寮集体任务 (materials).
+"""
 from maaplus import CONTINUE
 from .common import Flow, Status, navigate
 from ..navigation import Scene
@@ -6,22 +10,43 @@ from ..steps.common import now
 from ..steps.settlement import step, Outcome
 from ..ui import click, locator
 
+MAX_CANCELS = 2   # Auto.js config.取消弹窗最大次数
+
 
 class AgencyFlow(Flow):
     def run(self, s):
         pending = bool(s.tick.match(locator('庭院事务', '领取成功界面')))
-        if not pending:
-            # Round 3 evidence: 完成 labels include summon/feed/delegate actions.
-            # Neither this marker nor a zero currency price proves reward-only.
+        if not pending and not self.settings.one_click:
+            self.explain(s, '一键完成未开启（配置 [agency] one_click = false）：一键完成会一起做每日首抽免费、'
+                            '宠物喂养、寮集体任务，默认不点；直接返回庭院')
             yield from navigate(s, self.navigator, Scene.COURTYARD)
-            self.finish(Status.SKIPPED, 'bulk agency completion may summon/spend; disabled')
+            self.finish(Status.SKIPPED, '一键完成未开启（[agency] one_click = false）')
             return
+        if not pending:
+            self.explain(s, '旧版做法：进入「日常」页签，看到「完成」标记就点「一键完成」；之后确认框点取消'
+                            f'（最多 {MAX_CANCELS} 次），关掉签到卡片、欧皇、领取成功界面，再回庭院')
+            if not (yield from self.daily_tab(s)):
+                self.explain(s, '一直没认出「日常」页签或「一键完成」按钮，不点，返回庭院')
+                yield from navigate(s, self.navigator, Scene.COURTYARD)
+                self.finish(Status.SKIPPED, '未识别到日常页签')
+                return
+            if not (yield from self.wait_for(s, ('庭院事务完成', '领取成功界面'), 5_000)):
+                self.explain(s, '日常页签里没看到「完成」标记（今天的事务可能都做完了），不点一键完成')
+                yield from navigate(s, self.navigator, Scene.COURTYARD)
+                self.finish(Status.SKIPPED, '没有可完成的事务')
+                return
+            if not s.tick.match(locator('庭院事务', '领取成功界面')):
+                self.explain(s, '看到「完成」标记，点「一键完成」')
+                click(s.tick, '庭院事务', '一键完成')
+                yield CONTINUE
+                yield from s.sleep(5000)   # Auto.js waits 5 s for the claim result
         started = now(s.tick)
-        cancelled = False
+        cancels = 0
         reward = False
         while now(s.tick) - started <= self.settings.wait_timeout_ms:
-            if click(s.tick, '庭院事务', '一键完成取消'):
-                cancelled = True
+            if cancels < MAX_CANCELS and click(s.tick, '庭院事务', '一键完成取消'):
+                cancels += 1
+                self.explain(s, f'弹出确认框，按旧版点「取消」（第 {cancels}/{MAX_CANCELS} 次）')
                 yield CONTINUE
                 continue
             if step(s.tick, success=('通用达摩奖励',), failure=()) is not Outcome.NONE:
@@ -50,5 +75,31 @@ class AgencyFlow(Flow):
         else:
             raise TimeoutError('Agency result unknown')
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        self.finish(Status.SKIPPED if cancelled else Status.COMPLETED,
-                    'experience extraction cancelled' if cancelled else 'existing reward summary dismissed', reward_seen=reward)
+        if self.settings.one_click:
+            self.finish(Status.COMPLETED, '一键完成已执行' + (f'，确认框取消 {cancels} 次' if cancels else ''),
+                        reward_seen=reward, cancels=cancels)
+        else:
+            self.finish(Status.SKIPPED if cancels else Status.COMPLETED,
+                        'experience extraction cancelled' if cancels else 'existing reward summary dismissed',
+                        reward_seen=reward)
+
+    def daily_tab(self, s):
+        """Auto.js selectDailyPage: click 日常未点击 until 一键完成 shows."""
+        started = now(s.tick)
+        while now(s.tick) - started <= self.settings.wait_timeout_ms:
+            if s.tick.match(locator('庭院事务', '一键完成')) or s.tick.match(locator('庭院事务', '领取成功界面')):
+                return True
+            for key in ('庭院事务欧皇红叉', '签到界面红叉', '签到界面红叉一', '日常未点击'):
+                if click(s.tick, '庭院事务', key):
+                    break
+            yield CONTINUE
+            yield from s.sleep(500)
+        return False
+
+    def wait_for(self, s, keys, timeout):
+        started = now(s.tick)
+        while now(s.tick) - started <= timeout:
+            if any(s.tick.match(locator('庭院事务', key)) for key in keys):
+                return True
+            yield CONTINUE
+        return False

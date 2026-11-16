@@ -14,11 +14,17 @@ import uuid
 
 from maaplus.dev import TraceSession
 
+from .narration import StepNarrator, decision_name
+
 
 _LOG_CONTEXT = threading.local()
 _THREAD_ROUTES_LOCK = threading.Lock()
 _THREAD_ROUTES: dict[int, tuple[str, str, 'DeviceLogStore']] = {}
 _LOGGER_NAMES = ('maaplus', 'yys')
+# English bookkeeping from the framework; the step log says the same thing in plain words.
+_NARRATED_PREFIXES = ('task requested', 'task started', 'task completed', 'task tick failed',
+                      'task failed', 'failure report task=', 'scheduler started', 'scheduler stopped',
+                      'scheduler stop requested', 'task trigger due')
 
 
 def _safe_json_value(value: Any) -> Any:
@@ -262,6 +268,10 @@ class _ThreadContextLogHandler(logging.Handler):
         if not device_id or store is None:
             return
         try:
+            if record.name.startswith('maaplus') and str(record.msg).startswith(_NARRATED_PREFIXES):
+                return
+            if record.name == 'yys.logic':
+                return  # the same line arrives through the trace as 【逻辑】
             message = record.getMessage()
             if record.exc_info and not record.exc_text:
                 message = f'{message}\n{logging.Formatter().formatException(record.exc_info)}'
@@ -326,40 +336,31 @@ class ConsoleTraceSession(TraceSession):
         self._log_store = log_store
         self._broadcaster = broadcaster
         self._default_task = task_name
+        self._narrator = StepNarrator(self._step)
 
     def write(self, event: str, **fields: Any) -> None:
         super().write(event, **fields)
-        if not (event.startswith('task.') or event.startswith('guard.')):
+        # The log pane shows steps (see narration.py); raw per-tick events stay in run.jsonl.
+        self._narrator.feed(event, fields)
+        if not (event.startswith('task.') or event.startswith('guard.')) or is_routine_trace(event, fields):
             return
-        # Live 2026-11-14: a one-minute task produced 412 lines, almost all per-tick
-        # guard.checked IGNORE and task.tick, burying the useful lines and evicting them from
-        # the bounded ring. Routine per-tick events stay in run.jsonl only.
-        if is_routine_trace(event, fields):
-            return
-        task = str(fields.get('task') or self._default_task or '')
-        is_err = any(word in event for word in ('fail', 'error'))
-        level = 'ERROR' if is_err else 'WARNING' if event == 'guard.checked' else 'INFO'
-        self._log_store.append(
-            self._device_id,
-            level=level,
-            logger_name='maaplus.trace',
-            task=task,
-            message=_format_trace_message(event, fields),
-            kind='trace',
-            event=event,
-            fields=fields,
-        )
         self._broadcaster.publish({
             'type': 'trace',
             'device_id': self._device_id,
             'event': event,
-            'task': task,
+            'task': str(fields.get('task') or self._default_task or ''),
             'fields': _safe_json_value(fields),
         })
+
+    def _step(self, *, level: str, task: str, message: str, event: str, fields: dict[str, Any]) -> None:
+        self._log_store.append(
+            self._device_id, level=level, logger_name='yys.step', task=task or self._default_task,
+            message=message, kind='step', event=event, fields=fields,
+        )
 
 
 def is_routine_trace(event: str, fields: dict) -> bool:
     """Per-tick bookkeeping that the live log pane should not show."""
     if event == 'task.tick':
         return True
-    return event == 'guard.checked' and str(fields.get('decision', '')).upper() == 'IGNORE'
+    return event == 'guard.checked' and decision_name(fields.get('decision')) == 'IGNORE'

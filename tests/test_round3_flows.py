@@ -31,6 +31,26 @@ def test_mail_claim_only_then_graph_return(fake_clock):
     assert [name for name, _ in device.actions] == ['home', 'mail', 'confirm', 'reward', 'read']
 
 
+def test_mail_reward_popup_that_appears_late_is_dismissed_before_finishing(fake_clock):
+    # Live 2026-11-15: 一键已读 was visible before the reward popup, the mailbox was closed and the
+    # popup stayed over the courtyard, so the next task (每日一签) timed out.
+    settings = Settings()
+    home = evidence(('庭院灯笼', '加成'), ('领取邮箱', '邮箱入口图片'))
+    frames = [Frame('mail', evidence(('领取邮箱', '一键领取')), 'confirm'),
+              Frame('confirm', evidence(('领取邮箱', '全部领取确定')), 'read'),
+              Frame('read', evidence(('领取邮箱', '一键已读'), ('领取邮箱', '红叉')), 'covered'),
+              Frame('covered', evidence(('庭院灯笼', '加成'), ('领取邮箱', '获得奖励')), 'done'),
+              Frame('done', home)]
+    device = FakeDevice(frames, 'mail', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handle, handler = register_tasks(app, settings)['mail']
+        handle.submit()
+        app.run(interval=0, raise_on_failure=True)
+        assert handler.result.status is Status.COMPLETED
+    assert [name for name, _ in device.actions] == ['mail', 'confirm', 'read', 'covered']
+    assert device.current == 'done' if hasattr(device, 'current') else True
+
+
 def test_daily_runs_ordinary_tasks_once_and_resumes_after_interruption(fake_clock, tmp_path):
     settings = Settings()
     device = FakeDevice([Frame('mail', evidence(('领取邮箱', '无邮件'), ('领取邮箱', '红叉')), 'done'),
@@ -80,7 +100,7 @@ def test_agency_bulk_completion_is_never_clicked_even_with_legacy_complete_marke
         handle.submit()
         app.run(interval=0, raise_on_failure=True)
         assert handler.result.status is Status.SKIPPED
-        assert 'bulk' in handler.result.reason
+        assert 'one_click = false' in handler.result.reason
     assert device.actions == [('agency', (10, 20, 30, 40))]
 
 

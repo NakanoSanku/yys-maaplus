@@ -165,7 +165,7 @@ describe('QueuePanel', () => {
     expect(onRemove).toHaveBeenCalledWith('q1');
 
     fireEvent.click(screen.getByRole('button', { name: '队列更多操作' }));
-    fireEvent.click(await screen.findByText('应用预设'));
+    fireEvent.click(await screen.findByText('应用方案'));
     fireEvent.click(await screen.findByRole('button', { name: '应用' }));
     expect(onApplyPreset).toHaveBeenCalledWith('preset-daily-oneclick');
 
@@ -193,4 +193,43 @@ describe('QueuePanel', () => {
       if (label === '删除') expect(remove).toHaveBeenCalledWith('q1');
     });
 
+  it('shows what a plan contains, its round on each queue item, and saves a round count', async () => {
+    const onSavePreset = vi.fn();
+    const plan: QueuePreset = {
+      id: 'plan-scroll', name: '一键绘卷', created_at: '', rounds: 520, rest: true,
+      description: '探索攒突破券，个人突破用掉',
+      items: [{ task: 'solo', times: 20, options: { profile: 'scroll' } }, { task: 'golden', times: null }],
+    };
+    const items: QueueItem[] = [
+      { ...SAMPLE_ITEMS[1], id: 'a', group_id: 'g', group_name: '一键绘卷', round: 3, rounds: 520 },
+      { ...SAMPLE_ITEMS[1], id: 'b', group_id: 'h', group_name: '一键日常', round: 1, rounds: 1 },
+    ];
+    const ui = (<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1"
+      items={items} tasks={[...SAMPLE_TASKS, { ...SAMPLE_TASKS[0], key: 'scroll', name: '一键绘卷', plan_id: 'plan-scroll' }]}
+      presets={[plan]} onEnqueue={vi.fn()} onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()}
+      onClearFinished={vi.fn()} onApplyPreset={vi.fn()} onSavePreset={onSavePreset} onDeletePreset={vi.fn()} />
+    </Theme>);
+    const first = render(ui);
+    expect(screen.getByTestId('queue-plan-a')).toHaveTextContent('方案：一键绘卷 · 第 3/520 轮');
+    expect(screen.getByTestId('queue-plan-b')).toHaveTextContent('方案：一键日常');
+    expect(screen.getByTestId('queue-plan-b')).not.toHaveTextContent('轮');
+
+    fireEvent.click(screen.getByRole('button', { name: '队列更多操作' }));
+    fireEvent.click(await screen.findByText('应用方案'));
+    const list = await screen.findByTestId('plan-items-plan-scroll');
+    expect(list).toHaveTextContent('单人副本 ×20');
+    expect(list).toHaveTextContent('黄金之河');
+    expect(screen.getByText(/循环 520 轮/)).toBeInTheDocument();
+    expect(screen.getByText('每隔几轮随机休息几分钟')).toBeInTheDocument();
+    // A fresh mount for the second dialog: closing the first one with Escape raced the menu.
+    first.unmount();
+    render(ui);
+
+    fireEvent.click(screen.getByRole('button', { name: '队列更多操作' }));
+    fireEvent.click(await screen.findByText('存为方案'));
+    fireEvent.change(await screen.findByRole('textbox', { name: '方案名称' }), { target: { value: '我的循环' } });
+    fireEvent.change(screen.getByLabelText(/循环轮数/), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存方案' }));
+    expect(onSavePreset).toHaveBeenCalledWith('我的循环', expect.any(Array), 4);
+  });
 });

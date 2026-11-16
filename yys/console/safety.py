@@ -58,6 +58,9 @@ def require_config_approval(path: Path, raw: str, settings: Settings, task: str)
     raise ValueError(f'需要在配置编辑器明确确认并保存后运行 (confirmation required): {keys}')
 
 RISKY_TRUE_FIELDS = {
+    'one_click',
+    'blessing',
+    'confirm_enable',
     'auto_summon',
     'shop_buy',
     'summon_shop',

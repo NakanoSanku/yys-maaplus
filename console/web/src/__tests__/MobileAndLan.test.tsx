@@ -87,7 +87,6 @@ import { QueuePanel } from '../components/QueuePanel';
 import { DEFAULT_UI_CONFIG } from '../guide/defaults';
 import { useBreakpoint } from '../hooks/useBreakpoint';
 import { encodeQrMatrix, renderQrPathD } from '../utils/qrSvg';
-import { HistoryView } from '../views/HistoryView';
 import { StrictMode } from 'react';
 
 function makeDevice(id: string, name: string, safeMode = false) {
@@ -356,14 +355,13 @@ describe('Mobile layout and LAN pairing flows', () => {
       el.getAttribute('data-testid') || el.textContent?.slice(0, 12) || 'block',
     );
     const controlsIdx = workspace.innerHTML.indexOf('controls-bar');
-    const quickIdx = workspace.innerHTML.indexOf('常用任务');
     const progressIdx = workspace.innerHTML.indexOf('current-task-card');
     const shotIdx = workspace.innerHTML.indexOf('screenshot-card');
     const queueIdx = workspace.innerHTML.indexOf('queue-panel');
     const logsIdx = workspace.innerHTML.indexOf('mobile-logs-entry-card');
     expect(controlsIdx).toBeGreaterThan(-1);
-    expect(controlsIdx).toBeLessThan(quickIdx);
-    expect(quickIdx).toBeLessThan(progressIdx);
+    expect(workspace.innerHTML.indexOf('常用任务')).toBe(-1);
+    expect(controlsIdx).toBeLessThan(progressIdx);
     expect(progressIdx).toBeLessThan(shotIdx);
     expect(shotIdx).toBeLessThan(queueIdx);
     expect(queueIdx).toBeLessThan(logsIdx);
@@ -381,9 +379,8 @@ describe('Mobile layout and LAN pairing flows', () => {
     fireEvent.click(screen.getByRole('button', { name: '筛选' }));
     expect(await screen.findByPlaceholderText('筛选关键词或任务名...')).toBeInTheDocument();
 
-    // Switch bottom nav tabs cleanly
-    fireEvent.click(screen.getByRole('button', { name: '记录' }));
-    expect(await screen.findByText('执行记录')).toBeInTheDocument();
+    // Bottom nav: 首页 and 设置 only (记录 was removed)
+    expect(Array.from(bottomNav.querySelectorAll('button')).map((b) => b.textContent)).toEqual(['首页', '设置']);
   });
 
   it('queues contextual tips strictly one at a time in priority order', async () => {
@@ -397,21 +394,15 @@ describe('Mobile layout and LAN pairing flows', () => {
     });
 
     render(<App />);
-    // Only safe_mode tip shows first (not start_button or quick_actions simultaneously)
-    expect(await screen.findByTestId('contextual-tip-safe_mode')).toBeInTheDocument();
-    expect(screen.queryByTestId('contextual-tip-start_button')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('contextual-tip-quick_actions')).not.toBeInTheDocument();
-
-    // Dismiss safe_mode -> start_button becomes active
-    fireEvent.click(screen.getByRole('button', { name: /不再提示/ }));
+    // Safe trial no longer has a banner of its own: start_button is the first tip, alone.
     expect(await screen.findByTestId('contextual-tip-start_button')).toBeInTheDocument();
     expect(screen.queryByTestId('contextual-tip-safe_mode')).not.toBeInTheDocument();
     expect(screen.queryByTestId('contextual-tip-quick_actions')).not.toBeInTheDocument();
 
-    // Dismiss start_button -> quick_actions becomes active
+    // Dismiss start_button -> no further home tip (the 常用任务 tip went with its cards)
     fireEvent.click(screen.getByRole('button', { name: /不再提示/ }));
-    expect(await screen.findByTestId('contextual-tip-quick_actions')).toBeInTheDocument();
-    expect(screen.queryByTestId('contextual-tip-start_button')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('contextual-tip-start_button')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('contextual-tip-quick_actions')).not.toBeInTheDocument();
   });
 
   it('automatically strips ?pair= from URL, calls pair endpoint, and handles unpaired PairingGate', async () => {
@@ -466,8 +457,8 @@ describe('Mobile layout and LAN pairing flows', () => {
 
     render(<App />);
     await screen.findByTestId('home-device-workspace');
-    // Remote phone shows "请在电脑上操作" note in ControlsBar
-    expect(screen.getByText(/请在电脑上操作/)).toBeInTheDocument();
+    // The safe-trial switch (and its "请在电脑上操作" note) is no longer on the home page.
+    expect(screen.queryByText(/安全试运行开关限制/)).not.toBeInTheDocument();
 
     // Settings hides "手机访问" tab and shows read-only admin notices
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
@@ -503,7 +494,7 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(await screen.findByText('http://192.168.1.50:8765/?pair=newtok')).toBeInTheDocument();
   });
 
-  it('renders per-row MoreMenu on QueuePanel and card list on HistoryView in phone mode', async () => {
+  it('renders per-row MoreMenu on QueuePanel in phone mode', async () => {
     installViewportMock(360);
     mocks.listHistory.mockResolvedValue({
       items: [
@@ -580,13 +571,11 @@ describe('Mobile layout and LAN pairing flows', () => {
           onSavePreset={vi.fn()}
           onDeletePreset={vi.fn()}
         />
-        <HistoryView onNotify={vi.fn()} />
       </Theme>,
     );
 
     expect(screen.getByRole('button', { name: '操作 一键日常' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '移除 一键日常' })).not.toBeInTheDocument();
-    expect(await screen.findByTestId('mobile-history-list')).toBeInTheDocument();
   });
 
   it('uses collapsed SideNav on tablet (768-1023px) without phone bottom tab bar', async () => {
@@ -691,7 +680,7 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(mocks.saveUiConfig).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '引导与提示' }));
     expect(await screen.findByRole('switch', { name: '显示操作提示' })).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByRole('button', { name: '添加卡片' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: '保存设置' })).toHaveAttribute('aria-disabled', 'true');
   });
 
 });

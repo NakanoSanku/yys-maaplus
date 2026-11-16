@@ -6,6 +6,7 @@ import type {
   CreateConfigFromExampleResponse,
   DeviceConfig,
   DiscoveredAliasGroup,
+  FeedbackBundle,
   HistoryItem,
   LanInfo,
   LogEntry,
@@ -158,7 +159,7 @@ export const consoleApi = {
       { method: 'DELETE' },
     ),
 
-  savePreset: (payload: { id?: string; name: string; items: PresetItemSpec[] }) =>
+  savePreset: (payload: { id?: string; name: string; items: PresetItemSpec[]; rounds?: number; rest?: boolean }) =>
     requestJson<QueuePreset>('/api/presets', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -220,6 +221,12 @@ export const consoleApi = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return `/api/devices/${encodeURIComponent(deviceId)}/logs/download${suffix}`;
   },
+
+  createFeedback: (deviceId: string, description: string) =>
+    requestJson<FeedbackBundle>(`/api/devices/${encodeURIComponent(deviceId)}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify({ description }),
+    }),
 
   clearLogs: (deviceId: string) =>
     requestJson<{ ok: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/logs`, {

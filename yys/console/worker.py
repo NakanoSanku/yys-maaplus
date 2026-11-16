@@ -12,7 +12,7 @@ from maaplus import InstanceManager
 from ..bootstrap import _build_app, device_lease, resolve_device_identity
 from ..diagnostics import install_live_observer
 from ..settings import Settings, load as load_settings
-from ..tasks import find_task, register_tasks
+from ..tasks import CUT_IN_KEYS, INTERRUPT_PRIORITY, SCROLL, find_task, register_tasks
 from .config_store import prepare_task_settings, resolve_config_path, validate_toml_text
 from .paths import validate_adb_path
 from .safety import require_config_approval
@@ -78,6 +78,13 @@ class DeviceWorker:
         self._active_app: Any = None
         self._raw_screenshot_fn: Callable[[], Any] | None = None
         self._progress_reader: Any = None
+        # Cut-in runs (a due 寄养 inside the running task). Lock order: _interrupt_lock, then
+        # the worker lock or the service lock, never the other way round.
+        self._interrupt_lock = threading.RLock()
+        self._injectable: dict[str, Any] | None = None
+        self._interrupt: dict[str, Any] | None = None
+        self._interrupt_names: set[str] = set()
+        self._active_config: tuple[Any, str, Settings] | None = None
         self._in_tick = False
         self._stop_requested = False
         self._skip_requested = False
@@ -86,6 +93,103 @@ class DeviceWorker:
         self._closed = False
         self._last_screenshot_png: bytes | None = None
         self._last_screenshot_at = ''
+
+    def interrupt(self, key: str, claim: Callable[[], QueueItem | None], *, times: int | None = None) -> bool:
+        """Run task `key` inside the task that is running now, instead of after the whole queue item.
+
+        The task is submitted to the live scheduler with its (higher) priority. The running task
+        hands the screen over at its next round boundary, keeps its counters, and is navigated
+        back and resumed when the cut-in task is done. Returns False when nothing suitable is
+        running; the caller then leaves the item in the queue.
+        """
+        with self._interrupt_lock:
+            with self._lock:
+                tasks, current, config = self._injectable, self._current_item, self._active_config
+                if (tasks is None or current is None or config is None or key not in tasks
+                        or key not in CUT_IN_KEYS or current.task == key or self._device.safe_mode
+                        or self._interrupt is not None or self._stop_requested or self._skip_requested):
+                    return False
+                handle, handler = tasks[key]
+                host_name, run_id = current.task_name, current.run_id
+            # The same gates a queued run passes: risky switches of this task must be approved,
+            # and the requested count must be something this handler can honour.
+            try:
+                require_config_approval(config[0], config[1], config[2], key)
+            except ValueError:
+                return False
+            task_settings = getattr(handler, 'settings', None)
+            if times is not None and hasattr(task_settings, 'times'):
+                handler.settings = replace(task_settings, times=times)
+            elif times not in (None, 1):
+                return False
+            item = claim()
+            if item is None:
+                return False
+            item.run_id = run_id
+            # Scheduler tasks are immutable and tracked by object: a copy with the cut-in priority
+            # keeps the name (guards key on it) and the handler, and outranks the running task.
+            if handle.task.priority < INTERRUPT_PRIORITY:
+                handle = type(handle)(handle.scheduler, replace(handle.task, priority=INTERRUPT_PRIORITY))
+            entry = {'item': item, 'handle': handle, 'handler': handler, 'submitted': False}
+            self._interrupt = entry
+            self._interrupt_names.add(handle.task.name)
+        self._log_store.append(
+            self._device.id, logger_name='yys.console', task=item.task_name, kind='step', event='task.cut_in',
+            message=f'「{item.task_name}」到点：等「{host_name}」这一轮结束后插队执行，完成后回到「{host_name}」继续')
+        try:
+            handle.submit()
+            entry['submitted'] = True
+        except Exception as exc:  # the run ended in between: the item goes back to the queue
+            self._log_store.append(self._device.id, level='WARNING', logger_name='yys.console',
+                                   task=item.task_name, message=f'插队没有成功，改为排队执行: {exc}')
+            self._settle_interrupt(final=True)
+            return False
+        self._notify_item(self._device.id, item)
+        return True
+
+    def _rest(self, device_id: str, item: QueueItem, seconds: int) -> None:
+        """The random break between plan rounds; stop and skip end it at once."""
+        self._log_store.append(device_id, logger_name='yys.console', kind='step', event='plan.rest',
+                               task=item.group_name or item.task_name, message=f'随机休息 {seconds} 秒后继续')
+        import time
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            with self._lock:
+                if self._stop_requested or self._skip_requested:
+                    raise SkipTaskInterrupt()
+            time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
+
+    def _settle_interrupt(self, *, final: bool = False) -> None:
+        """Record the cut-in task's outcome once it ends; at the end of the run, requeue it if it never ran."""
+        from maaplus import TaskStatus
+        with self._interrupt_lock:
+            entry = self._interrupt
+            if entry is None:
+                return
+            item, handle, handler = entry['item'], entry['handle'], entry['handler']
+            status = handle.status if entry['submitted'] else None
+            if status in (TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.CANCELLED):
+                failure = handle.failure
+                result = getattr(handler, 'result', None)
+                item.completed = int(getattr(handler, 'completed', 0) or 0)
+                if result is not None and hasattr(result, 'json'):
+                    item.result = result.json()
+                flow_failed = getattr(getattr(result, 'status', None), 'name', '') == 'FAILED'
+                if failure is not None:
+                    item.status, item.error = 'failed', str(failure.error)
+                elif flow_failed:
+                    item.status, item.error = 'failed', getattr(result, 'reason', '') or 'flow failed'
+                elif status is TaskStatus.CANCELLED:
+                    item.status, item.error = 'cancelled', 'stopped by user'
+                else:
+                    item.status = 'done'
+                item.finished_at = now_iso()
+                self._interrupt = None
+                self._notify_item(self._device.id, item, finished=True)
+            elif final:
+                item.status, item.started_at, item.run_id = 'pending', '', ''
+                self._interrupt = None
+                self._notify_item(self._device.id, item)
 
     def update_device(self, device: DeviceConfig) -> None:
         with self._lock:
@@ -389,6 +493,8 @@ class DeviceWorker:
                     if changed or paused:
                         self._notify_item(self._device.id, item)
                         self._emit_state()
+                    if self._interrupt is not None:
+                        self._settle_interrupt()
 
         app.scheduler = ConsoleScheduler.wrap(app.scheduler, tick_scope=tick_scope, on_started=started)
         return app
@@ -432,8 +538,16 @@ class DeviceWorker:
                 if device.adb_path and settings.device.adb_path != device.adb_path:
                     settings = replace(settings, device=replace(settings.device, adb_path=device.adb_path))
 
+                rest_seconds = int(item.options.get('rest_s') or 0)
+                if rest_seconds > 0:
+                    self._rest(device.id, item, rest_seconds)
+                base_settings = settings
+                if item.options.get('profile') == 'scroll' and spec.key in ('exploration', 'personal', 'guild'):
+                    # A task of the 一键绘卷 plan: same budgets and "stop when tickets are full"
+                    # rule the composite task applied.
+                    base_settings, _ = prepare_task_settings(settings, SCROLL, None)
                 effective_settings, overrides = prepare_task_settings(
-                    settings, spec, item.times, device_serial=device.serial, safe_mode=device.safe_mode,
+                    base_settings, spec, item.times, device_serial=device.serial, safe_mode=device.safe_mode,
                 )
                 require_config_approval(config_path, raw_toml, settings, spec.key)
                 debug_images = 'hits' if device.safe_mode else 'on_failure'
@@ -441,6 +555,7 @@ class DeviceWorker:
                 task_app = self._instrument_app(app, item)
                 with self._lock:
                     self._active_app = app
+                    self._active_config = (config_path, raw_toml, settings)
                 state_root = initialize_device_state(self._workspace_dir, device.identity)
                 with journal_scope(state_root):
                     tasks = register_tasks(task_app, effective_settings, overrides=overrides)
@@ -490,10 +605,31 @@ class DeviceWorker:
                     handle, handler = tasks[spec.key]
                     self._progress_reader = handler
                     handle.submit()
-                    run_managed(interval=effective_settings.device.interval_ms, raise_on_failure=True)
+                    with self._interrupt_lock:
+                        self._interrupt_names = set()
+                        self._injectable = tasks      # a due 寄养 may now cut in (see interrupt())
+                    run_managed(interval=effective_settings.device.interval_ms, raise_on_failure=False)
+                    with self._interrupt_lock:
+                        self._injectable = None
+                        self._settle_interrupt(final=True)
+                        cut_in = set(self._interrupt_names)
+                    # A cut-in task that failed is reported on its own queue item, not on this one.
+                    own_failures = tuple(f for f in app.failures if f.task_name not in cut_in)
+                    if own_failures:
+                        from maaplus import TaskFailedError
+                        raise TaskFailedError(own_failures)
                     with self._lock:
                         item.completed = int(getattr(handler, 'completed', item.completed))
                     result_obj = getattr(handler, 'result', None)
+                    reason = getattr(getattr(handler, 'last_run', None), 'reason', '')
+                    if result_obj is None and reason:
+                        with self._lock:
+                            item.result = {'reason': str(reason)}   # e.g. 寮突 already beaten today
+                    if reason and item.times and item.completed < item.times:
+                        self._log_store.append(
+                            device.id, level='WARNING', logger_name='yys.step', kind='step', event='task.short',
+                            task=item.task_name,
+                            message=f'「{item.task_name}」只完成 {item.completed}/{item.times} 次就停下：{reason}')
                     if result_obj is not None and hasattr(result_obj, 'json'):
                         with self._lock:
                             item.result = result_obj.json()
@@ -540,6 +676,10 @@ class DeviceWorker:
                                 status=item.status, error=item.error)
                 except Exception:
                     pass
+                with self._interrupt_lock:
+                    self._injectable = None
+                    self._active_config = None
+                    self._settle_interrupt(final=True)
                 with self._tick_lock:
                     with self._lock:
                         self._active_app = None
