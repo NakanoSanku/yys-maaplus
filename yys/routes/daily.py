@@ -1,9 +1,9 @@
 """Legacy daily/foster routes; live confidence is documented separately."""
+from yys.ui.screens.daily.gallery import GalleryUI
 from ..navigation import Scene
 from ..steps.common import now
 from ..ui import GROUPS, any_hit, click, click_any, locator
-from ..ui.live import LiveUI
-from ..decisions.shop import PRODUCTS
+from yys.flows.shop import PRODUCTS
 
 MERIT_PRODUCTS = PRODUCTS['功勋商店']
 
@@ -46,26 +46,26 @@ def register_scenes(nav):
         nav.scene(scene, lambda tick, group=group, keys=keys: any_hit(tick, group, keys))
     # 功勋商店退出 alone is a generic pink close X: live 2026-11-13 it matched the 奇惠购物节
     # popup in 礼包屋 and the navigator "exited" it. Require a 功勋 product as well.
-    nav.scene(Scene.MERIT_SHOP, lambda tick: bool(tick.match(locator('每周商店', '功勋商店退出')))
+    nav.scene(Scene.MERIT_SHOP, lambda tick: bool(tick.match(locator('merit_shop', '功勋商店退出')))
               and any_hit(tick, '每周商店', MERIT_PRODUCTS))
     # Live 2026-11-14: after cancelling a foster the game shows the friend's barrier main
     # page; nothing recognised it, so the flow could not return. Title + house icon.
-    nav.scene(Scene.FRIEND_BARRIER, lambda tick: bool(tick.match(locator('寄养', '好友寄养界面')))
-              and bool(tick.match(locator('寄养', '返回庭院'))))
-    nav.scene(Scene.GALLERY, lambda tick: bool(tick.match(LiveUI.gallery_boss_label))
-              or any_hit(tick, '一键每日', ('分享蓝票_式神绘卷', '分享蓝票_图鉴首领')))
+    nav.scene(Scene.FRIEND_BARRIER, lambda tick: bool(tick.match(locator('foster_friends', '好友寄养界面')))
+              and bool(tick.match(locator('explore', '寄养_返回庭院'))))
+    nav.scene(Scene.GALLERY, lambda tick: bool(tick.match(GalleryUI.gallery_boss_label))
+              or any_hit(tick, 'gallery', ('分享蓝票_式神绘卷', '分享蓝票_图鉴首领')))
     nav.scene(Scene.SHOP_DIALOG, lambda tick: bool(
-        tick.match(locator('每周商店', '全买'))
-        and any_hit(tick, '每周商店', ('金币购买', '勋章购买', '友情点购买', '功勋购买'))
+        tick.match(locator('shop_purchase_dialog', '全买'))
+        and any_hit(tick, 'shop_purchase_dialog', ('金币购买', '勋章购买', '友情点购买', '功勋购买'))
     ))
 
 
 
 def gallery_boss(tick):
     """图鉴 hall -> 首领: legacy markers first, else the icon just above the live 首领 label."""
-    if click_any(tick, '一键每日', ('分享蓝票_式神绘卷', '分享蓝票_图鉴首领')):
+    if click_any(tick, 'gallery', ('分享蓝票_式神绘卷', '分享蓝票_图鉴首领')):
         return True
-    label = tick.match(LiveUI.gallery_boss_label)
+    label = tick.match(GalleryUI.gallery_boss_label)
     if not label:
         return False
     x, y, width, height = label.box
@@ -85,7 +85,7 @@ def shop_gift_entry(tick):
         return False
     state['next'] = now(tick) + 1500
     if not state['clicked']:
-        state['clicked'] = click(tick, '商店购买', '礼包屋')
+        state['clicked'] = click(tick, 'shop_gifts', '礼包屋')
         return state['clicked']
     return bool(tick.swipe([(1210, 520), (1210, 220)], duration=700))
 
@@ -114,7 +114,7 @@ def friend_barrier_entry(tick):
     state = tick.state.setdefault('friend_barrier_entry', {'next': 0})
     if now(tick) < state['next']:
         return False
-    clicked = click(tick, '寄养', '进入结界2')
+    clicked = click(tick, 'guild', '进入结界2')
     if clicked:
         state['next'] = now(tick) + FRIEND_ENTER_RECLICK_MS
     return clicked
@@ -133,7 +133,7 @@ def friend_foster_panel(tick):
 def scroll_entry(tick, group, key):
     if group == '寄养' and click(tick, group, key):
         return True
-    if tick.match(locator('一键每日', '加号按钮')):
+    if tick.match(locator('courtyard', '一键每日_加号按钮')):
         return click(tick, group, key)
     return area(tick, '一键每日', '打开卷轴区域')
 
@@ -177,7 +177,7 @@ def register_links(nav):
     link(Scene.SHRINE, Scene.GUILD, '每周商店', '一键返回')
     link(Scene.GUILD_INFO, Scene.GUILD, '每周商店', '一键返回')
     nav.link(Scene.COURTYARD, Scene.BOUNTY,
-             lambda tick: click_any(tick, '悬赏封印', ('悬赏对勾入口', '封')))
+             lambda tick: click_any(tick, 'courtyard', ('悬赏对勾入口', '封')))
     link(Scene.BOUNTY, Scene.COURTYARD, '悬赏封印', '悬赏封印界面')
     link(Scene.BOUNTY_LOCATION, Scene.BOUNTY, '悬赏封印', '发现地点')
     link(Scene.BOUNTY_FRAGMENT, Scene.EXPLORE, '悬赏封印', '发现地点关闭')
@@ -198,12 +198,12 @@ def register_links(nav):
     # Legacy 分享蓝票_绘卷返回 reuses the 式神绘卷 colour data; live 2026-11-13 the painting
     # page's back is the top-left button matched by 分享蓝票_分享返回.
     link(Scene.PAINTING, Scene.GALLERY, '一键每日', '分享蓝票_分享返回')
-    nav.link(Scene.GALLERY, Scene.COURTYARD, lambda tick: click(tick, '一键每日', '分享蓝票_图鉴返回')
-             or bool((hit := tick.match(LiveUI.gallery_back)) and hit.click()))
+    nav.link(Scene.GALLERY, Scene.COURTYARD, lambda tick: click(tick, 'gallery', '分享蓝票_图鉴返回')
+             or bool((hit := tick.match(GalleryUI.gallery_back)) and hit.click()))
 
 
 def gallery_entry(tick):
-    if tick.match(locator('一键每日', '加号按钮')):
+    if tick.match(locator('courtyard', '一键每日_加号按钮')):
         return tick.click_area((74, 608, 75, 81))
     return area(tick, '一键每日', '打开卷轴区域')
 
@@ -213,7 +213,7 @@ def bounty_forward(tick):
     if selected is None:
         raise RuntimeError('No bounty location selected by gameplay')
     # Re-recognize before navigating; never reuse an unverified stale click box.
-    result = tick.match(locator('悬赏封印', '前往'))
+    result = tick.match(locator('bounty_locations', '前往'))
     boxes = result.boxes or ((result.box,) if result.box else ())
     if selected not in boxes:
         raise RuntimeError('Selected bounty location disappeared')

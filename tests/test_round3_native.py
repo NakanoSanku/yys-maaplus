@@ -5,7 +5,7 @@ from PIL import Image, ImageDraw, ImageFont
 import pytest
 from maaplus import Tick
 from yys.diagnostics import image_runtime
-from yys.decisions.foster import parse_remaining
+from yys.flows.foster import parse_remaining
 from yys.ui.ocr import remaining_text
 
 
@@ -44,7 +44,8 @@ def test_settlement_keywords_are_resolvable():
 @pytest.mark.native
 def test_real_agency_summon_and_feed_rows_are_never_free_claim_candidates():
     from yys.ui.ocr import OCR
-    from yys.decisions.claims import claim_row, FREE_ROWS
+    from yys.flows.claims import claim_row
+    from yys.flows.claims import FREE_ROWS
     path = Path('tests/fixtures/live/round3_courtyard_agency/20261112T163000_486155.png')
     pixels = np.asarray(Image.open(path).convert('RGB'))[:, :, ::-1].copy()
     with image_runtime() as runtime:

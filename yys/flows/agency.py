@@ -15,7 +15,7 @@ MAX_CANCELS = 2   # Auto.js config.取消弹窗最大次数
 
 class AgencyFlow(Flow):
     def run(self, s):
-        pending = bool(s.tick.match(locator('庭院事务', '领取成功界面')))
+        pending = bool(s.tick.match(locator('reward_dialog', '领取成功界面')))
         if not pending and not self.settings.one_click:
             self.explain(s, '一键完成未开启（配置 [agency] one_click = false）：一键完成会一起做每日首抽免费、'
                             '宠物喂养、寮集体任务，默认不点；直接返回庭院')
@@ -35,16 +35,16 @@ class AgencyFlow(Flow):
                 yield from navigate(s, self.navigator, Scene.COURTYARD)
                 self.finish(Status.SKIPPED, '没有可完成的事务')
                 return
-            if not s.tick.match(locator('庭院事务', '领取成功界面')):
+            if not s.tick.match(locator('reward_dialog', '领取成功界面')):
                 self.explain(s, '看到「完成」标记，点「一键完成」')
-                click(s.tick, '庭院事务', '一键完成')
+                click(s.tick, 'agency', '一键完成')
                 yield CONTINUE
                 yield from s.sleep(5000)   # Auto.js waits 5 s for the claim result
         started = now(s.tick)
         cancels = 0
         reward = False
         while now(s.tick) - started <= self.settings.wait_timeout_ms:
-            if cancels < MAX_CANCELS and click(s.tick, '庭院事务', '一键完成取消'):
+            if cancels < MAX_CANCELS and click(s.tick, 'agency_confirm', '一键完成取消'):
                 cancels += 1
                 self.explain(s, f'弹出确认框，按旧版点「取消」（第 {cancels}/{MAX_CANCELS} 次）')
                 yield CONTINUE
@@ -53,11 +53,11 @@ class AgencyFlow(Flow):
                 reward = True
                 yield CONTINUE
                 continue
-            if click(s.tick, '一键每日', '获得奖励'):
+            if click(s.tick, 'reward_dialog', '一键每日_获得奖励'):
                 reward = True
                 yield CONTINUE
                 continue
-            if click(s.tick, '一键每日', '截图分享'):
+            if click(s.tick, 'share', '截图分享'):
                 yield CONTINUE
                 continue
             handled = False
@@ -87,7 +87,7 @@ class AgencyFlow(Flow):
         """Auto.js selectDailyPage: click 日常未点击 until 一键完成 shows."""
         started = now(s.tick)
         while now(s.tick) - started <= self.settings.wait_timeout_ms:
-            if s.tick.match(locator('庭院事务', '一键完成')) or s.tick.match(locator('庭院事务', '领取成功界面')):
+            if s.tick.match(locator('agency', '一键完成')) or s.tick.match(locator('reward_dialog', '领取成功界面')):
                 return True
             for key in ('庭院事务欧皇红叉', '签到界面红叉', '签到界面红叉一', '日常未点击'):
                 if click(s.tick, '庭院事务', key):

@@ -20,6 +20,15 @@ ADMIN = {
     ('PATCH', '/api/devices/{device_id}'), ('DELETE', '/api/devices/{device_id}'),
     ('POST', '/api/config'), ('POST', '/api/config/from-example'), ('PUT', '/api/ui-config'),
     ('PUT', '/api/maintenance'), ('POST', '/api/maintenance/run'),
+    ('GET', '/api/developer/screens'), ('GET', '/api/developer/screens/{screen_id}'),
+    ('POST', '/api/developer/screens/{screen_id}/save'),
+    ('POST', '/api/developer/screens/{screen_id}/test'),
+    ('POST', '/api/developer/screens/{screen_id}/fixture'),
+    ('POST', '/api/developer/screens/{screen_id}/crop'),
+    ('GET', '/api/developer/templates'), ('POST', '/api/developer/images'),
+    ('GET', '/api/developer/templates/catalog'), ('POST', '/api/developer/screens/{screen_id}/templates'),
+    ('GET', '/api/developer/images/{image_id}'),
+    ('POST', '/api/developer/devices/{device_id}/capture'),
 }
 READS = {
     '/api/auth/status', '/api/health', '/api/snapshot', '/api/tasks', '/api/devices',
@@ -40,9 +49,18 @@ def console(tmp_path):
 
 def test_every_api_route_requires_auth_and_writes_are_classified(console):
     app, auth, service = console
+    # FastAPI may keep included routers nested instead of flattening app.routes.
+    def api_routes(routes):
+        for route in routes:
+            if hasattr(route, 'original_router'):
+                yield from api_routes(route.original_router.routes)
+            else:
+                yield route
+
+    routes = list(api_routes(app.routes))
     with TestClient(app, client=('192.168.1.50', 1234)) as phone:
         inventory = set()
-        for route in app.routes:
+        for route in routes:
             if not route.path.startswith('/api/'):
                 continue
             path = re.sub(r'\{[^}]+\}', 'missing', route.path)
@@ -63,7 +81,7 @@ def test_every_api_route_requires_auth_and_writes_are_classified(console):
         assert ADMIN <= inventory
         assert OPERATOR_WRITES <= inventory
         assert phone.post('/api/auth/pair', json={'token': auth.pairing_token}).status_code == 200
-        for route in app.routes:
+        for route in routes:
             if not isinstance(route, APIRoute):
                 continue
             for method in route.methods:

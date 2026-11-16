@@ -12,7 +12,7 @@ from yys.navigation import LANTERNS, SOLO_CHALLENGES
 from yys.settings import DeviceSettings, Settings
 from yys.steps.settlement import expand
 from yys.tasks import ALL_TASKS
-from yys.ui import GROUPS, locator
+from yys.ui import GROUPS, SCREENS, locator, namespace
 
 
 @pytest.mark.parametrize('cli_serial', [None, '127.0.0.1:16384'])
@@ -128,11 +128,13 @@ def static_references(source):
 def test_all_literal_ui_references_exist():
     references = []
     for path in Path('yys').rglob('*.py'):
+        if path.is_relative_to(Path('yys/ui/screens')):
+            continue  # Declarations/legacy alias tables, verified by test_ui_screens.
         references.extend((path, group, key) for group, key in static_references(path.read_text(encoding='utf-8')))
     assert len(references) > 40
     for path, group, key in references:
-        assert group in GROUPS, (path, group)
-        assert key in GROUPS[group].LOCATORS, (path, group, key)
+        assert group in GROUPS or group in SCREENS, (path, group)
+        assert key in namespace(group).LOCATORS, (path, group, key)
     for group, keys in [('庭院灯笼', LANTERNS), ('单人挑战', SOLO_CHALLENGES)]:
         for key in keys:
             locator(group, key)

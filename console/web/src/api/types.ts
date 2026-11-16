@@ -53,6 +53,7 @@ export interface QueueItem {
   group_name?: string;
   round?: number;
   rounds?: number;
+  plan_index?: number;
 }
 
 export interface WorkerSnapshot {

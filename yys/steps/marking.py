@@ -1,16 +1,9 @@
 """Optional, once per battle; never scan bars when disabled. UNVERIFIED markers."""
-from copy import deepcopy
-from maaplus import UI
-from ..ui import locator
+from ..ui.screens.battle.battle import BloodUI
 from ..decisions.marking import mark_region
 from .observed import boxes
 from ..exploration.search import steady_box
 from .common import now
-
-_bar = deepcopy(locator('个人突破', '血条'))
-_bar.roi = (0, 0, 1280, 490)
-BloodUI = type('BloodUI', (UI,), {'bars': _bar})
-
 
 class Marking:
     def __init__(self, enabled, position):

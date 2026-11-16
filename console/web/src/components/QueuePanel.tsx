@@ -1,3 +1,9 @@
+import { Banner } from '@astryxdesign/core/Banner';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { NumberInput } from '@astryxdesign/core/NumberInput';
+import { Selector } from '@astryxdesign/core/Selector';
+import { Switch } from '@astryxdesign/core/Switch';
 import { Suspense, lazy, useMemo, useState } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
@@ -5,10 +11,10 @@ import { Card } from '@astryxdesign/core/Card';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
-import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2, Pencil, Repeat } from 'lucide-react';
 import type { PresetItemSpec, QueueItem, QueuePreset, TaskCatalogEntry } from '../api/types';
 import { QUEUE_STATUS_META, formatActionableError } from '../utils/labels';
-import { computePendingSwapOrder } from '../utils/queueOrder';
+
 
 const LazyQueueDialogs = lazy(() => import('./QueueDialogs'));
 
@@ -27,6 +33,9 @@ export interface QueuePanelProps {
   onReorder: (orderedIds: string[]) => Promise<void> | void;
   onRemove: (itemId: string) => Promise<void> | void;
   onRetry: (itemId: string) => Promise<void> | void;
+  onUpdate?: (itemId: string, patch: QueueEdit) => Promise<void> | void;
+  onRepeat?: (itemIds: string[], rounds: number) => Promise<void> | void;
+  onEndLoops?: () => Promise<void> | void;
   onClearFinished: () => Promise<void> | void;
   onClearAll?: () => Promise<void> | void;
   onApplyPreset: (presetId: string) => Promise<void> | void;
@@ -44,12 +53,18 @@ export function QueuePanel({
   onReorder,
   onRemove,
   onRetry,
+  onUpdate,
+  onRepeat,
+  onEndLoops,
   onClearFinished,
   onClearAll,
   onApplyPreset,
   onSavePreset,
   onDeletePreset,
 }: QueuePanelProps) {
+  const [management, setManagement] = useState<QueueManagement | null>(null);
+  const active = items.some((item) => item.status === 'running' || item.status === 'paused');
+  const looping = items.some((item) => item.group_id && ['pending', 'running', 'paused'].includes(item.status) && (item.rounds === 0 || (item.rounds ?? 0) > (item.round ?? 0)));
   const [addOpen, setAddOpen] = useState(false);
   const [presetModal, setPresetModal] = useState<'apply' | 'save' | null>(null);
 
@@ -111,11 +126,15 @@ export function QueuePanel({
             isDisabled={busy || tasks.length === 0}
             onClick={() => setAddOpen(true)}
           />
+          {onRepeat && <Button label="循环运行" variant="secondary" size="sm" icon={<Repeat size={15} />}
+            isDisabled={busy || active || items.length === 0} onClick={() => setManagement({ kind: 'repeat', rounds: 2 })} />}
+          {looping && onEndLoops && <Button label="本轮后停止" variant="secondary" size="sm" isDisabled={busy} onClick={() => void onEndLoops()} />}
           <MoreMenu
             label="队列更多操作"
             variant="secondary"
             size="sm"
             items={[
+              ...(onRepeat ? [{ label: '重新运行队列', isDisabled: busy || active || items.length === 0, onClick: () => setManagement({ kind: 'repeat', rounds: 1 }) }] : []),
               {
                 label: '应用方案',
                 isDisabled: busy,
@@ -164,7 +183,7 @@ export function QueuePanel({
             const canMoveDown = !busy && pendingIdx !== -1 && pendingIdx < pendingIndices.length - 1;
             const canRetry =
               !busy &&
-              (item.status === 'failed' || item.status === 'cancelled' || item.status === 'skipped');
+              (item.status === 'done' || item.status === 'failed' || item.status === 'cancelled' || item.status === 'skipped');
             const canRemove = !busy && item.status !== 'running' && item.status !== 'paused';
 
             return (
@@ -176,13 +195,13 @@ export function QueuePanel({
                     <span className="console-muted">
                       {item.times && item.times > 1
                         ? `${item.completed}/${item.times} 次`
-                        : `${item.completed > 0 ? item.completed : 0}/${item.times ?? 1} 次`}
+                        : item.times == null ? `${item.completed} 次 · 目标按配置` : `${item.completed}/${item.times} 次`}
                     </span>
                   </div>
                   {item.group_name && (
                     <div className="console-muted queue-row-plan" data-testid={`queue-plan-${item.id}`}>
                       方案：{item.group_name}
-                      {(item.rounds ?? 0) > 1 ? ` · 第 ${item.round}/${item.rounds} 轮` : ''}
+                      {item.rounds === 0 ? ` · 第 ${item.round} 轮 · 持续循环` : (item.rounds ?? 0) > 1 ? ` · 第 ${item.round}/${item.rounds} 轮` : ''}
                     </div>
                   )}
                   {item.error && (
@@ -198,6 +217,7 @@ export function QueuePanel({
                       size="md"
                       className="touch-target-btn"
                       items={[
+                        ...(onUpdate && !['running', 'paused'].includes(item.status) ? [{ label: '修改设置', isDisabled: busy, onClick: () => setManagement({ kind: 'edit', item }) }] : []),
                         ...(item.status === 'pending'
                           ? [
                               {
@@ -215,7 +235,7 @@ export function QueuePanel({
                         ...(canRetry
                           ? [
                               {
-                                label: '重试',
+                                label: item.status === 'failed' ? '重试' : '重新运行',
                                 onClick: () => void onRetry(item.id),
                               },
                             ]
@@ -250,9 +270,10 @@ export function QueuePanel({
                           />
                         </>
                       )}
+                      {onUpdate && !['running', 'paused'].includes(item.status) && <IconButton label={`修改 ${item.task_name}`} icon={<Pencil size={15} />} size="sm" variant="ghost" isDisabled={busy} onClick={() => setManagement({ kind: 'edit', item })} />}
                       {canRetry && (
                         <Button
-                          label="重试"
+                          label={item.status === 'failed' ? '重试' : '重新运行'}
                           variant="secondary"
                           size="sm"
                           icon={<RotateCcw size={14} />}
@@ -276,6 +297,9 @@ export function QueuePanel({
         </div>
       )}
 
+      {management && <QueueManagementDialog
+        mode={management} items={items} tasks={tasks} isPhone={isPhone}
+        onClose={() => setManagement(null)} onUpdate={onUpdate} onRepeat={onRepeat} />}
       {(addOpen || presetModal !== null) && (
         <Suspense fallback={null}>
           <LazyQueueDialogs
@@ -296,4 +320,116 @@ export function QueuePanel({
       )}
     </Card>
   );
+}
+
+export type QueueEdit = { task: string; times: number | null };
+export type QueueManagement = { kind: 'edit'; item: QueueItem } | { kind: 'repeat'; rounds: number };
+
+function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate, onRepeat }: {
+  mode: QueueManagement;
+  items: QueueItem[];
+  tasks: TaskCatalogEntry[];
+  isPhone: boolean;
+  onClose: () => void;
+  onUpdate?: (id: string, patch: QueueEdit) => Promise<void> | void;
+  onRepeat?: (ids: string[], rounds: number) => Promise<void> | void;
+}) {
+  const editing = mode.kind === 'edit' ? mode.item : null;
+  const [task, setTask] = useState(editing?.task ?? '');
+  const [times, setTimes] = useState(editing?.times ?? 1);
+  const [useDefault, setUseDefault] = useState(editing?.times == null);
+  const [rounds, setRounds] = useState(mode.kind === 'repeat' ? mode.rounds : 1);
+  const [forever, setForever] = useState(false);
+  // Keep one round per group: past rounds are execution history, not extra task slots.
+  const latest = new Map<string, number>();
+  for (const item of items) if (item.group_id) latest.set(item.group_id, Math.max(latest.get(item.group_id) ?? 0, item.round ?? 0));
+  const candidates = items.filter((item) => !item.group_id || item.round === latest.get(item.group_id));
+  const [selected, setSelected] = useState(() => new Set(candidates.map((item) => item.id)));
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [invalidTimes, setInvalidTimes] = useState(false);
+  const [invalidRounds, setInvalidRounds] = useState(false);
+  const spec = tasks.find((entry) => entry.key === task);
+  const current = editing ? items.find((item) => item.id === editing.id) : null;
+  const stale = editing ? !current || ['running', 'paused'].includes(current.status) : items.some((item) => ['running', 'paused'].includes(item.status));
+  const countValid = !invalidTimes && Number.isSafeInteger(times) && times >= 1;
+  const roundsValid = forever || (!invalidRounds && Number.isSafeInteger(rounds) && rounds >= 1);
+  const valid = editing ? !!spec && (!spec.takes_times || useDefault || countValid) : candidates.some((item) => selected.has(item.id)) && roundsValid;
+  const close = () => { if (!submitting) onClose(); };
+
+  async function save() {
+    if (submitting || stale || !valid) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      if (editing) await onUpdate?.(editing.id, { task, times: spec?.takes_times ? (useDefault ? null : times) : 1 });
+      else await onRepeat?.(candidates.filter((item) => selected.has(item.id)).map((item) => item.id), forever ? 0 : rounds);
+      onClose();
+    } catch (err) {
+      setError(formatActionableError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return <Dialog isOpen onOpenChange={(open) => { if (!open) close(); }} width={isPhone ? '92vw' : '520px'} purpose="form" maxHeight="85vh">
+    <Layout header={<DialogHeader title={editing ? '修改队列任务' : '运行任务队列'} onOpenChange={(open) => { if (!open) close(); }} hasDivider />}
+      content={<LayoutContent><div className="dialog-stack">
+        {error && <Banner status="error" title="操作未完成" description={error} />}
+        {stale && <Banner status="warning" title="任务状态已变化" description="请关闭窗口，等待任务结束或停止后再操作。" />}
+        {editing ? <>
+          <Selector label="任务类型" value={task} onChange={setTask}
+            options={tasks.filter((entry) => !entry.plan_id).map((entry) => ({ label: entry.name, value: entry.key }))} />
+          {spec?.takes_times ? <>
+            <Switch label="使用配置中的默认次数" value={useDefault} onChange={setUseDefault} />
+            {!useDefault && <NumberInput label="执行次数" min={1} isIntegerOnly value={times} onChange={setTimes} onEntryErrorChange={(value) => setInvalidTimes(value != null)} />}
+          </> : <p className="console-muted">领取、寄养等任务每次完整执行一遍。</p>}
+          {editing.status !== 'pending' && <p className="console-muted">保存后会清零本次进度，重新加入等待队列；原执行结果保留在历史中。</p>}
+          <p className="console-muted">只修改这条队列任务，不改变全局配置。{editing.status === 'pending' && editing.group_id && (editing.plan_index ?? -1) >= 0 ? '后续循环中的同一项也会使用新设置。' : ''}</p>
+        </> : <>
+          <p className="console-muted">按列表顺序执行勾选的任务。每轮全部结束后才开始下一轮；单项次数保持原设置。</p>
+          <div className="queue-repeat-selection">
+            {candidates.map((item) => <label key={item.id} className="queue-repeat-option">
+              <input type="checkbox" checked={selected.has(item.id)} onChange={(event) => {
+                const next = new Set(selected);
+                if (event.target.checked) next.add(item.id); else next.delete(item.id);
+                setSelected(next);
+              }} />
+              <span>{item.task_name} · {item.times == null ? '配置默认次数' : `${item.times} 次`}</span>
+            </label>)}
+          </div>
+          <Switch label="持续循环，直到手动停止" value={forever} onChange={setForever} />
+          {!forever && <NumberInput label="队列运行轮数" min={1} isIntegerOnly value={rounds} onChange={setRounds} onEntryErrorChange={(value) => setInvalidRounds(value != null)} />}
+          <p className="console-muted">选中的等待任务会重新编排，已结束记录保留。任务失败会停止后续循环；可用「本轮后停止」结束循环，或用设备的停止按钮立即中止。</p>
+        </>}
+      </div></LayoutContent>}
+      footer={<LayoutFooter><div className="dialog-footer-actions">
+        <Button label="取消" variant="secondary" isDisabled={submitting} onClick={close} />
+        <Button label={editing ? (editing.status === 'pending' ? '保存修改' : '保存并重新排队') : '开始运行'} isDisabled={submitting || stale || !valid} onClick={() => void save()} />
+      </div></LayoutFooter>} />
+  </Dialog>;
+}
+
+/** New queue order after moving one waiting item up or down among the waiting items. */
+export function computePendingSwapOrder(
+  items: QueueItem[],
+  itemId: string,
+  direction: -1 | 1,
+): string[] | null {
+  const pendingIndices: number[] = [];
+  items.forEach((item, idx) => {
+    if (item.status === 'pending') pendingIndices.push(idx);
+  });
+  const targetIndex = items.findIndex((item) => item.id === itemId);
+  const posInPending = pendingIndices.indexOf(targetIndex);
+  if (posInPending === -1) return null;
+  const swapPos = posInPending + direction;
+  if (swapPos < 0 || swapPos >= pendingIndices.length) return null;
+  const a = pendingIndices[posInPending];
+  const b = pendingIndices[swapPos];
+  const next = [...items];
+  const tmp = next[a];
+  next[a] = next[b];
+  next[b] = tmp;
+  return next.map((it) => it.id);
 }

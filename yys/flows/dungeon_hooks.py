@@ -34,8 +34,8 @@ class HeroHook:
 
     def run(self, s, phase):
         group = self.group
-        if phase is Phase.BATTLE and (any_hit(s.tick, '准备', ('检测在战斗场景',))
-                or any_hit(s.tick, '副本组队', ('检测在战斗场景',))):
+        if phase is Phase.BATTLE and (any_hit(s.tick, 'battle', ('准备_检测在战斗场景',))
+                or any_hit(s.tick, 'battle', ('副本组队_检测在战斗场景',))):
             # Upgrade/ticket dialogs occur outside the running battle. Resume
             # dialog checks when the battle marker disappears, even if a reward
             # has not yet been observed.

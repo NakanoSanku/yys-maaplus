@@ -1,8 +1,8 @@
 import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
-import { Home, Settings } from 'lucide-react';
-type Page = 'home' | 'settings';
-export default function DesktopNavigation({ page, setPage, sideNavCollapsed, setSideNavCollapsed }: {
- page: Page; setPage: (page: Page) => void; sideNavCollapsed: boolean; setSideNavCollapsed: (value: boolean) => void;
+import { Code2, Home, Settings } from 'lucide-react';
+type Page = 'home' | 'settings' | 'developer';
+export default function DesktopNavigation({ page, setPage, sideNavCollapsed, setSideNavCollapsed, canAdmin = true }: {
+ page: Page; setPage: (page: Page) => void; sideNavCollapsed: boolean; setSideNavCollapsed: (value: boolean) => void; canAdmin?: boolean;
 }) { return (
             <SideNav
               collapsible={{
@@ -24,5 +24,8 @@ export default function DesktopNavigation({ page, setPage, sideNavCollapsed, set
                   onClick={() => setPage('settings')}
                 />
               </SideNavSection>
+              {canAdmin && <SideNavSection title="开发工具">
+                <SideNavItem label="开发者工作台" icon={<Code2 size={16} />} isSelected={page === 'developer'} onClick={() => setPage('developer')} />
+              </SideNavSection>}
             </SideNav>
 ); }

@@ -1,15 +1,41 @@
+"""Task-local policies, state and execution for team."""
 from maaplus import CONTINUE
-from .common import Flow, Status, navigate
-from ..navigation import Scene
-from ..steps.common import now
-from ..steps.dungeon_battle import fight
-from ..steps.dungeon_setup import challenge, lock
-from ..steps.observed import boxes
-from ..steps.team_invite import invite_recent
-from ..steps.buffs import switch_buffs
-from ..steps.settlement import Outcome
-from ..decisions.dungeons import team_ready
-from ..ui import any_hit, locator
+from yys.ui import GROUPS, click, locator, any_hit
+from yys.steps.observed import boxes, stable, require_transition, wait_for
+from yys.flows.common import Flow, Status, navigate
+from yys.navigation import Scene
+from yys.steps.common import now
+from yys.steps.dungeon_battle import fight
+from yys.steps.dungeon_setup import challenge, lock
+from yys.steps.buffs import switch_buffs
+from yys.steps.settlement import Outcome
+from yys.decisions.dungeons import team_ready
+
+
+def invite_recent(s, config):
+    if not config.invite_friends or config.role != 'leader':
+        return False
+    # Source uses the right-hand empty slot even for a two-player team.
+    if not (yield from stable(s, locator('team_room', '第二队友空位'), 2000)):
+        return False
+    yield from require_transition(s, '副本组队', '第二队友空位',
+        lambda tick: any_hit(tick, 'team_friend_invite', ('组队最近', '组队邀请')))
+    click(s.tick, 'team_friend_invite', '组队最近')
+    yield from s.sleep(1000)
+    for index in range(1, config.size):
+        if not (yield from stable(s, locator('team_friend_invite', '组队邀请'))):
+            raise RuntimeError('Invitation panel did not stabilize')
+        s.tick.click_area(GROUPS['副本组队'].CLICK_AREAS[f'最近好友位{index}'])
+        yield CONTINUE
+        if not (yield from wait_for(s, lambda tick: len(boxes(tick.match(
+                locator('team_friend_invite', '组队对勾')))) >= index, 2500)):
+            s.tick.click_area((438, 543, 134, 67))
+            yield CONTINUE
+            return False
+    click(s.tick, 'team_friend_invite', '组队邀请')
+    yield from s.sleep(1000)
+    return True
+
 
 CHALLENGES = ('组队挑战', '组队挑战新版', '永生之海组队挑战')
 
@@ -22,8 +48,8 @@ def ready(tick, config):
     challenge_visible = any_hit(tick, '副本组队', CHALLENGES)
     if config.role != 'leader' or config.size == 2:
         return team_ready(config.role, config.size, challenge_visible, 0, True)
-    count = len(boxes(tick.match(locator('副本组队', '队友等级框'))))
-    empty = bool(tick.match(locator('副本组队', '第二队友空位')))
+    count = len(boxes(tick.match(locator('team_room', '队友等级框'))))
+    empty = bool(tick.match(locator('team_room', '第二队友空位')))
     return team_ready(config.role, config.size, challenge_visible, count, empty)
 
 
@@ -44,7 +70,7 @@ class TeamFlow(Flow):
         yield from switch_buffs(s, config.buffs, True, config.wait_timeout_ms)
         if config.buffs and config.role == 'leader':
             yield from s.sleep(5000)
-        while count < config.times and attacks < config.max_attacks:
+        while count < config.times:
             s.tick.state['battle_attacks'] = attacks
             if config.role == 'leader':
                 yield from self.wait_teammates(s)
@@ -60,8 +86,6 @@ class TeamFlow(Flow):
         s.tick.state['team_finishing'] = True
         yield from switch_buffs(s, config.buffs, False, config.wait_timeout_ms)
         yield from navigate(s, self.navigator, Scene.EXPLORE, config.wait_timeout_ms)
-        if count < config.times and attacks >= config.max_attacks and not reason:
-            reason = 'attack budget reached; target incomplete'
         return self.finish(Status.FAILED if failed else Status.COMPLETED, reason,
                            completed=count, attacks=attacks, target=config.times)
 

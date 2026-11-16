@@ -30,7 +30,7 @@ export class ApiError extends Error {
   }
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     credentials: 'same-origin',
     ...init,
@@ -150,6 +150,17 @@ export const consoleApi = {
       `/api/devices/${encodeURIComponent(deviceId)}/queue/${encodeURIComponent(itemId)}/retry`,
       { method: 'POST' },
     ),
+
+  updateQueueItem: (deviceId: string, itemId: string, patch: { task: string; times: number | null }) =>
+    requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/queue/${encodeURIComponent(itemId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  repeatQueue: (deviceId: string, itemIds: string[], rounds: number) =>
+    requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/queue/repeat`,
+      { method: 'POST', body: JSON.stringify({ item_ids: itemIds, rounds }) }),
+
+  endQueueLoops: (deviceId: string) =>
+    requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/queue/end-loops`, { method: 'POST' }),
 
   removeQueueItem: (deviceId: string, itemId: string) =>
     requestJson<{ items: QueueItem[] }>(

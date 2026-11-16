@@ -66,12 +66,14 @@ def test_daily_runs_ordinary_tasks_once_and_resumes_after_interruption(fake_cloc
         assert device.actions == actions
 
 
-def test_weekly_read_only_cancels_without_all_or_buy(fake_clock, tmp_path):
+def test_weekly_default_purchases_without_read_only_switch(fake_clock, tmp_path):
     settings = Settings()
     config = replace(settings.weekly_shop, pages=('特殊',))
     frames = [Frame('page', evidence(('每周商店', '特殊')), 'product'),
-              Frame('product', evidence(('每周商店', '特殊'), ('每周商店', '御灵门票')), 'dialog'),
-              Frame('dialog', evidence(('每周商店', '全买'), ('每周商店', '金币购买')), 'grocery'),
+              Frame('product', evidence(('每周商店', '特殊'), ('每周商店', '御灵门票')), 'all'),
+              Frame('all', evidence(('每周商店', '全买'), ('每周商店', '金币购买')), 'buy'),
+              Frame('buy', evidence(('每周商店', '全买'), ('每周商店', '金币购买')), 'reward'),
+              Frame('reward', evidence(('每周商店', '获得奖励')), 'grocery'),
               Frame('grocery', evidence(('每周商店', '特殊'), ('每周商店', '一键返回')), 'shop'),
               Frame('shop', evidence(('商店购买', '礼包屋'), ('商店购买', '返回')), 'home'),
               Frame('home', evidence(('庭院灯笼', '加成')))]
@@ -82,9 +84,9 @@ def test_weekly_read_only_cancels_without_all_or_buy(fake_clock, tmp_path):
         handle = app.task('shop', handler)
         handle.submit()
         app.run(interval=0, raise_on_failure=True)
-        assert handler.result.status is Status.READ_ONLY
-    assert dict(device.actions)['dialog'] == (1046, 126, 103, 130)
-    assert not (tmp_path / 'shop.json').exists()
+        assert handler.result.status is Status.COMPLETED
+    assert [name for name, _ in device.actions].count('buy') == 1
+    assert list(Journal('shop', tmp_path).read().values()) == ['purchased']
 
 
 def test_agency_bulk_completion_is_never_clicked_even_with_legacy_complete_marker(fake_clock):
@@ -135,7 +137,7 @@ def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_pat
         handler = FosterFlow(settings.foster, app.navigator, FosterDeadline(tmp_path), clock=lambda: 1000)
         app.task('foster', handler).submit()
         app.run(interval=0, raise_on_failure=True)
-        assert handler.result.status is Status.READ_ONLY
+        assert handler.result.status is Status.COMPLETED
         assert FosterDeadline(tmp_path).due() == 1000 + 106 * 60
     assert device.current == 'home'
     assert [name for name, _ in device.actions] == ['foster', 'time', 'foster_return', 'barrier', 'guild']

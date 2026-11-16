@@ -1,24 +1,12 @@
 """加成面板有限子脚本；先识别行名，再验证开/关，绝不把未知状态当关闭。"""
-from maa.pipeline import JCustomRecognition
-from maaplus import UI, script
+from maaplus import script
+from ..ui.screens.battle.buff_panel import BuffRowsUI, ROWS, CLOSE
 from ..ui import locator, click_any
 
-# src/tasks/加成管理.js getEnhancementRows/isEnhancementActive/isEnhancementClosed
-ROWS = ((118, 189, (768, 134, 123, 36)), (189, 259, (768, 202, 123, 31)),
-        (259, 326, (768, 269, 123, 33)), (327, 394, (768, 337, 123, 30)),
-        (395, 474, (768, 404, 123, 29)), (475, 523, (766, 471, 124, 24)))
-ON = {'first': '#DE8600', 'points': [[3,0,'#E18800'],[8,1,'#E49100'],[11,-1,'#E49C00'],
-      [3,0,'#E18800'],[12,1,'#E49900'],[1,0,'#E08700'],[0,1,'#DE8600'],[6,-1,'#E39200']], 'tolerance': 6}
-OFF = {'first': '#AF0D28', 'points': [[1,4,'#AF0C2C'],[2,1,'#AF0D28'],[6,1,'#B20A2C'],
-       [5,1,'#B20A2D'],[3,0,'#B10C29'],[0,3,'#AF0D28'],[76,2,'#D0220D'],[78,2,'#CF220D']], 'tolerance': 6}
-BuffRowsUI = type('BuffRowsUI', (UI,), {
-    f'{state}_{index}': JCustomRecognition(roi=area, custom_recognition='LegacyMultiColor', custom_recognition_param=params)
-    for index, (_, _, area) in enumerate(ROWS) for state, params in (('ON', ON), ('OFF', OFF))})
 ENTRIES = ('封魔界面加成', '挑战界面加成', '组队加成', '局内加成', '探索主界面加成')
 LABELS = {'觉醒加成': ('觉醒加成',), '御魂加成': ('御魂加成',), '封魔加成': ('封魔加成',),
           '金币加成': ('金币一百', '金币五十'), '经验加成': ('经验一百', '经验五十'),
           '金币经验加成': ('金币一百', '金币五十', '经验一百', '经验五十')}
-CLOSE = (935, 260, 96, 228)
 
 
 def switch_buffs(session, names, enabled, timeout):

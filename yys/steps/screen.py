@@ -4,7 +4,7 @@ Only call from the owning screen. A generic button is never evidence of a page.
 The return value means input was sent; callers still own their screen while waiting.
 """
 from dataclasses import dataclass, field
-from ..ui import locator, GROUPS
+from ..ui import locator, namespace
 from .common import now
 
 
@@ -25,7 +25,7 @@ class InputGate:
             self.previous = None
             return False
         return self.target(tick, (group, key), tuple(hit.box),
-                           area or GROUPS[group].CLICK_AREAS.get(key) or hit.box, limit)
+                           area or namespace(group).CLICK_AREAS.get(key) or hit.box, limit)
 
     def target(self, tick, identity, box, area=None, limit=6):
         observation = (identity, tuple(box))
@@ -77,7 +77,7 @@ def withdraw(tick, state, gate):
     """Shared withdrawal policy, with stable boxes and cooldown for Round 5 callers."""
     from .raid_battle import Withdrawal, RETURNS
     if state is Withdrawal.RETURN:
-        if not (tick.match(locator('个人突破', '配置队伍')) or tick.match(locator('准备', '检测在战斗场景'))):
+        if not (tick.match(locator('battle_prepare', '个人突破_配置队伍')) or tick.match(locator('battle', '准备_检测在战斗场景'))):
             return state
         for key in RETURNS:
             if tick.match(locator('返回', key)):
@@ -85,6 +85,6 @@ def withdraw(tick, state, gate):
                     return Withdrawal.CONFIRM
                 return state
     elif state is Withdrawal.CONFIRM:
-        if gate.click(tick, '返回', '退出确认'):
+        if gate.click(tick, 'battle_exit_dialog', '退出确认'):
             return Withdrawal.RESULT
     return state

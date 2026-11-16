@@ -214,6 +214,7 @@ def test_rest_is_skippable_and_public_entries_cannot_carry_options(tmp_path, mon
         assert svc.save_preset('x', [{'task': 'mail', 'options': {'rest_s': 5}}])['items'][0]['options'] == {}
         with pytest.raises(ValueError):
             svc.save_preset('x', [{'task': 'mail'}], rounds=0)
+        assert svc.save_preset('x', [{'task': 'mail'}], rounds=10000)['rounds'] == 10000
     finally:
         svc.close()
 

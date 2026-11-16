@@ -7,7 +7,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToastViewport, useToast } from '@astryxdesign/core/Toast';
 import { TopNav } from '@astryxdesign/core/TopNav';
 import { Theme, type ThemeMode } from '@astryxdesign/core/theme';
-import { HelpCircle, Home, Moon, Settings, Sun } from 'lucide-react';
+import { Code2, HelpCircle, Home, Moon, Settings, Sun } from 'lucide-react';
 import { defaultThemeSlug, themes } from '../astryx-themes.js';
 import { connectConsoleWs, consoleApi } from './api/client';
 import { mergeLogEntries } from './api/logBuffer';
@@ -45,6 +45,7 @@ const LazyDesktopNavigation = lazy(() => import('./components/DesktopNavigation'
 const LazyFirstRunGuide = lazy(() => import('./guide/FirstRunGuide'));
 const LazySchedulesView = lazy(() => import('./views/SchedulesView'));
 const LazySettingsView = lazy(() => import('./views/SettingsView'));
+const LazyDeveloperWorkbench = lazy(() => import('./views/DeveloperWorkbench'));
 const LazyPairingGate = lazy(() => import('./components/PairingGate'));
 const LazyMobileDeviceSelector = lazy(() => import('./components/MobileDeviceSelector'));
 
@@ -56,11 +57,12 @@ function getHttpStatus(err: unknown): number | null {
   return null;
 }
 
-type PageKey = 'home' | 'settings';
+type PageKey = 'home' | 'settings' | 'developer';
 
 const NAV_ITEMS: Array<{ key: PageKey; label: string; title: string }> = [
   { key: 'home', label: '首页', title: 'YYS 控制台' },
   { key: 'settings', label: '设置', title: '系统设置' },
+  { key: 'developer', label: '开发者', title: '开发者工作台' },
 ];
 
 const EMPTY_SCHEDULES: SchedulesState = {
@@ -90,6 +92,8 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const { tier, isPhone } = useBreakpoint();
   const [sideNavCollapsed, setSideNavCollapsed] = useState(() => tier === 'tablet');
   const [page, setPage] = useState<PageKey>('home');
+  const [developerOpened, setDeveloperOpened] = useState(false);
+  useEffect(() => { if (page === 'developer') setDeveloperOpened(true); }, [page]);
   const [authState, setAuthState] = useState<AuthStatus | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [pairError, setPairError] = useState('');
@@ -571,6 +575,39 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.retryQueueItem(deviceId, itemId);
       setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      await consoleApi.controlDevice(deviceId, 'start');
+      await refreshSnapshot();
+      notify('任务已重新排队运行');
+    });
+  };
+
+  const handleUpdateQueueItem = async (deviceId: string, itemId: string, patch: { task: string; times: number | null }) => {
+    setBusyDeviceId(deviceId);
+    try {
+      const res = await consoleApi.updateQueueItem(deviceId, itemId, patch);
+      setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      notify('队列任务已修改');
+    } finally { setBusyDeviceId(null); }
+  };
+
+  const handleRepeatQueue = async (deviceId: string, itemIds: string[], rounds: number) => {
+    setBusyDeviceId(deviceId);
+    try {
+      const res = await consoleApi.repeatQueue(deviceId, itemIds, rounds);
+      setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      try {
+        await consoleApi.controlDevice(deviceId, 'start');
+        await refreshSnapshot();
+        notify(rounds === 0 ? '队列已开始持续循环' : `队列已开始运行，共 ${rounds} 轮`);
+      } catch (err) { notify(`队列已准备好，启动失败：${formatActionableError(err)}`, true); }
+    } finally { setBusyDeviceId(null); }
+  };
+
+  const handleEndQueueLoops = async (deviceId: string) => {
+    await runDeviceOp(deviceId, async () => {
+      const res = await consoleApi.endQueueLoops(deviceId);
+      setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      notify('当前轮结束后不再循环');
     });
   };
 
@@ -804,7 +841,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
           isPhone ? undefined : (
             <Suspense fallback={null}>
               <LazyDesktopNavigation page={page} setPage={setPage} sideNavCollapsed={sideNavCollapsed}
-                setSideNavCollapsed={setSideNavCollapsed} />
+                setSideNavCollapsed={setSideNavCollapsed} canAdmin={canAdmin} />
             </Suspense>
           )
         }
@@ -856,6 +893,9 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 onReorderQueue={handleReorderQueue}
                 onRemoveQueueItem={handleRemoveQueueItem}
                 onRetryQueueItem={handleRetryQueueItem}
+                onUpdateQueueItem={handleUpdateQueueItem}
+                onRepeatQueue={handleRepeatQueue}
+                onEndQueueLoops={handleEndQueueLoops}
                 onClearQueue={handleClearQueue}
                 onApplyPreset={handleApplyPreset}
                 onSavePreset={handleSavePreset}
@@ -879,6 +919,13 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
               </Suspense>
             )}
 
+            {(page === 'developer' || developerOpened) && canAdmin && (
+              <div hidden={page !== 'developer'}>
+                <Suspense fallback={<div role="status">正在加载开发者工作台…</div>}>
+                  <LazyDeveloperWorkbench devices={devices} canAdmin={canAdmin} />
+                </Suspense>
+              </div>
+            )}
             {page === 'settings' && (
               <Suspense
                 fallback={
@@ -938,12 +985,12 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
           aria-label="主导航"
           data-testid="mobile-bottom-nav"
         >
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.filter(item => item.key !== 'developer' || canAdmin).map((item) => {
             const active = page === item.key;
             const icon =
               item.key === 'home' ? (
                 <Home size={20} />
-              ) : (
+              ) : item.key === 'developer' ? <Code2 size={20} /> : (
                 <Settings size={20} />
               );
             return (

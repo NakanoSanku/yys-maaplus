@@ -68,7 +68,7 @@ def test_source_defaults_and_safe_profile():
     assert defaults.team.accept_invites and defaults.team.auto_invite
     # 式盘 choice follows the in-game 结契设置 by user decision (2026-11-13): no compass clicks.
     assert defaults.qiling.auto_summon and not defaults.qiling.intermediate_compass
-    assert defaults.qiling.max_searches == 10
+    assert not hasattr(defaults.qiling, 'max_searches')
     assert defaults.scroll.random_rest and not defaults.scroll.guild
     assert defaults.scroll.times == defaults.team.times == defaults.qiling.times == 520
     safe = load(SAFE_CONFIG)

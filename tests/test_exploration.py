@@ -1,4 +1,5 @@
 from dataclasses import replace
+import pytest
 from maaplus import App, TaskStatus
 from yys.navigation import create_navigator
 from yys.settings import Settings
@@ -8,7 +9,7 @@ from .fakes import FakeDevice, Frame, evidence
 
 def test_exploration_fake_small_boss_chest_and_graph_exit(fake_clock):
     settings = Settings()
-    settings = replace(settings, exploration=replace(settings.exploration, times=1, max_battles=3))
+    settings = replace(settings, exploration=replace(settings.exploration, times=1))
     map_hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'), ('探索', '探索退出按钮'))
     chapter = evidence(('探索', '探索按钮'), ('探索', '探索退出按钮'))
     main = evidence(('加成管理', '探索主界面加成'), ('探索', '第二十八章'))
@@ -49,29 +50,40 @@ def test_exploration_fake_small_boss_chest_and_graph_exit(fake_clock):
     assert len([name for name, _ in device.actions if name == 'empty_map']) == 1
 
 
-def test_exploration_stops_at_three_battles_without_claiming_chapter(fake_clock):
+@pytest.mark.parametrize('chapters', [1, 30])
+def test_exploration_finishes_requested_chapters_without_battle_or_entry_caps(fake_clock, chapters):
     settings = Settings()
-    settings = replace(settings, exploration=replace(settings.exploration, max_battles=3, max_entries=1))
+    settings = replace(settings, exploration=replace(settings.exploration, times=chapters))
     map_hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'),
                         ('探索', '探索退出按钮'), ('探索', '小怪'))
+    chapter_hits = evidence(('探索', '探索按钮'), ('探索', '探索退出按钮'))
+    main_hits = evidence(('加成管理', '探索主界面加成'), ('探索', '第二十八章'))
     frames = []
-    for i in range(3):
-        frames.append(Frame(f'map{i}', map_hits, f'fight{i}'))
-        frames.append(Frame(f'fight{i}', evidence(('准备', '检测在战斗场景')), after_captures=(2, f'result{i}')))
-        frames.append(Frame(f'result{i}', evidence(('结算', 'settlements/探索结算')), f'map{i + 1}'))
-    frames.extend([
-        Frame('map3', map_hits, 'confirm'),
-        Frame('confirm', evidence(('探索', '探索退出战斗'), ('探索', '探索_退出确认')), 'chapter'),
-        Frame('chapter', evidence(('探索', '探索按钮'), ('探索', '探索退出按钮')), 'main'),
-        Frame('main', evidence(('加成管理', '探索主界面加成'))),
-    ])
-    device = FakeDevice(frames, 'map0', fake_clock)
+    for chapter in range(chapters):
+        prefix = f'c{chapter}_'
+        for i in range(3):
+            frames.append(Frame(f'{prefix}map{i}', map_hits, f'{prefix}fight{i}'))
+            frames.append(Frame(f'{prefix}fight{i}', evidence(('准备', '检测在战斗场景')), after_captures=(2, f'{prefix}result{i}')))
+            frames.append(Frame(f'{prefix}result{i}', evidence(('结算', 'settlements/探索结算')), f'{prefix}map{i + 1}'))
+        frames.extend([
+            Frame(prefix+'map3', {**map_hits, **evidence(('探索', '大怪'))}, prefix+'boss_fight'),
+            Frame(prefix+'boss_fight', evidence(('准备', '检测在战斗场景')), after_captures=(2, prefix+'boss_result')),
+            Frame(prefix+'boss_result', evidence(('结算', 'settlements/探索结算')), prefix+'map_return'),
+            Frame(prefix+'map_return', map_hits, prefix+'confirm'),
+            Frame(prefix+'confirm', evidence(('探索', '探索退出战斗'), ('探索', '探索_退出确认')), prefix+'chapter'),
+            Frame(prefix+'chapter', chapter_hits, prefix+'main'),
+            Frame(prefix+'main', main_hits, prefix+'enter' if chapter < chapters-1 else None),
+            Frame(prefix+'enter', chapter_hits, f'c{chapter+1}_map0'),
+        ])
+    device = FakeDevice(frames, 'c0_map0', fake_clock, max_captures=chapters * 100)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
         handle, handler = register_tasks(app, settings)['exploration']
         handle.submit()
         app.run(interval=0, max_duration=5000, raise_on_failure=True)
         assert handle.status is TaskStatus.DONE
-        assert handler.completed == 0
-        assert handler.last_run.attacks == 3
-        assert handler.last_run.victories == 3
-        assert device.current == 'main'
+        assert handler.completed == chapters
+        assert handler.last_run.attacks == chapters * 4
+        assert handler.last_run.victories == chapters * 4
+        assert handler.last_run.entries == chapters
+        assert handler.last_run.reason == ''
+        assert device.current == f'c{chapters-1}_main'

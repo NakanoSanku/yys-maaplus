@@ -10,7 +10,7 @@ from .fakes import FakeDevice, Frame, evidence
 def test_missed_monster_clicks_resume_search_until_miss_limit(fake_clock):
     from yys.handlers.exploration import MAX_CONSECUTIVE_MISSES
     settings = Settings()
-    settings = replace(settings, exploration=replace(settings.exploration, max_battles=3, wait_timeout_ms=60000))
+    settings = replace(settings, exploration=replace(settings.exploration, wait_timeout_ms=60000))
     markers = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'),
                        ('探索', '探索退出按钮'), ('探索', '小怪'))
     maps = [f'map{i}' for i in range(MAX_CONSECUTIVE_MISSES + 1)]
@@ -25,7 +25,7 @@ def test_missed_monster_clicks_resume_search_until_miss_limit(fake_clock):
         handle.submit()
         with pytest.raises(RuntimeError, match='attack did not start'):
             app.run(interval=0, raise_on_failure=True)
-        # Misses are refunded (legacy: click not effective); max_battles=3 never ends the search.
+        # Misses do not count as battles; repeated misses still stop with an error.
         assert handler.last_run.misses == MAX_CONSECUTIVE_MISSES
         assert handler.last_run.attacks == 1
         assert handler.last_run.victories == handler.completed == 0

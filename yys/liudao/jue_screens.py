@@ -3,8 +3,7 @@
 Generated art has no live positives for 孔雀国. These are task-scoped screens,
 not global scenes classified by a shared challenge/lock/close button.
 """
-from maa.pipeline import JOCR
-from maaplus import UI
+from yys.ui.screens.liudao_jue.jue_shop import JueShopUI
 from ..decisions.liudao import BossAction
 from ..decisions.liudao_jue import parse_coins
 from ..decisions.liudao_jue import island_priority, summon_shop, shop_action, reward_key, boss_action
@@ -20,10 +19,7 @@ REWARDS = ('六道轰雷一', '六道轰雷二', '六道轰雷三', '力量强�
 POWER = tuple(f'力量强化{i}' for i in range(1, 6)) + ('力量强化0',)
 
 
-class CoinUI(UI):
-    # UNVERIFIED: source has no currency ROI. Only a labelled balance is accepted;
-    # if this game version shows icon-only currency, stop before spending for ROI review.
-    balance = JOCR(roi=(0, 0, 1280, 720), expected=['(?:当前金币|金币)\\s*[:：]'], threshold=0.85)
+CoinUI = JueShopUI  # Backward-compatible fixture import.
 
 
 class Screens:
@@ -48,7 +44,7 @@ class Screens:
         return self.hit('岛屿选择界面') and not self.hit('攻略')
 
     def actual_coins(self):
-        hit = self.tick.match(CoinUI.balance)
+        hit = self.tick.match(JueShopUI.balance)
         value = parse_coins(' '.join(hit.texts or [hit.text or ''])) if hit else None
         if value is None:
             raise RuntimeError('六道觉：无法读取带标签的实际金币；不凭事件计数购买/刷新/召唤，需离线核对货币ROI')
@@ -402,7 +398,7 @@ class Screens:
         r = self.r
         if not r.boss_entering and r.boss_started is None and r.withdrawal is Withdrawal.RETURN:
             return False
-        in_battle = bool(self.tick.match(locator('准备', '检测在战斗场景')))
+        in_battle = bool(self.tick.match(locator('battle', '准备_检测在战斗场景')))
         if r.boss_entering and in_battle:
             r.boss_started = now(self.tick)
             r.boss_confirmed = True

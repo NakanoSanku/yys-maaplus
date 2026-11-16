@@ -15,10 +15,10 @@ class Withdrawal(Enum):
 
 def withdraw(tick, state):
     if state is Withdrawal.RETURN:
-        ready = tick.match(locator('个人突破', '配置队伍')) or tick.match(locator('准备', '检测在战斗场景'))
+        ready = tick.match(locator('battle_prepare', '个人突破_配置队伍')) or tick.match(locator('battle', '准备_检测在战斗场景'))
         if ready and click_any(tick, '返回', RETURNS):
             return Withdrawal.CONFIRM
-    elif state is Withdrawal.CONFIRM and click(tick, '返回', '退出确认'):
+    elif state is Withdrawal.CONFIRM and click(tick, 'battle_exit_dialog', '退出确认'):
         return Withdrawal.RESULT
     return state
 
@@ -28,5 +28,5 @@ def fight(tick, run, stable_ms, marking=None):
         return
     if auto_battle_step(tick, run.auto):
         return
-    if marking and marking.enabled and tick.match(locator('准备', '检测在战斗场景')):
+    if marking and marking.enabled and tick.match(locator('battle', '准备_检测在战斗场景')):
         marking.step(tick)

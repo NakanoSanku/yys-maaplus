@@ -6,10 +6,14 @@ from ..ui import click, locator
 from ..logic import explain
 
 
+def center(box):
+    x, y, width, height = box
+    return x + width / 2, y + height / 2
+
+
 class Status(str, Enum):
     COMPLETED = 'completed'
     SKIPPED = 'skipped'
-    READ_ONLY = 'read_only'
     NOT_PORTED = 'not ported'
     FAILED = 'failed'
     INTERRUPTED = 'interrupted'
@@ -26,7 +30,7 @@ class FlowResult:
 
 
 STATUS_TEXT = {
-    Status.COMPLETED: '完成', Status.SKIPPED: '跳过', Status.READ_ONLY: '只读，没有实际操作',
+    Status.COMPLETED: '完成', Status.SKIPPED: '跳过',
     Status.NOT_PORTED: '尚未移植', Status.FAILED: '失败', Status.INTERRUPTED: '被打断',
 }
 

@@ -37,7 +37,7 @@ class DiguiFlow(Flow):
         shared = False
         reason = ''
         failed = False
-        while count < target and remaining > 0 and attacks < config.max_attacks:
+        while count < target and remaining > 0:
             chosen = yield from self.select(s, selection)
             if chosen is None:
                 reason = 'No challenge card after five selection passes'
@@ -50,12 +50,9 @@ class DiguiFlow(Flow):
                 preset_done = True
             yield from lock(s, '地域鬼王', ('地鬼解锁',), ('地鬼上锁',), config.wait_timeout_ms)
             for retry in range(config.failure_retries + 1):
-                if attacks >= config.max_attacks:
-                    reason = 'attack budget reached'
-                    break
                 s.tick.state['battle_attacks'] = attacks
                 result = yield from fight(s, config,
-                    page=lambda tick: any_hit(tick, '地域鬼王', ('地鬼挑战按钮', '地鬼上锁')),
+                    page=lambda tick: any_hit(tick, 'digui_challenge', ('地鬼挑战按钮', '地鬼上锁')),
                     start=lambda session: challenge(session, '地域鬼王', ('地鬼挑战按钮',)),
                     success=('通用达摩奖励',), max_misses=3)
                 attacks += int(result.entered)
@@ -93,7 +90,7 @@ class DiguiFlow(Flow):
                 s.tick.state['digui_target'] = target
                 self.navigator.ensure(Scene.DIGUI_CHALLENGE, s.tick)
                 yield CONTINUE
-                if (yield from wait_for(s, lambda tick: any_hit(tick, '地域鬼王',
+                if (yield from wait_for(s, lambda tick: any_hit(tick, 'digui_challenge',
                         ('地鬼挑战按钮', '地鬼上锁', '地鬼解锁')), 3000)):
                     selection.selected.add(index)
                     if index in selection.bounties:

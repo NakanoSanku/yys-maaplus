@@ -183,7 +183,7 @@ class BattleHandler:
             if run.phase is Phase.STARTING:
                 run.enter(Phase.BATTLE, tick)
             return CONTINUE
-        if tick.match(locator('准备', '检测在战斗场景')):
+        if tick.match(locator('battle', '准备_检测在战斗场景')):
             if run.phase is Phase.STARTING:
                 run.enter(Phase.BATTLE, tick)
         auto_battle_step(tick, run.auto)

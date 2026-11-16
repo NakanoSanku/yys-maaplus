@@ -15,7 +15,6 @@ from .task_settings import NON_BATTLE_ONCE_KEYS
 logger = logging.getLogger(__name__)
 
 MAX_QUICK_ACTIONS = 24
-MAX_TASK_COUNT = 9999
 MAX_LABEL_LENGTH = 40
 MAX_COPY_LENGTH = 500
 
@@ -96,8 +95,8 @@ def _validate_task_action(raw: Any, field: str) -> dict[str, Any]:
         count_raw = raw['default_count']
         if isinstance(count_raw, bool) or not isinstance(count_raw, int):
             raise ValueError(f'{field}.default_count must be an integer')
-        if count_raw < 1 or count_raw > MAX_TASK_COUNT:
-            raise ValueError(f'{field}.default_count must be between 1 and {MAX_TASK_COUNT}')
+        if count_raw < 1:
+            raise ValueError(f'{field}.default_count must be a positive integer')
         default_count = count_raw
 
     if task_key in NON_BATTLE_ONCE_KEYS and default_count != 1:

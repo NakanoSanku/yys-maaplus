@@ -20,14 +20,14 @@ def offset(region, anchor):
 
 
 def panel(tick):
-    return bool(tick.match(locator('预设阵容', '预设滑块')))
+    return bool(tick.match(locator('preset', '预设滑块')))
 
 
 def close(s):
     for _ in range(2):
         if not panel(s.tick):
             return
-        click(s.tick, '预设阵容', '预设滑块')
+        click(s.tick, 'preset', '预设滑块')
         yield CONTINUE
         if (yield from wait_for(s, lambda tick: not panel(tick), 2500)):
             return
@@ -36,12 +36,12 @@ def close(s):
 
 def confirmations(s, timeout=1600):
     for _ in range(10):
-        visible = yield from wait_for(s, lambda tick: any_hit(tick, '预设阵容', ('更换确定',)), timeout)
+        visible = yield from wait_for(s, lambda tick: any_hit(tick, 'preset_confirm', ('更换确定',)), timeout)
         if not visible:
             return
-        click(s.tick, '预设阵容', '更换确定')
+        click(s.tick, 'preset_confirm', '更换确定')
         yield CONTINUE
-        yield from wait_for(s, lambda tick: not any_hit(tick, '预设阵容', ('更换确定',)), 1500)
+        yield from wait_for(s, lambda tick: not any_hit(tick, 'preset_confirm', ('更换确定',)), 1500)
         timeout = 1200
     raise RuntimeError('Preset exceeded ten confirmation dialogs')
 
@@ -54,21 +54,21 @@ def apply(s, value):
             yield CONTINUE
             if not (yield from wait_for(s, panel)):
                 continue
-        anchor = yield from stable(s, locator('预设阵容', '预设滑块'))
+        anchor = yield from stable(s, locator('preset', '预设滑块'))
         if anchor is None:
             continue
         dx, dy = anchor[0] - 924, anchor[1] - 182
         s.tick.swipe([(466 + dx, 230 + dy), (466 + dx, min(710, 680 + dy))], duration=450)
         yield from s.sleep(1500)
         for region in (GROUP_REGIONS[group], APPLY_REGIONS[team], TEAM_REGIONS[team]):
-            anchor = yield from stable(s, locator('预设阵容', '预设滑块'))
+            anchor = yield from stable(s, locator('preset', '预设滑块'))
             if anchor is None:
                 raise RuntimeError('Preset anchor lost')
             s.tick.click_area(offset(region, anchor))
             yield from s.sleep(800)
             if region == APPLY_REGIONS[team]:
                 yield from confirmations(s)
-        if not click(s.tick, '预设阵容', '出战'):
+        if not click(s.tick, 'preset', '出战'):
             # Legacy insufficient formation: close and continue with existing team.
             yield from close(s)
             return False

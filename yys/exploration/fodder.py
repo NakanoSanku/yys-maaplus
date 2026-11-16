@@ -59,15 +59,15 @@ class FodderReplacement:
         if self.stage is Stage.DONE:
             return DONE
         if self.stage is Stage.OPEN:
-            if tick.match(locator('探索', '式神录')):
+            if tick.match(locator('explore_map', '式神录')):
                 tick.click_area((42, 646, 46, 50))
                 self.stage = Stage.CANDIDATES
         elif self.stage is Stage.CANDIDATES:
-            if tick.match(locator('探索', '一键清空')):
+            if tick.match(locator('explore_fodder', '一键清空')):
                 tick.click_area((487, 171, 646, 211))
                 self.stage = Stage.FILTER
         elif self.stage is Stage.FILTER:
-            if click(tick, '探索', '全部'):
+            if click(tick, 'explore_fodder', '全部'):
                 self.stage = Stage.MATERIAL
         elif self.stage is Stage.MATERIAL:
             if click(tick, '探索', 'N卡' if self.material == 'n' else '素材'):
@@ -75,10 +75,10 @@ class FodderReplacement:
         elif self.stage is Stage.FILL:
             self._fill(tick)
         elif self.stage is Stage.CONFIRM:
-            if click(tick, '探索', '狗粮确定'):
+            if click(tick, 'explore_fodder', '狗粮确定'):
                 self.stage = Stage.CLOSE
         elif self.stage is Stage.CLOSE:
-            if tick.match(locator('探索', '式神录')):
+            if tick.match(locator('explore_map', '式神录')):
                 if self.result is Result.COMPLETE:
                     tick.click_area((102, 645, 52, 49))
                 else:
@@ -87,8 +87,8 @@ class FodderReplacement:
         return CONTINUE
 
     def _fill(self, tick):
-        full = bool(tick.match(locator('探索', '数量满')))
-        candidates = tick.match(locator('探索', '狗粮未选择图色')).boxes
+        full = bool(tick.match(locator('explore_fodder', '数量满')))
+        candidates = tick.match(locator('explore_fodder', '狗粮未选择图色')).boxes
         action = choose_candidate(len(candidates), full, self.attempts, self.slides)
         if action is Choice.CONFIRM:
             self.result = Result.COMPLETE if full else Result.EXHAUSTED

@@ -2,9 +2,17 @@ from itertools import permutations, product
 import json
 from dataclasses import replace
 import pytest
-from yys.decisions.foster import Candidate, PRIORITY, delay_seconds, direct, parse_remaining, rank
-from yys.decisions.shop import PurchaseAction, choose
-from yys.decisions.bounty import discover, location, may_accept
+from yys.flows.foster import Candidate
+from yys.flows.foster import PRIORITY
+from yys.flows.foster import delay_seconds
+from yys.flows.foster import direct
+from yys.flows.foster import parse_remaining
+from yys.flows.foster import rank
+from yys.flows.shop import PurchaseAction
+from yys.flows.shop import choose
+from yys.flows.bounty import discover
+from yys.flows.bounty import location
+from yys.flows.bounty import may_accept
 from yys.persistence import FosterDeadline, Journal
 from yys.daily import DailyQueue
 from yys.settings import DailySettings, Settings, ShopSettings, FosterSettings
@@ -44,16 +52,15 @@ def test_countdown_boundaries_and_disagreement():
             delay_seconds(readings)
 
 
-def test_purchase_policy_exhaustive_read_only_and_no_repeat():
+def test_purchase_policy_exhaustive_no_repeat():
     names = ('全买', '金币购买', '勋章购买', '购买成功', '获得奖励')
     for bits in product((False, True), repeat=len(names)):
         visible = {name for name, flag in zip(names, bits) if flag}
         for selected, submitted in product((False, True), repeat=2):
-            assert choose(visible, read_only=True, selected_all=selected, submitted=submitted) not in (PurchaseAction.BUY, PurchaseAction.ALL)
             if submitted:
-                assert choose(visible, read_only=False, selected_all=selected, submitted=True) not in (PurchaseAction.BUY, PurchaseAction.ALL)
-    assert choose({'金币购买'}, read_only=False) is PurchaseAction.BUY
-    assert choose({'全买', '金币购买'}, read_only=False) is PurchaseAction.ALL
+                assert choose(visible, selected_all=selected, submitted=True) not in (PurchaseAction.BUY, PurchaseAction.ALL)
+    assert choose({'金币购买'}) is PurchaseAction.BUY
+    assert choose({'全买', '金币购买'}) is PurchaseAction.ALL
 
 
 def test_bounty_row_association_and_priority():
@@ -70,7 +77,8 @@ def test_bounty_row_association_and_priority():
 
 
 def test_free_claims_reject_summon_feeding_and_misaligned_buttons():
-    from yys.decisions.claims import FREE_ROWS, claim_row
+    from yys.flows.claims import FREE_ROWS
+    from yys.flows.claims import claim_row
     button = ('完成', (1010, 160, 60, 30))
     for label in ('每日首抽免费', '宠物喂养', '寮集体任务', '经验酒壶', '签到购买'):
         assert claim_row([(label, (400, 160, 150, 30))], [button], FREE_ROWS['signin']) is None
@@ -79,12 +87,7 @@ def test_free_claims_reject_summon_feeding_and_misaligned_buttons():
     assert claim_row([('每日一签', (400, 160, 150, 30))], [button, button], FREE_ROWS['signin']) is None
 
 
-def test_bounty_source_limits_and_countdown_seconds_validation():
-    from yys.decisions.bounty import attempt_limit
-    assert attempt_limit('fragment') == 2
-    assert attempt_limit('secret') == 6
-    with pytest.raises(ValueError):
-        attempt_limit('unknown')
+def test_countdown_seconds_validation():
     assert parse_remaining('01:30:59') == 90
     with pytest.raises(ValueError):
         parse_remaining('01:30:99')
@@ -115,7 +118,7 @@ def test_daily_resume_order_and_day_boundary(tmp_path):
 
 
 @pytest.mark.parametrize('make', [lambda: DailySettings(order=('mail', 'mail')), lambda: DailySettings(mail=1),
-                                 lambda: FosterSettings(read_only=0), lambda: ShopSettings(pages=('jade',))])
+                                 lambda: ShopSettings(pages=('jade',))])
 def test_round3_strict_settings(make):
     with pytest.raises(ValueError):
         make()

@@ -7,7 +7,7 @@
 1. 先读 [00-公共机制.md](00-公共机制.md)：任务怎么被调度、两种写法（状态机 / 脚本）、导航、守卫、结算、日志。所有任务都依赖这些。
 2. 再挑要重写的任务，对照说明读代码，对照「旧版」一栏读 `D:\UserData\Documents\打包版\src` 下的 Auto.js 原脚本。
 
-> 行号以 2026-11-16 的代码为准。改了代码后行号会偏移，以函数名为准查找。
+> 专用规则、状态和步骤已合回对应任务文件。合并后的链接指向文件，请按函数名查找；其他旧行号仅作参考。
 
 ## 正在使用的任务
 
@@ -16,14 +16,14 @@
 | 探索 | [探索.md](探索.md) | [handlers/exploration.py](../../yys/handlers/exploration.py) | 状态机 | 真机跑过；只认第 1/28 章 |
 | 个人突破、寮突 | [突破（个人突破与寮突）.md](突破（个人突破与寮突）.md) | [handlers/raid.py](../../yys/handlers/raid.py) | 状态机 | 真机跑过；格子识别有隐患 |
 | 业原火、御灵、单人觉醒、单人副本 | [单人副本（业原火、御灵、觉醒）.md](单人副本（业原火、御灵、觉醒）.md) | [handlers/battle.py](../../yys/handlers/battle.py) | 状态机 | 真机跑过 |
-| 领取邮箱 | [领取邮箱.md](领取邮箱.md) | [flows/mail.py](../../yys/flows/mail.py) | 脚本 | 真机跑过；比旧版少了已读/删除和插画弹窗 |
+| 领取邮箱 | [领取邮箱.md](领取邮箱.md) | [flows/claims.py](../../yys/flows/claims.py) | 脚本 | 真机跑过；比旧版少了已读/删除和插画弹窗 |
 | 每日一签、庭院加成 | [每日一签与庭院加成.md](每日一签与庭院加成.md) | [flows/claims.py](../../yys/flows/claims.py) | 脚本 | 真机跑过；分不清「已领」 |
 | 庭院事务 | [庭院事务.md](庭院事务.md) | [flows/agency.py](../../yys/flows/agency.py) | 脚本 | 一键完成刚按旧版补上，**未真机验证** |
 | 花合战 | [花合战.md](花合战.md) | [flows/rewards.py:22](../../yys/flows/rewards.py#L22) | 脚本 | 真机跑过；缺跳过新皮肤 |
 | 羁绊（吉闻祝福） | [羁绊.md](羁绊.md) | [flows/rewards.py:47](../../yys/flows/rewards.py#L47) | 脚本 | 刚按旧版补上，**未真机验证**，中文输入存疑 |
 | 插画 | [插画.md](插画.md) | [flows/rewards.py:140](../../yys/flows/rewards.py#L140) | 脚本 | 基本是空任务，建议并入邮箱 |
-| 商店购买（免费礼包） | [商店购买.md](商店购买.md) | [flows/shop.py:13](../../yys/flows/shop.py#L13) | 脚本 | 只读跑过；实际领取未验证 |
-| 每周商店 | [每周商店.md](每周商店.md) | [flows/shop.py:30](../../yys/flows/shop.py#L30) | 脚本 | 只读跑过；实际购买未验证 |
+| 商店购买（免费礼包） | [商店购买.md](商店购买.md) | [flows/shop.py](../../yys/flows/shop.py) | 脚本 | 只读跑过；实际领取未验证 |
+| 每周商店 | [每周商店.md](每周商店.md) | [flows/shop.py](../../yys/flows/shop.py) | 脚本 | 只读跑过；实际购买未验证 |
 | 寄养 | [寄养.md](寄养.md) | [flows/foster.py](../../yys/flows/foster.py) | 脚本 | 真机跑过；点空位那步未确认 |
 
 ## 其他任务（尚未写详细说明）
@@ -31,7 +31,7 @@
 | 任务（键） | 代码 | 备注 |
 |---|---|---|
 | 分享蓝票（share） | [flows/rewards.py:11](../../yys/flows/rewards.py#L11) | 只打开二维码分享再关闭领奖，不发给任何人 |
-| 悬赏封印（bounty） | [flows/bounty.py](../../yys/flows/bounty.py)、`yys/bounty/` | |
+| 悬赏封印（bounty） | [flows/bounty.py](../../yys/flows/bounty.py) | |
 | 地域鬼王（digui） | [flows/digui.py](../../yys/flows/digui.py) | |
 | 组队战斗（team） | [flows/team.py](../../yys/flows/team.py) | |
 | 秘闻副本、英杰经验/技能本 | [flows/dungeon.py](../../yys/flows/dungeon.py) | 共用副本脚本，识别项见 [tasks.py](../../yys/tasks.py) `DUNGEON_REGISTRY` |
@@ -44,7 +44,7 @@
 
 ## 改写时的几条约定
 
-- 生成的识别项文件 `yys/ui/generated/*.py` 不要手改，它们来自旧版 JSON。
+- UI 现在按画面放在 `yys/ui/screens/<场景>/*.py`。旧资源导入区由脚本生成；人工修正写在对应页面末尾的校正区，详见 [UI 维护说明](../UI.md)。
 - 新增步骤记得写 `explain(...)` / `self.explain(...)`，日志里才看得到【逻辑】说明。
 - 会花资源、会社交的新行为，请加配置开关并放进 [console/safety.py](../../yys/console/safety.py) 的 `RISKY_TRUE_FIELDS`，这样运行前必须确认。
 - 改完跑 `uv run pytest -q`；每个任务都有对应测试（见各篇「改写提示」）。

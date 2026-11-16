@@ -64,6 +64,9 @@ export interface HomeViewProps {
   onReorderQueue: (deviceId: string, orderedIds: string[]) => Promise<void> | void;
   onRemoveQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
   onRetryQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
+  onUpdateQueueItem?: (deviceId: string, itemId: string, patch: { task: string; times: number | null }) => Promise<void> | void;
+  onRepeatQueue?: (deviceId: string, itemIds: string[], rounds: number) => Promise<void> | void;
+  onEndQueueLoops?: (deviceId: string) => Promise<void> | void;
   onClearQueue: (deviceId: string, onlyFinished: boolean) => Promise<void> | void;
   onApplyPreset: (deviceId: string, presetId: string) => Promise<void> | void;
   onSavePreset: (name: string, items: PresetItemSpec[], rounds?: number) => Promise<void> | void;
@@ -106,6 +109,9 @@ export function HomeView({
   onReorderQueue,
   onRemoveQueueItem,
   onRetryQueueItem,
+  onUpdateQueueItem,
+  onRepeatQueue,
+  onEndQueueLoops,
   onClearQueue,
   onApplyPreset,
   onSavePreset,
@@ -263,6 +269,7 @@ export function HomeView({
 
   const queuePanelElement = (
     <QueuePanel
+      key={activeDevice.id}
       deviceId={activeDevice.id}
       items={queue}
       tasks={tasks}
@@ -273,6 +280,9 @@ export function HomeView({
       onReorder={(orderedIds) => onReorderQueue(activeDevice.id, orderedIds)}
       onRemove={(itemId) => onRemoveQueueItem(activeDevice.id, itemId)}
       onRetry={(itemId) => onRetryQueueItem(activeDevice.id, itemId)}
+      onUpdate={onUpdateQueueItem ? (itemId, patch) => onUpdateQueueItem(activeDevice.id, itemId, patch) : undefined}
+      onRepeat={onRepeatQueue ? (ids, rounds) => onRepeatQueue(activeDevice.id, ids, rounds) : undefined}
+      onEndLoops={onEndQueueLoops ? () => onEndQueueLoops(activeDevice.id) : undefined}
       onClearFinished={() => onClearQueue(activeDevice.id, true)}
       onClearAll={() => onClearQueue(activeDevice.id, false)}
       onApplyPreset={(presetId) => onApplyPreset(activeDevice.id, presetId)}

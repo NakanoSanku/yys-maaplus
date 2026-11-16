@@ -1,0 +1,266 @@
+{
+  "LBS现世": {
+    "locators": "4cce5dc2cf4e374a943f513d11c7abf6848f82a0d045897ef69982584fdbd258",
+    "click_areas": "3b98778e6dc0921884c59c92a81077605af5ef93c4a4a889553e741952c5b9bc",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "fe27e7129a9790dd84d4d97a00fcdebb37f342e337d6bb844771bc2ce484ac82"
+  },
+  "一键每日": {
+    "locators": "f26fbac0a24ebe7f2ee0d271afaac7a3518f594d731a2fdcb41fe344ad47840e",
+    "click_areas": "38693026f76a76ff1cf5343490fc6e54285b004bc0553b033b50bbe2a8f77e0e",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "145ed505e684e675381050dbe9b6955f806805f9207ee3ed36fae4e6e79af45d"
+  },
+  "业原火": {
+    "locators": "e382f02e015401db36aa102f932bad7c55382b67c98c50788fb8960afc69bd06",
+    "click_areas": "6329167fb734cce16d0e6b5d4fede9af4fd93f4b459bf6b4fd362d77e32e963b",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "bd631fd780a6a18239bfcab10f91f8ad6cb9ac28fb6f3f466db86c122608e241"
+  },
+  "个人突破": {
+    "locators": "c1316807ada178602f4135efb232d9e17b1343a1c0c910e36586ebf46dff46a4",
+    "click_areas": "76f445b51abdc2ff2a2b29de343c106aa84e46a49820a63de2a0235c1e906669",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "d4dbfe042fdfaa939930eaee4e0d316becad65fe29abf0f7c1298e5bd6bf2df7"
+  },
+  "六道椒图": {
+    "locators": "77f7e0e9079d5c9a9f708f5416e4305fe9906ff88bb983ef7023b51321e44fb0",
+    "click_areas": "d355b5293f008fe8fc1ca44c64fc0abf89c772536e99fb2d0d5e4a969667d294",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "072502e5a12edc3824da23824b5d41633c758129712db35d0982d01c1cf30817"
+  },
+  "六道觉": {
+    "locators": "782024aadf36e9be32ce13d4413b4954b74056db9afbac89954c4d90b5e9fa79",
+    "click_areas": "811876aeee389235fcaf1ba049878b7fb43ff8802fed4e80a8e5ec251432937f",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "5f903644fca7084bfec6ed286f007f320fbd10fdb84338ae60d40f5ad96145d5"
+  },
+  "准备": {
+    "locators": "ab769b200c05286a5ad3bbf6e06731490af309255e627ca6f0eef953e465aa1e",
+    "click_areas": "222b7d1327959b09417ece259d50f311a2a9d5704804f50ee0bb1fb72c7a544c",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "be93f3860ddca1d42711c92e460091539b084515ba2f6329e2e17bf46324c582"
+  },
+  "副本组队": {
+    "locators": "c892d5f96fe20371004ec66c529b0c7d79a59cb7a0bc97db4ef8a286541d58d9",
+    "click_areas": "e975356327a31c52515f11b43459fcc2d860139da4dcc60311c7067931cd754e",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "def926fb8c44a74a3fd84b238b75b7bc371c9e8686de742c2df5c2aecaee47a6"
+  },
+  "加成管理": {
+    "locators": "822c330ad882dd564f63e091693641ceaa92d4773645e2efd42981a497937c74",
+    "click_areas": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "ce0479cd1044e7238b59781d5debe566805e148a5fb864701d3a2d871e423bee"
+  },
+  "单人挑战": {
+    "locators": "b737957c81ad356c82d4e1c9e96f395a755f8f621007e77cbe6a209b32b4e46e",
+    "click_areas": "2a73d88fd0564e6cdd4c964e92f5e421995721c82018216b84a9ded588f9e61d",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "15618496e5909be76997fb036efd9fe77c0b0f5051abe75abc03987757e712b2"
+  },
+  "商店购买": {
+    "locators": "2ae006d722b9af947b0945718cd22dccd68afe9c2d7fb051c076830c0e8710d1",
+    "click_areas": "3d174b386e88ac9a177dfcc35721fab53d57a39de7da8698745be3dc9fb6d589",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "d9ace329e6d3eca1040dd4416e6e892a3a71a4265da9ef037925f30a864f800f"
+  },
+  "地域鬼王": {
+    "locators": "565273014da65d4fce4b5a13305ad5eb64894a1501c707a68b298056b43e261b",
+    "click_areas": "4689efbb8ed3639faafe3097ec260e2a0daf0b74db12f137c5a292578c460979",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "714704b5892682fc5d0d05ee63be97488f891da5038bbd9a4f4130e8948b6470"
+  },
+  "契灵": {
+    "locators": "deecd13ccde5759a8e6378e5ad24bdfbd50386e69b4d01f6731f954e363cc25b",
+    "click_areas": "b8a7e34f31f8d966c89de4ba275de973c95e6154f1d6dd8d2e8bdbfe62f42cf8",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "a72325050a192473f2ac1196d7d68998ac0a8b458cf325ab5cd7b2bd52a7f979"
+  },
+  "寄养": {
+    "locators": "e4aeab7fc7389b1f4d3dd0d64467d8374bf23b606431cd83287f5bbd0a2ab978",
+    "click_areas": "ffe005e400b630b40f54426917362746942ab02daea913b4f4240acf240c88ff",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "7da60c554685565dfabd9351b5b6f55c90daab238a88edeb1019771733179d02"
+  },
+  "寮突": {
+    "locators": "6c23b9e3814d36667f30cac312fcca72f5509f1dee4abb1d881c83d4d66a3cd0",
+    "click_areas": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "3c959df0bac4c4871e723116b4f271b5a1fc016acac1e38ed5d9c5d504c507e2"
+  },
+  "对弈竞猜": {
+    "locators": "244c49c36036ac4b22ebc95b93d77b599cc1000ae8f7fff7d5ca207c8192d977",
+    "click_areas": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "0b9f373687165d7c8fe493d5bdad1efc4f8362c7a8ee28f868ac1795c7bb0147"
+  },
+  "庭院事务": {
+    "locators": "447f91d093161e28ee18bcf5aec6c9637f2b8c6875a46335e48a3fba73c21c45",
+    "click_areas": "1fcaf8d3691cd5a5b67b0f0c93b31220726c1ce79286c15218aa23467c19a88a",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "61fbd906485a7992f8297415f779dfd08d6e89ffc12c7714fe6b0bd6985801b0"
+  },
+  "庭院灯笼": {
+    "locators": "fa49a041a85573474a49c1517a22721033cde8bae76bce95168366911bffcbc5",
+    "click_areas": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "5c61f4ed06d573998e399780d3d349cbe2c8f8bf9e65e6419ebcdbaf9dfa4ef2"
+  },
+  "御灵": {
+    "locators": "fa9ed7736a09950d71e9b64fda585b5bd3c6516fe54d1c4cc679cdad76d7b8a1",
+    "click_areas": "5ed8ff3cbc223bdb1c6738c7d1dcc2377e0bba016a4ca16e6e3b19b3d5210aa9",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "6d70dfa156dcb56b3980f1acc4872e22eba6be568d9bf7c192f28118d4faf4e1"
+  },
+  "悬赏协作": {
+    "locators": "5b712284801a9eece9ec0af7891b361e35f2f109f3dfef8a40dad03c201ccf85",
+    "click_areas": "2ad46f41d49811023aca7a9d4f63ff0e1ff9d8804f650d82ac840792823f4426",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "c924b84d5400001aff3a51e4c9b9ee9e7edf548c35a84ec55285b9def1a7a720"
+  },
+  "悬赏封印": {
+    "locators": "571d4991393b4a37526c0b2a477d8f505c62400f9388ceb9d98b9d8486859daa",
+    "click_areas": "5344044a7a419bbd4310dbcc7ff4ea47b8cc0c9b27259936d177a0b5a6f96d76",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "4c92b9af5372828c5a5c8b4871a892af643174379cf8588e4eb2ee62c384a1c2"
+  },
+  "抽厕纸": {
+    "locators": "944f821d9b2b2468c533c77732d11fc1c440fff9e012de7f71d53c5ea3481304",
+    "click_areas": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "58ce077ebd131440d349ee62a121cf55196c69ef01387c745f5928d3b1bf94ff"
+  },
+  "探查": {
+    "locators": "32a1f7f60ff9d63ea5a57cc585ad6769db2c66ff10d84af70a74668f67b03697",
+    "click_areas": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "7e420c72c44e3470686529125a95c209b2d0fef5f77975856508de4083a57979"
+  },
+  "探索": {
+    "locators": "c7027908d5b42cb8d6168975974e35d0dfd935b9a7675b13f492d48d129a718b",
+    "click_areas": "e42e387d124b5d43ed4db67c2d5260feae6c78b00d4791b1afd5e39970a63996",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "f8bbe0102db81081cdd3ee2510767792c8a52c5e1ad62b7be28b143c23078bb7"
+  },
+  "斗技": {
+    "locators": "e918923ae6e11cc13f2c9327939f3635a7bd168f52e720c006c509cb59f07eff",
+    "click_areas": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "2f5011dff9c43c2630382fd7b87c8fe54c3e28851e9c716bfcf6256361ac736c"
+  },
+  "每周商店": {
+    "locators": "0beb5adae5fbdbd40865eb5dae2a003007f4c5e51ebaa1b01bc908df033aaa36",
+    "click_areas": "e07334432b678f579d480de08a0dea2da84a1054dcbdb357deefd4c39c46b56d",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "84c4b7af156dc6eed216bd3e52e653b3dd010596382c89104b05e1b61f73cab3"
+  },
+  "活动": {
+    "locators": "f5ae5de8976744ab7ea80a069f48a794cb49e8d1b6731728b1a79e39583b7f11",
+    "click_areas": "c746f3f3c2db70fad506ca8a881f83c27bf9e67f64d5691754518f5f3707c9b0",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "851f36aa5176ca01ba9935b27dd67e18fa3f09a06053e0daa17189f191737b8a"
+  },
+  "活动二": {
+    "locators": "1a40e00e35d37a46d41820b5ddc601a13322adb32698457508d8f26bd368bdc9",
+    "click_areas": "741b087bdde5f304789ac0cec580bb827adc481e907c4b183bd8ac2341aefe5f",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "056f70e09f6db9463c4b49c7088594bf7572e40f74af3b76019c5269db96d354"
+  },
+  "测试": {
+    "locators": "4cce5dc2cf4e374a943f513d11c7abf6848f82a0d045897ef69982584fdbd258",
+    "click_areas": "3b98778e6dc0921884c59c92a81077605af5ef93c4a4a889553e741952c5b9bc",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "fe27e7129a9790dd84d4d97a00fcdebb37f342e337d6bb844771bc2ce484ac82"
+  },
+  "清理御魂": {
+    "locators": "d6d6e589f74f087d6e3716b5742c6c9f6f969b44e9fb6a9e56b70049f63df1b3",
+    "click_areas": "505c44670b5aba7ab2418a78e76464b43c9bf4266ebd0072484ea7214edc1552",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "1a4f414140e092ddafa3f9bf868b03768e6d7ca22d6d32a8de6bbeb651d402d3"
+  },
+  "狭间暗域": {
+    "locators": "8f5e8d05a9789123d9105fd3fb8a6a204ee7c51700bb1abd97bf2edc6bac18f3",
+    "click_areas": "5e16d633f25e2e1069521916314e37eeba94ff4758a32ef35020c21d2e6e022d",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "deb5a7add947bf1463360d73fbfe9e90b589e931c49a3b5761e55e65ab99fe5f"
+  },
+  "监听游戏异常": {
+    "locators": "288be75cba2073bc2826ac40b1ab4f09deb1f3b882e2a3a60df7e7d3939c1be8",
+    "click_areas": "d48e7c58f0770e4f5b6e92aec0e61efa2af28b4f7ce8d88d09e2a2c19f0547ae",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "1ce66229fb9b9e32909c3a9673c860cf6d519339378867c9d8398162b6e79b85"
+  },
+  "秘闻副本": {
+    "locators": "80e741c278fe423fab4b0e4a8671966691d465e3f2f8ef7e74a22133912baa2f",
+    "click_areas": "b79b8375208feefab36fe3b1a30e879e6cb177d9b9451ec09614e65a4909e0c0",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "250cfee8ec0941dd78323c14ed81226a419f953cc60a371182b8fdd8b56b0c2a"
+  },
+  "结算": {
+    "locators": "0922f0fc1999c7d5bf708f9e80a9a62dbf067d029d3157743582ab0257e739cf",
+    "click_areas": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "settlements": "56de527f4314ebf117e41cd08b9463d145e05752af66cdae7eeab9698a859d56",
+    "data": "a1f791d058223f4a0906d84f0f47e752d565ffb15a67e020c141cf8b87d5a6f1"
+  },
+  "自动战斗": {
+    "locators": "382fa3aee787fc9af64ae3e81158949a19f3a0446f1c2d9c6310cec79a93c613",
+    "click_areas": "0504b4b41de0d6700231b0bec5778cc70715727d1220f9f567ce849a9405371b",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "67783fc36e80b1a9094db38c4491a06acadef083481896bdc58a86280ef015f3"
+  },
+  "英杰技能本": {
+    "locators": "bedcf46eea7fc31f9c9d306ee618dd51730291a7ca303b5012cf12d9ef8af7c8",
+    "click_areas": "e0a90ff04b23383b0d20ed724bedaabcb4403b95910b863e1beac5017bc6e787",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "7f468e96ef45697dea850cbeb1c8f3277c777829c7c2e8c504b744f77f228d33"
+  },
+  "英杰经验本": {
+    "locators": "72e26a77a34ab5377cdf512eacda6b2dc3662bf2797703ee562e61e638321a52",
+    "click_areas": "58412723dc32469e7df7169d1557e4f62a59ad84033061c6545ba83aabaa3e24",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "44b2318e0f47f90ace4b75cbfa7622b152b5fb31fe09511f154989d7aa88c5b6"
+  },
+  "觉醒副本": {
+    "locators": "0e64e3224211d65f38a89594fe3d4acaa01ef6926cedf9d8f1c9e77eb310ede2",
+    "click_areas": "3c23cdd7606acf6bcd792442dc9b1b56590bd1ed2aedf53e9d8aa1f15ad5ce68",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "9fb2493667abd312dd0e857f646e0c7c1d69b6d492c7f554bc62b097ca9643d9"
+  },
+  "超鬼王": {
+    "locators": "065a339cd257b8477790db0a47cb4576a1a2ca3221aaa0932a8c9786943b495d",
+    "click_areas": "687faaa087bd411f1b1bc852812307d63ac1e0dbe33e2615d62c3e4a1a2b005e",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "1a2b14f256d42fa61b178d53ef7c562911cd53382b1d7287bfefc83229ca4f29"
+  },
+  "返回": {
+    "locators": "17bedfc6387384408b7f58d25d3a43d0d0bfc0640767c1569c2e63669897ea4d",
+    "click_areas": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "332691856d64750518405ada1da17de7c19689c70dbc060f554d013cf5e8a5cb"
+  },
+  "进入突破界面": {
+    "locators": "383a4bd776e42cff5514f4023205f0bac0971dbb4f9d9bfaadba6bb953604c46",
+    "click_areas": "89449af0895bf69f5ba91a229790487aa3e43da084b7dec33d40158b4010daec",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "a34ea3b38679088486df0197fea750f8ededee1ad92dbe0048c2c383aa42aca6"
+  },
+  "退出突破界面": {
+    "locators": "d856d45f0a4acfaf12197dd2bf147f0a66c1c17af26e30e71f2326b96d7fb087",
+    "click_areas": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "3d4be2c16e954f235846541c6f8a06ba89e90d2f1e4d2691b2fcd1e11d80c911"
+  },
+  "预设阵容": {
+    "locators": "0148094bfeed922b524f394bd69d6199cf3d4b5c1f775fb557c5c399c9e6f2ca",
+    "click_areas": "50f5651c411cd75d7274150c98fe6922b44364d6d888017a01e95262740d1515",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "d4df98856bc818018451143e85ffdcd3c6f8660f506452f479cc6cccb23afcf6"
+  },
+  "领取邮箱": {
+    "locators": "8e4d8e5ba3f42f1298b3ae095bad72eca5839183c93b44be5ac93fabda31ab6e",
+    "click_areas": "d6157d44104f52ea3ad7605afc7a1efa433b8c8a9d326ac313f084fd75fbac47",
+    "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "data": "2c9f991674ddcab49a4ce3e3eb05fea1b4d49ebb98f626430fb233d9a3a8a013"
+  }
+}

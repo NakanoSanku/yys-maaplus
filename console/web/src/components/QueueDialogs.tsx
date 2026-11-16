@@ -136,7 +136,7 @@ export function QueueDialogs({
     if (!trimmed || savablePresetItems.length === 0) return;
     setSubmitting(true);
     try {
-      await onSavePreset(trimmed, savablePresetItems, Math.min(9999, Math.max(1, Math.trunc(presetRounds || 1))));
+      await onSavePreset(trimmed, savablePresetItems, Math.max(1, Math.trunc(presetRounds || 1)));
       setPresetName('');
       onPresetModalChange(null);
     } finally {
@@ -246,7 +246,6 @@ export function QueueDialogs({
                       <NumberInput
                         label="执行次数"
                         min={1}
-                        max={9999}
                         isIntegerOnly
                         hasNumberSteppers
                         value={times}
@@ -390,7 +389,6 @@ export function QueueDialogs({
                     className="feedback-textarea"
                     type="number"
                     min={1}
-                    max={9999}
                     value={presetRounds}
                     onChange={(event) => setPresetRounds(Number(event.target.value))}
                   />

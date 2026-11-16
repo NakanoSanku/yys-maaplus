@@ -18,11 +18,12 @@ class Frame:
 
 class FakeDevice:
     """Action-driven finite device script, with immutable observations and input audit."""
-    def __init__(self, frames, initial, clock=None):
+    def __init__(self, frames, initial, clock=None, *, max_captures=500):
         self.frames = {frame.name: frame for frame in frames}
         self.current = initial
         self.clock = clock
         self.captures = 0
+        self.max_captures = max_captures
         self.scene_captures = 0
         self.actions = []
         self.matches = []
@@ -36,7 +37,7 @@ class FakeDevice:
 
     def screenshot(self):
         self.captures += 1
-        assert self.captures <= 500, 'fake exhausted: task did not terminate'
+        assert self.captures <= self.max_captures, 'fake exhausted: task did not terminate'
         if self.clock:
             self.clock[0] += .5
         self.scene_captures += 1

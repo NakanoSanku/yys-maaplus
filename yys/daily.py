@@ -29,7 +29,7 @@ class DailyQueue:
             raise RuntimeError(f"Interrupted {state['current']} outcome needs review; refusing automatic resource replay")
         for key in state['order']:
             previous = state['results'].get(key)
-            if previous and previous['status'] not in ('failed', 'interrupted'):
+            if previous and previous['status'] not in ('failed', 'interrupted', 'read_only'):
                 continue
             state['current'] = key
             self.journal.write(state)

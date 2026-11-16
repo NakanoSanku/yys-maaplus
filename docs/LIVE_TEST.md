@@ -460,7 +460,7 @@ Final offline review also connected the exploration exit decision module to the 
 | 个人突破 auto，9 胜/30 攻上限 | 识别 57×7、58×2 → keep；6 胜到第 8 格；第 9 格解锁阵容故意退出 4 次；上锁正式打赢；换盘后重识别（57×5、58×3、60×1 → keep），再胜 1；突破无票停止 | 12 攻 8 胜，券 8→0；**故意失败不消耗突破券** |
 
 修复与证据：
-- **保级未移植**：旧版「是否保级」默认开、按 jb55–jb60 计数自动选策略；新增 `strategy = "auto"`（默认），`yys/decisions/raid.py:level_strategy`，换盘后重识别。原生夹具测试 `test_personal_board_levels_select_keep_strategy`。
+- **保级未移植**：旧版「是否保级」默认开、按 jb55–jb60 计数自动选策略；新增 `strategy = "auto"`（默认），`yys/handlers/raid.py:level_strategy`，换盘后重识别。原生夹具测试 `test_personal_board_levels_select_keep_strategy`。
 - **探索点击未生效即终止**：旧版 `探索核心.js` 小怪 2 s 未离开地图即继续找怪、BOSS 每 5 s 重点；已恢复，并限制连续 5 次。
 - **移动中的小怪点不中**：`diag2` 实测点击后 0.3 s 怪物已移动约 200 px。小怪需在两次观察中位置不变（±8 px）才点击，最多等 6 次。
 - **tick 过慢**：每次识别保存调试 PNG，单次匹配 15 ms → 80 ms，每 tick 56 次识别 ≈4.5 s。MaaPlus 新增 `Debug(save=...)`：`yys run` 默认 `on_failure`（识别留在内存，任务失败时把最近 50 次写进失败报告，单次匹配 14.5 ms），`--debug-images` 或 `--live-check` 为 `all`。

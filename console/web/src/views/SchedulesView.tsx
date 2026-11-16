@@ -551,7 +551,6 @@ export function SchedulesView({
                       <NumberInput
                         label="执行次数"
                         min={1}
-                        max={9999}
                         isIntegerOnly
                         hasNumberSteppers
                         value={times}

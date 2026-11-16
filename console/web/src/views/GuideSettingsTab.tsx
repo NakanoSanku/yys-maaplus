@@ -186,7 +186,6 @@ export function GuideSettingsTab({
                   label="默认次数"
                   size="sm"
                   min={1}
-                  max={9999}
                   isIntegerOnly
                   hasNumberSteppers
                   value={draft.guide_try_task.default_count}

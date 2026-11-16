@@ -26,14 +26,16 @@ def test_missing_image_and_unknown_shapes_are_not_silently_dropped(tmp_path):
            '缺失': {'template':'./img/no.bmp'}, '坏坐标': {'template':'./img/好.bmp','region':[1,2,3]},
            '派生': {'extends':'正常','clickRegion':[20,20,30,30]}, '数组': [1,2,3,4]}
     (source/'src/config/a.json').write_text(json.dumps(raw), encoding='utf-8')
-    report, _ = migrate(source, output)
+    screen_map = {'scenarios': {'common': '公共'}, 'screens': {'sample_dialog': {'title': '测试弹窗', 'scenario': 'common'}},
+                  'owners': {'a': {'正常': 'sample_dialog', '派生': 'sample_dialog'}}}
+    report, _ = migrate(source, output, screen_map=screen_map)
     assert report['locators'] == 2
     assert report['images'] == 1
     assert len(report['skipped']) == 2
     assert 'missing image' in report['skipped'][0]['reason']
     assert (output/'resource/image/好.png').is_file()
     before = {p.relative_to(output): p.read_bytes() for p in output.rglob('*') if p.is_file()}
-    migrate(source, output)
+    migrate(source, output, screen_map=screen_map)
     assert before == {p.relative_to(output): p.read_bytes() for p in output.rglob('*') if p.is_file()}
 
 

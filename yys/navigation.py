@@ -1,8 +1,10 @@
 """Only evidenced stable scenes are routable. Battle/settlement remain handler-private."""
+from yys.ui.screens.courtyard.skin_promotion import SkinPromotionUI
+from yys.ui.screens.spirit.spirit_challenge import SpiritChallengeUI
 from enum import Enum
 from maaplus import GraphNavigator
 from .ui import GROUPS, any_hit, click, click_any, locator
-from .ui.live import LiveUI, close_skin_promotion
+from .ui.screens.courtyard.skin_promotion import close_skin_promotion
 
 
 class Scene(Enum):
@@ -84,20 +86,20 @@ def create_navigator(settings):
     from .routes.daily import register_scenes, register_links
     register_scenes(navigator)
     from .routes.dungeons import register_scenes as dungeon_scenes, register_links as dungeon_links
-    navigator.scene(Scene.SKIN_PROMOTION, LiveUI.skin_promotion)
+    navigator.scene(Scene.SKIN_PROMOTION, SkinPromotionUI.skin_promotion)
     navigator.scene(Scene.EXPLORE_EXIT_CONFIRM, lambda tick: bool(
-        tick.match(locator('探索', '探索退出战斗')) and tick.match(locator('探索', '探索_退出确认'))
+        tick.match(locator('explore_exit_dialog', '探索退出战斗')) and tick.match(locator('explore_exit_dialog', '探索_退出确认'))
     ))
-    navigator.scene(Scene.EXPLORE_CHAPTER, locator('探索', '探索按钮'))
+    navigator.scene(Scene.EXPLORE_CHAPTER, locator('explore_chapter', '探索按钮'))
     navigator.scene(Scene.EXPLORE_MAP, lambda tick: bool(
-        tick.match(locator('探索', '探索界面')) and tick.match(locator('探索', '式神录'))
+        tick.match(locator('explore_map', '探索界面')) and tick.match(locator('explore_map', '式神录'))
     ))
     navigator.scene(Scene.PERSONAL_BREAKTHROUGH, lambda tick: bool(
-        tick.match(locator('个人突破', '达摩')) and tick.match(locator('进入突破界面', '个人突破'))
+        tick.match(locator('personal_board', '达摩')) and tick.match(locator('personal_board', '进入突破界面_个人突破'))
     ))
-    navigator.scene(Scene.GUILD_BREAKTHROUGH, locator('进入突破界面', '寮突一'))
+    navigator.scene(Scene.GUILD_BREAKTHROUGH, locator('personal_board', '进入突破界面_寮突一'))
     navigator.scene(Scene.SPIRIT, lambda tick: bool(
-        tick.match(LiveUI.spirit_title) and tick.match(locator('御灵', '御灵挑战按钮'))
+        tick.match(SpiritChallengeUI.spirit_title) and tick.match(locator('spirit_challenge', '御灵挑战按钮'))
     ))
     # Reviewed exploration exit markers outrank the shared legacy team-exit title.
     dungeon_scenes(navigator)
@@ -126,7 +128,7 @@ def create_navigator(settings):
     link(Scene.GUILD_BREAKTHROUGH, Scene.PERSONAL_BREAKTHROUGH, '进入突破界面', '个人突破一')
     link(Scene.PERSONAL_BREAKTHROUGH, Scene.EXPLORE, '退出突破界面', '退出')
     link(Scene.GUILD_BREAKTHROUGH, Scene.EXPLORE, '退出突破界面', '退出')
-    from .exploration.entry import ChapterEntry
+    from yys.exploration.state import ChapterEntry
     navigator.link(Scene.EXPLORE, Scene.EXPLORE_CHAPTER, ChapterEntry(settings.exploration.chapter))
     link(Scene.EXPLORE_CHAPTER, Scene.EXPLORE_MAP, '探索', '探索按钮')
     link(Scene.EXPLORE_MAP, Scene.EXPLORE_EXIT_CONFIRM, '探索', '探索退出按钮')

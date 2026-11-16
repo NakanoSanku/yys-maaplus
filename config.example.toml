@@ -47,8 +47,7 @@ buffs = []
  preset = "1-1" # 预设组号-队号（1-1..8-4）
  mark = false # 可选血条标记，同旧版默认关闭
  mark_position = 0 # 0..4式神一至五、5阴阳师
-times = 1 # confirmed victories; max_attacks bounds failures/deliberate losses too
-max_attacks = 30
+times = 1 # confirmed victories; failures/deliberate losses do not consume this target
 strategy = "auto" # auto（默认，同旧版「是否保级」：57/58 级保级、55/56 级普通、59/60 级降级）/ off / keep / drop
 buffs = []
 
@@ -58,14 +57,11 @@ buffs = []
  mark = false # 可选血条标记，同旧版默认关闭
  mark_position = 0 # 0..4式神一至五、5阴阳师
 times = 1
-max_attacks = 10
 buffs = []
 
 [exploration]
 times = 1 # completed bosses/chapters, not small-monster battles
 chapter = 28 # legacy supports 1 or 28; only 28 live-verified
-max_battles = 100
-max_entries = 10 # bounds four-swipe search exhaustion/re-entry
 fodder = "off" # off / n / material; changes team, offline-tested only
 buffs = []
 
@@ -88,9 +84,7 @@ illustration = false # no activation/settings changes
 courtyard_bonus = false # individual free reward rows; no buff toggles
 
 [shop]
-read_only = true # source's login gift can claim immediately; read-only does not click it
 [weekly_shop]
-read_only = true # inspect one product dialog and cancel, never All/Buy
 pages = ["特殊", "勋章", "友情页", "功勋商店"]
 # 以下三项打开后按 Auto.js 旧版实际执行，需在配置编辑器确认后才能运行。
 [agency]
@@ -101,19 +95,17 @@ blessing_text = "春风有信，花开有期"
 [illustration]
 confirm_enable = false # 旧版：出现「确定启用」新插画时点确认
 [foster]
-read_only = true # final placement is irreversible for hours
 strategy = "all_cards" # all_cards / taiko_only / douyu_only
 max_pages = 10
 retry_seconds = 1800
 timeout_ms = 1800000
 [bounty]
 times = 2
-max_battles = 2
 max_scrolls = 5
 owned_only = true # accepting new bounties is not ported
 buffs = []
 # Round 4：普通默认值复现旧版；所有新增场景仅离线验证。
-# 公用战斗选项：times=目标结算数；max_attacks=实际进攻上限；
+# 公用战斗选项：times=目标结算数；
 # timeout_ms=总超时；wait_timeout_ms=转场超时；battle_timeout_ms=单战超时；
 # prepare_stable_ms=准备按钮稳定时间；buffs=[] 不切换加成。
 # preset_enabled=false 不换队；preset="1-1" 为组号-队号（1-1..8-4）。
@@ -159,7 +151,6 @@ auto_invite = true # 仅队长：战后默认邀请确认
 accept_invites = true # 仅队友：接受契灵邀请
 preset_enabled = false # 应用预设阵容
 preset = "1-1" # 预设组号-队号
-max_searches = 10 # 新版契灵之境：目标未发现时最多探查次数（每次 6 体力）；0 = 不探查
 
 [hero_experience]
 times = 520 # 旧英杰经验任务卡默认次数
@@ -210,7 +201,6 @@ stuck_timeout_ms = 300000 # 连续这么久没有可识别界面或动作就停�
 
 # [investigation] # 探查：探索入口可见或契灵之境探查页
 # times = 520
-# max_attacks = 1000 # 实际战斗预算；live-check会压到--times
 # preset_enabled = false
 # preset = "1-1"
 
@@ -225,7 +215,6 @@ stuck_timeout_ms = 300000 # 连续这么久没有可识别界面或动作就停�
 # [ultra] # 人工停在超鬼王页；按击杀计数，同一只未死继续挑战
 # times = 520
 # auto_summon = true # 召唤鬼王；live-check必须显式写入true，安全配置false
-# max_attacks = 1000 # 防止单只鬼王无限重打；安全配置1
 
 # [dojo] # 人工停在道馆挑战页；馆主出现结束
 # times = 520 # 旧函数不接收times，新实现有预算；不把点准备当胜利

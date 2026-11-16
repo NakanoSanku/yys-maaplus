@@ -1,4 +1,4 @@
-"""CLI-equivalent task validation and live-check budgets."""
+"""CLI-equivalent task validation and live-check validation."""
 from dataclasses import replace
 from typing import Any
 from ..settings import Settings
@@ -63,52 +63,16 @@ def prepare_task_settings(
         validate_live_settings(effective_settings, spec, times)
         if device_serial and device_serial != effective_settings.device.serial:
             raise ValueError('safe_mode (live-check) forbids overriding the safe profile device address')
-        if spec.key in ('personal', 'guild'):
-            effective_settings = replace(
-                effective_settings,
-                **{spec.key: replace(getattr(effective_settings, spec.key), max_attacks=times)},
-            )
-        elif spec.key == 'exploration':
-            effective_settings = replace(
-                effective_settings,
-                exploration=replace(effective_settings.exploration, max_battles=3, max_entries=1),
-            )
-        elif spec.key == 'bounty':
-            effective_settings = replace(
-                effective_settings,
-                bounty=replace(
-                    effective_settings.bounty,
-                    times=times,
-                    max_battles=min(times or 2, 2),
-                ),
-            )
-        elif spec.key in ('team', 'digui', 'secret', 'qiling', 'hero_experience', 'hero_skill'):
-            effective_settings = replace(
-                effective_settings,
-                **{spec.key: replace(getattr(effective_settings, spec.key), times=times, max_attacks=times)},
-            )
-        elif spec.key in ACTIVITY_KEYS and spec.key not in ('liudao_jue', 'dark_domain'):
-            effective_settings = replace(
-                effective_settings,
-                **{spec.key: replace(getattr(effective_settings, spec.key), times=times, max_attacks=times)},
-            )
 
     if spec.key == 'scroll':
         scroll = replace(effective_settings.scroll, times=times or effective_settings.scroll.times)
         explore = replace(
             effective_settings.exploration,
             times=scroll.exploration_times,
-            max_entries=max(effective_settings.exploration.max_entries, scroll.exploration_times),
             stop_when_tickets_full=True,
         )
-        if 'exploration.max_battles' not in effective_settings.explicit_keys:
-            explore = replace(explore, max_battles=scroll.exploration_times * 100)
         personal = replace(effective_settings.personal, times=scroll.personal_times)
         guild = effective_settings.guild
-        if safe_mode:
-            explore = replace(explore, times=1, max_entries=1, max_battles=3)
-            personal = replace(personal, times=1, max_attacks=1)
-            guild = replace(guild, times=1, max_attacks=1)
         effective_settings = replace(
             effective_settings,
             scroll=scroll,

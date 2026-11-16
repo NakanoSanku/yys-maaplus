@@ -92,7 +92,6 @@ def test_ui_config_rejects_invalid_payloads(tmp_path: Path) -> None:
                 {'quick_actions': [{'task_key': 'daily', 'options': {'auto_summon': True}}]},
                 {'guide_try_task': {'task_key': 'mail', 'options': {'enabled': True}}},
                 {'guide_try_secondary': {'task_key': 'awakening', 'default_count': '2'}},
-                {'quick_actions': [{'task_key': 'exploration', 'default_count': 10000}]},
                 {'quick_actions': [{'task_key': 'exploration', 'default_count': None}]},
             ]
             for payload in bad_payloads:

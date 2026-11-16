@@ -58,6 +58,7 @@ def test_production_app_wires_idle_capture(tmp_path, monkeypatch):
     class Recorder:
         def __init__(self, **kwargs):
             seen.update(kwargs)
+            self.workspace_dir = kwargs['workspace_dir']
 
     monkeypatch.setattr(api_module, 'ConsoleService', Recorder)
     api_module.create_app(workspace_dir=tmp_path)

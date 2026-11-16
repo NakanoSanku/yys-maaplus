@@ -25,7 +25,7 @@ def purchase_frames():
 
 def test_purchase_commits_only_after_reward_and_journals_before_buy(fake_clock, tmp_path):
     settings = Settings()
-    config = replace(settings.weekly_shop, read_only=False, pages=('特殊',))
+    config = replace(settings.weekly_shop, pages=('特殊',))
     journal = Journal('shop', tmp_path)
     frames = purchase_frames()
     device = FakeDevice(frames, 'page', fake_clock)
@@ -48,7 +48,7 @@ def test_purchase_commits_only_after_reward_and_journals_before_buy(fake_clock, 
 
 def test_purchase_missing_reward_retains_intent_and_does_not_repeat(fake_clock, tmp_path):
     settings = Settings()
-    config = replace(settings.weekly_shop, read_only=False, pages=('特殊',), wait_timeout_ms=4000)
+    config = replace(settings.weekly_shop, pages=('特殊',), wait_timeout_ms=4000)
     journal = Journal('shop', tmp_path)
     frames = purchase_frames()
     frames[3].next_click = None
@@ -68,8 +68,8 @@ def test_foster_scheduler_uses_persisted_at_then_immediate_after(tmp_path, monke
     handle = SimpleNamespace(
         at=lambda when: calls.append(('at', when)),
         after=lambda delay: calls.append(('after', delay)),
-        cancel=lambda: calls.append(('cancel', None)), status=TaskStatus.DONE)
-    handler = SimpleNamespace(deadline=deadline, result=FlowResult(Status.READ_ONLY, 'candidate selected; placement cancelled'))
+        cancel=lambda: calls.append(('cancel', None)), status=TaskStatus.FAILED)
+    handler = SimpleNamespace(deadline=deadline, result=FlowResult(Status.COMPLETED, 'existing foster countdown read'))
     app = SimpleNamespace(run=lambda **kwargs: calls.append(('run', kwargs)))
     deadline.save(time.time() + 3600, 'already fostering')
     schedule(app, handle, handler)
@@ -81,10 +81,9 @@ def test_foster_scheduler_uses_persisted_at_then_immediate_after(tmp_path, monke
     assert calls[0] == ('after', 0)
 
 
-@pytest.mark.parametrize('read_only', [True, False])
-def test_foster_confirmation_cancel_or_persist_before_placement(fake_clock, tmp_path, monkeypatch, read_only):
+def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monkeypatch):
     from yys.flows.foster import FosterFlow
-    from yys.decisions.foster import Candidate
+    from yys.flows.foster import Candidate
     from yys.navigation import Scene
     from yys.ui import locator
     from yys.ui.ocr import OCR
@@ -118,7 +117,7 @@ def test_foster_confirmation_cancel_or_persist_before_placement(fake_clock, tmp_
     confirm[id(locator('寄养', '结界卡确认'))] = (800, 500, 80, 30)
     frames = [Frame('foster', evidence(('寄养', '寄养界面')), 'list'),
               Frame('list', evidence(('寄养', '进入结界2'), ('寄养', '结界好友位')), 'confirm'),
-              Frame('confirm', confirm, 'home' if read_only else 'success'),
+              Frame('confirm', confirm, 'success'),
               Frame('success', evidence(('寄养', '寄养成功_友')), 'home'),
               Frame('home')]
     device = FakeDevice(frames, 'foster', fake_clock)
@@ -126,33 +125,29 @@ def test_foster_confirmation_cancel_or_persist_before_placement(fake_clock, tmp_
 
     def checked(area, **kwargs):
         if device.current == 'confirm':
-            if read_only:
-                assert tuple(area) == (350, 500, 80, 30)
-                assert not deadline.path.exists()
-            else:
-                assert deadline.read()['reason'] == 'placement intent: outcome unknown'
+            assert tuple(area) == (800, 500, 80, 30)
+            assert deadline.read()['reason'] == 'placement intent: outcome unknown'
         return original(area, **kwargs)
 
     device.click_area = checked
     with App.from_runtime(device) as app:
-        handler = FosterFlow(replace(settings.foster, read_only=read_only), Navigator(), deadline, clock=lambda: 1000)
+        handler = FosterFlow(settings.foster, Navigator(), deadline, clock=lambda: 1000)
         app.task('foster', handler).submit()
         app.run(interval=0, raise_on_failure=True)
-        assert handler.result.status is (Status.READ_ONLY if read_only else Status.COMPLETED)
+        assert handler.result.status is Status.COMPLETED
     assert device.current == 'home'
     assert sum(name == 'confirm' for name, _ in device.actions) == 1
-    if not read_only:
-        assert FosterDeadline(tmp_path).due() == 1000 + 6 * 3600
-        assert deadline.read()['reason'] == 'placement confirmed'
+    assert FosterDeadline(tmp_path).due() == 1000 + 6 * 3600
+    assert deadline.read()['reason'] == 'placement confirmed'
 
 
 def test_bounty_one_battle_duplicate_rewards_count_once(fake_clock, monkeypatch):
-    from yys.decisions.bounty import BountyCard
+    from yys.flows.bounty import BountyCard
     from yys.flows.bounty import BountyFlow
     settings = Settings()
-    config = replace(settings.bounty, times=1, max_battles=1)
-    monkeypatch.setattr('yys.bounty.discovery.cards', lambda tick: [BountyCard(300, (200, 200, 80, 120))])
-    monkeypatch.setattr('yys.bounty.discovery.destination', lambda tick: ('fragment', (10, 20, 30, 40)))
+    config = replace(settings.bounty, times=1)
+    monkeypatch.setattr('yys.flows.bounty.cards', lambda tick: [BountyCard(300, (200, 200, 80, 120))])
+    monkeypatch.setattr('yys.flows.bounty.destination', lambda tick: ('fragment', (10, 20, 30, 40)))
     frames = [Frame('panel', evidence(('悬赏封印', '悬赏封印界面')), 'location'),
               Frame('location', evidence(('悬赏封印', '发现地点'), ('悬赏封印', '前往')), 'challenge'),
               Frame('challenge', evidence(('悬赏封印', '式神碎片挑战')), 'battle'),

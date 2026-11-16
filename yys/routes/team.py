@@ -17,9 +17,9 @@ def team_entry(tick, config):
     if not config.create_room:
         return  # members wait for invitations; leaders require an existing room
     authorized(config)
-    if not tick.match(locator('副本组队', '体力')) and click(tick, '副本组队', '庭院加成'):
+    if not tick.match(locator('team_room', '体力')) and click(tick, 'courtyard', '副本组队_庭院加成'):
         return
-    click(tick, '副本组队', '组队入口')
+    click(tick, 'team_selection', '组队入口')
 
 
 def select_dungeon(tick, config):
@@ -28,7 +28,7 @@ def select_dungeon(tick, config):
     if now(tick) < state.get('next', 0):
         return
     normal, selected = TARGETS[config.dungeon]
-    ready = any_hit(tick, '副本组队', ('层',)) and any_hit(tick, '副本组队', ('御魂',))
+    ready = any_hit(tick, 'team_selection', ('层',)) and any_hit(tick, 'team_selection', ('御魂',))
     key = selected if ready else '御魂选择'
     if ready and not tick.match(locator('副本组队', selected)):
         key = normal
@@ -39,10 +39,10 @@ def select_dungeon(tick, config):
     if hit and target is None:
         return
     if ready and target and key == selected:
-        click(tick, '副本组队', '创建队伍')
+        click(tick, 'team_create_dialog', '创建队伍')
     elif ready and target and click(tick, '副本组队', normal):
         pass
-    elif not ready and (click(tick, '副本组队', '御魂选择') or click(tick, '副本组队', '御魂选择一')):
+    elif not ready and (click(tick, 'team_selection', '御魂选择') or click(tick, 'team_selection', '御魂选择一')):
         pass
     else:
         limit = 10 if ready else 6
@@ -59,7 +59,7 @@ def select_dungeon(tick, config):
 
 def create_room(tick, config):
     authorized(config)
-    if click(tick, '副本组队', '权限未勾选'):
+    if click(tick, 'team_create_dialog', '权限未勾选'):
         return
     # Source clickRegion on the checked permission marker is the Create button.
-    click(tick, '副本组队', '权限已勾选')
+    click(tick, 'team_create_dialog', '权限已勾选')

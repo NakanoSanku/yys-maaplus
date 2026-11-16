@@ -211,9 +211,6 @@ export function ConfigEditorView({
 
   const devSec = draft?.device;
   const guardSec = draft?.guards;
-  const shopSec = draft?.shop;
-  const weeklySec = draft?.weekly_shop;
-  const fosterSec = draft?.foster;
   const bountySec = draft?.bounty;
   const personalSec = draft?.personal;
   const explorationSec = draft?.exploration;
@@ -327,21 +324,6 @@ export function ConfigEditorView({
               <div className="console-grid-cards">
                 <div className="console-col" style={{ gap: 10 }}>
                   <Switch isDisabled={!canAdmin}
-                    label="杂货商店只读不买 (shop.read_only)"
-                    value={boolVal(shopSec, 'read_only', true)}
-                    onChange={(v) => setField('shop', 'read_only', v)}
-                  />
-                  <Switch isDisabled={!canAdmin}
-                    label="每周商店只读不买 (weekly_shop.read_only)"
-                    value={boolVal(weeklySec, 'read_only', true)}
-                    onChange={(v) => setField('weekly_shop', 'read_only', v)}
-                  />
-                  <Switch isDisabled={!canAdmin}
-                    label="结界寄养只读不放 (foster.read_only)"
-                    value={boolVal(fosterSec, 'read_only', true)}
-                    onChange={(v) => setField('foster', 'read_only', v)}
-                  />
-                  <Switch isDisabled={!canAdmin}
                     label="悬赏封印仅做已有式神 (bounty.owned_only)"
                     value={boolVal(bountySec, 'owned_only', true)}
                     onChange={(v) => setField('bounty', 'owned_only', v)}
@@ -390,7 +372,6 @@ export function ConfigEditorView({
                     label={item.label}
                     value={numVal(draft[item.key], 'times', 0)}
                     min={0}
-                    max={9999}
                     isIntegerOnly
                     onChange={(v) => setField(item.key, 'times', v)}
                   />

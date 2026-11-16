@@ -4,7 +4,11 @@ from itertools import product
 import json
 import pytest
 from maaplus import App, TaskStatus
-from yys.decisions.raid import Action, Cell, Strategy, guild, personal
+from yys.handlers.raid import Action
+from yys.handlers.raid import Cell
+from yys.handlers.raid import Strategy
+from yys.handlers.raid import guild
+from yys.handlers.raid import personal
 from yys.navigation import create_navigator
 from yys.settings import Settings, load
 from yys.state import RefreshCooldown
@@ -78,7 +82,7 @@ def test_cooldown_survives_new_process_and_invalid_state_fails_closed(tmp_path):
 def test_raid_fake_navigation_battle_duplicate_result_return(key, fake_clock, tmp_path, monkeypatch):
     monkeypatch.setattr(RefreshCooldown, 'read', lambda self: 0)
     settings = Settings()
-    settings = replace(settings, **{key: replace(getattr(settings, key), times=1, max_attacks=1)})
+    settings = replace(settings, **{key: replace(getattr(settings, key), times=1)})
     spec = find_task(key)
     personal_page = evidence(('个人突破', '达摩'), ('进入突破界面', '个人突破'),
                              ('个人突破', '阵容上锁'), ('进入突破界面', '寮突'))
@@ -121,9 +125,9 @@ def test_live_strategy_and_fodder_rejected():
 
 
 def test_three_failures_skip_target_and_duplicate_results_do_not_double_count(fake_clock, monkeypatch):
-    from yys.ui.raid import PERSONAL_AREAS
+    from yys.handlers.raid import PERSONAL_AREAS
     monkeypatch.setattr(RefreshCooldown, 'read', lambda self: 0)
-    settings = Settings(personal=replace(Settings().personal, times=1, max_attacks=4))
+    settings = Settings(personal=replace(Settings().personal, times=1))
     page = evidence(('个人突破', '达摩'), ('进入突破界面', '个人突破'), ('个人突破', '阵容上锁'))
     frames = []
     for i in range(4):
@@ -149,7 +153,7 @@ def test_three_failures_skip_target_and_duplicate_results_do_not_double_count(fa
 
 def test_deliberate_loss_unlocks_and_withdraws_without_prepare(fake_clock, monkeypatch):
     monkeypatch.setattr(RefreshCooldown, 'read', lambda self: 0)
-    settings = Settings(personal=replace(Settings().personal, strategy='drop', max_attacks=1))
+    settings = Settings(personal=replace(Settings().personal, strategy='drop'))
     board = evidence(('个人突破', '达摩'), ('进入突破界面', '个人突破'))
     frames = [
         Frame('locked', {**board, **evidence(('个人突破', '阵容上锁'))}, 'unlocked'),
@@ -158,7 +162,7 @@ def test_deliberate_loss_unlocks_and_withdraws_without_prepare(fake_clock, monke
         Frame('team', evidence(('个人突破', '配置队伍'), ('返回', '默认返回'), ('准备', '准备')), 'confirm'),
         Frame('confirm', evidence(('返回', '退出确认')), 'failure'),
         Frame('failure', evidence(('结算', 'settlements/失败结算通用')), 'end'),
-        Frame('end', board),
+        Frame('end', {**board, **evidence(('个人突破', '突破无票'))}),
     ]
     device = FakeDevice(frames, 'locked', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
@@ -172,8 +176,10 @@ def test_deliberate_loss_unlocks_and_withdraws_without_prepare(fake_clock, monke
 
 def test_refresh_write_ahead_and_automatic_reset(tmp_path, fake_clock):
     from maaplus import Tick, ExecutionContext
-    from yys.handlers.raid import RaidHandler, RaidRun, Phase
-    config = replace(Settings().personal, max_attacks=1)
+    from yys.handlers.raid import RaidHandler
+    from yys.handlers.raid import RaidRun
+    from yys.handlers.raid import Phase
+    config = replace(Settings().personal)
     cooldown = RefreshCooldown(tmp_path / 'personal.json')
     handler = RaidHandler(find_task('personal'), config, cooldown)
     page = evidence(('个人突破', '达摩'), ('个人突破', '刷新'), ('个人突破', '阵容上锁'))
@@ -194,7 +200,7 @@ def test_refresh_write_ahead_and_automatic_reset(tmp_path, fake_clock):
 
 def test_level_strategy_follows_legacy_priority_and_threshold():
     from types import SimpleNamespace
-    from yys.decisions.raid import level_strategy
+    from yys.handlers.raid import level_strategy
     order = [57, 58, 56, 55, 59, 60]
     meaning = {57: Strategy.KEEP, 58: Strategy.KEEP, 56: Strategy.OFF,
                55: Strategy.OFF, 59: Strategy.DROP, 60: Strategy.DROP}
@@ -208,7 +214,8 @@ def test_level_strategy_follows_legacy_priority_and_threshold():
 
 def test_auto_strategy_is_detected_per_board_and_redetected_after_reset():
     from types import SimpleNamespace
-    from yys.handlers.raid import RaidHandler, RaidRun
+    from yys.handlers.raid import RaidHandler
+    from yys.handlers.raid import RaidRun
     from yys.ui import locator
     settings = Settings()
     assert settings.personal.strategy == 'auto'

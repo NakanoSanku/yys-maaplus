@@ -1,4 +1,5 @@
 """Global policy installed once per App; no per-handler interruption calls."""
+from yys.ui.screens.daily.illustration_download_dialog import IllustrationDownloadDialogUI
 from datetime import datetime, timezone, timedelta
 from maaplus import DONE, GuardResult
 from .recovery import make_recovery
@@ -57,7 +58,7 @@ def fatal_guard(tick, settings=None):
     hero_group = {'英杰经验本': '英杰经验本', '英杰技能本': '英杰技能本'}.get(tick.context.task_name)
     if hero_group and tick.match(locator(hero_group, '御魂满')):
         return GuardResult.ABORT
-    default_invite = bool(tick.match(locator('结算', 'guards/默认邀请')))
+    default_invite = bool(tick.match(locator('team_auto_invite_dialog', 'guards_默认邀请')))
     tick.state['default_invite_visible'] = default_invite
     if default_invite:
         from .team_guards import social_policy
@@ -65,40 +66,40 @@ def fatal_guard(tick, settings=None):
             return GuardResult.ABORT
     # The same invitation may expose both the settlement-blocking title and accept button.
     # Let the policy guard handle that case instead of aborting before it can run.
-    if tick.match(locator('结算', 'guards/悬赏封印')) and not tick.match(locator('悬赏协作', '悬赏封印')):
+    if tick.match(locator('bounty_invitation', 'guards_悬赏封印')) and not tick.match(locator('bounty_invitation', '悬赏封印')):
         return GuardResult.ABORT
     return GuardResult.IGNORE
 
 
 def invitation_guard(tick, policy):
-    if not tick.match(locator('悬赏协作', '悬赏封印')):
+    if not tick.match(locator('bounty_invitation', '悬赏封印')):
         return GuardResult.IGNORE
-    accept = policy == 'accept' or (policy == 'jade_only' and bool(tick.match(locator('悬赏协作', '勾协图色'))))
+    accept = policy == 'accept' or (policy == 'jade_only' and bool(tick.match(locator('bounty_invitation', '勾协图色'))))
     click(tick, '悬赏协作', '悬赏封印接受' if accept else '悬赏封印拒绝')
     return GuardResult.HANDLED
 
 
 def popup_guard(tick):
-    if click(tick, '单人挑战', '自选御魂') or click(tick, '监听游戏异常', '藏品获得'):
+    if click(tick, 'soul_choice_dialog', '单人挑战_自选御魂') or click(tick, 'collection_reward', '藏品获得'):
         return GuardResult.HANDLED
-    if tick.match(locator('结算', 'guards/自选御魂')):
+    if tick.match(locator('soul_choice_dialog', 'guards_自选御魂')):
         from .ui import GROUPS
         if not tick.click_area(GROUPS['单人挑战'].CLICK_AREAS['自选御魂']):
             raise RuntimeError('关闭自选御魂窗口失败')
         return GuardResult.HANDLED
-    if tick.match(locator('监听游戏异常', '结算失败')):
-        click(tick, '监听游戏异常', '结算失败确认')
+    if tick.match(locator('settlement_error_dialog', '结算失败')):
+        click(tick, 'settlement_error_dialog', '结算失败确认')
         return GuardResult.HANDLED
     # Default deny: only tasks that opted in get the generic confirmation (see the sets above).
     if tick.context.task_name not in GENERIC_CONFIRM_TASKS:
         return GuardResult.IGNORE
     # 不再提醒1 alone also matches the 「!」 icon on the 庭院事务 领取万华牌 row (live 2026-11-13,
     # clicked 7 times); the real checkbox sits in a dialog with a 确定 button.
-    if tick.match(locator('单人挑战', '不再提醒1')) and tick.match(locator('单人挑战', '确定')):
-        click(tick, '单人挑战', '不再提醒1')
+    if tick.match(locator('battle_reminder_dialog', '单人挑战_不再提醒1')) and tick.match(locator('battle_reminder_dialog', '单人挑战_确定')):
+        click(tick, 'battle_reminder_dialog', '单人挑战_不再提醒1')
         return GuardResult.HANDLED
-    if tick.match(locator('单人挑战', '不再提醒2')):
-        click(tick, '单人挑战', '确定')
+    if tick.match(locator('battle_reminder_dialog', '单人挑战_不再提醒2')):
+        click(tick, 'battle_reminder_dialog', '单人挑战_确定')
         return GuardResult.HANDLED
     return GuardResult.IGNORE
 
@@ -112,7 +113,7 @@ class RecoveryGuard:
         policy = self.settings.guards
         state = tick.state.setdefault('recovery', {})
         current = now(tick)
-        if tick.match(locator('监听游戏异常', '账号被顶')):
+        if tick.match(locator('account_kicked_dialog', '账号被顶')):
             if not policy.auto_confirm_kicked:
                 return GuardResult.ABORT
             if 'script' in state:
@@ -120,12 +121,12 @@ class RecoveryGuard:
             state.setdefault('kicked_at', current)
             if current - state['kicked_at'] < policy.kick_delay_ms:
                 return GuardResult.HANDLED
-            click(tick, '监听游戏异常', '账号被顶')
+            click(tick, 'account_kicked_dialog', '账号被顶')
             state['script'] = make_recovery(self.settings)
             state.setdefault('started', current)
             return GuardResult.HANDLED
         state.pop('kicked_at', None)
-        disconnected = bool(tick.match(locator('监听游戏异常', '断开游戏服务器')))
+        disconnected = bool(tick.match(locator('server_disconnected_dialog', '断开游戏服务器')))
         if disconnected and policy.maintenance_check and self.is_maintenance():
             return GuardResult.ABORT
         if 'script' in state:
@@ -138,19 +139,19 @@ class RecoveryGuard:
         if disconnected:
             if not policy.auto_login:
                 return GuardResult.ABORT
-            click(tick, '监听游戏异常', '断开游戏服务器')
+            click(tick, 'server_disconnected_dialog', '断开游戏服务器')
             state.update(script=make_recovery(self.settings), started=current)
             return GuardResult.HANDLED
-        if tick.match(locator('监听游戏异常', '游戏登录界面')):
+        if tick.match(locator('login', '监听游戏异常_游戏登录界面')):
             if not policy.auto_login:
                 return GuardResult.ABORT
             state.update(script=make_recovery(self.settings), started=current)
             return GuardResult.HANDLED
-        if tick.match(locator('监听游戏异常', '继续战斗')):
+        if tick.match(locator('battle_reconnect_dialog', '继续战斗')):
             state.update(script=make_recovery(self.settings), started=current)
             return GuardResult.HANDLED
         network = any(tick.match(locator('监听游戏异常', key)) for key in ('正在连接', '过场插画'))
-        restart = bool(tick.match(locator('监听游戏异常', '战斗断线')))
+        restart = bool(tick.match(locator('battle_reconnect_dialog', '战斗断线')))
         if network:
             state.setdefault('network_at', current)
             restart |= current - state['network_at'] >= policy.network_timeout_ms
@@ -180,15 +181,14 @@ class IllustrationDownloadGuard:
         self.ticked = False
 
     def __call__(self, tick):
-        from .ui.live import LiveUI
-        if not tick.match(LiveUI.illustration_download_title):
+        if not tick.match(IllustrationDownloadDialogUI.illustration_download_title):
             self.ticked = False
             return GuardResult.IGNORE
-        if not self.ticked and tick.match(LiveUI.illustration_download_unchecked):
+        if not self.ticked and tick.match(IllustrationDownloadDialogUI.illustration_download_unchecked):
             tick.click_area(self.CHECKBOX)
             self.ticked = True
             return GuardResult.HANDLED
-        cancel = tick.match(LiveUI.illustration_download_cancel)
+        cancel = tick.match(IllustrationDownloadDialogUI.illustration_download_cancel)
         if cancel:
             cancel.click()
         return GuardResult.HANDLED

@@ -12,7 +12,7 @@ from .fakes import FakeDevice, Frame, evidence, live, page_label
 
 def run_task(key, frames, clock, *, settings=None, initial=None):
     settings = settings or Settings()
-    config = replace(getattr(settings, key), times=1, max_attacks=3, prepare_stable_ms=0)
+    config = replace(getattr(settings, key), times=1, prepare_stable_ms=0)
     settings = replace(settings, **{key: config})
     device = FakeDevice(frames, initial or frames[0].name, clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
@@ -138,15 +138,22 @@ def test_qiling_found_target_opens_contract_and_battles(fake_clock):
     assert [name for name, _ in device.actions].count('capture') == 1
 
 
-def test_qiling_unfound_target_searches_then_contracts(fake_clock):
+@pytest.mark.parametrize('searches', [1, 12])
+def test_qiling_unfound_target_searches_then_contracts(fake_clock, searches):
     settings = Settings()
-    settings = replace(settings, qiling=replace(settings.qiling, auto_summon=False, times=1, max_searches=2))
+    settings = replace(settings, qiling=replace(settings.qiling, auto_summon=False, times=1))
     empty = {**live('qiling_title', 'qiling_search'), **qiling_count(0, '+')}
     found = {**live('qiling_title', 'qiling_search'), **qiling_count(0, 'x1')}
     page = evidence(('契灵', '契灵上锁'), ('契灵', '挑战'))
-    frames = [Frame('empty', empty, 'search_battle', after_captures=(6, 'search_battle')),
-              Frame('search_battle', evidence(('副本组队', '检测在战斗场景')), after_captures=(2, 'search_win')),
-              Frame('search_win', evidence(('结算', 'settlements/通用胜利结算')), 'found'),
+    frames = []
+    for i in range(searches):
+        frames.extend([
+            Frame(f'empty{i}', empty, f'search_battle{i}', after_captures=(6, f'search_battle{i}')),
+            Frame(f'search_battle{i}', evidence(('副本组队', '检测在战斗场景')), after_captures=(2, f'search_win{i}')),
+            Frame(f'search_win{i}', evidence(('结算', 'settlements/通用胜利结算')),
+                  f'empty{i + 1}' if i + 1 < searches else 'found'),
+        ])
+    frames += [
               Frame('found', found, 'page'), Frame('page', page, 'battle'),
               Frame('battle', evidence(('副本组队', '检测在战斗场景')), after_captures=(2, 'reward')),
               Frame('reward', evidence(('结算', 'settlements/契灵达摩结算')), 'return'),
@@ -154,28 +161,17 @@ def test_qiling_unfound_target_searches_then_contracts(fake_clock):
               Frame('back', {**found, **evidence(('契灵', '契灵返回'))}, 'explore'), explore()]
     device, handler = run_task('qiling', frames, fake_clock, settings=settings)
     assert handler.completed == 1
-    assert handler.result.details['searches'] == 1
-    assert handler.result.details['attacks'] == 2
+    assert handler.result.details['searches'] == searches
+    assert handler.result.details['attacks'] == searches + 1
 
-
-def test_qiling_stops_when_search_budget_is_zero(fake_clock):
-    settings = Settings()
-    settings = replace(settings, qiling=replace(settings.qiling, auto_summon=False, times=1, max_searches=0))
-    empty = {**live('qiling_title', 'qiling_search'), **qiling_count(0, '+'), **evidence(('契灵', '契灵返回'))}
-    frames = [Frame('empty', empty, 'explore'), explore()]
-    device, handler = run_task('qiling', frames, fake_clock, settings=settings)
-    assert handler.completed == 0
-    assert 'not found after 0 searches' in handler.result.reason
-    assert [name for name, _ in device.actions] == ['empty']
 
 
 def test_parse_qiling_count_and_map_action():
     from yys.decisions.dungeons import QilingMapAction, parse_qiling_count, qiling_map_action
     assert [parse_qiling_count(text) for text in ('x1', '×1', 'X12', ' x 3 ')] == [1, 1, 12, 3]
     assert [parse_qiling_count(text) for text in ('+', 'X', '十', 'Tk', 'f', '', None)] == [0] * 7
-    assert qiling_map_action(1, 5, 5) is QilingMapAction.CONTRACT
-    assert qiling_map_action(0, 0, 1) is QilingMapAction.SEARCH
-    assert qiling_map_action(0, 1, 1) is QilingMapAction.STOP
+    assert qiling_map_action(1) is QilingMapAction.CONTRACT
+    assert qiling_map_action(0) is QilingMapAction.SEARCH
 
 
 @pytest.mark.parametrize('key,group,entry', [('secret', '秘闻副本', '秘闻副本入口'),

@@ -128,28 +128,26 @@ def test_config_store_validates_backs_up_and_guards_risky_switches(tmp_path):
     first_toml = (
         '[device]\nserial = "127.0.0.1:16384"\npackage = "com.netease.onmyoji"\n\n'
         '[guards]\nauto_login = false\nauto_confirm_kicked = false\n\n'
-        '[shop]\nread_only = true\n\n'
         '[exploration]\ntimes = 5\n'
     )
     res1 = config_store.save_raw_toml(cfg, first_toml, confirmed=True)
     assert res1['saved'] is True
     assert not (tmp_path / 'config.toml.bak').exists()
 
-    # Risky toggle (read_only true -> false and auto_login false -> true) requires confirmation
-    risky_patch = {'shop': {'read_only': False}, 'guards': {'auto_login': True}}
+    # Risky toggle (auto_login false -> true) requires confirmation
+    risky_patch = {'guards': {'auto_login': True}}
     res_unconfirmed = config_store.save_form_patch(cfg, risky_patch, confirmed=False)
     assert res_unconfirmed['saved'] is False
     assert res_unconfirmed['requires_confirmation'] is True
     keys = {w['key'] for w in res_unconfirmed['warnings']}
-    assert 'shop.read_only' in keys
     assert 'guards.auto_login' in keys
-    assert 'read_only = true' in cfg.read_text(encoding='utf-8')
+    assert 'auto_login = false' in cfg.read_text(encoding='utf-8')
 
     # Confirmed write saves .bak with previous content
     res_confirmed = config_store.save_form_patch(cfg, risky_patch, confirmed=True)
     assert res_confirmed['saved'] is True
     assert Path(res_confirmed['backup_path']).read_text(encoding='utf-8') == first_toml
-    assert 'read_only = false' in cfg.read_text(encoding='utf-8')
+    assert 'auto_login = true' in cfg.read_text(encoding='utf-8')
 
 
 def test_mumu_aliases_share_identity_through_android_id():

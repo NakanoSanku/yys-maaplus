@@ -112,7 +112,7 @@ def find_task(name):
 def register_tasks(app, settings, *, overrides=None):
     from .handlers.battle import BattleHandler
     result = {}
-    from .handlers.raid import RaidHandler
+    from yys.handlers.raid import RaidHandler
     from .handlers.exploration import ExplorationHandler
     for spec in REGISTRY + ROUND2_REGISTRY:
         config = getattr(settings, spec.key)
@@ -138,8 +138,8 @@ def register_tasks(app, settings, *, overrides=None):
     # No context: the user (or the explore bar entry) starts it on a 六道 page.
     result['liudao'] = (app.task(LIUDAO.name, handler, timeout=config.timeout_ms, retries=0), handler)
     from .handlers.liudao_jue import JueHandler
-    from .handlers.dark_domain import DarkDomainHandler
-    from .handlers.activities import ManualHandler
+    from yys.handlers.dark_domain import DarkDomainHandler
+    from yys.handlers.activities import ManualHandler
     for spec in ACTIVITY_REGISTRY:
         config = getattr(settings, spec.key)
         if overrides and spec.key in overrides:
@@ -153,13 +153,12 @@ def register_tasks(app, settings, *, overrides=None):
 
 def register_flows(app, settings):
     from .flows.agency import AgencyFlow
-    from .flows.mail import MailFlow
+    from .flows.claims import MailFlow, FreeRowFlow
     from .flows.rewards import ShareFlow, FlowerFlow, BondFlow, IllustrationFlow
     from .flows.shop import GiftFlow, WeeklyShopFlow
-    from .flows.foster import FosterFlow
-    from .flows.bounty import BountyFlow
+    from yys.flows.foster import FosterFlow
+    from yys.flows.bounty import BountyFlow
     from .flows.common import UnsupportedFlow
-    from .flows.claims import FreeRowFlow
     types = {'agency': AgencyFlow, 'mail': MailFlow, 'share': ShareFlow,
              'flower': FlowerFlow, 'bond': BondFlow, 'shop': GiftFlow,
              'weekly_shop': WeeklyShopFlow, 'foster': FosterFlow, 'bounty': BountyFlow,
@@ -189,8 +188,8 @@ def register_flows(app, settings):
 def register_dungeon_tasks(app, settings, overrides=None):
     from .flows.dungeon import DungeonFlow
     from .flows.digui import DiguiFlow
-    from .flows.team import TeamFlow
-    from .flows.qiling import QilingFlow
+    from yys.flows.team import TeamFlow
+    from yys.flows.qiling import QilingFlow
     types = {'digui': DiguiFlow, 'team': TeamFlow, 'qiling': QilingFlow}
     result = {}
     for spec in DUNGEON_REGISTRY:

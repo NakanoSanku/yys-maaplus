@@ -64,13 +64,10 @@ def parse_qiling_count(text):
 class QilingMapAction(Enum):
     CONTRACT = 'contract'
     SEARCH = 'search'
-    STOP = 'stop'
 
 
-def qiling_map_action(count, searches, max_searches):
-    """Target found -> open its 结契 page; otherwise 探查 until the search budget is used."""
+def qiling_map_action(count):
+    """Target found -> open its 结契 page; otherwise continue 探查."""
     if count > 0:
         return QilingMapAction.CONTRACT
-    if searches < max_searches:
-        return QilingMapAction.SEARCH
-    return QilingMapAction.STOP
+    return QilingMapAction.SEARCH

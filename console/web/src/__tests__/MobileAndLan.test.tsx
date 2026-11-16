@@ -376,8 +376,8 @@ describe('Mobile layout and LAN pairing flows', () => {
     fireEvent.click(screen.getByRole('button', { name: '筛选' }));
     expect(await screen.findByPlaceholderText('筛选关键词或任务名...')).toBeInTheDocument();
 
-    // Bottom nav: 首页 and 设置 only (记录 was removed)
-    expect(Array.from(bottomNav.querySelectorAll('button')).map((b) => b.textContent)).toEqual(['首页', '设置']);
+    // Local administrator also has the developer workspace; remote sessions do not.
+    expect(Array.from(bottomNav.querySelectorAll('button')).map((b) => b.textContent)).toEqual(['首页', '设置', '开发者']);
   });
 
   it('queues contextual tips strictly one at a time in priority order', async () => {

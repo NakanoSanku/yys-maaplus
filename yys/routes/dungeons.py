@@ -1,11 +1,13 @@
 """Round 4 graph. Every new marker/region is UNVERIFIED on live screenshots."""
+from yys.ui.screens.hero.hero_experience_challenge import HeroExperienceChallengeUI
+from yys.ui.screens.hero.hero_skill_challenge import HeroSkillChallengeUI
+from yys.ui.screens.qiling.qiling_map import QilingMapUI
 from ..navigation import Scene
 from ..ui import any_hit, click, click_any, locator
 from ..steps.common import now
 from ..steps.observed import boxes, region_box
 from ..exploration.search import steady_box
 from ..decisions.dungeons import qiling_map
-from ..ui.live import LiveUI
 
 # Observations older than this belong to an earlier visit. It must exceed the slowest
 # expected tick: live 2026-11-13 ticks took ~12 s with every debug image saved, and a
@@ -61,13 +63,13 @@ def register_scenes(nav):
         nav.scene(scene, lambda tick, group=group, keys=keys: any_hit(tick, group, keys))
     # The legacy 契灵/契灵之境 template is only the glyph 境: it matched 兵藏秘境 live and no
     # longer matches the current title bar, so it is not a scene marker.
-    nav.scene(Scene.CONTRACT_SELECT, lambda tick: bool(tick.match(LiveUI.qiling_title)))
-    nav.scene(Scene.HERO_EXPERIENCE, lambda tick: bool(tick.match(LiveUI.hero_experience_label))
-              and any_hit(tick, '英杰经验本', ('经验本已上锁', '经验本未上锁')))
-    nav.scene(Scene.HERO_SKILL, lambda tick: bool(tick.match(LiveUI.hero_skill_label))
-              and any_hit(tick, '英杰技能本', ('秘境上锁', '秘境解锁', '梦墟上锁', '梦墟解锁')))
-    nav.scene(Scene.HERO_TRIAL, lambda tick: any_hit(tick, '英杰经验本', ('鬼兵演武副本', '传承试炼副本'))
-              or any_hit(tick, '英杰技能本', ('鬼兵演武副本', '传承试炼副本')))
+    nav.scene(Scene.CONTRACT_SELECT, lambda tick: bool(tick.match(QilingMapUI.qiling_title)))
+    nav.scene(Scene.HERO_EXPERIENCE, lambda tick: bool(tick.match(HeroExperienceChallengeUI.hero_experience_label))
+              and any_hit(tick, 'hero_experience_challenge', ('经验本已上锁', '经验本未上锁')))
+    nav.scene(Scene.HERO_SKILL, lambda tick: bool(tick.match(HeroSkillChallengeUI.hero_skill_label))
+              and any_hit(tick, 'hero_skill_challenge', ('秘境上锁', '秘境解锁', '梦墟上锁', '梦墟解锁')))
+    nav.scene(Scene.HERO_TRIAL, lambda tick: any_hit(tick, 'hero_selection', ('英杰经验本_鬼兵演武副本', '英杰经验本_传承试炼副本'))
+              or any_hit(tick, 'hero_selection', ('英杰技能本_鬼兵演武副本', '英杰技能本_传承试炼副本')))
 
 
 def register_links(nav, settings):
@@ -117,7 +119,7 @@ def secret_entry(tick):
 
 def secret_story(tick):
     from ..ui import GROUPS
-    if tick.match(locator('秘闻副本', '秘闻剧情界面')):
+    if tick.match(locator('secret_story', '秘闻剧情界面')):
         return tick.click_area(region_box(GROUPS['秘闻副本'].DATA['秘闻剧情点击区域']))
 
 
@@ -135,7 +137,7 @@ def contract_entry(tick, target):
 
     Searching (探查) spends 体力 and belongs to the qiling flow, never to navigation.
     """
-    from ..steps.qiling_map import TARGET_REGIONS, target_count
+    from ..flows.qiling import TARGET_REGIONS, target_count
     in_heian, index = qiling_map(target)
     state = tick.state.setdefault('contract_entry', {})
     if not in_heian or now(tick) < state.get('next', 0):

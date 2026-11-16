@@ -12,9 +12,10 @@ def test_live_profile_refuses_unsafe_settings():
     settings = load(SAFE_CONFIG)
     spec = find_task('solo')
     validate_live_settings(settings, spec, 1)
-    for count in (None, 0, 4):
+    for count in (None, 0):
         with pytest.raises(ValueError, match='times'):
             validate_live_settings(settings, spec, count)
+    validate_live_settings(settings, spec, 30)
     for field, value in [('auto_login', True), ('restart_on_disconnect', True),
                          ('auto_confirm_kicked', True), ('invitations', 'accept')]:
         unsafe = replace(settings, guards=replace(settings.guards, **{field: value}))

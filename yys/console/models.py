@@ -120,6 +120,7 @@ class QueueItem:
     group_name: str = ''
     round: int = 0
     rounds: int = 0
+    plan_index: int = -1  # stable position in the loop template, including duplicate tasks
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -150,6 +151,7 @@ class QueueItem:
             group_name=str(raw.get('group_name') or ''),
             round=int(raw.get('round') or 0),
             rounds=int(raw.get('rounds') or 0),
+            plan_index=int(raw.get('plan_index', -1)),
         )
 
 

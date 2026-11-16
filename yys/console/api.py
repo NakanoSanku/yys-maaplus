@@ -31,6 +31,9 @@ OPERATOR_WRITES = frozenset({
     ('POST', '/api/devices/{device_id}/queue'),
     ('POST', '/api/devices/{device_id}/queue/reorder'),
     ('POST', '/api/devices/{device_id}/queue/clear'),
+    ('PATCH', '/api/devices/{device_id}/queue/{item_id}'),
+    ('POST', '/api/devices/{device_id}/queue/repeat'),
+    ('POST', '/api/devices/{device_id}/queue/end-loops'),
     ('POST', '/api/devices/{device_id}/queue/{item_id}/retry'),
     ('DELETE', '/api/devices/{device_id}/queue/{item_id}'),
     ('POST', '/api/presets'), ('DELETE', '/api/presets/{preset_id}'),
@@ -136,6 +139,8 @@ def create_app(
                   dependencies=[Depends(require_write_permission)])
     app.state.console_service = resolved_service
     app.state.lan_auth = resolved_auth
+    from .workbench_api import router as workbench_router
+    app.include_router(workbench_router(resolved_service, require_admin))
 
     @app.middleware('http')
     async def reject_foreign_origin_and_require_session(request: Request, call_next):
@@ -301,6 +306,19 @@ def create_app(
     @app.post('/api/devices/{device_id}/queue/{item_id}/retry')
     def retry_queue_item(device_id: str, item_id: str) -> dict[str, Any]:
         return {'items': _call(resolved_service.retry_queue_item, device_id, item_id)}
+
+    @app.patch('/api/devices/{device_id}/queue/{item_id}')
+    def update_queue_item(device_id: str, item_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return {'items': _call(resolved_service.update_queue_item, device_id, item_id, payload)}
+
+    @app.post('/api/devices/{device_id}/queue/repeat')
+    def repeat_queue(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return {'items': _call(resolved_service.repeat_queue, device_id, payload.get('item_ids'),
+                               rounds=payload.get('rounds', 1))}
+
+    @app.post('/api/devices/{device_id}/queue/end-loops')
+    def end_queue_loops(device_id: str) -> dict[str, Any]:
+        return {'items': _call(resolved_service.end_queue_loops, device_id)}
 
     @app.delete('/api/devices/{device_id}/queue/{item_id}')
     def remove_queue_item(device_id: str, item_id: str) -> dict[str, Any]:

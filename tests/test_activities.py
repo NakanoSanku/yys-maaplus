@@ -13,14 +13,15 @@ from yys.navigation import create_navigator
 from yys.ui import GROUPS, locator
 from yys.steps.settlement import expand
 from yys.steps.screen import InputGate
-from yys.decisions import liudao_jue as jue, dark_domain as dark
+from yys.decisions import liudao_jue as jue
+import yys.handlers.dark_domain as dark
 from yys.decisions.liudao import BossAction, settle
-from yys.decisions.activities import count_return
+from yys.handlers.activities import count_return
 from yys.liudao.jue_state import JueRun
 from yys.liudao.jue_screens import Screens as JueScreens
-from yys.activities.screens import Screens
-from yys.activities.state import Run
-from yys.activities.specs import SPECS
+from yys.handlers.activities import Screens
+from yys.handlers.activities import Run
+from yys.handlers.activities import SPECS
 from .fakes import FakeDevice, Frame, evidence, live
 
 
@@ -201,7 +202,7 @@ def test_jue_reward_duplicate_does_not_count_power_before_transition(fake_clock)
 
 
 def test_dark_fake_app_single_timed_target_and_home(fake_clock):
-    from yys.dark_domain.screens import DOMAINS
+    from yys.handlers.dark_domain import REPORT_DOMAINS as DOMAINS
     def frames(h):
         e = lambda *keys: evidence(*(('狭间暗域', k) for k in keys))
         report = e('战报红叉图色', '当前图色')
@@ -313,7 +314,7 @@ def test_new_defaults_and_explicit_live_gates(tmp_path):
 
 def test_generated_locator_keys_used_by_new_steps_exist():
     # Includes indirect hit()/press() calls which test_review's general scanner cannot infer.
-    for file, group in [('yys/liudao/jue_screens.py', '六道觉'), ('yys/dark_domain/screens.py', '狭间暗域')]:
+    for file, group in [('yys/liudao/jue_screens.py', '六道觉'), ('yys/handlers/dark_domain.py', '狭间暗域')]:
         tree = ast.parse(Path(file).read_text(encoding='utf-8'))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('hit', 'press', 'transact'):
@@ -418,8 +419,8 @@ def test_jue_timeout_clock_starts_on_battle_not_challenge(fake_clock):
 
 
 def test_dark_reward_limit_is_cancel_not_global_confirm(fake_clock):
-    from yys.dark_domain.state import Run as DarkRun
-    from yys.dark_domain.screens import Screens as DarkScreens
+    from yys.handlers.dark_domain import Run as DarkRun
+    from yys.handlers.dark_domain import Screens as DarkScreens
     r = DarkRun(phase='ENTER_BATTLE', targets=[dark.Target('孔雀', '精英1')])
     hits = evidence(('狭间暗域', '无法获得奖励'), ('狭间暗域', '确定按钮'),
                     ('单人挑战', '不再提醒2'), ('单人挑战', '确定'))
@@ -434,8 +435,10 @@ def test_dark_reward_limit_is_cancel_not_global_confirm(fake_clock):
 
 
 def test_dark_defeated_requires_three_consecutive_frames(fake_clock):
-    from yys.dark_domain.state import Run as DarkRun
-    from yys.dark_domain.screens import Screens as DarkScreens, ReportUI, DOMAINS
+    from yys.handlers.dark_domain import Run as DarkRun
+    from yys.handlers.dark_domain import Screens as DarkScreens
+    from yys.handlers.dark_domain import ReportUI
+    from yys.handlers.dark_domain import REPORT_DOMAINS as DOMAINS
     r = DarkRun(phase='SELECT', targets=[dark.Target('孔雀', '精英1')], selected_domain='孔雀')
     hits = evidence(('狭间暗域', '战报红叉图色'), ('狭间暗域', '当前图色'))
     hits[id(ReportUI.defeated_精英1)] = (450, 420, 10, 10)
@@ -448,8 +451,8 @@ def test_dark_defeated_requires_three_consecutive_frames(fake_clock):
 
 
 def test_dark_snakes_never_timed_withdraw(fake_clock):
-    from yys.dark_domain.state import Run as DarkRun
-    from yys.dark_domain.screens import Screens as DarkScreens
+    from yys.handlers.dark_domain import Run as DarkRun
+    from yys.handlers.dark_domain import Screens as DarkScreens
     from yys.steps.common import now
     r = DarkRun(phase='BATTLE', targets=[dark.Target('孔雀', '蛇魔小怪', 0)], battle_started=-100000)
     d = FakeDevice([Frame('battle', evidence(('狭间暗域', '检测在战斗场景')))], 'battle', fake_clock)
@@ -533,7 +536,7 @@ def test_manual_screen_keys_are_all_generated_in_their_own_group():
         for key in keys + SPECS[task].challenge:
             locator(SPECS[task].group, key)
             known.add(key)
-    tree = ast.parse(Path('yys/activities/screens.py').read_text(encoding='utf-8'))
+    tree = ast.parse(Path('yys/handlers/activities.py').read_text(encoding='utf-8'))
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('hit', 'press'):
             if node.args and isinstance(node.args[0], ast.Constant):
@@ -543,8 +546,8 @@ def test_manual_screen_keys_are_all_generated_in_their_own_group():
 @pytest.mark.parametrize('key', ['liudao_jue', 'dark_domain', 'monthly'])
 def test_timed_withdrawal_uses_stable_return_and_confirm(key, fake_clock):
     from yys.steps.raid_battle import Withdrawal
-    from yys.dark_domain.state import Run as DarkRun
-    from yys.dark_domain.screens import Screens as DarkScreens
+    from yys.handlers.dark_domain import Run as DarkRun
+    from yys.handlers.dark_domain import Screens as DarkScreens
     from yys.handlers.activities import ManualHandler
     hits = evidence(('准备', '检测在战斗场景'), ('狭间暗域', '检测在战斗场景'), ('返回', '默认返回'))
     d = FakeDevice([Frame('battle', hits, 'confirm'),
@@ -580,8 +583,8 @@ def test_timed_withdrawal_uses_stable_return_and_confirm(key, fake_clock):
 def test_actual_toml_opt_in_is_preserved(tmp_path):
     from yys.diagnostics import validate_live_settings
     text = SAFE_CONFIG.read_text(encoding='utf-8')
-    text = text.replace('[ultra]\ntimes = 1\nmax_attacks = 1\nauto_summon = false',
-                        '[ultra]\ntimes = 1\nmax_attacks = 1\nauto_summon = true')
+    text = text.replace('[ultra]\ntimes = 1\nauto_summon = false',
+                        '[ultra]\ntimes = 1\nauto_summon = true')
     file = tmp_path / 'explicit.toml'
     file.write_text(text, encoding='utf-8')
     settings = load(file)

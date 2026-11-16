@@ -1,14 +1,69 @@
-"""Timed foster task. Navigation uses the App graph; ranking is pure."""
+"""Task-local policies, state and execution for foster."""
+from dataclasses import dataclass
+import re
 from datetime import datetime, timezone
 import time
 from maaplus import CONTINUE, TaskStatus
-from .common import Flow, Status, navigate, press
-from ..decisions.foster import CARDS, Candidate, delay_seconds, direct, parse_remaining, rank
-from ..navigation import Scene
-from ..persistence import FosterDeadline
-from ..ui import GROUPS, locator
-from ..ui.ocr import OCR, remaining_text
-from ..steps.observed import stable, wait_for
+from yys.flows.common import Flow, Status, navigate, press
+from yys.navigation import Scene
+from yys.persistence import FosterDeadline
+from yys.ui import GROUPS, locator
+from yys.ui.ocr import remaining_text
+from yys.steps.observed import stable, wait_for
+
+
+PRIORITY = ('太鼓76', '太鼓67', '斗鱼151', '太鼓59', '斗鱼143', '斗鱼134',
+            '太鼓50', '斗鱼126', '斗鱼118', '斗鱼109', '斗鱼101', '斗鱼84', '斗鱼67', '太鼓42')
+CARDS = PRIORITY + ('斗鱼92',)
+
+
+@dataclass(frozen=True)
+class Candidate:
+    reward: str
+    tab: int
+    page: int
+    slot: int
+
+
+def rank(candidates, strategy='all_cards'):
+    if strategy not in ('all_cards', 'taiko_only', 'douyu_only'):
+        raise ValueError('Unknown foster strategy')
+    candidates = [card for card in candidates if card.reward in CARDS]
+    prefix = {'taiko_only': '太鼓', 'douyu_only': '斗鱼'}.get(strategy)
+    preferred = [card for card in candidates if card.reward.startswith(prefix)] if prefix else candidates
+    # Old source falls back to the combined ranking; 斗鱼92 is recognized but
+    # omitted from its priority table, so remains last (stable discovery order).
+    selected = preferred or candidates
+    return sorted(selected, key=lambda card: PRIORITY.index(card.reward) if card.reward in PRIORITY else 999)
+
+
+def direct(card, strategy):
+    rewards = ('斗鱼151', '斗鱼143') if strategy == 'douyu_only' else ('太鼓76', '太鼓67')
+    return card.reward in rewards
+
+
+def parse_remaining(text):
+    text = re.sub(r'\s+', '', text).replace('：', ':')
+    # Live 2026-11-14 OCR: '剩余时间:5小时54分钟28秒999999' — seconds, then the shikigami card's
+    # 999999 star label inside the OCR region. Take the first 小时/分 group and ignore the rest.
+    match = re.match(r'(?:剩余时间:?)?(\d{1,2})小时(\d{1,2})分(?:钟)?(?:\d{1,2}秒)?', text)
+    if match is None:
+        match = re.fullmatch(r'(?:剩余时间[:：]?)?(\d{1,2}):(\d{2})(?::[0-5]\d)?', text)
+    if match is None:
+        raise ValueError(f'Unreadable foster countdown: {text!r}')
+    hours, minutes = map(int, match.groups())
+    if hours > 6 or minutes > 59 or hours * 60 + minutes > 360:
+        raise ValueError('Foster countdown outside 0..6 hours')
+    return hours * 60 + minutes
+
+
+def delay_seconds(readings):
+    if len(readings) != 2 or any(type(v) is not int or not 0 <= v <= 360 for v in readings):
+        raise ValueError('Two valid countdown readings required')
+    if abs(readings[0] - readings[1]) > 3:
+        raise ValueError('Foster countdown readings disagree by more than three minutes')
+    return min(360, min(readings) + 1) * 60
+
 
 STRATEGY_TEXT = {'all_cards': '全部结界卡按收益排序', 'taiko_only': '优先太鼓', 'douyu_only': '优先斗鱼'}
 TAB_TEXT = ('好友', '跨区好友')
@@ -31,8 +86,8 @@ class FosterFlow(Flow):
         self.explain(s, '打开式神育成：如果已在寄养会显示剩余时间，否则显示好友结界列表')
         s.tick.click_area((1151, 58, 64, 57))
         yield CONTINUE
-        yield from s.wait_any(locator('寄养', '剩余时间'), locator('寄养', '进入结界2'))
-        if s.tick.match(locator('寄养', '剩余时间')):
+        yield from s.wait_any(locator('foster_countdown', '剩余时间'), locator('guild', '进入结界2'))
+        if s.tick.match(locator('foster_countdown', '剩余时间')):
             readings = []
             texts = []
             for _ in range(2):
@@ -45,7 +100,7 @@ class FosterFlow(Flow):
             at = datetime.fromtimestamp(due).strftime('%m-%d %H:%M')
             self.explain(s, f'已在寄养中，剩余时间读数 {texts}；记下到期时间 {at}，这次不做操作')
             yield from navigate(s, self.navigator, Scene.COURTYARD)
-            self.finish(Status.READ_ONLY if self.settings.read_only else Status.COMPLETED,
+            self.finish(Status.COMPLETED,
                         'existing foster countdown read', next_due=due, readings=texts)
             return
         strategy = STRATEGY_TEXT.get(self.settings.strategy, self.settings.strategy)
@@ -65,20 +120,13 @@ class FosterFlow(Flow):
         yield from self.select(s, chosen)
         yield from navigate(s, self.navigator, Scene.FOSTER_FRIEND)
         yield from self.open_confirmation(s)
-        if self.settings.read_only:
-            self.explain(s, '只读模式（配置 [foster] read_only = true）：确认框出现后点「取消」，不实际寄养')
-            # Only a recognized cancel in this specific confirmation may dismiss it.
-            yield from s.click(OCR.cancel)
-            yield from navigate(s, self.navigator, Scene.COURTYARD)
-            self.finish(Status.READ_ONLY, 'candidate selected; placement cancelled', candidate=chosen.__dict__)
-            return
         self.deadline.save(self.clock() + 6 * 3600, 'placement intent: outcome unknown', candidate=chosen.__dict__)
         self.explain(s, f'确认寄养到 {chosen.reward}；先记下"结果未知"，确认成功后才改为已寄养')
-        yield from press(s, '寄养', '结界卡确认')
-        yield from s.wait_any(locator('寄养', '候补确定'), locator('寄养', '寄养成功_友'))
-        if s.tick.match(locator('寄养', '候补确定')):
-            yield from press(s, '寄养', '候补确定')
-        yield from s.wait(locator('寄养', '寄养成功_友'))
+        yield from press(s, 'foster_placement', '结界卡确认')
+        yield from s.wait_any(locator('foster_wait_confirm', '候补确定'), locator('foster_success', '寄养成功_友'))
+        if s.tick.match(locator('foster_wait_confirm', '候补确定')):
+            yield from press(s, 'foster_wait_confirm', '候补确定')
+        yield from s.wait(locator('foster_success', '寄养成功_友'))
         due = self.clock() + 6 * 3600
         self.deadline.save(due, 'placement confirmed', candidate=chosen.__dict__)
         self.explain(s, f'寄养成功，6 小时后（{datetime.fromtimestamp(due).strftime("%m-%d %H:%M")}）到期')
@@ -91,12 +139,12 @@ class FosterFlow(Flow):
         # has stopped moving, and retry a missed tap a bounded number of times.
         self.explain(s, '进入好友结界：等寄养位面板停稳后点空位，打开确认框')
         for _ in range(3):
-            if (yield from stable(s, locator('寄养', '结界好友位'), 5000)) is not None:
+            if (yield from stable(s, locator('foster_friends', '结界好友位'), 5000)) is not None:
                 s.tick.click_area((174, 525, 79, 111))
                 yield CONTINUE
-                if (yield from wait_for(s, lambda tick: bool(tick.match(locator('寄养', '结界卡确认'))), 5000)):
+                if (yield from wait_for(s, lambda tick: bool(tick.match(locator('foster_placement', '结界卡确认'))), 5000)):
                     return
-                if s.tick.match(locator('寄养', '结界好友位')):
+                if s.tick.match(locator('foster_friends', '结界好友位')):
                     continue
             # Live 2026-11-16: the panel closed and the friend's barrier main page stayed. Reopen
             # the panel from there only: going round through the friend list would enter a
@@ -109,7 +157,7 @@ class FosterFlow(Flow):
         raise TimeoutError('Foster confirmation did not open after three slot taps')
 
     def tab(self, s, tab):
-        if not s.tick.match(locator('寄养', '进入结界2')):
+        if not s.tick.match(locator('guild', '进入结界2')):
             raise RuntimeError('Friend barrier list absent')
         s.tick.click_area((224, 95, 94, 61) if tab == 0 else (341, 94, 98, 61))
         yield CONTINUE
@@ -118,7 +166,7 @@ class FosterFlow(Flow):
         yield from s.wait(locator('寄养', key))
 
     def row(self, s, slot):
-        if not s.tick.match(locator('寄养', '进入结界2')):
+        if not s.tick.match(locator('guild', '进入结界2')):
             raise RuntimeError('Friend barrier list absent')
         left, top, right, bottom = GROUPS['寄养'].DATA['结界卡点击矩形'][slot]
         s.tick.click_area((left, top, right - left, bottom - top))
@@ -134,7 +182,7 @@ class FosterFlow(Flow):
                 end = False
                 for slot in range(4):
                     yield from self.row(s, slot)
-                    if s.tick.match(locator('寄养', '未配置')):
+                    if s.tick.match(locator('foster_card', '未配置')):
                         self.explain(s, f'{TAB_TEXT[tab]}第 {page + 1} 页第 {slot + 1} 个没有结界卡，后面不用再看')
                         end = True
                         break
@@ -185,6 +233,4 @@ def schedule(app, handle, handler, *, interval=300, max_duration=None):
         app.run(interval=interval, max_duration=remaining, raise_on_failure=True)
         if handle.status is not TaskStatus.DONE:
             handle.cancel()
-            return
-        if handler.result and handler.result.reason == 'candidate selected; placement cancelled':
             return

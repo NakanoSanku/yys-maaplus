@@ -10,6 +10,37 @@ def test_example_is_valid():
     assert settings.solo.times == 10
 
 
+def test_old_exploration_and_bounty_caps_are_ignored(tmp_path):
+    from dataclasses import asdict
+    path = tmp_path / 'old.toml'
+    path.write_text('[exploration]\ntimes=30\nmax_battles=3\nmax_entries=40\n'
+                    '[bounty]\nmax_battles=2\n', encoding='utf-8')
+    settings = load(path)
+    assert 'max_battles' not in asdict(settings.exploration)
+    assert 'exploration.max_battles' not in settings.explicit_keys
+    assert settings.exploration.times == 30
+    assert 'max_entries' not in asdict(settings.exploration)
+    assert 'exploration.max_entries' not in settings.explicit_keys
+    assert 'max_battles' not in asdict(settings.bounty)
+
+
+@pytest.mark.parametrize('task', ['exploration', 'scroll'])
+@pytest.mark.parametrize('safe_mode', [False, True])
+def test_console_task_preparation_does_not_restore_exploration_battle_cap(task, safe_mode):
+    from dataclasses import asdict
+    from types import SimpleNamespace
+    from yys.console.task_settings import prepare_task_settings
+    from tests.safe_config import SAFE_CONFIG
+    original = load(SAFE_CONFIG)
+    settings, overrides = prepare_task_settings(original, SimpleNamespace(key=task), 30 if task == 'exploration' else 1, safe_mode=safe_mode)
+    assert 'max_battles' not in asdict(settings.exploration)
+    assert 'max_entries' not in asdict(settings.exploration)
+    if task == 'exploration':
+        assert overrides['exploration']['times'] == 30
+    else:
+        assert settings.exploration.times == original.scroll.exploration_times
+
+
 @pytest.mark.parametrize('text', ['[soloo]\ntimes=2', '[solo]\ntime=2', '[solo]\ntimes=true',
                                   '[solo]\ntimes=0', '[spirit]\ndifficulty=4', '[solo]\nbuffs=["未知"]',
                                   '[guards]\ninvitations="yes"', '[guards]\nauto_login="true"'])
@@ -24,7 +55,7 @@ def test_cli_list_and_doctor_never_discover_devices(capsys):
     assert main(['list']) == 0
     assert main(['doctor']) == 0
     output=capsys.readouterr().out
-    assert '单人副本' in output and 'missing_generated_images=0' in output
+    assert '单人副本' in output and 'missing_images=0' in output and 'UI screens=' in output
 
 
 def test_run_invalid_times_rejected_before_bootstrap():

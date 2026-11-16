@@ -19,13 +19,13 @@ def make_recovery(settings, restart=False):
             yield from session.sleep(1500)
             checked(session.tick.runtime.controller.post_start_app(settings.device.package), '启动游戏')
             yield
-        home = locator('庭院灯笼', '加成')
-        login = locator('监听游戏异常', '游戏登录界面')
-        continuation = locator('监听游戏异常', '继续战斗')
-        battle = locator('准备', '检测在战斗场景')
+        home = locator('courtyard', '庭院灯笼_加成')
+        login = locator('login', '监听游戏异常_游戏登录界面')
+        continuation = locator('battle_reconnect_dialog', '继续战斗')
+        battle = locator('battle', '准备_检测在战斗场景')
         chosen, _ = yield from session.wait_any(home, continuation, battle, login, timeout=timeout)
         if chosen is login:
-            click(session.tick, '监听游戏异常', '游戏登录界面')
+            click(session.tick, 'login', '监听游戏异常_游戏登录界面')
             yield
             yield from session.wait_gone(login, timeout=timeout)
             # 旧项目无第二登录页标识：只在已确认登录页消失后有限点击进入区域。
@@ -39,7 +39,7 @@ def make_recovery(settings, restart=False):
                 yield from session.sleep(4000)
             chosen, _ = yield from session.wait_any(home, continuation, battle, timeout=timeout)
         if chosen is continuation:
-            click(session.tick, '监听游戏异常', '继续战斗')
+            click(session.tick, 'battle_reconnect_dialog', '继续战斗')
             yield
             yield from session.wait_gone(continuation, timeout=timeout)
             chosen, _ = yield from session.wait_any(battle, home, timeout=timeout)

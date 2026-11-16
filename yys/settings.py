@@ -48,7 +48,6 @@ class BattleSettings:
 class RaidSettings(BattleSettings):
     times: int = 1
     strategy: str = 'off'
-    max_attacks: int = 30
     preset_enabled: bool = False
     preset: str = '1-1'
     mark: bool = False
@@ -58,8 +57,6 @@ class RaidSettings(BattleSettings):
         super().__post_init__()
         if self.strategy not in ('auto', 'off', 'keep', 'drop'):
             raise ValueError('strategy must be auto/off/keep/drop')
-        if type(self.max_attacks) is not int or self.max_attacks < 1:
-            raise ValueError('max_attacks must be positive')
         if self.buffs:
             raise ValueError('Round 2 does not enable buffs')
         import re
@@ -75,8 +72,6 @@ class RaidSettings(BattleSettings):
 class ExplorationSettings(BattleSettings):
     times: int = 1
     chapter: int = 28
-    max_battles: int = 100
-    max_entries: int = 10
     fodder: str = 'off'
     stop_when_tickets_full: bool = False
 
@@ -84,10 +79,6 @@ class ExplorationSettings(BattleSettings):
         super().__post_init__()
         if type(self.chapter) is not int or self.chapter not in (1, 28):
             raise ValueError('chapter must be 1 or 28 (legacy supported chapters)')
-        if type(self.max_battles) is not int or self.max_battles < 1:
-            raise ValueError('max_battles must be positive')
-        if type(self.max_entries) is not int or self.max_entries < 1:
-            raise ValueError('max_entries must be positive')
         if self.fodder not in ('off', 'n', 'material'):
             raise ValueError('fodder must be off/n/material')
         if type(self.stop_when_tickets_full) is not bool:
@@ -217,13 +208,10 @@ class DailySettings:
 
 @dataclass(frozen=True)
 class ShopSettings(FlowSettings):
-    read_only: bool = True
     pages: tuple[str, ...] = ('特殊', '勋章', '友情页', '功勋商店')
 
     def __post_init__(self):
         super().__post_init__()
-        if type(self.read_only) is not bool:
-            raise ValueError('read_only must be a boolean')
         if not isinstance(self.pages, (tuple, list)) or any(p not in ('特殊', '勋章', '友情页', '功勋商店') for p in self.pages):
             raise ValueError('Unknown weekly shop page')
         if len(set(self.pages)) != len(self.pages):
@@ -233,15 +221,12 @@ class ShopSettings(FlowSettings):
 
 @dataclass(frozen=True)
 class FosterSettings(FlowSettings):
-    read_only: bool = True
     strategy: str = 'all_cards'
     max_pages: int = 10
     retry_seconds: int = 1800
 
     def __post_init__(self):
         super().__post_init__()
-        if type(self.read_only) is not bool:
-            raise ValueError('foster.read_only must be a boolean')
         if self.strategy not in ('all_cards', 'taiko_only', 'douyu_only'):
             raise ValueError('Unknown foster strategy')
         for key in ('max_pages', 'retry_seconds'):
@@ -254,7 +239,6 @@ class FosterSettings(FlowSettings):
 @dataclass(frozen=True)
 class BountySettings(BattleSettings):
     times: int = 2
-    max_battles: int = 2
     max_scrolls: int = 5
     owned_only: bool = True
 
@@ -264,7 +248,7 @@ class BountySettings(BattleSettings):
             raise ValueError('Only already-owned bounties are supported; new acceptance is not ported')
         if self.buffs:
             raise ValueError('Bounty buffs are not supported')
-        for key in ('max_battles', 'max_scrolls'):
+        for key in ('max_scrolls',):
             if type(getattr(self, key)) is not int or getattr(self, key) < 1:
                 raise ValueError(f'bounty.{key} must be positive')
 
@@ -298,7 +282,6 @@ class DungeonSettings(BattleSettings):
     mark: bool = False
     mark_position: int = 0
     share_reward: bool = False
-    max_attacks: int = 1000
 
     def __post_init__(self):
         super().__post_init__()
@@ -310,8 +293,6 @@ class DungeonSettings(BattleSettings):
                 raise ValueError(f'{name} must be boolean')
         if type(self.mark_position) is not int or not 0 <= self.mark_position <= 5:
             raise ValueError('mark_position must be 0..5')
-        if type(self.max_attacks) is not int or self.max_attacks < 1:
-            raise ValueError('max_attacks must be positive')
 
 
 @dataclass(frozen=True)
@@ -383,13 +364,9 @@ class QilingSettings(DungeonSettings):
     auto_invite: bool = True
     accept_invites: bool = True
     # New 契灵之境 (2026-11-13): 探查 costs 6 体力 per battle and may reveal a 契灵.
-    # No legacy equivalent (the old code summoned with 鸣契石); bounded per run.
-    max_searches: int = 10
 
     def __post_init__(self):
         super().__post_init__()
-        if type(self.max_searches) is not int or self.max_searches < 0:
-            raise ValueError('qiling.max_searches must be a non-negative integer')
         if self.target not in ('镇墓兽', '火灵', '茨球', '小黑', '针女', '薙魂', '月魔兔', '狐火'):
             raise ValueError('Unknown qiling target')
         if self.mode not in ('single', 'leader', 'member'):
@@ -420,7 +397,7 @@ class ScrollSettings:
                 raise ValueError(f'scroll.{name} must be boolean')
 
 
-from .decisions.dark_domain import DOMAINS, MODES
+from yys.handlers.dark_domain import DOMAINS, MODES
 
 
 def booleans(obj, *names):
@@ -600,6 +577,19 @@ def load(path: Path | str | None = None):
             default = getattr(defaults, section)
             if not isinstance(values, dict):
                 raise ValueError(f'{section} 必须为 TOML 表')
+            if section == 'exploration':
+                # Retired: older profiles must not restore the removed battle cap.
+                values.pop('max_battles', None)
+                values.pop('max_entries', None)
+            # Ignore retired keys in older profiles; they cannot re-enable caps or dry runs.
+            if isinstance(default, (RaidSettings, DungeonSettings)):
+                values.pop('max_attacks', None)
+            if isinstance(default, QilingSettings):
+                values.pop('max_searches', None)
+            if isinstance(default, BountySettings):
+                values.pop('max_battles', None)
+            if isinstance(default, (ShopSettings, FosterSettings)):
+                values.pop('read_only', None)
             allowed = {f.name for f in fields(default)}
             if set(values) - allowed:
                 raise ValueError(f'{section} 未知字段: {sorted(set(values) - allowed)}')

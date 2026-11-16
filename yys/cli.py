@@ -12,11 +12,11 @@ from .tasks import ALL_TASKS, find_task, register_tasks
 def doctor():
     # Deliberately not maaplus doctor: that command performs ADB discovery.
     from .bootstrap import ROOT, RESOURCE
-    from .ui import GROUPS
+    from .ui import SCREENS
     from maa.pipeline import JTemplateMatch, JCustomRecognition
     problems = []
     total = 0
-    for module in GROUPS.values():
+    for module in SCREENS.values():
         for locator in module.LOCATORS.values():
             total += 1
             paths = locator.template if isinstance(locator, JTemplateMatch) else []
@@ -29,7 +29,7 @@ def doctor():
     print('离线诊断（不查找设备，不调用 ADB）')
     for package in ('yys-maaplus', 'maaplus', 'maafw', 'numpy', 'pillow'):
         print(f'{package}: {importlib.metadata.version(package)}')
-    print(f'UI groups={len(GROUPS)} locators={total} missing_generated_images={len(problems)}')
+    print(f'UI screens={len(SCREENS)} locators={total} missing_images={len(problems)}')
     print(f'legacy_skips={len(report["skipped"])}; 详见 docs/MIGRATION_REPORT.json')
     print('doctor 只检查安装与资源引用；有限实机验证记录见 docs/LIVE_TEST.md。')
     return 1 if problems else 0
@@ -106,7 +106,7 @@ def main(argv=None):
         if command == 'capture':
             debug.add_argument('--scene', help='截图目录名，默认检测场景')
         elif command == 'inspect':
-            debug.add_argument('--group')
+            debug.add_argument('--group', help='画面 ID（如 mail、spirit_challenge）；兼容旧任务分组名')
             debug.add_argument('--scene', action='store_true')
             debug.add_argument('--image', type=Path, help='离线 PNG，不连接设备')
         else:
@@ -149,33 +149,13 @@ def main(argv=None):
             validate_live_settings(settings, spec, args.times)
             if args.serial and args.serial != settings.device.serial:
                 raise ValueError('--live-check forbids overriding the safe profile device address')
-            from dataclasses import replace
-            if spec.key in ('personal', 'guild'):
-                settings = replace(settings, **{spec.key: replace(getattr(settings, spec.key), max_attacks=args.times)})
-            elif spec.key == 'exploration':
-                settings = replace(settings, exploration=replace(settings.exploration, max_battles=3, max_entries=1))
-            elif spec.key == 'bounty':
-                settings = replace(settings, bounty=replace(settings.bounty, times=args.times, max_battles=min(args.times, 2)))
-            elif spec.key in ('team', 'digui', 'secret', 'qiling', 'hero_experience', 'hero_skill'):
-                settings = replace(settings, **{spec.key: replace(getattr(settings, spec.key),
-                    times=args.times, max_attacks=args.times)})
-            elif spec.key in ACTIVITY_KEYS and spec.key not in ('liudao_jue', 'dark_domain'):
-                settings = replace(settings, **{spec.key: replace(getattr(settings, spec.key),
-                    times=args.times, max_attacks=args.times)})
         if spec.key == 'scroll':
             from dataclasses import replace
             scroll = replace(settings.scroll, times=args.times or settings.scroll.times)
             explore = replace(settings.exploration, times=scroll.exploration_times,
-                              max_entries=max(settings.exploration.max_entries, scroll.exploration_times),
                               stop_when_tickets_full=True)
-            if 'exploration.max_battles' not in settings.explicit_keys:
-                explore = replace(explore, max_battles=scroll.exploration_times * 100)
             personal = replace(settings.personal, times=scroll.personal_times)
             guild = settings.guild
-            if args.live_check:
-                explore = replace(explore, times=1, max_entries=1, max_battles=3)
-                personal = replace(personal, times=1, max_attacks=1)
-                guild = replace(guild, times=1, max_attacks=1)
             settings = replace(settings, scroll=scroll, exploration=explore, personal=personal, guild=guild)
         logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
         if spec.key == 'bounty' and args.times is not None:

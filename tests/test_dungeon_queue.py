@@ -14,7 +14,7 @@ from .fakes import Frame, FakeDevice, evidence
 def test_scroll_real_tasks_explore_personal_guild_order(fake_clock, monkeypatch):
     monkeypatch.setattr(RefreshCooldown, 'read', lambda self: 0)
     settings = Settings()
-    settings = replace(settings, exploration=replace(settings.exploration, times=1, max_entries=1),
+    settings = replace(settings, exploration=replace(settings.exploration, times=1),
                        scroll=ScrollSettings(times=1, exploration_times=1, personal_times=1, guild=True))
     map_hits = evidence(('探索','探索界面'), ('探索','式神录'), ('探索','探索阵容上锁'), ('探索','探索退出按钮'))
     chapter = evidence(('探索','探索按钮'), ('探索','探索退出按钮'))

@@ -42,9 +42,6 @@ def test_form_options_are_exactly_what_the_back_end_accepts(name, section, field
     (r"boolVal\(guardSec, 'auto_confirm_kicked', (\w+)\)", 'guards', 'auto_confirm_kicked'),
     (r"boolVal\(guardSec, 'restart_on_disconnect', (\w+)\)", 'guards', 'restart_on_disconnect'),
     (r"numVal\(devSec, 'interval_ms', (\d+)\)", 'device', 'interval_ms'),
-    (r"boolVal\(shopSec, 'read_only', (\w+)\)", 'shop', 'read_only'),
-    (r"boolVal\(weeklySec, 'read_only', (\w+)\)", 'weekly_shop', 'read_only'),
-    (r"boolVal\(fosterSec, 'read_only', (\w+)\)", 'foster', 'read_only'),
     (r"boolVal\(bountySec, 'owned_only', (\w+)\)", 'bounty', 'owned_only'),
 ])
 def test_form_shows_the_real_default_when_a_field_is_omitted(pattern, section, field):

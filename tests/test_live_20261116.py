@@ -13,7 +13,7 @@ from .fakes import Frame, FakeDevice, evidence
 def test_closing_the_sign_in_card_confirms_the_claim(monkeypatch):
     # Live: 每日一签 showed only the sign-in card (no 获得奖励); the flow closed it, never counted it
     # as the reward and timed out on the agency page.
-    from yys.flows import claims
+    import yys.flows.claims as claims
     from yys.steps.settlement import Outcome
     clock = [0]
     shown = ['签到界面红叉']
@@ -52,7 +52,8 @@ def _foster_frames(first_entry):
         Frame('flash', evidence(('寄养', '结界好友位')), after_captures=(1, 'barrier')),
         Frame('barrier', barrier, 'panel'),
         Frame('panel', evidence(('寄养', '结界好友位')), 'confirm'),
-        Frame('confirm', confirm, 'left'),
+        Frame('confirm', confirm, 'success'),
+        Frame('success', evidence(('寄养', '寄养成功_友'), ('寄养', '寄养返回')), 'left'),
         Frame('left', barrier, 'home'),
         Frame('home', home),
     ]
@@ -61,7 +62,7 @@ def _foster_frames(first_entry):
 @pytest.mark.parametrize('first_entry', ['flash', 'barrier'])
 def test_foster_reopens_the_panel_from_the_friends_barrier_without_reentering(fake_clock, tmp_path,
                                                                             monkeypatch, first_entry):
-    from yys.decisions.foster import Candidate
+    from yys.flows.foster import Candidate
     from yys.flows.common import Status
     from yys.flows.foster import FosterFlow
     from yys.persistence import FosterDeadline
@@ -79,11 +80,11 @@ def test_foster_reopens_the_panel_from_the_friends_barrier_without_reentering(fa
     monkeypatch.setattr(FosterFlow, 'select', select)
     device = FakeDevice(_foster_frames(first_entry), 'foster', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handler = FosterFlow(replace(settings.foster, read_only=True), app.navigator,
+        handler = FosterFlow(settings.foster, app.navigator,
                              FosterDeadline(tmp_path), clock=lambda: 1000)
         app.task('foster', handler).submit()
         app.run(interval=0, raise_on_failure=True)
-        assert handler.result.status is Status.READ_ONLY
+        assert handler.result.status is Status.COMPLETED
     # One tap on 进入结界2: the panel is reopened from the barrier's 式神育成 board, never by
     # going back through the friend list (that would enter a barrier not checked again).
     assert [frame for frame, _ in device.actions].count('list') == 1
@@ -94,7 +95,7 @@ def test_foster_reopens_the_panel_from_the_friends_barrier_without_reentering(fa
 def test_foster_refuses_to_reenter_from_an_unknown_page(fake_clock, tmp_path, monkeypatch):
     from yys.flows.foster import FosterFlow
     from yys.persistence import FosterDeadline
-    from yys.decisions.foster import Candidate
+    from yys.flows.foster import Candidate
     settings = Settings()
 
     def scan(self, s):
@@ -112,7 +113,7 @@ def test_foster_refuses_to_reenter_from_an_unknown_page(fake_clock, tmp_path, mo
               Frame('unknown')]
     device = FakeDevice(frames, 'foster', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handler = FosterFlow(replace(settings.foster, read_only=True), app.navigator,
+        handler = FosterFlow(settings.foster, app.navigator,
                              FosterDeadline(tmp_path), clock=lambda: 1000)
         app.task('foster', handler, retries=0).submit()
         app.run(interval=0, raise_on_failure=False)
@@ -120,14 +121,15 @@ def test_foster_refuses_to_reenter_from_an_unknown_page(fake_clock, tmp_path, mo
     assert [frame for frame, _ in device.actions].count('list') == 1
 
 
-def test_exploration_says_which_config_limit_ended_it():
-    from yys.exploration.state import ExitReason, ExploreRun
+def test_exploration_reports_ticket_full_without_removed_count_limits():
+    from yys.exploration.state import ExitReason
+    from yys.exploration.state import ExploreRun
     from yys.handlers.exploration import ExplorationHandler
-    settings = replace(Settings().exploration, times=30, max_battles=3, max_entries=1)
+    settings = replace(Settings().exploration, times=30)
     handler = ExplorationHandler(None, settings, None)
     run = ExploreRun(attacks=3, entries=1, exit_reason=ExitReason.LIMIT)
-    assert 'max_battles = 3' in handler._stop_reason(run, False)
+    assert handler._stop_reason(run, False) == ''
     assert '突破券已满' in handler._stop_reason(run, True)
     run = ExploreRun(attacks=1, entries=1, exit_reason=ExitReason.BOSS, completed=1)
-    assert 'max_entries = 1' in handler._stop_reason(run, False)
+    assert handler._stop_reason(run, False) == ''
     assert handler._stop_reason(replace(run, completed=30), False) == ''

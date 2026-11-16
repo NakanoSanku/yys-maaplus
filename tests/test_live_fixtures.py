@@ -140,8 +140,10 @@ def test_reviewed_fixture_sets(runtime):
 
 def test_matrix_stamp_placement_in_every_cell_native(runtime):
     from maaplus import Tick
-    from yys.decisions.raid import Cell
-    from yys.ui.raid import PERSONAL_AREAS, GUILD_STATUS_AREAS, read_cells
+    from yys.handlers.raid import Cell
+    from yys.handlers.raid import PERSONAL_AREAS
+    from yys.handlers.raid import GUILD_STATUS_AREAS
+    from yys.handlers.raid import read_cells
     for is_guild, areas in ((False, PERSONAL_AREAS), (True, GUILD_STATUS_AREAS)):
         for expected, filename in ((Cell.DEFEATED, '突破/已突破.png'), (Cell.FAILED, '突破/寮突/寮突失败.png')):
             canvas = Image.new('RGB', (1280, 720))
@@ -154,7 +156,9 @@ def test_matrix_stamp_placement_in_every_cell_native(runtime):
 
 def test_personal_board_levels_select_keep_strategy(runtime):
     from maaplus import Tick
-    from yys.decisions.raid import LEVEL_PRIORITY, Strategy, level_strategy
+    from yys.handlers.raid import LEVEL_PRIORITY
+    from yys.handlers.raid import Strategy
+    from yys.handlers.raid import level_strategy
     from yys.ui import locator
     # Live board 2026-11-12: seven 57 级 and two 58 级 opponents.
     path = Path('tests/fixtures/live/personal/20261112T154418_080256.png')

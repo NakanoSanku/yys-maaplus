@@ -14,7 +14,7 @@ from maaplus import DONE, GuardResult, Runtime, Tick
 
 from .bootstrap import ROOT, create_app, load_resource, resolution_guard
 from .navigation import Scene, create_navigator
-from .ui import GROUPS, locator
+from .ui import GROUPS, SCREENS, locator
 from .ui.live import LiveUI
 
 
@@ -76,9 +76,12 @@ def save_capture(image, scene):
 
 def inspect_tick(tick, settings, group=None, detect_scene=False):
     resolution_guard(tick)
-    groups = {name: module.LOCATORS for name, module in GROUPS.items()}
-    groups['LiveUI'] = LiveUI.locators()
-    if group:
+    groups = {name: module.LOCATORS for name, module in SCREENS.items()}
+    if group == 'LiveUI':
+        groups = {group: LiveUI.locators()}
+    elif group in GROUPS:
+        groups = {group: GROUPS[group].LOCATORS}
+    elif group:
         groups = {group: groups[group]}
     results = {}
     for group_name, markers in groups.items():
@@ -96,8 +99,8 @@ def inspect_tick(tick, settings, group=None, detect_scene=False):
 def validate_live_settings(settings, spec, times):
     if settings.device.serial != '127.0.0.1:16384':
         raise ValueError('--live-check requires the authorized 127.0.0.1:16384 address')
-    if times is None or not 1 <= times <= 3:
-        raise ValueError('--live-check 必须显式指定 --times 1..3')
+    if times is None or times < 1:
+        raise ValueError('--live-check 必须显式指定正整数 --times')
     guards = settings.guards
     from .tasks import ACTIVITY_KEYS
     if spec.key in ACTIVITY_KEYS:
@@ -117,14 +120,8 @@ def validate_live_settings(settings, spec, times):
     # auto 复现旧版默认保级（会故意输），实机需显式写在配置里；手动 keep/drop 仍禁止。
     if settings.personal.strategy not in ('off', 'auto') or settings.exploration.fodder != 'off':
         raise ValueError('--live-check forbids manual keep/drop strategies and fodder replacement')
-    if spec.key == 'guild' and times > 2:
-        raise ValueError('--live-check guild is limited to two attacks')
-    if spec.key == 'exploration' and times != 1:
-        raise ValueError('--live-check exploration is limited to one chapter / three battles')
-    if not settings.shop.read_only or not settings.weekly_shop.read_only or not settings.foster.read_only:
-        raise ValueError('--live-check requires read-only shops and foster')
-    if spec.key == 'bounty' and (times > 2 or not settings.bounty.owned_only):
-        raise ValueError('--live-check bounty requires owned-only and at most two battles')
+    if spec.key == 'bounty' and not settings.bounty.owned_only:
+        raise ValueError('--live-check bounty requires owned-only')
     if spec.key == 'daily' and (settings.daily.bounty or settings.daily.exploration or settings.daily.digui):
         raise ValueError('--live-check daily excludes combat; run bounded battles separately')
     if spec.key in ('team', 'digui', 'secret', 'qiling', 'hero_experience', 'hero_skill'):
@@ -149,8 +146,6 @@ def validate_live_settings(settings, spec, times):
         for key in sensitive:
             if getattr(config, key) and f'{spec.key}.{key}' not in settings.explicit_keys:
                 raise ValueError(f'--live-check requires explicit [{spec.key}].{key}=true for this action')
-    if spec.key == 'scroll' and times != 1:
-        raise ValueError('--live-check scroll is limited to one round (3 exploration, 1 personal, 1 guild attacks)')
     raid_keys = ('personal', 'guild') if spec.key == 'scroll' else (spec.key,)
     for key in raid_keys:
         if key in ('personal', 'guild') and getattr(settings, key).preset_enabled and f'{key}.preset_enabled' not in settings.explicit_keys:
@@ -232,7 +227,7 @@ def navigation_step(app, target):
 
 
 def diagnostic_command(args, settings):
-    if getattr(args, 'group', None) and args.group not in (*GROUPS, 'LiveUI'):
+    if getattr(args, 'group', None) and args.group not in (*SCREENS, *GROUPS, 'LiveUI'):
         raise ValueError(f'未知 locator group: {args.group}')
     if getattr(args, 'image', None):
         with Image.open(args.image) as source:

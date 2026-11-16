@@ -36,7 +36,7 @@ class DungeonFlow(Flow):
         yield from lock(s, spec.group, spec.unlocked, spec.locked, config.wait_timeout_ms,
                         allow_missing=spec.key == 'secret')
         yield from switch_buffs(s, config.buffs, True, config.wait_timeout_ms)
-        while count < config.times and attempts < config.max_attacks:
+        while count < config.times:
             s.tick.state['battle_attacks'] = attempts
             marking = Marking(config.mark, config.mark_position)
             hook = SecretHook(marking) if spec.key == 'secret' else HeroHook(spec.key, config)
@@ -58,7 +58,5 @@ class DungeonFlow(Flow):
         if spec.key == 'secret' and config.share_reward and count and not failed:
             yield from share(s, spec.group, '分享', config.wait_timeout_ms)
         yield from navigate(s, self.navigator, Scene.EXPLORE, config.wait_timeout_ms)
-        if count < config.times and attempts >= config.max_attacks and not reason:
-            reason = 'attack budget reached; target incomplete'
         return self.finish(Status.FAILED if failed else Status.COMPLETED, reason,
                            completed=count, attacks=attempts, challenge_clicks=clicks, target=config.times)

@@ -6,7 +6,8 @@ from PIL import Image
 from maaplus import Tick
 from yys.diagnostics import image_runtime
 from yys.ui import locator
-from yys.ui.raid import PersonalCells, GuildCells
+from yys.handlers.raid import PersonalCells
+from yys.handlers.raid import GuildCells
 
 CASES = [
     ('review_after/20261112T154418_080256.png', 'personal', 'PERSONAL_BREAKTHROUGH', {

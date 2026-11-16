@@ -1,0 +1,2086 @@
+{
+  "screens": {
+    "account_kicked_dialog": {
+      "title": "账号异地登录提示",
+      "scenario": "common"
+    },
+    "agency": {
+      "title": "庭院事务任务列表",
+      "fixtures": [
+        "tests/fixtures/live/round3_courtyard_agency/expected.json"
+      ],
+      "scenario": "daily"
+    },
+    "agency_confirm": {
+      "title": "庭院事务一键完成确认弹窗",
+      "scenario": "daily"
+    },
+    "awakening_challenge": {
+      "title": "觉醒副本挑战页",
+      "fixtures": [
+        "tests/fixtures/live/awakening/expected.json"
+      ],
+      "scenario": "awakening"
+    },
+    "awakening_tower": {
+      "title": "觉醒之塔麒麟选择页",
+      "fixtures": [
+        "tests/fixtures/live/awakening_tower/expected.json"
+      ],
+      "scenario": "awakening"
+    },
+    "barrier": {
+      "title": "自己的结界页",
+      "scenario": "guild"
+    },
+    "barrier_ranking": {
+      "title": "结界排行榜",
+      "scenario": "guild"
+    },
+    "battle": {
+      "title": "战斗中",
+      "scenario": "battle"
+    },
+    "battle_exit_dialog": {
+      "title": "退出战斗确认弹窗",
+      "scenario": "battle"
+    },
+    "battle_exit_menu": {
+      "title": "战斗退出菜单",
+      "scenario": "battle"
+    },
+    "battle_prepare": {
+      "title": "战斗准备",
+      "scenario": "battle"
+    },
+    "battle_reconnect_dialog": {
+      "title": "战斗断线恢复提示",
+      "scenario": "battle"
+    },
+    "battle_reminder_dialog": {
+      "title": "挑战提醒确认弹窗",
+      "scenario": "battle"
+    },
+    "battle_retry_dialog": {
+      "title": "战斗重试提示",
+      "scenario": "battle"
+    },
+    "bet_selection": {
+      "title": "对弈竞猜选边页",
+      "scenario": "activities"
+    },
+    "bet_success": {
+      "title": "对弈竞猜成功提示",
+      "scenario": "activities"
+    },
+    "blessing_dialog": {
+      "title": "吉闻祝福输入弹窗",
+      "scenario": "daily"
+    },
+    "bond_dialog": {
+      "title": "羁绊提升弹窗",
+      "scenario": "common"
+    },
+    "bonus_result": {
+      "title": "加成结算页",
+      "scenario": "battle"
+    },
+    "boss_scroll": {
+      "title": "首领绘卷页",
+      "scenario": "daily"
+    },
+    "bounty_invitation": {
+      "title": "悬赏协作邀请弹窗",
+      "scenario": "bounty"
+    },
+    "bounty_list": {
+      "title": "悬赏封印任务列表",
+      "scenario": "bounty"
+    },
+    "bounty_locations": {
+      "title": "悬赏发现地点页",
+      "scenario": "bounty"
+    },
+    "buff_panel": {
+      "title": "战斗加成面板",
+      "scenario": "battle"
+    },
+    "cloud_result": {
+      "title": "登云问翠胜利页",
+      "scenario": "activities"
+    },
+    "collection_reward": {
+      "title": "藏品获得页",
+      "scenario": "activities"
+    },
+    "courtyard": {
+      "title": "庭院",
+      "fixtures": [
+        "tests/fixtures/live/courtyard/expected.json"
+      ],
+      "scenario": "courtyard"
+    },
+    "courtyard_bonus": {
+      "title": "庭院加成面板",
+      "scenario": "courtyard"
+    },
+    "courtyard_return": {
+      "title": "通用返回按钮（公共控件）",
+      "kind": "component",
+      "scenario": "common"
+    },
+    "damage_result": {
+      "title": "本次伤害结算页",
+      "scenario": "battle"
+    },
+    "dark_map": {
+      "title": "狭间暗域地图",
+      "scenario": "dark_domain"
+    },
+    "dark_report": {
+      "title": "狭间暗域战报页",
+      "scenario": "dark_domain"
+    },
+    "dark_result": {
+      "title": "狭间暗域结算页",
+      "scenario": "dark_domain"
+    },
+    "dark_reward_limit": {
+      "title": "狭间暗域奖励已满弹窗",
+      "scenario": "dark_domain"
+    },
+    "dark_target": {
+      "title": "狭间暗域敌人详情页",
+      "scenario": "dark_domain"
+    },
+    "daruma_result": {
+      "title": "通用达摩奖励页",
+      "scenario": "battle"
+    },
+    "digui_challenge": {
+      "title": "地域鬼王挑战详情页",
+      "scenario": "digui"
+    },
+    "digui_filter": {
+      "title": "地域鬼王筛选页",
+      "scenario": "digui"
+    },
+    "digui_hot_list": {
+      "title": "地域鬼王热门列表",
+      "scenario": "digui"
+    },
+    "dojo_challenge": {
+      "title": "道馆挑战页",
+      "scenario": "dungeons"
+    },
+    "duel_match": {
+      "title": "斗技匹配页",
+      "scenario": "duel"
+    },
+    "duel_prepare": {
+      "title": "斗技式神准备页",
+      "scenario": "duel"
+    },
+    "duel_promotion": {
+      "title": "斗技晋升提示",
+      "scenario": "duel"
+    },
+    "duel_result": {
+      "title": "斗技专用结算页",
+      "scenario": "duel"
+    },
+    "event_map": {
+      "title": "活动关卡地图",
+      "scenario": "activities"
+    },
+    "event_phase2_challenge_1": {
+      "title": "活动二阶段挑战页样式一",
+      "scenario": "activities"
+    },
+    "event_phase2_challenge_2": {
+      "title": "活动二阶段挑战页样式二",
+      "scenario": "activities"
+    },
+    "event_phase2_challenge_3": {
+      "title": "活动二阶段挑战页样式三",
+      "scenario": "activities"
+    },
+    "event_result": {
+      "title": "活动结算页",
+      "scenario": "activities"
+    },
+    "event_scales_result": {
+      "title": "活动结算蛇皮页",
+      "scenario": "activities"
+    },
+    "event_story": {
+      "title": "活动剧情页",
+      "scenario": "activities"
+    },
+    "exploration_result": {
+      "title": "探索数据统计页",
+      "scenario": "exploration"
+    },
+    "explore": {
+      "title": "探索主界面",
+      "fixtures": [
+        "tests/fixtures/live/explore/expected.json"
+      ],
+      "scenario": "courtyard"
+    },
+    "explore_chapter": {
+      "title": "探索章节入口页",
+      "fixtures": [
+        "tests/fixtures/live/chapter_entry/expected.json"
+      ],
+      "scenario": "exploration"
+    },
+    "explore_exit_dialog": {
+      "title": "探索退出确认弹窗",
+      "fixtures": [
+        "tests/fixtures/live/exploration_exit/expected.json"
+      ],
+      "scenario": "exploration"
+    },
+    "explore_fodder": {
+      "title": "探索狗粮选择面板",
+      "scenario": "exploration"
+    },
+    "explore_map": {
+      "title": "探索章节地图",
+      "fixtures": [
+        "tests/fixtures/live/exploration_map/expected.json"
+      ],
+      "scenario": "exploration"
+    },
+    "explore_rotation": {
+      "title": "探索自动轮换面板",
+      "scenario": "exploration"
+    },
+    "failure_result": {
+      "title": "战斗失败结算页",
+      "scenario": "battle"
+    },
+    "flower": {
+      "title": "花合战任务页",
+      "scenario": "daily"
+    },
+    "fortune_result": {
+      "title": "招财纳福胜利页",
+      "scenario": "activities"
+    },
+    "foster_card": {
+      "title": "好友结界卡详情",
+      "scenario": "foster"
+    },
+    "foster_countdown": {
+      "title": "寄养剩余时间弹窗",
+      "scenario": "foster"
+    },
+    "foster_friends": {
+      "title": "寄养好友列表",
+      "scenario": "foster"
+    },
+    "foster_placement": {
+      "title": "寄养式神选择页",
+      "scenario": "foster"
+    },
+    "foster_success": {
+      "title": "寄养成功提示",
+      "scenario": "foster"
+    },
+    "foster_wait_confirm": {
+      "title": "寄养候补确认弹窗",
+      "scenario": "foster"
+    },
+    "fox_wish_result": {
+      "title": "灵狐寄愿胜利页",
+      "scenario": "activities"
+    },
+    "fragment_challenge": {
+      "title": "式神碎片挑战页",
+      "scenario": "dungeons"
+    },
+    "friend_barrier": {
+      "title": "好友结界页",
+      "scenario": "foster"
+    },
+    "friends": {
+      "title": "好友页",
+      "scenario": "daily"
+    },
+    "gallery": {
+      "title": "图鉴大厅",
+      "scenario": "daily"
+    },
+    "glutton": {
+      "title": "贪吃鬼小屋",
+      "scenario": "inventory"
+    },
+    "glutton_confirm": {
+      "title": "贪吃鬼进食确认弹窗",
+      "scenario": "inventory"
+    },
+    "golden_failure": {
+      "title": "藏金台阁失败页",
+      "scenario": "activities"
+    },
+    "golden_victory": {
+      "title": "藏金台阁胜利页",
+      "scenario": "activities"
+    },
+    "guide_dialog": {
+      "title": "攻略面板",
+      "scenario": "common"
+    },
+    "guild": {
+      "title": "阴阳寮主页",
+      "scenario": "guild"
+    },
+    "guild_board": {
+      "title": "寮突破对手列表",
+      "fixtures": [
+        "tests/fixtures/live/guild/expected.json"
+      ],
+      "scenario": "raid"
+    },
+    "guild_info": {
+      "title": "阴阳寮信息页",
+      "scenario": "guild"
+    },
+    "guild_select": {
+      "title": "寮突破选择阴阳寮页",
+      "scenario": "raid"
+    },
+    "hero_boost_reminder": {
+      "title": "英杰经验加成提醒弹窗",
+      "scenario": "hero"
+    },
+    "hero_experience_challenge": {
+      "title": "英杰经验挑战页",
+      "scenario": "hero"
+    },
+    "hero_max_level": {
+      "title": "英杰等级已满提示",
+      "scenario": "hero"
+    },
+    "hero_selection": {
+      "title": "英杰试炼选择页",
+      "fixtures": [
+        "tests/fixtures/live/hero/expected.json"
+      ],
+      "scenario": "hero"
+    },
+    "hero_skill_challenge": {
+      "title": "英杰技能挑战页",
+      "scenario": "hero"
+    },
+    "hero_skill_reset": {
+      "title": "英杰技能重置确认弹窗",
+      "scenario": "hero"
+    },
+    "hero_skill_result": {
+      "title": "梦虚秘境结算页",
+      "scenario": "hero"
+    },
+    "hero_skill_upgrade": {
+      "title": "英杰技能升级选择页",
+      "scenario": "hero"
+    },
+    "hero_ticket_empty": {
+      "title": "英杰挑战门票不足提示",
+      "scenario": "hero"
+    },
+    "higan_challenge": {
+      "title": "彼世逢魔挑战页",
+      "scenario": "dungeons"
+    },
+    "hyakki_bet": {
+      "title": "百鬼夜行押鬼王页",
+      "scenario": "hyakki"
+    },
+    "hyakki_entry": {
+      "title": "百鬼夜行入口页",
+      "scenario": "hyakki"
+    },
+    "hyakki_result": {
+      "title": "百鬼夜行结束页",
+      "scenario": "hyakki"
+    },
+    "hyakki_throw": {
+      "title": "百鬼夜行投豆画面",
+      "scenario": "hyakki"
+    },
+    "ibara_result": {
+      "title": "茸茨跃动胜利页",
+      "scenario": "activities"
+    },
+    "illusion_challenge": {
+      "title": "幻境挑战页",
+      "scenario": "dungeons"
+    },
+    "illustration_download_dialog": {
+      "title": "插画下载弹窗",
+      "scenario": "daily"
+    },
+    "illustration_enable": {
+      "title": "插画启用确认弹窗",
+      "scenario": "daily"
+    },
+    "jiwen": {
+      "title": "好友吉闻页",
+      "scenario": "daily"
+    },
+    "jue_abandon": {
+      "title": "孔雀国·放弃前行菜单",
+      "scenario": "liudao_jue"
+    },
+    "jue_abandon_confirm": {
+      "title": "孔雀国·放弃试炼确认弹窗",
+      "scenario": "liudao_jue"
+    },
+    "jue_blessing_purchase": {
+      "title": "孔雀国·万相赐福购买弹窗",
+      "scenario": "liudao_jue"
+    },
+    "jue_boss": {
+      "title": "孔雀国·首领挑战页",
+      "scenario": "liudao_jue"
+    },
+    "jue_coin_reward": {
+      "title": "孔雀国·金币奖励弹窗",
+      "scenario": "liudao_jue"
+    },
+    "jue_double_chest": {
+      "title": "孔雀国·双倍宝箱弹窗",
+      "scenario": "liudao_jue"
+    },
+    "jue_entry": {
+      "title": "孔雀国·试炼入口",
+      "scenario": "liudao_jue"
+    },
+    "jue_island": {
+      "title": "孔雀国·岛屿详情",
+      "scenario": "liudao_jue"
+    },
+    "jue_map": {
+      "title": "孔雀国·岛屿选择地图",
+      "scenario": "liudao_jue"
+    },
+    "jue_opening": {
+      "title": "孔雀国·开局技能选择",
+      "scenario": "liudao_jue"
+    },
+    "jue_prepare": {
+      "title": "孔雀国·备战技能面板",
+      "scenario": "liudao_jue"
+    },
+    "jue_result": {
+      "title": "孔雀国·通关评分页",
+      "scenario": "liudao_jue"
+    },
+    "jue_reward": {
+      "title": "孔雀国·技能奖励选择",
+      "scenario": "liudao_jue"
+    },
+    "jue_shop": {
+      "title": "孔雀国·宁息之屿商店",
+      "scenario": "liudao_jue"
+    },
+    "jue_start_confirm": {
+      "title": "孔雀国·试炼开启确认",
+      "scenario": "liudao_jue"
+    },
+    "jue_summon": {
+      "title": "孔雀国·唤息商店确认弹窗",
+      "scenario": "liudao_jue"
+    },
+    "lbs_create": {
+      "title": "现世队伍创建页",
+      "scenario": "team"
+    },
+    "lbs_limit_dialog": {
+      "title": "现世挑战次数不足提示",
+      "scenario": "team"
+    },
+    "lbs_room": {
+      "title": "现世组队房间",
+      "scenario": "team"
+    },
+    "liudao_abandon": {
+      "title": "月之海·放弃前行菜单",
+      "scenario": "liudao"
+    },
+    "liudao_abandon_confirm": {
+      "title": "月之海·放弃试炼确认弹窗",
+      "scenario": "liudao"
+    },
+    "liudao_blessing_purchase": {
+      "title": "月之海·万相赐福购买弹窗",
+      "scenario": "liudao"
+    },
+    "liudao_boss": {
+      "title": "月之海·首领挑战页",
+      "scenario": "liudao"
+    },
+    "liudao_coin_reward": {
+      "title": "月之海·金币奖励弹窗",
+      "scenario": "liudao"
+    },
+    "liudao_double_chest": {
+      "title": "月之海·双倍宝箱弹窗",
+      "scenario": "liudao"
+    },
+    "liudao_entry": {
+      "title": "月之海·试炼入口",
+      "scenario": "liudao"
+    },
+    "liudao_island": {
+      "title": "月之海·岛屿详情",
+      "scenario": "liudao"
+    },
+    "liudao_map": {
+      "title": "月之海·岛屿选择地图",
+      "scenario": "liudao"
+    },
+    "liudao_mystic": {
+      "title": "月之海·神秘之屿技能仿造",
+      "scenario": "liudao"
+    },
+    "liudao_opening": {
+      "title": "月之海·开局剧情",
+      "scenario": "liudao"
+    },
+    "liudao_prepare": {
+      "title": "月之海·备战技能面板",
+      "scenario": "liudao"
+    },
+    "liudao_result": {
+      "title": "月之海·通关评分页",
+      "scenario": "liudao"
+    },
+    "liudao_reward": {
+      "title": "月之海·万相之赐技能奖励",
+      "scenario": "liudao"
+    },
+    "liudao_shop": {
+      "title": "月之海·宁息之屿商店",
+      "scenario": "liudao"
+    },
+    "liudao_shop_purchase": {
+      "title": "月之海·宁息商店购买确认",
+      "scenario": "liudao"
+    },
+    "liudao_soul_missing": {
+      "title": "月之海·御魂配置不全提示",
+      "scenario": "liudao"
+    },
+    "liudao_start_confirm": {
+      "title": "月之海·试炼开启确认",
+      "scenario": "liudao"
+    },
+    "liudao_summon": {
+      "title": "月之海·唤息召唤确认弹窗",
+      "scenario": "liudao"
+    },
+    "loading_illustration": {
+      "title": "过场插画",
+      "scenario": "common"
+    },
+    "login": {
+      "title": "游戏登录页",
+      "scenario": "common"
+    },
+    "mail": {
+      "title": "邮箱列表",
+      "fixtures": [
+        "tests/fixtures/live/round3_mail/expected.json"
+      ],
+      "scenario": "mail"
+    },
+    "mail_claim_confirm": {
+      "title": "邮箱全部领取确认弹窗",
+      "scenario": "mail"
+    },
+    "merit_shop": {
+      "title": "功勋商店商品列表",
+      "scenario": "shop"
+    },
+    "monthly_challenge_1": {
+      "title": "月活动挑战页样式一",
+      "scenario": "activities"
+    },
+    "monthly_challenge_2": {
+      "title": "月活动挑战页样式二",
+      "scenario": "activities"
+    },
+    "monthly_challenge_3": {
+      "title": "月活动挑战页样式三",
+      "scenario": "activities"
+    },
+    "network_dialog": {
+      "title": "网络连接提示",
+      "scenario": "common"
+    },
+    "personal_board": {
+      "title": "个人突破九宫格",
+      "fixtures": [
+        "tests/fixtures/live/personal/expected.json"
+      ],
+      "scenario": "raid"
+    },
+    "personal_no_ticket_dialog": {
+      "title": "突破券不足提示",
+      "scenario": "raid"
+    },
+    "personal_refresh_dialog": {
+      "title": "个人突破刷新确认弹窗",
+      "scenario": "raid"
+    },
+    "preset": {
+      "title": "阵容预设面板",
+      "scenario": "battle"
+    },
+    "preset_confirm": {
+      "title": "阵容预设更换确认弹窗",
+      "scenario": "battle"
+    },
+    "purchase_limit_dialog": {
+      "title": "活动限购提示",
+      "scenario": "activities"
+    },
+    "qiling_caught": {
+      "title": "契灵捕获成功页",
+      "scenario": "qiling"
+    },
+    "qiling_challenge": {
+      "title": "契灵结契挑战页",
+      "scenario": "qiling"
+    },
+    "qiling_compass": {
+      "title": "结契罗盘设置页",
+      "scenario": "qiling"
+    },
+    "qiling_friend_invite": {
+      "title": "契灵邀请好友页",
+      "scenario": "qiling"
+    },
+    "qiling_invitation_dialog": {
+      "title": "契灵邀请弹窗",
+      "scenario": "qiling"
+    },
+    "qiling_map": {
+      "title": "契灵之境地图",
+      "fixtures": [
+        "tests/fixtures/live/qiling/expected.json"
+      ],
+      "scenario": "qiling"
+    },
+    "qiling_stone_dialog": {
+      "title": "购买鸣契石弹窗",
+      "scenario": "qiling"
+    },
+    "qiling_summon": {
+      "title": "鸣契召唤页",
+      "scenario": "qiling"
+    },
+    "qiling_team_create": {
+      "title": "契灵求援建房弹窗",
+      "scenario": "qiling"
+    },
+    "qiling_team_room": {
+      "title": "契灵组队房间",
+      "scenario": "qiling"
+    },
+    "raid_target_dialog": {
+      "title": "突破对手详情页",
+      "scenario": "raid"
+    },
+    "raid_ticket_full_dialog": {
+      "title": "突破券已满提示",
+      "scenario": "raid"
+    },
+    "reward_dialog": {
+      "title": "获得奖励弹窗",
+      "scenario": "common"
+    },
+    "secret_challenge": {
+      "title": "秘闻副本挑战页",
+      "fixtures": [
+        "tests/fixtures/live/secret/expected.json"
+      ],
+      "scenario": "secret"
+    },
+    "secret_race_result": {
+      "title": "竞速结算页",
+      "scenario": "secret"
+    },
+    "secret_selection": {
+      "title": "秘闻副本选择页",
+      "scenario": "secret"
+    },
+    "secret_story": {
+      "title": "秘闻对话页",
+      "scenario": "secret"
+    },
+    "server_disconnected_dialog": {
+      "title": "服务器断开提示",
+      "scenario": "common"
+    },
+    "settlement_error_dialog": {
+      "title": "结算失败提示",
+      "scenario": "battle"
+    },
+    "share": {
+      "title": "分享方式选择页",
+      "scenario": "daily"
+    },
+    "shikigami_challenge": {
+      "title": "式神挑战页",
+      "scenario": "dungeons"
+    },
+    "shikigami_list": {
+      "title": "式神录",
+      "scenario": "inventory"
+    },
+    "shop_gifts": {
+      "title": "商店日常礼包页",
+      "scenario": "shop"
+    },
+    "shop_purchase_dialog": {
+      "title": "商店商品购买弹窗",
+      "scenario": "shop"
+    },
+    "shrine": {
+      "title": "阴阳寮神社页",
+      "scenario": "guild"
+    },
+    "signin": {
+      "title": "每日一签页面",
+      "scenario": "daily"
+    },
+    "six_paths_selection": {
+      "title": "六道之门副本选择页",
+      "scenario": "liudao"
+    },
+    "solo_challenge": {
+      "title": "单人御魂觉醒挑战页",
+      "scenario": "soul"
+    },
+    "sougenbi_challenge": {
+      "title": "业原火挑战页",
+      "fixtures": [
+        "tests/fixtures/live/sougenbi/expected.json"
+      ],
+      "scenario": "soul"
+    },
+    "sougenbi_failure": {
+      "title": "业原火失败页",
+      "scenario": "soul"
+    },
+    "sougenbi_result": {
+      "title": "业原火结算页",
+      "fixtures": [
+        "tests/fixtures/live/sougenbi_settlement/expected.json"
+      ],
+      "scenario": "soul"
+    },
+    "soul_choice_dialog": {
+      "title": "自选御魂弹窗",
+      "scenario": "inventory"
+    },
+    "soul_discard_confirm": {
+      "title": "御魂弃置确认弹窗",
+      "scenario": "inventory"
+    },
+    "soul_full_dialog": {
+      "title": "御魂容量已满弹窗",
+      "scenario": "inventory"
+    },
+    "soul_inventory": {
+      "title": "御魂整理页",
+      "scenario": "inventory"
+    },
+    "soul_offer_confirm": {
+      "title": "御魂奉纳确认弹窗",
+      "scenario": "inventory"
+    },
+    "soul_selection": {
+      "title": "御魂副本选择页",
+      "fixtures": [
+        "tests/fixtures/live/soul_selection/expected.json"
+      ],
+      "scenario": "soul"
+    },
+    "spirit_challenge": {
+      "title": "御灵挑战页",
+      "fixtures": [
+        "tests/fixtures/live/spirit/expected.json"
+      ],
+      "scenario": "spirit"
+    },
+    "spirit_dye_challenge": {
+      "title": "灵染试炼挑战页",
+      "scenario": "dungeons"
+    },
+    "spirit_failure": {
+      "title": "御灵失败结算页",
+      "scenario": "spirit"
+    },
+    "spirit_result": {
+      "title": "御灵胜利结算页",
+      "fixtures": [
+        "tests/fixtures/live/spirit_result_御灵胜利结算/expected.json"
+      ],
+      "scenario": "spirit"
+    },
+    "spirit_selection": {
+      "title": "御灵副本选择页",
+      "fixtures": [
+        "tests/fixtures/live/spirit_selection/expected.json"
+      ],
+      "scenario": "spirit"
+    },
+    "stamina_box": {
+      "title": "体力食盒弹窗",
+      "scenario": "guild"
+    },
+    "stamina_empty_dialog": {
+      "title": "体力不足提示",
+      "scenario": "common"
+    },
+    "story_skip_dialog": {
+      "title": "剧情跳过确认弹窗",
+      "scenario": "common"
+    },
+    "summon": {
+      "title": "式神召唤页",
+      "scenario": "inventory"
+    },
+    "summon_result": {
+      "title": "召唤结果页",
+      "scenario": "inventory"
+    },
+    "team_auto_invite_dialog": {
+      "title": "默认邀请确认弹窗",
+      "scenario": "team"
+    },
+    "team_create_dialog": {
+      "title": "创建队伍弹窗",
+      "scenario": "team"
+    },
+    "team_exit_dialog": {
+      "title": "退出队伍确认弹窗",
+      "scenario": "team"
+    },
+    "team_friend_invite": {
+      "title": "组队邀请好友页",
+      "scenario": "team"
+    },
+    "team_invitation_dialog": {
+      "title": "组队邀请弹窗",
+      "scenario": "team"
+    },
+    "team_result": {
+      "title": "组队专用结算页",
+      "scenario": "team"
+    },
+    "team_room": {
+      "title": "组队房间",
+      "scenario": "team"
+    },
+    "team_selection": {
+      "title": "组队副本选择页",
+      "scenario": "team"
+    },
+    "time_result": {
+      "title": "通关时间结算页",
+      "scenario": "battle"
+    },
+    "ultra_challenge": {
+      "title": "超鬼王挑战页",
+      "scenario": "activities"
+    },
+    "ultra_fatigue": {
+      "title": "超鬼王疲劳已满提示",
+      "scenario": "activities"
+    },
+    "ultra_result": {
+      "title": "超鬼王结算页",
+      "scenario": "activities"
+    },
+    "ultra_ticket_full": {
+      "title": "超鬼王门票已满提示",
+      "scenario": "activities"
+    },
+    "victory_result": {
+      "title": "通用胜利结算页",
+      "scenario": "battle"
+    },
+    "wechat_qr": {
+      "title": "微信分享二维码页",
+      "scenario": "daily"
+    },
+    "weekly_shop": {
+      "title": "杂货铺商品列表",
+      "scenario": "shop"
+    },
+    "yokai_seal": {
+      "title": "妖气封印页",
+      "scenario": "team"
+    },
+    "mail_delete_confirm": {
+      "title": "邮箱删除已读确认弹窗",
+      "scenario": "mail"
+    },
+    "confirmation_dialog": {
+      "title": "通用确认弹窗",
+      "scenario": "common"
+    },
+    "skin_promotion": {
+      "title": "皮肤推广页",
+      "scenario": "courtyard"
+    }
+  },
+  "owners": {
+    "LBS现世": {
+      "检测在战斗场景": "battle",
+      "策划鼠": "lbs_create",
+      "确定": "lbs_create",
+      "创建": "lbs_create",
+      "无次数": "lbs_limit_dialog",
+      "现世组队": "lbs_room",
+      "点击挑战": "lbs_room"
+    },
+    "一键每日": {
+      "庭院加成": "courtyard",
+      "加号按钮": "courtyard",
+      "加号按钮_好友": "courtyard",
+      "加号按钮_花合战": "courtyard",
+      "探索主界面加成": "explore",
+      "返回庭院": "explore",
+      "获得奖励": "reward_dialog",
+      "全部领取": "flower",
+      "花合战经验图色": "flower",
+      "花合战问号": "flower",
+      "花合战跳过": "flower",
+      "图鉴_引导": "gallery",
+      "分享蓝票_图鉴首领": "gallery",
+      "分享蓝票_式神绘卷": "gallery",
+      "分享蓝票_图鉴返回": "gallery",
+      "分享蓝票_绘卷分享": "boss_scroll",
+      "分享蓝票_绘卷返回": "boss_scroll",
+      "截图分享": "share",
+      "返回": "share",
+      "分享蓝票_微信": "share",
+      "分享蓝票_分享返回": "share",
+      "分享蓝票_微信关闭": "wechat_qr",
+      "分享蓝票_插画下载": "illustration_download_dialog",
+      "吉闻图色": "friends",
+      "一键祝福": "jiwen",
+      "吉闻界面": "jiwen",
+      "吉闻图色_关闭": "jiwen",
+      "祝福按钮": "blessing_dialog",
+      "羁绊提升": "bond_dialog",
+      "打开卷轴区域": "courtyard",
+      "吉闻祝福编辑保存区域": "blessing_dialog",
+      "吉闻祝福输入框区域": "blessing_dialog",
+      "花合战任务页签区域": "flower",
+      "花合战皮肤展示点击区域": "flower",
+      "花合战返回区域": "flower"
+    },
+    "业原火": {
+      "御魂入口": "explore",
+      "御魂满": "soul_full_dialog",
+      "知道了": "soul_full_dialog",
+      "御魂选择界面": "soul_selection",
+      "业原火解锁": "sougenbi_challenge",
+      "业原火上锁": "sougenbi_challenge",
+      "业原火式神录": "sougenbi_challenge",
+      "选择贪之阵": "sougenbi_challenge",
+      "选择嗔之阵": "sougenbi_challenge",
+      "选择痴之阵": "sougenbi_challenge",
+      "业原火挑战": "sougenbi_challenge",
+      "业原火返回": "sougenbi_challenge"
+    },
+    "个人突破": {
+      "检测在战斗场景": "battle",
+      "血条": "battle",
+      "配置队伍": "battle_prepare",
+      "刷新确认": "personal_refresh_dialog",
+      "御魂邀请": "team_invitation_dialog",
+      "个突_进攻": "raid_target_dialog",
+      "阵容上锁": "raid_target_dialog",
+      "阵容解锁": "raid_target_dialog",
+      "突破无票": "personal_no_ticket_dialog",
+      "突破卡住": "battle_retry_dialog",
+      "不再提醒": "battle_retry_dialog",
+      "确定按钮": "battle_retry_dialog",
+      "再次挑战按钮": "battle_retry_dialog",
+      "jb55": "personal_board",
+      "jb56": "personal_board",
+      "jb57": "personal_board",
+      "jb58": "personal_board",
+      "jb59": "personal_board",
+      "jb60": "personal_board",
+      "刷新": "personal_board",
+      "达摩": "personal_board",
+      "寮突一": "personal_board",
+      "个突_已突破": "personal_board",
+      "个人突破矩阵": "personal_board"
+    },
+    "六道椒图": {
+      "探索主界面加成": "explore",
+      "御魂满": "soul_full_dialog",
+      "椒图开启": "liudao_entry",
+      "椒图继续": "liudao_entry",
+      "椒图开启一": "liudao_entry",
+      "御神升级": "liudao_entry",
+      "六道椒图入口": "six_paths_selection",
+      "六道副本进入": "six_paths_selection",
+      "椒图确定一": "liudao_start_confirm",
+      "鏖战": "liudao_map",
+      "鏖战_图色": "liudao_map",
+      "神秘": "liudao_map",
+      "神秘_图色": "liudao_map",
+      "星之屿": "liudao_map",
+      "星之屿_图色": "liudao_map",
+      "回合": "liudao_map",
+      "混沌": "liudao_map",
+      "混沌_图色": "liudao_map",
+      "宁息": "liudao_map",
+      "宁息_图色": "liudao_map",
+      "唤息": "liudao_map",
+      "唤息一": "liudao_map",
+      "退出": "liudao_map",
+      "左上角返回": "liudao_map",
+      "鏖战之屿": "liudao_island",
+      "混沌之屿": "liudao_island",
+      "星之屿一": "liudao_island",
+      "普通一": "liudao_island",
+      "精英": "liudao_island",
+      "神秘一": "liudao_island",
+      "普通": "liudao_island",
+      "挑战小怪": "liudao_island",
+      "离开": "liudao_island",
+      "混沌离开": "liudao_island",
+      "阵容解锁": "liudao_island",
+      "阵容上锁": "liudao_island",
+      "攻略": "liudao_island",
+      "仿造": "liudao_mystic",
+      "转换": "liudao_mystic",
+      "仿造一": "liudao_mystic",
+      "仿造柔风": "liudao_mystic",
+      "刷新": "liudao_reward",
+      "万相之赐": "liudao_reward",
+      "柔风一": "liudao_reward",
+      "柔风二": "liudao_reward",
+      "柔风三": "liudao_reward",
+      "柔风四": "liudao_reward",
+      "五级柔风": "liudao_reward",
+      "备战界面": "liudao_prepare",
+      "备战按钮": "liudao_prepare",
+      "一级柔风": "liudao_prepare",
+      "二级柔风": "liudao_prepare",
+      "三级柔风": "liudao_prepare",
+      "四级柔风": "liudao_prepare",
+      "伍级柔风": "liudao_prepare",
+      "一百奖励": "liudao_coin_reward",
+      "一百五奖励": "liudao_coin_reward",
+      "六道获得奖励": "liudao_coin_reward",
+      "放弃弹窗": "liudao_abandon_confirm",
+      "放弃前行确认": "liudao_abandon_confirm",
+      "放弃前行": "liudao_abandon",
+      "放弃试炼": "liudao_abandon",
+      "结算获得奖励": "liudao_result",
+      "六道评分极": "liudao_result",
+      "购买万相赐福": "liudao_blessing_purchase",
+      "不再提醒": "liudao_blessing_purchase",
+      "确定": "liudao_blessing_purchase",
+      "取消": "liudao_blessing_purchase",
+      "双倍宝箱取消": "liudao_double_chest",
+      "双倍宝箱使用": "liudao_double_chest",
+      "召唤": "liudao_summon",
+      "开局跳过": "liudao_opening",
+      "跳过动画": "liudao_opening",
+      "开局柔风": "liudao_opening",
+      "首领界面": "liudao_boss",
+      "首领阵容解锁": "liudao_boss",
+      "首领阵容上锁": "liudao_boss",
+      "首领挑战": "liudao_boss",
+      "商店柔风": "liudao_shop",
+      "宁息之屿": "liudao_shop",
+      "是否购买": "liudao_shop_purchase",
+      "御魂不全": "liudao_soul_missing"
+    },
+    "六道觉": {
+      "探索主界面加成": "explore",
+      "六道之门入口": "explore",
+      "获得奖励": "reward_dialog",
+      "神秘岛屿_图片": "jue_map",
+      "绽放岛屿_图片": "jue_map",
+      "宁息岛屿_图片": "jue_map",
+      "鏖战岛屿_图色": "jue_map",
+      "神秘岛屿_图色": "jue_map",
+      "混沌岛屿_图色": "jue_map",
+      "宁息岛屿_图色": "jue_map",
+      "绽放岛屿_图色": "jue_map",
+      "唤息_图色": "jue_map",
+      "岛屿选择界面": "jue_map",
+      "左上角返回": "jue_map",
+      "开启": "jue_entry",
+      "二次开启": "jue_entry",
+      "继续": "jue_entry",
+      "御神升级": "jue_entry",
+      "不再提醒": "jue_start_confirm",
+      "确定": "jue_start_confirm",
+      "驱散": "jue_start_confirm",
+      "祈愿之舞": "jue_opening",
+      "备战按钮": "jue_prepare",
+      "备战界面": "jue_prepare",
+      "力量强化0": "jue_prepare",
+      "力量强化1": "jue_prepare",
+      "力量强化2": "jue_prepare",
+      "力量强化3": "jue_prepare",
+      "力量强化4": "jue_prepare",
+      "力量强化5": "jue_prepare",
+      "备战_六道轰雷": "jue_prepare",
+      "阵容上锁": "jue_island",
+      "阵容解锁": "jue_island",
+      "挑战": "jue_island",
+      "离开": "jue_island",
+      "神秘之屿": "jue_island",
+      "宁息之屿": "jue_island",
+      "混沌之屿": "jue_island",
+      "鏖战之屿": "jue_island",
+      "精英怪": "jue_island",
+      "绽放之屿": "jue_island",
+      "进入按钮": "jue_island",
+      "攻略": "jue_island",
+      "舞技强化": "jue_reward",
+      "魅力强化": "jue_reward",
+      "力量强化": "jue_reward",
+      "选择技能按钮": "jue_reward",
+      "怪力技能": "jue_reward",
+      "六道轰雷一": "jue_reward",
+      "六道轰雷二": "jue_reward",
+      "六道轰雷三": "jue_reward",
+      "一百奖励": "jue_coin_reward",
+      "一百五奖励": "jue_coin_reward",
+      "结算获得奖励": "jue_result",
+      "分享界面": "jue_result",
+      "六道评分极": "jue_result",
+      "双倍宝箱取消": "jue_double_chest",
+      "双倍宝箱使用": "jue_double_chest",
+      "购买万相赐福": "jue_blessing_purchase",
+      "确定按钮": "jue_blessing_purchase",
+      "取消按钮": "jue_blessing_purchase",
+      "购买六道轰雷": "jue_shop",
+      "商店刷新": "jue_shop",
+      "商店离开": "jue_shop",
+      "是否召唤商店": "jue_summon",
+      "确认按钮": "jue_summon",
+      "首领上锁": "jue_boss",
+      "首领解锁": "jue_boss",
+      "首领挑战": "jue_boss",
+      "放弃试炼": "jue_abandon",
+      "放弃前行": "jue_abandon",
+      "放弃弹窗": "jue_abandon_confirm",
+      "放弃前行确认": "jue_abandon_confirm",
+      "孔雀国": "six_paths_selection"
+    },
+    "准备": {
+      "检测在战斗场景": "battle",
+      "配置队伍": "battle_prepare",
+      "准备": "battle_prepare",
+      "准备一": "battle_prepare",
+      "百鬼进入": "hyakki_entry",
+      "百鬼押中": "hyakki_bet",
+      "百鬼开始": "hyakki_bet",
+      "百鬼无豆": "hyakki_throw",
+      "百鬼结束": "hyakki_result"
+    },
+    "副本组队": {
+      "庭院加成": "courtyard",
+      "结界突破": "explore",
+      "检测在战斗场景": "battle",
+      "战斗内快捷功能": "battle",
+      "战斗已停止": "battle",
+      "御魂满": "soul_full_dialog",
+      "御魂满确认": "soul_full_dialog",
+      "知道了": "soul_full_dialog",
+      "自选御魂": "soul_choice_dialog",
+      "御魂选择": "team_selection",
+      "御魂选择一": "team_selection",
+      "层": "team_selection",
+      "御魂": "team_selection",
+      "组队选择界面": "team_selection",
+      "魂十": "team_selection",
+      "魂十层": "team_selection",
+      "魂土": "team_selection",
+      "魂土一": "team_selection",
+      "魂王": "team_selection",
+      "魂王一": "team_selection",
+      "御魂虚无": "team_selection",
+      "御魂虚无1": "team_selection",
+      "组队入口": "team_selection",
+      "返回": "team_selection",
+      "组队最近": "team_friend_invite",
+      "组队邀请": "team_friend_invite",
+      "组队对勾": "team_friend_invite",
+      "最近好友位1": "team_friend_invite",
+      "最近好友位2": "team_friend_invite",
+      "创建队伍": "team_create_dialog",
+      "权限已勾选": "team_create_dialog",
+      "权限未勾选": "team_create_dialog",
+      "组队确认": "team_create_dialog",
+      "接受邀请1": "team_invitation_dialog",
+      "接受邀请2": "team_invitation_dialog",
+      "自动接受邀请": "team_invitation_dialog",
+      "自动接受邀请1": "team_invitation_dialog",
+      "御魂邀请": "team_invitation_dialog",
+      "御魂邀请1": "team_invitation_dialog",
+      "日轮邀请": "team_invitation_dialog",
+      "永生之海邀请": "team_invitation_dialog",
+      "觉醒邀请": "team_invitation_dialog",
+      "默认邀请": "team_auto_invite_dialog",
+      "不再提醒": "team_auto_invite_dialog",
+      "退出组队确定": "team_exit_dialog",
+      "确认退出": "team_exit_dialog",
+      "退出庭院加成": "courtyard_bonus",
+      "御魂清理入口": "soul_inventory",
+      "组队界面": "team_room",
+      "组队挑战": "team_room",
+      "组队挑战新版": "team_room",
+      "永生之海组队挑战": "team_room",
+      "队友等级框": "team_room",
+      "第二队友空位": "team_room",
+      "体力": "team_room",
+      "取消组队": "team_room",
+      "组队解锁": "team_room",
+      "组队上锁": "team_room"
+    },
+    "加成管理": {
+      "探索主界面加成": "explore",
+      "封魔界面加成": "courtyard",
+      "挑战界面加成": "solo_challenge",
+      "组队加成": "team_room",
+      "局内加成": "battle",
+      "觉醒加成": "buff_panel",
+      "御魂加成": "buff_panel",
+      "金币一百": "buff_panel",
+      "金币五十": "buff_panel",
+      "经验一百": "buff_panel",
+      "经验五十": "buff_panel",
+      "封魔加成": "buff_panel"
+    },
+    "单人挑战": {
+      "配置队伍": "battle_prepare",
+      "御魂满": "soul_full_dialog",
+      "知道了": "soul_full_dialog",
+      "自选御魂": "soul_choice_dialog",
+      "单人御魂觉醒": "solo_challenge",
+      "大蛇阵容上锁": "solo_challenge",
+      "大蛇阵容解锁": "solo_challenge",
+      "单人副本解锁": "solo_challenge",
+      "单人副本上锁": "solo_challenge",
+      "挑战_彼世": "higan_challenge",
+      "解锁_彼世逢魔": "higan_challenge",
+      "上锁_彼世逢魔": "higan_challenge",
+      "灵染试炼": "spirit_dye_challenge",
+      "幻境挑战": "illusion_challenge",
+      "幻境上锁": "illusion_challenge",
+      "幻境解锁": "illusion_challenge",
+      "式神挑战": "shikigami_challenge",
+      "式神挑战解锁": "shikigami_challenge",
+      "式神挑战上锁": "shikigami_challenge",
+      "不再提醒1": "battle_reminder_dialog",
+      "不再提醒2": "battle_reminder_dialog",
+      "确定": "battle_reminder_dialog"
+    },
+    "商店购买": {
+      "庭院加成": "courtyard",
+      "加号按钮": "courtyard",
+      "加号按钮_商店": "courtyard",
+      "返回庭院": "explore",
+      "获得奖励": "reward_dialog",
+      "礼包屋": "shop_gifts",
+      "商店日常": "shop_gifts",
+      "免费礼包": "shop_gifts",
+      "每日礼包": "shop_gifts",
+      "返回": "shop_gifts",
+      "打开卷轴区域": "courtyard"
+    },
+    "地域鬼王": {
+      "庭院加成": "courtyard",
+      "返回庭院": "explore",
+      "地鬼入口": "explore",
+      "获得奖励": "reward_dialog",
+      "筛选": "digui_filter",
+      "今日挑战": "digui_filter",
+      "未选择": "digui_filter",
+      "热门": "digui_filter",
+      "热门一": "digui_filter",
+      "地鬼挑战按钮": "digui_challenge",
+      "滑块": "digui_challenge",
+      "一级": "digui_challenge",
+      "普": "digui_challenge",
+      "极": "digui_challenge",
+      "地鬼红叉": "digui_challenge",
+      "地鬼上锁": "digui_challenge",
+      "地鬼解锁": "digui_challenge",
+      "分享战绩": "share",
+      "分享微信": "share",
+      "分享首次": "share",
+      "分享微信页": "wechat_qr",
+      "分享二维码": "wechat_qr",
+      "悬赏": "digui_hot_list",
+      "地域鬼王挑战": "digui_hot_list",
+      "热门卡片矩阵": "digui_hot_list",
+      "热门列表滑动区域": "digui_hot_list",
+      "挑战按钮点击区域": "digui_challenge",
+      "难度一级滑动目标": "digui_challenge"
+    },
+    "契灵": {
+      "探索主界面加成": "explore",
+      "契灵之境入口": "explore",
+      "召唤按钮": "qiling_summon",
+      "鸣契召唤": "qiling_summon",
+      "全部召唤": "qiling_summon",
+      "捕获成功_图色": "qiling_caught",
+      "契灵达摩结算": "qiling_caught",
+      "中级罗盘_图色": "qiling_compass",
+      "中级罗盘点击区域": "qiling_compass",
+      "阵容助手": "qiling_challenge",
+      "契灵红叉": "qiling_challenge",
+      "契灵上锁": "qiling_challenge",
+      "契灵解锁": "qiling_challenge",
+      "放弃结契": "qiling_challenge",
+      "求援": "qiling_challenge",
+      "挑战": "qiling_challenge",
+      "购买鸣契石": "qiling_stone_dialog",
+      "不再提醒1": "battle_reminder_dialog",
+      "不再提醒2": "battle_reminder_dialog",
+      "确定": "battle_reminder_dialog",
+      "继续挑战": "battle_reminder_dialog",
+      "不公开_已勾选": "qiling_team_create",
+      "不公开_未勾选": "qiling_team_create",
+      "好友": "qiling_friend_invite",
+      "跨区": "qiling_friend_invite",
+      "最近组队": "qiling_friend_invite",
+      "邀请": "qiling_friend_invite",
+      "组队挑战": "qiling_team_room",
+      "队友等级框": "qiling_team_room",
+      "点击加号": "qiling_team_room",
+      "契灵邀请": "qiling_invitation_dialog",
+      "契灵邀请1": "qiling_invitation_dialog",
+      "接受邀请1": "qiling_invitation_dialog",
+      "接受邀请2": "qiling_invitation_dialog",
+      "自动接受邀请": "qiling_invitation_dialog",
+      "自动接受邀请1": "qiling_invitation_dialog",
+      "契灵之境": "qiling_map",
+      "逢魔之原": "qiling_map",
+      "平安京": "qiling_map",
+      "契灵返回": "qiling_map"
+    },
+    "寄养": {
+      "庭院加成": "courtyard",
+      "阴阳寮": "courtyard",
+      "返回庭院": "explore",
+      "探索界面加成": "explore",
+      "结界突破": "explore",
+      "获得奖励": "reward_dialog",
+      "探索界面": "explore",
+      "探索按钮": "explore",
+      "进入结界": "guild",
+      "进入结界2": "guild",
+      "寄养奖励": "barrier",
+      "体力盒": "barrier",
+      "妖": "barrier",
+      "式神育成界面": "barrier",
+      "式神育成返回": "barrier",
+      "结界换肤": "barrier",
+      "体力盒领取": "stamina_box",
+      "可寄养式神": "foster_placement",
+      "寄养界面": "foster_placement",
+      "智能放入": "foster_placement",
+      "结界卡确认": "foster_placement",
+      "已寄养": "foster_placement",
+      "候补确定": "foster_wait_confirm",
+      "好友寄养界面": "foster_friends",
+      "结界好友位": "foster_friends",
+      "结界卡好友界面": "foster_friends",
+      "跨区好友界面": "foster_friends",
+      "寄养返回": "foster_friends",
+      "寄养成功_友": "foster_success",
+      "剩余时间": "foster_countdown",
+      "小时": "foster_countdown",
+      "分钟": "foster_countdown",
+      "digit_0": "foster_countdown",
+      "digit_1": "foster_countdown",
+      "digit_2": "foster_countdown",
+      "digit_3": "foster_countdown",
+      "digit_4": "foster_countdown",
+      "digit_5": "foster_countdown",
+      "digit_6": "foster_countdown",
+      "digit_7": "foster_countdown",
+      "digit_8": "foster_countdown",
+      "digit_9": "foster_countdown",
+      "排行榜关闭": "barrier_ranking",
+      "一键返回": "friend_barrier",
+      "黄叉": "friend_barrier",
+      "红叉退出": "friend_barrier",
+      "斗鱼": "foster_card",
+      "金币": "foster_card",
+      "未配置": "foster_card",
+      "斗鱼67": "foster_card",
+      "斗鱼84": "foster_card",
+      "斗鱼92": "foster_card",
+      "斗鱼101": "foster_card",
+      "斗鱼118": "foster_card",
+      "斗鱼126": "foster_card",
+      "斗鱼134": "foster_card",
+      "斗鱼143": "foster_card",
+      "斗鱼151": "foster_card",
+      "斗鱼109": "foster_card",
+      "太鼓42": "foster_card",
+      "太鼓50": "foster_card",
+      "太鼓59": "foster_card",
+      "太鼓67": "foster_card",
+      "太鼓76": "foster_card",
+      "结界卡点击矩形": "foster_friends",
+      "已寄养通知截图区域": "foster_countdown"
+    },
+    "寮突": {
+      "检测在战斗场景": "battle",
+      "道馆挑战": "dojo_challenge",
+      "馆主": "dojo_challenge",
+      "道馆准备": "battle_prepare",
+      "寮突上锁": "raid_target_dialog",
+      "寮突解锁": "raid_target_dialog",
+      "进攻": "raid_target_dialog",
+      "式神录": "raid_target_dialog",
+      "选择阴阳寮": "guild_select",
+      "寮突失败": "guild_board",
+      "寮突": "guild_board",
+      "寮突破": "guild_board",
+      "寮突位置": "guild_board",
+      "寮突一": "guild_board",
+      "达摩": "guild_board",
+      "击败无次数": "guild_board",
+      "寮突_已突破": "guild_board",
+      "寮突失败矩阵": "guild_board",
+      "寮突挑战矩阵": "guild_board"
+    },
+    "对弈竞猜": {
+      "庭院加成": "courtyard",
+      "右边侧栏下一页图标": "courtyard",
+      "对弈竞猜入口_1": "courtyard",
+      "对弈竞猜入口_2": "courtyard",
+      "对弈竞猜入口_3": "courtyard",
+      "对弈竞猜入口_4": "courtyard",
+      "竞猜成功": "bet_success",
+      "竞猜下一把": "bet_success",
+      "选边界面": "bet_selection"
+    },
+    "庭院事务": {
+      "庭院加成": "courtyard",
+      "阴阳寮": "courtyard",
+      "领取成功界面": "reward_dialog",
+      "庭院事务": "courtyard",
+      "阴阳寮返回": "guild",
+      "签到界面红叉": "signin",
+      "签到界面红叉一": "signin",
+      "一键完成取消": "agency_confirm",
+      "日常未点击": "agency",
+      "日常已点击": "agency",
+      "一键完成": "agency",
+      "庭院事务欧皇红叉": "agency",
+      "庭院事务完成": "agency",
+      "返回": "agency"
+    },
+    "庭院灯笼": {
+      "加成": "courtyard",
+      "庭院灯笼": "courtyard",
+      "初语谧景": "courtyard",
+      "笔墨山河图色": "courtyard",
+      "茨球灯笼": "courtyard",
+      "茨球氪金": "courtyard",
+      "笔墨山河": "courtyard",
+      "望月幽庭": "courtyard",
+      "雪夜华庭": "courtyard",
+      "云景庭院": "courtyard",
+      "狐栖归处": "courtyard",
+      "龙庭庭院": "courtyard",
+      "暖春翠庭": "courtyard",
+      "枫色秋庭": "courtyard",
+      "远洋航海": "courtyard",
+      "织梦莲庭": "courtyard",
+      "琼夜淬光": "courtyard",
+      "缘结之庭": "courtyard",
+      "治武兵道": "courtyard"
+    },
+    "御灵": {
+      "御灵入口": "explore",
+      "御魂满": "soul_full_dialog",
+      "知道了": "soul_full_dialog",
+      "御灵选择界面": "spirit_selection",
+      "御灵结算": "spirit_result",
+      "御灵失败": "spirit_failure",
+      "御灵挑战按钮": "spirit_challenge",
+      "选择御灵一层": "spirit_challenge",
+      "选择御灵二层": "spirit_challenge",
+      "选择御灵三层": "spirit_challenge",
+      "御灵一层_已选择": "spirit_challenge",
+      "御灵二层_已选择": "spirit_challenge",
+      "御灵三层_已选择": "spirit_challenge",
+      "御灵阵容解锁": "spirit_challenge",
+      "御灵阵容上锁": "spirit_challenge",
+      "御灵式神录": "spirit_challenge",
+      "御灵界面返回": "spirit_challenge",
+      "白藏主选择区域": "spirit_selection",
+      "结算点击区域": "spirit_result"
+    },
+    "悬赏协作": {
+      "正在连接": "network_dialog",
+      "悬赏封印": "bounty_invitation",
+      "悬赏封印接受": "bounty_invitation",
+      "悬赏封印拒绝": "bounty_invitation",
+      "勾协图色": "bounty_invitation",
+      "勾协截图区域": "bounty_invitation"
+    },
+    "悬赏封印": {
+      "庭院加成": "courtyard",
+      "封": "courtyard",
+      "悬赏对勾入口": "courtyard",
+      "返回庭院": "explore",
+      "结界突破": "explore",
+      "获得奖励": "reward_dialog",
+      "发现地点": "bounty_locations",
+      "前往": "bounty_locations",
+      "秘闻挑战地点": "bounty_locations",
+      "式神碎片": "bounty_locations",
+      "发现地点关闭": "bounty_locations",
+      "现世": "bounty_locations",
+      "式神碎片挑战": "fragment_challenge",
+      "悬赏封印界面": "bounty_list",
+      "悬赏领取": "bounty_list",
+      "线索": "bounty_list",
+      "悬赏_自己进度已满": "bounty_list",
+      "勾协图色": "bounty_list",
+      "地点列表滑动区域": "bounty_locations",
+      "勾玉奖励完整卡片X范围": "bounty_list",
+      "悬赏卡片横向滑动区域": "bounty_list"
+    },
+    "抽厕纸": {
+      "再次召唤": "summon_result",
+      "确定": "summon_result",
+      "普通召唤": "summon"
+    },
+    "探查": {
+      "探索主界面加成": "explore",
+      "契灵之境入口": "explore",
+      "不再提醒1": "battle_reminder_dialog",
+      "不再提醒2": "battle_reminder_dialog",
+      "确定": "battle_reminder_dialog",
+      "继续挑战": "battle_reminder_dialog",
+      "探查按钮": "qiling_map",
+      "探查解锁": "qiling_map",
+      "探查上锁": "qiling_map",
+      "契灵返回": "qiling_map"
+    },
+    "探索": {
+      "庭院界面": "courtyard",
+      "探索主界面加成": "explore",
+      "返回庭院": "explore",
+      "结界突破": "explore",
+      "妖气封印": "explore",
+      "战斗界面鬼火8": "battle",
+      "配置队伍": "battle_prepare",
+      "御魂满": "soul_full_dialog",
+      "御魂满确认": "soul_full_dialog",
+      "知道了": "soul_full_dialog",
+      "游戏登录界面": "login",
+      "第二十八章": "explore",
+      "第一章": "explore",
+      "玩法界面": "explore",
+      "宝箱": "explore",
+      "探索界面宝箱": "explore",
+      "突破界面": "explore",
+      "探索章节展开": "explore_chapter",
+      "探索按钮": "explore_chapter",
+      "探索退出按钮": "explore_exit_dialog",
+      "探索_退出确认": "explore_exit_dialog",
+      "探索退出战斗": "explore_exit_dialog",
+      "未开启自动轮换": "explore_rotation",
+      "未开启自动轮换/imgconfig": "explore_rotation",
+      "一键清空": "explore_fodder",
+      "全部": "explore_fodder",
+      "N卡": "explore_fodder",
+      "素材": "explore_fodder",
+      "狗粮确定": "explore_fodder",
+      "滑动块": "explore_fodder",
+      "狗粮": "explore_fodder",
+      "狗粮未选择图色": "explore_fodder",
+      "滑动到头": "explore_fodder",
+      "狗粮等级满": "explore_fodder",
+      "数量满": "explore_fodder",
+      "结界挑战券满": "raid_ticket_full_dialog",
+      "突破满票": "raid_ticket_full_dialog",
+      "妖气封印红叉": "yokai_seal",
+      "局内宝箱": "explore_map",
+      "式神录": "explore_map",
+      "小怪": "explore_map",
+      "大怪": "explore_map",
+      "阵容未上锁": "explore_map",
+      "探索阵容上锁": "explore_map",
+      "探索界面": "explore_map"
+    },
+    "斗技": {
+      "检测在战斗场景": "battle",
+      "恭喜晋升": "duel_promotion",
+      "红叉": "duel_promotion",
+      "斗技自动上阵": "duel_prepare",
+      "斗技挑战": "duel_match",
+      "斗技挑战一": "duel_match",
+      "斗技练习": "duel_match",
+      "名仕五角星": "duel_match"
+    },
+    "每周商店": {
+      "庭院加成": "courtyard",
+      "加号按钮": "courtyard",
+      "加号按钮_商店": "courtyard",
+      "阴阳寮": "courtyard",
+      "返回庭院": "explore",
+      "获得奖励": "reward_dialog",
+      "购买成功": "reward_dialog",
+      "寮信息": "guild",
+      "神社": "guild_info",
+      "功勋商店": "shrine",
+      "功勋_功勋礼包": "merit_shop",
+      "功勋_奉为达摩": "merit_shop",
+      "功勋_经验手札": "merit_shop",
+      "功勋_神秘的符咒": "merit_shop",
+      "功勋_随机六星": "merit_shop",
+      "功勋_碎片礼包": "merit_shop",
+      "功勋_皮肤券": "merit_shop",
+      "功勋商店退出": "merit_shop",
+      "全买": "shop_purchase_dialog",
+      "金币购买": "shop_purchase_dialog",
+      "功勋购买": "shop_purchase_dialog",
+      "勋章购买": "shop_purchase_dialog",
+      "友情点购买": "shop_purchase_dialog",
+      "杂货铺": "weekly_shop",
+      "特殊": "weekly_shop",
+      "勋章": "weekly_shop",
+      "友情页": "weekly_shop",
+      "御灵门票": "weekly_shop",
+      "神秘符咒": "weekly_shop",
+      "御行达摩": "weekly_shop",
+      "随机六星御魂": "weekly_shop",
+      "式神挑战券": "weekly_shop",
+      "100体力": "weekly_shop",
+      "奉为达摩": "weekly_shop",
+      "一键返回": "weekly_shop",
+      "打开卷轴区域": "courtyard",
+      "功勋商店滑动区域": "merit_shop",
+      "购买弹窗关闭区域": "shop_purchase_dialog"
+    },
+    "活动": {
+      "检测在战斗场景": "battle",
+      "御魂满": "soul_full_dialog",
+      "知道了": "soul_full_dialog",
+      "限购界面": "purchase_limit_dialog",
+      "活动挑战一": "monthly_challenge_1",
+      "阵容解锁": "monthly_challenge_1",
+      "阵容上锁": "monthly_challenge_1",
+      "活动挑战二": "monthly_challenge_2",
+      "阵容解锁一": "monthly_challenge_2",
+      "阵容上锁一": "monthly_challenge_2",
+      "活动挑战三": "monthly_challenge_3",
+      "阵容解锁二": "monthly_challenge_3",
+      "阵容上锁二": "monthly_challenge_3"
+    },
+    "活动二": {
+      "活动入口": "courtyard",
+      "返回庭院": "explore",
+      "御魂满": "soul_full_dialog",
+      "知道了": "soul_full_dialog",
+      "限购界面": "purchase_limit_dialog",
+      "确认跳过": "story_skip_dialog",
+      "跳过": "event_story",
+      "跳过一": "event_story",
+      "跳过剧情": "event_story",
+      "跳过获得式神": "summon_result",
+      "活动挑战一": "event_phase2_challenge_1",
+      "活动挑战二": "event_phase2_challenge_2",
+      "活动挑战三": "event_phase2_challenge_3",
+      "挑战OR开启": "event_map",
+      "主线": "event_map",
+      "遭遇战": "event_map",
+      "支线": "event_map"
+    },
+    "测试": {
+      "检测在战斗场景": "battle",
+      "策划鼠": "lbs_create",
+      "确定": "lbs_create",
+      "创建": "lbs_create",
+      "无次数": "lbs_limit_dialog",
+      "现世组队": "lbs_room",
+      "点击挑战": "lbs_room"
+    },
+    "清理御魂": {
+      "邮件": "courtyard",
+      "结界突破": "explore",
+      "战斗已停止": "battle",
+      "知道了": "soul_full_dialog",
+      "奉纳奖励": "reward_dialog",
+      "式神录": "shikigami_list",
+      "活动式神录": "shikigami_list",
+      "活动式神录一": "shikigami_list",
+      "式神上锁": "shikigami_list",
+      "式神解锁": "shikigami_list",
+      "大红叉": "shikigami_list",
+      "个人突破": "personal_board",
+      "关闭攻略": "guide_dialog",
+      "贪吃鬼": "glutton",
+      "进食习惯": "glutton",
+      "立即进食": "glutton",
+      "实时进食已选中": "glutton",
+      "实时进食未选中": "glutton",
+      "小屋确定": "glutton",
+      "进食确定": "glutton_confirm",
+      "弃置确定": "soul_discard_confirm",
+      "确定": "soul_offer_confirm",
+      "对勾": "soul_offer_confirm",
+      "奉纳界面": "soul_inventory",
+      "等级和星级": "soul_inventory",
+      "奉纳一御魂": "soul_inventory",
+      "奉纳零御魂": "soul_inventory",
+      "等级升序": "soul_inventory",
+      "等级升序一": "soul_inventory",
+      "红叉": "soul_inventory",
+      "御魂清理": "soul_inventory",
+      "奉纳": "soul_inventory",
+      "进入奉纳": "soul_inventory",
+      "已弃置界面": "soul_inventory"
+    },
+    "狭间暗域": {
+      "庭院加成": "courtyard",
+      "检测在战斗场景": "battle",
+      "获得奖励": "reward_dialog",
+      "战报红叉图色": "dark_report",
+      "战报图色": "dark_report",
+      "无法获得奖励": "dark_reward_limit",
+      "确定按钮": "dark_reward_limit",
+      "挑战": "dark_target",
+      "蛇魔次数满": "dark_target",
+      "前往": "dark_target",
+      "红叉图色": "dark_target",
+      "狭间阵容上锁": "dark_target",
+      "狭间阵容解锁": "dark_target",
+      "挑战结束": "dark_map",
+      "战报": "dark_map",
+      "小怪": "dark_map",
+      "已击破图色": "dark_report",
+      "封印红达摩图色": "dark_report",
+      "当前图色": "dark_report",
+      "进攻中图色": "dark_map",
+      "返回庭院图色": "dark_map",
+      "怪物区域": "dark_map",
+      "暗域区域": "dark_report",
+      "目标区域": "dark_report",
+      "蛇魔区域": "dark_map",
+      "挑战区域": "dark_target"
+    },
+    "监听游戏异常": {
+      "加成": "courtyard",
+      "游戏登录界面": "login",
+      "登录后进入游戏": "login",
+      "正在连接": "network_dialog",
+      "结算失败": "settlement_error_dialog",
+      "结算失败确认": "settlement_error_dialog",
+      "无体力": "stamina_empty_dialog",
+      "账号被顶": "account_kicked_dialog",
+      "藏品获得": "collection_reward",
+      "过场插画": "loading_illustration",
+      "继续战斗": "battle_reconnect_dialog",
+      "战斗断线": "battle_reconnect_dialog",
+      "断开游戏服务器": "server_disconnected_dialog"
+    },
+    "秘闻副本": {
+      "秘闻副本入口": "explore",
+      "检测在战斗场景": "battle",
+      "获得奖励": "reward_dialog",
+      "选择秘闻": "secret_selection",
+      "进入秘闻": "secret_selection",
+      "秘闻剧情界面": "secret_story",
+      "秘闻剧情点击区域": "secret_story",
+      "分享": "share",
+      "分享微信": "share",
+      "分享首次": "share",
+      "分享微信页": "wechat_qr",
+      "分享二维码": "wechat_qr",
+      "秘闻解锁": "secret_challenge",
+      "秘闻上锁": "secret_challenge",
+      "挑战": "secret_challenge",
+      "秘闻挑战": "secret_challenge",
+      "秘闻界面关闭": "secret_challenge",
+      "一键返回": "secret_challenge",
+      "返回一": "secret_challenge",
+      "返回二": "secret_challenge"
+    },
+    "结算": {
+      "imageTemplates/获得奖励": "reward_dialog",
+      "colorPatterns/获得奖励通用图色": "reward_dialog",
+      "colorPatterns/活动获得奖励": "reward_dialog",
+      "settlements/宝箱奖励": "reward_dialog",
+      "settlements/获得奖励通用图色": "reward_dialog",
+      "settlements/活动获得奖励": "reward_dialog",
+      "settlements/jiangli": "reward_dialog",
+      "imageTemplates/通用达摩奖励": "daruma_result",
+      "imageTemplates/达摩奖励": "daruma_result",
+      "settlements/经验本达摩奖励": "daruma_result",
+      "settlements/通用达摩奖励": "daruma_result",
+      "settlements/寮突达摩结算": "daruma_result",
+      "settlements/个突达摩结算": "daruma_result",
+      "settlements/契灵达摩结算": "daruma_result",
+      "settlements/单人副本结算": "daruma_result",
+      "settlements/settleReward": "daruma_result",
+      "imageTemplates/失败结算通用": "failure_result",
+      "imageTemplates/失败结算": "failure_result",
+      "settlements/失败结算通用": "failure_result",
+      "settlements/settleFail": "failure_result",
+      "imageTemplates/通用胜利结算": "victory_result",
+      "imageTemplates/副本胜利": "victory_result",
+      "colorPatterns/通用胜利图色": "victory_result",
+      "settlements/通用胜利图色": "victory_result",
+      "settlements/通用胜利结算": "victory_result",
+      "settlements/副本胜利": "victory_result",
+      "imageTemplates/加成结算": "bonus_result",
+      "colorPatterns/加成结算通用": "bonus_result",
+      "colorPatterns/加成结算": "bonus_result",
+      "settlements/加成结算_图色": "bonus_result",
+      "settlements/探查结算": "bonus_result",
+      "settlements/寮突加成结算": "bonus_result",
+      "settlements/个突加成结算": "bonus_result",
+      "settlements/觉醒副本结算": "bonus_result",
+      "settlements/加成结算": "bonus_result",
+      "imageTemplates/数据统计": "exploration_result",
+      "colorPatterns/探索数据统计": "exploration_result",
+      "settlements/经验本结算": "exploration_result",
+      "settlements/探索结算": "exploration_result",
+      "settlements/探索结算_图色": "exploration_result",
+      "imageTemplates/通关时间结算": "time_result",
+      "settlements/通关时间结算": "time_result",
+      "imageTemplates/本次伤害结算": "damage_result",
+      "settlements/本次伤害结算": "damage_result",
+      "imageTemplates/梦虚秘境结算": "hero_skill_result",
+      "settlements/梦虚秘境结算": "hero_skill_result",
+      "imageTemplates/组队专用结算": "team_result",
+      "settlements/组队专用结算": "team_result",
+      "imageTemplates/斗技专用结算": "duel_result",
+      "settlements/斗技专用结算": "duel_result",
+      "imageTemplates/藏金台阁失败": "golden_failure",
+      "settlements/藏金台阁失败": "golden_failure",
+      "colorPatterns/藏金台阁胜利": "golden_victory",
+      "settlements/藏金台阁胜利": "golden_victory",
+      "imageTemplates/六道通关结算": "liudao_result",
+      "settlements/六道通关结算": "liudao_result",
+      "settlements/六道觉通关结算": "jue_result",
+      "imageTemplates/分享界面": "share",
+      "imageTemplates/御灵结算": "spirit_result",
+      "settlements/御灵胜利结算": "spirit_result",
+      "imageTemplates/御灵失败": "spirit_failure",
+      "settlements/御灵失败结算": "spirit_failure",
+      "imageTemplates/业原火结算": "sougenbi_result",
+      "settlements/业原火胜利结算": "sougenbi_result",
+      "imageTemplates/业原火失败": "sougenbi_failure",
+      "settlements/业原火失败结算": "sougenbi_failure",
+      "colorPatterns/招财纳福胜利": "fortune_result",
+      "settlements/招财纳福胜利": "fortune_result",
+      "colorPatterns/灵狐寄愿胜利": "fox_wish_result",
+      "settlements/灵狐寄愿胜利": "fox_wish_result",
+      "colorPatterns/茸茨跃动胜利": "ibara_result",
+      "settlements/茸茨跃动胜利": "ibara_result",
+      "colorPatterns/登云问翠胜利": "cloud_result",
+      "settlements/登云问翠胜利": "cloud_result",
+      "colorPatterns/竞速结算": "secret_race_result",
+      "settlements/竞速结算": "secret_race_result",
+      "colorPatterns/秘闻对话": "secret_story",
+      "settlements/秘闻对话": "secret_story",
+      "colorPatterns/狭间暗域结算": "dark_result",
+      "settlements/狭间暗域结算": "dark_result",
+      "settlements/活动结算": "event_result",
+      "colorPatterns/活动结算蛇皮": "event_scales_result",
+      "settlements/活动结算蛇皮": "event_scales_result",
+      "superDemonTicketFull": "ultra_ticket_full",
+      "guards/御魂满": "soul_full_dialog",
+      "guards/知道了": "soul_full_dialog",
+      "guards/御魂满确认": "soul_full_dialog",
+      "guards/悬赏封印": "bounty_invitation",
+      "guards/自选御魂": "soul_choice_dialog",
+      "guards/默认邀请": "team_auto_invite_dialog"
+    },
+    "自动战斗": {
+      "战斗界面鬼火8": "battle"
+    },
+    "英杰技能本": {
+      "英杰试炼入口": "explore",
+      "御魂满": "soul_full_dialog",
+      "知道了": "soul_full_dialog",
+      "退出": "hero_selection",
+      "鬼兵演武副本": "hero_selection",
+      "传承试炼副本": "hero_selection",
+      "技能确定": "hero_skill_upgrade",
+      "梦墟确定": "hero_skill_upgrade",
+      "技能满级": "hero_skill_upgrade",
+      "取消": "hero_skill_upgrade",
+      "红叉": "hero_skill_upgrade",
+      "技能选择区域": "hero_skill_upgrade",
+      "确认重置": "hero_skill_reset",
+      "判断无门票": "hero_ticket_empty",
+      "开始挑战": "hero_skill_challenge",
+      "挑战": "hero_skill_challenge",
+      "式神录": "hero_skill_challenge",
+      "秘境解锁": "hero_skill_challenge",
+      "秘境上锁": "hero_skill_challenge",
+      "梦墟解锁": "hero_skill_challenge",
+      "梦墟上锁": "hero_skill_challenge"
+    },
+    "英杰经验本": {
+      "英杰试炼入口": "explore",
+      "御魂满": "soul_full_dialog",
+      "御魂满确认": "soul_full_dialog",
+      "知道了": "soul_full_dialog",
+      "退出": "hero_selection",
+      "鬼兵演武副本": "hero_selection",
+      "传承试炼副本": "hero_selection",
+      "开始挑战": "hero_boost_reminder",
+      "未勾选": "hero_boost_reminder",
+      "已勾选": "hero_boost_reminder",
+      "御灵等级满": "hero_max_level",
+      "等级已满": "hero_max_level",
+      "式神录": "hero_experience_challenge",
+      "挑战": "hero_experience_challenge",
+      "经验本已上锁": "hero_experience_challenge",
+      "经验本未上锁": "hero_experience_challenge"
+    },
+    "觉醒副本": {
+      "觉醒入口": "explore",
+      "觉醒之塔": "awakening_tower",
+      "选择火麒麟": "awakening_tower",
+      "选择风麒麟": "awakening_tower",
+      "选择水麒麟": "awakening_tower",
+      "选择雷麒麟": "awakening_tower",
+      "觉醒挑战界面": "awakening_challenge",
+      "觉醒挑战按钮": "awakening_challenge",
+      "觉醒阵容解锁": "awakening_challenge",
+      "觉醒阵容上锁": "awakening_challenge",
+      "觉醒界面返回": "awakening_challenge",
+      "层数列表上拉": "awakening_challenge",
+      "层数列表下拉": "awakening_challenge",
+      "层数底部点击区域": "awakening_challenge",
+      "层数顶部点击区域": "awakening_challenge"
+    },
+    "超鬼王": {
+      "超鬼王结算": "ultra_result",
+      "疲劳满": "ultra_fatigue",
+      "挑战": "ultra_challenge",
+      "召唤鬼王": "ultra_challenge"
+    },
+    "返回": {
+      "邮件": "courtyard",
+      "退出确认": "battle_exit_dialog",
+      "失败结算": "failure_result",
+      "大红叉": "battle_exit_menu",
+      "藏金主题": "courtyard_return",
+      "招财主题": "courtyard_return",
+      "含青主题": "courtyard_return",
+      "寒雪主题": "courtyard_return",
+      "花踪主题": "courtyard_return",
+      "金秋主题": "courtyard_return",
+      "默认返回": "courtyard_return",
+      "茨球返回": "courtyard_return",
+      "幽芳主题": "courtyard_return",
+      "之邦主题": "courtyard_return",
+      "之境主题": "courtyard_return",
+      "圣域主题": "courtyard_return",
+      "蝶舞主题": "courtyard_return",
+      "登云主题": "courtyard_return",
+      "体力": "courtyard_return"
+    },
+    "进入突破界面": {
+      "加成": "courtyard",
+      "庭院加成_遮挡": "courtyard",
+      "探索主界面加成": "explore",
+      "返回庭院": "explore",
+      "结界突破": "explore",
+      "妖气封印": "explore",
+      "个人突破": "personal_board",
+      "个人突破一": "personal_board",
+      "寮突": "personal_board",
+      "寮突一": "personal_board",
+      "妖气封印红叉": "yokai_seal"
+    },
+    "退出突破界面": {
+      "退出": "battle_exit_menu"
+    },
+    "预设阵容": {
+      "觉醒御魂预设": "solo_challenge",
+      "个突寮突预设": "raid_target_dialog",
+      "御灵预设": "spirit_challenge",
+      "地鬼预设": "digui_challenge",
+      "探查契灵预设": "qiling_challenge",
+      "活动预设": "monthly_challenge_1",
+      "更换确定": "preset_confirm",
+      "出战": "preset",
+      "预设滑块": "preset"
+    },
+    "领取邮箱": {
+      "庭院加成": "courtyard",
+      "邮箱入口图片": "courtyard",
+      "获得奖励": "reward_dialog",
+      "全部领取确定": "mail_claim_confirm",
+      "确定启用": "illustration_enable",
+      "分享一": "share",
+      "分享二": "share",
+      "一键领取": "mail",
+      "一键已读": "mail",
+      "删除已读": "mail",
+      "红叉": "mail",
+      "无邮件": "mail",
+      "不再提醒": "mail_delete_confirm",
+      "不再提醒已勾选": "mail_delete_confirm"
+    }
+  },
+  "scenarios": {
+    "common": "公共弹窗与系统",
+    "courtyard": "庭院与入口",
+    "daily": "日常领取与社交",
+    "mail": "邮箱",
+    "shop": "商店",
+    "guild": "阴阳寮与结界",
+    "foster": "结界寄养",
+    "bounty": "悬赏封印",
+    "battle": "公共战斗与结算",
+    "exploration": "探索",
+    "awakening": "觉醒副本",
+    "soul": "御魂与业原火",
+    "spirit": "御灵",
+    "raid": "个人与寮突破",
+    "digui": "地域鬼王",
+    "team": "组队与现世",
+    "inventory": "式神与御魂整理",
+    "dungeons": "其他挑战副本",
+    "activities": "活动与竞猜",
+    "liudao": "六道之门·月之海",
+    "liudao_jue": "六道之门·孔雀国",
+    "qiling": "契灵",
+    "dark_domain": "狭间暗域",
+    "hero": "英杰试炼",
+    "secret": "秘闻副本",
+    "duel": "斗技",
+    "hyakki": "百鬼夜行"
+  }
+}

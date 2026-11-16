@@ -281,7 +281,10 @@ def test_concurrent_multi_device_workers_and_safe_mode(tmp_path, monkeypatch):
     def fake_register_tasks(app, settings, overrides=None):
         def solo_tick(tick):
             yys_logger.info('multi tick on %s', settings.device.serial)
-            both_running.wait()
+            if overrides['solo']['times'] == 1:
+                both_running.wait()
+            else:
+                assert overrides['solo']['times'] == 10
             return TaskResult.DONE
 
         return {
@@ -319,14 +322,16 @@ def test_concurrent_multi_device_workers_and_safe_mode(tmp_path, monkeypatch):
         assert any('16416' in m for m in logs_b)
         assert not any('16384' in m for m in logs_b)
 
-        # Safe mode checks validate_live_settings before executing (e.g., rejects >3 times)
+        # Safe mode retains its observer, but no longer rejects targets above three.
+        observed = []
+        monkeypatch.setattr(worker_mod, 'install_live_observer', lambda app, spec: observed.append(spec.key))
         svc.add_device({'id': 'devSafe', 'name': 'Safe', 'serial': '127.0.0.1:16384', 'identity': 'HW_S', 'safe_mode': True})
         svc.enqueue('devSafe', task='solo', times=10)
         svc.start_device('devSafe')
         assert _wait_until(lambda: svc.pool.get('devSafe').status_snapshot()['state'] == 'idle')
         safe_item = svc.get_queue('devSafe')[0]
-        assert safe_item['status'] == 'failed'
-        assert '--live-check' in safe_item['error']
+        assert safe_item['status'] == 'done', safe_item
+        assert observed == ['solo']
     finally:
         svc.close()
 

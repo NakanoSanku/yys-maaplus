@@ -79,7 +79,8 @@ def new_run(*, name: str, items: list[dict[str, Any]], rounds: int, rest: bool, 
 def round_entries(run: dict[str, Any], *, now: datetime, rng: random.Random) -> list[dict[str, Any]]:
     """The tasks of the run's current round, as queue entries."""
     today = guild_day(now.astimezone(TZ)).isoformat()
-    entries = [dict(item, options=dict(item.get('options') or {})) for item in run['items']
+    entries = [dict(item, options=dict(item.get('options') or {}), plan_index=index)
+               for index, item in enumerate(run['items'])
                if not (item['task'] == 'guild' and run.get('guild_day') == today)]
     # The break comes after `rest_at` completed rounds, i.e. before round rest_at + 1.
     if entries and run.get('rest') and run['round'] > run.get('rest_at', 0) > 0:

@@ -78,7 +78,7 @@ def fight(s, settings, *, page, start, success, max_misses=6,
             yield CONTINUE
             continue
         if not on_page:
-            if any_hit(s.tick, '准备', ('检测在战斗场景',)) or any_hit(s.tick, '副本组队', ('检测在战斗场景',)):
+            if any_hit(s.tick, 'battle', ('准备_检测在战斗场景',)) or any_hit(s.tick, 'battle', ('副本组队_检测在战斗场景',)):
                 result.entered = True
                 phase = Phase.BATTLE
             yield CONTINUE

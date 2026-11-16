@@ -7,9 +7,9 @@ from .observed import boxes, stable, wait_for
 
 def available(s):
     for _ in range(3):
-        click(s.tick, '地域鬼王', '今日挑战')
+        click(s.tick, 'digui_filter', '今日挑战')
         yield from s.sleep(800)
-        count = min(3, len(boxes(s.tick.match(locator('地域鬼王', '未选择')))))
+        count = min(3, len(boxes(s.tick.match(locator('digui_filter', '未选择')))))
         if count:
             return count
         yield from s.sleep(600)
@@ -18,10 +18,10 @@ def available(s):
 
 def hot_list(s):
     for _ in range(5):
-        if any_hit(s.tick, '地域鬼王', ('热门',)):
+        if any_hit(s.tick, 'digui_filter', ('热门',)):
             return
-        if not click(s.tick, '地域鬼王', '热门一'):
-            click(s.tick, '地域鬼王', '筛选')
+        if not click(s.tick, 'digui_filter', '热门一'):
+            click(s.tick, 'digui_filter', '筛选')
         yield from s.sleep(800)
     raise TimeoutError('Digui hot list not visible')
 
@@ -83,19 +83,19 @@ class Selection:
 
 def difficulty(s, extreme):
     if extreme:
-        if not any_hit(s.tick, '地域鬼王', ('普',)):
-            click(s.tick, '地域鬼王', '极')
+        if not any_hit(s.tick, 'digui_challenge', ('普',)):
+            click(s.tick, 'digui_challenge', '极')
             yield from s.sleep(800)
         return
-    if not any_hit(s.tick, '地域鬼王', ('极',)) and click(s.tick, '地域鬼王', '普'):
+    if not any_hit(s.tick, 'digui_challenge', ('极',)) and click(s.tick, 'digui_challenge', '普'):
         yield from s.sleep(800)
     for _ in range(8):
-        if any_hit(s.tick, '地域鬼王', ('一级',)):
+        if any_hit(s.tick, 'digui_challenge', ('一级',)):
             return
-        hit = s.tick.match(locator('地域鬼王', '滑块'))
+        hit = s.tick.match(locator('digui_challenge', '滑块'))
         if not hit:
             return  # source also tolerates a missing slider
-        box = yield from stable(s, locator('地域鬼王', '滑块'))
+        box = yield from stable(s, locator('digui_challenge', '滑块'))
         if box is None:
             return
         s.tick.swipe([(box[0] + box[2] // 2, box[1] + box[3] // 2), (83, 289)], duration=300)

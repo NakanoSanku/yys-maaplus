@@ -14,7 +14,7 @@ def make_setup(kind, settings):
     def setup(session):
         if kind == 'sougenbi':
             yield from click_config(session, '业原火', '选择' + settings.formation, settings.wait_timeout_ms)
-            yield from session.wait(locator('业原火', '业原火式神录'))
+            yield from session.wait(locator('sougenbi_challenge', '业原火式神录'))
         elif kind == 'spirit':
             level = ('一', '二', '三')[settings.difficulty - 1]
             # Source clicked twice without validating. Require its existing selected-color evidence.
@@ -26,7 +26,7 @@ def make_setup(kind, settings):
             top = settings.difficulty <= 6
             swipe = data['层数列表下拉' if top else '层数列表上拉']
             for _ in range(2):
-                yield from session.wait(locator('觉醒副本', '觉醒挑战界面'))
+                yield from session.wait(locator('awakening_challenge', '觉醒挑战界面'))
                 if not session.tick.swipe([tuple(swipe[:2]), tuple(swipe[2:4])], duration=swipe[4]):
                     raise RuntimeError('觉醒层数列表滑动失败')
                 yield
@@ -35,6 +35,6 @@ def make_setup(kind, settings):
             if not session.tick.click_area((x, y, right-x, bottom-y)):
                 raise RuntimeError('觉醒层数点击失败')
             yield
-            yield from session.wait(locator('觉醒副本', '觉醒挑战界面'))
+            yield from session.wait(locator('awakening_challenge', '觉醒挑战界面'))
             # Legacy has no selected-level locator. This confirmation verifies page only.
     return setup

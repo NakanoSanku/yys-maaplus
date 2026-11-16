@@ -1,6 +1,8 @@
 """Pure domain service coordinating devices, queues, presets, workers, schedules, and logs."""
 from __future__ import annotations
 
+from copy import deepcopy
+
 from datetime import datetime
 from pathlib import Path
 from dataclasses import replace
@@ -310,6 +312,7 @@ class ConsoleService:
                 if old.status in TERMINAL_QUEUE_STATUSES and item.status not in TERMINAL_QUEUE_STATUSES:
                     return False
                 queue[index] = QueueItem.from_dict(item.to_dict())
+                queue[index].rounds = old.rounds  # "finish this round" can change while a worker is active
                 return True
         return False
 
@@ -546,13 +549,14 @@ class ConsoleService:
         return self._commit_items(device_id, items, runs, occurrence_id=occurrence_id, front=front)
 
     def _make_item(self, spec, times, options, schedule_id: str, occurrence_id: str, *,
-                   group: tuple[str, dict[str, Any]] | None = None) -> QueueItem:
+                   group: tuple[str, dict[str, Any]] | None = None, plan_index: int = -1) -> QueueItem:
         return QueueItem(
             id=new_id('q'), task=spec.key, task_name=spec.name,
             times=int(times) if times is not None else None, options=dict(options or {}),
             status='pending', created_at=now_iso(), schedule_id=schedule_id, occurrence_id=occurrence_id,
             group_id=group[0] if group else '', group_name=group[1]['name'] if group else '',
             round=group[1]['round'] if group else 0, rounds=group[1]['rounds'] if group else 0,
+            plan_index=plan_index,
         )
 
     def _flatten_plan_items(self, preset: QueuePreset) -> list[dict[str, Any]]:
@@ -579,7 +583,7 @@ class ConsoleService:
         group_id = new_id('plan')
         runs[group_id] = run
         return [self._make_item(find_task(e['task']), e.get('times'), e.get('options'), schedule_id,
-                                occurrence_id, group=(group_id, run))
+                                occurrence_id, group=(group_id, run), plan_index=e['plan_index'])
                 for e in plans.round_entries(run, now=self._clock(), rng=self._rng)]
 
     def _commit_items(self, device_id: str, items: list[QueueItem], runs: dict[str, dict[str, Any]], *,
@@ -617,16 +621,16 @@ class ConsoleService:
         name, done_round, rounds = run['name'], run['round'], run['rounds']
         if run.get('broken'):
             del self._plan_runs[item.group_id]
-            if rounds > 1:
-                return ('WARNING', name, f'「{name}」停在第 {done_round}/{rounds} 轮：{run["broken"]}，不再继续循环')
+            if rounds != 1:
+                return ('WARNING', name, f'「{name}」停在第 {done_round}/{rounds or "∞"} 轮：{run["broken"]}，不再继续循环')
             return None
-        if done_round >= rounds:
+        if rounds and done_round >= rounds:
             del self._plan_runs[item.group_id]
             return ('INFO', name, f'「{name}」{rounds} 轮全部完成') if rounds > 1 else None
         run['round'] = done_round + 1
         entries = plans.round_entries(run, now=self._clock(), rng=self._rng)
         new_items = [self._make_item(find_task(e['task']), e.get('times'), e.get('options'),
-                                     run.get('schedule_id', ''), '', group=(item.group_id, run))
+                                     run.get('schedule_id', ''), '', group=(item.group_id, run), plan_index=e['plan_index'])
                      for e in entries]
         if not new_items:
             del self._plan_runs[item.group_id]
@@ -635,9 +639,141 @@ class ConsoleService:
         if last is None:
             last = next((i for i, q in enumerate(queue) if q.status == 'pending'), len(queue)) - 1
         queue[last + 1:last + 1] = new_items
+        if run.get('compact'):
+            # Results are already archived in run history. Continuous loops keep only one
+            # round in the live queue instead of growing memory and queues.json forever.
+            queue[:] = [q for q in queue if q.group_id != item.group_id or q.status not in TERMINAL_QUEUE_STATUSES]
         rest = new_items[0].options.get('rest_s')
         tail = f'，先随机休息 {rest} 秒' if rest else ''
-        return ('INFO', name, f'「{name}」第 {run["round"]}/{rounds} 轮开始{tail}')
+        return ('INFO', name, f'「{name}」第 {run["round"]}/{rounds or "∞"} 轮开始{tail}')
+
+    @staticmethod
+    def _reset_queue_item(target: QueueItem) -> None:
+        target.status = 'pending'
+        target.attempt_id = ''
+        target.run_id = ''
+        target.completed = 0
+        target.result = None
+        target.error = ''
+        target.report_path = ''
+        target.started_at = ''
+        target.finished_at = ''
+        # A manual replay is independent from its original plan/schedule occurrence.
+        target.group_id = target.group_name = target.schedule_id = target.occurrence_id = ''
+        target.round = target.rounds = 0
+        target.plan_index = -1
+        target.options.pop('rest_s', None)
+
+    def update_queue_item(self, device_id: str, item_id: str, patch: dict[str, Any]) -> list[dict[str, Any]]:
+        """Edit an unclaimed item and its future loop slot, without changing global settings."""
+        self._ensure_device(device_id)
+        if not patch or set(patch) - {'task', 'times'}:
+            raise ValueError('仅支持修改任务类型和执行次数')
+        with self._lock:
+            queue = self._queues.get(device_id, [])
+            target = next((q for q in queue if q.id == item_id), None)
+            if target is None:
+                raise KeyError(f'Unknown queue item: {item_id}')
+            if target.status in ('running', 'paused'):
+                raise ValueError('运行中或已暂停的任务请先停止再修改')
+            spec = find_task(patch.get('task', target.task))
+            if spec is None or spec.key in plans.PLAN_FOR_TASK:
+                raise ValueError('请选择单个任务；组合方案请通过添加任务加入')
+            times = patch.get('times', target.times)
+            if times is not None and (type(times) is not int or times < 1):
+                raise ValueError('执行次数必须为正整数，或留空使用配置')
+            if spec.key in NON_BATTLE_ONCE_KEYS and times not in (None, 1):
+                raise ValueError('日常领取类任务每次执行一次')
+            old_queue, old_runs = deepcopy(queue), deepcopy(self._plan_runs)
+            if target.status in TERMINAL_QUEUE_STATUSES:
+                self._reset_queue_item(target)
+                queue.remove(target)
+                queue.append(target)
+            if spec.key != target.task:
+                target.options = {}  # do not carry another task's scroll profile/rest into it
+            target.task, target.task_name, target.times = spec.key, spec.name, times
+            run = self._plan_runs.get(target.group_id)
+            if run and 0 <= target.plan_index < len(run['items']):
+                run['items'][target.plan_index] = {
+                    'task': spec.key, 'times': times,
+                    'options': {k: v for k, v in target.options.items() if k != 'rest_s'},
+                }
+            try:
+                self._save_queues_locked()
+            except BaseException:
+                self._queues[device_id], self._plan_runs = old_queue, old_runs
+                raise
+            snapshot = [q.to_dict() for q in queue]
+        self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
+        return snapshot
+
+    def repeat_queue(self, device_id: str, item_ids: list[str], *, rounds: int = 1) -> list[dict[str, Any]]:
+        """Run the selected queue snapshot in order; zero rounds means until stopped."""
+        self._ensure_device(device_id)
+        if type(rounds) is not int or rounds < 0:
+            raise ValueError('循环轮数必须为正整数，持续循环使用 0')
+        if not isinstance(item_ids, list) or not item_ids or any(not isinstance(i, str) for i in item_ids):
+            raise ValueError('请选择要运行的队列任务')
+        if len(set(item_ids)) != len(item_ids):
+            raise ValueError('任务不能重复选择')
+        with self._lock:
+            queue = self._queues.get(device_id, [])
+            if any(q.status in ('running', 'paused') for q in queue):
+                raise ValueError('请先停止当前任务，再重新运行队列')
+            by_id = {q.id: q for q in queue}
+            if any(i not in by_id for i in item_ids):
+                raise ValueError('队列已变化，请刷新后重新选择')
+            selected = [by_id[i] for i in item_ids]
+            old_queue, old_runs = deepcopy(queue), deepcopy(self._plan_runs)
+            entries = [{'task': q.task, 'times': q.times,
+                        'options': {k: v for k, v in q.options.items() if k != 'rest_s'}} for q in selected]
+            preset = QueuePreset(id='', name='任务队列循环' if rounds != 1 else '重新运行队列', items=entries)
+            runs: dict[str, dict[str, Any]] = {}
+            items = self._open_run(runs, preset, device_id, rounds=max(1, rounds), schedule_id='', occurrence_id='')
+            for run in runs.values():
+                run['rounds'], run['compact'] = rounds, True
+            for q in items:
+                q.rounds = rounds
+            replaced_groups = {q.group_id for q in selected if q.group_id and q.status == 'pending'}
+            for group in replaced_groups:
+                self._plan_runs.pop(group, None)
+            for q in queue:
+                if q.group_id in replaced_groups:
+                    q.rounds = q.round
+            queue[:] = [q for q in queue if not (q.id in item_ids and q.status == 'pending')]
+            # Start this selection before other waiting items, retaining ended rows as history.
+            position = next((i for i, q in enumerate(queue) if q.status == 'pending'), len(queue))
+            queue[position:position] = items
+            self._plan_runs.update(runs)
+            try:
+                self._save_queues_locked()
+            except BaseException:
+                self._queues[device_id], self._plan_runs = old_queue, old_runs
+                raise
+            snapshot = [q.to_dict() for q in queue]
+        self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
+        return snapshot
+
+    def end_queue_loops(self, device_id: str) -> list[dict[str, Any]]:
+        """Finish this round, without generating any further rounds."""
+        self._ensure_device(device_id)
+        with self._lock:
+            queue = self._queues.get(device_id, [])
+            old_queue, old_runs = deepcopy(queue), deepcopy(self._plan_runs)
+            groups = {q.group_id for q in queue if q.status not in TERMINAL_QUEUE_STATUSES}
+            for group in groups:
+                self._plan_runs.pop(group, None)
+            for q in queue:
+                if q.group_id in groups and q.group_id:
+                    q.rounds = q.round
+            try:
+                self._save_queues_locked()
+            except BaseException:
+                self._queues[device_id], self._plan_runs = old_queue, old_runs
+                raise
+            snapshot = [q.to_dict() for q in queue]
+        self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
+        return snapshot
 
     def remove_queue_item(self, device_id: str, item_id: str) -> list[dict[str, Any]]:
         self._ensure_device(device_id)
@@ -689,7 +825,7 @@ class ConsoleService:
                 kept = [item for item in queue if item.status in ('running', 'paused')]
             kept_ids = {item.id for item in kept}
             for item in queue:
-                if item.id not in kept_ids and item.group_id and item.status not in TERMINAL_QUEUE_STATUSES:
+                if item.group_id and (not only_finished or (item.id not in kept_ids and item.status not in TERMINAL_QUEUE_STATUSES)):
                     self._plan_runs.pop(item.group_id, None)
             self._queues[device_id] = kept
             self._save_queues_locked()
@@ -704,18 +840,17 @@ class ConsoleService:
             target = next((item for item in queue if item.id == item_id), None)
             if target is None:
                 raise KeyError(f'Unknown queue item: {item_id}')
-            if target.status in ('running', 'paused'):
-                raise ValueError('运行中或已暂停的任务无法重试')
-            target.status = 'pending'
-            target.attempt_id = ''
-            target.run_id = ''
-            target.completed = 0
-            target.result = None
-            target.error = ''
-            target.report_path = ''
-            target.started_at = ''
-            target.finished_at = ''
-            self._save_queues_locked()
+            if target.status not in TERMINAL_QUEUE_STATUSES:
+                raise ValueError('只有已结束的任务可以重新运行')
+            old_queue = deepcopy(queue)
+            self._reset_queue_item(target)
+            queue.remove(target)
+            queue.append(target)
+            try:
+                self._save_queues_locked()
+            except BaseException:
+                self._queues[device_id] = old_queue
+                raise
             snapshot = [q.to_dict() for q in queue]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         return snapshot
@@ -729,8 +864,8 @@ class ConsoleService:
         clean_name = name.strip()
         if not clean_name:
             raise ValueError('预设名称不能为空')
-        if type(rounds) is not int or not 1 <= rounds <= 9999:
-            raise ValueError('循环轮数必须是 1 到 9999 的整数')
+        if type(rounds) is not int or rounds < 1:
+            raise ValueError('循环轮数必须是正整数')
         if type(rest) is not bool:
             raise ValueError('rest must be boolean')
         normalized_items: list[dict[str, Any]] = []
@@ -806,6 +941,7 @@ class ConsoleService:
 
     def stop_device(self, device_id: str, *, wait: bool = False) -> dict[str, Any]:
         self._ensure_device(device_id)
+        self.end_queue_loops(device_id)
         worker = self.pool.get(device_id)
         worker.stop(wait=wait)
         return worker.status_snapshot()
@@ -841,6 +977,10 @@ class ConsoleService:
         self.pool.resume_all()
 
     def stop_all(self, *, wait: bool = False) -> None:
+        with self._lock:
+            device_ids = list(self._devices)
+        for device_id in device_ids:
+            self.end_queue_loops(device_id)
         self.pool.stop_all(wait=wait)
 
     def skip_all(self) -> list[dict[str, Any]]:

@@ -12,7 +12,7 @@ from yys.console.service import ConsoleService
 
 def test_api_rest_websocket_history_and_static_spa(tmp_path):
     (tmp_path / 'config.toml').write_text(
-        '[device]\nserial = "127.0.0.1:16384"\npackage = "com.netease.onmyoji"\n\n[shop]\nread_only = true\n',
+        '[device]\nserial = "127.0.0.1:16384"\npackage = "com.netease.onmyoji"\n\n[guards]\nauto_login = false\n',
         encoding='utf-8',
     )
 
@@ -68,11 +68,11 @@ def test_api_rest_websocket_history_and_static_spa(tmp_path):
 
         # Config validation + safety warning gate
         cfg_view = client.get('/api/config', params={'device_id': dev_id}).json()
-        assert cfg_view['settings']['shop']['read_only'] is True
+        assert cfg_view['settings']['guards']['auto_login'] is False
 
         risky_res = client.post('/api/config', json={
             'device_id': dev_id,
-            'patch': {'shop': {'read_only': False}},
+            'patch': {'guards': {'auto_login': True}},
             'confirmed': False,
         }).json()
         assert risky_res['requires_confirmation'] is True
@@ -80,7 +80,7 @@ def test_api_rest_websocket_history_and_static_spa(tmp_path):
 
         ok_res = client.post('/api/config', json={
             'device_id': dev_id,
-            'patch': {'shop': {'read_only': False}},
+            'patch': {'guards': {'auto_login': True}},
             'confirmed': True,
         }).json()
         assert ok_res['saved'] is True

@@ -1,6 +1,6 @@
 """Small exploration lifecycle; search, fight, rewards and routing are separate."""
 from maaplus import CONTINUE, DONE, NavigationState
-from ..exploration import battle, chest, exit, search_flow
+from ..exploration import state, search_flow
 from ..exploration.fodder import FodderReplacement, Result as FodderResult
 from ..navigation import Scene
 from ..steps.common import lock_team_step, now, resumed, round_boundary
@@ -18,9 +18,9 @@ BOSS_RETRY_MS = 5000
 MAX_CONSECUTIVE_MISSES = 5
 
 
-from ..exploration.state import Phase, ExitReason, ExploreRun
+from yys.exploration.state import Phase, ExitReason, ExploreRun
 
-MONSTER_NAMES = {battle.Monster.SMALL: '小怪', battle.Monster.BOSS: '首领'}
+MONSTER_NAMES = {state.Monster.SMALL: '小怪', state.Monster.BOSS: '首领'}
 
 
 class ExplorationHandler:
@@ -51,8 +51,6 @@ class ExplorationHandler:
             return '战斗失败，停止探索'
         if run.exit_reason is ExitReason.START_NOT_CONFIRMED:
             return f'连续 {MAX_CONSECUTIVE_MISSES} 次点怪都没进入战斗'
-        if run.attacks >= self.settings.max_battles:
-            return f'已打满单次战斗上限 max_battles = {self.settings.max_battles} 场'
         return '突破券已满，按设置停止探索'
 
     def _describe(self, run, phase):
@@ -67,9 +65,9 @@ class ExplorationHandler:
             return f'狗粮需要更换（fodder = {s.fodder}）：先换狗粮再继续'
         if phase is Phase.SEARCH:
             if first:
-                return (f'在地图上找怪（已打 {run.attacks}/{s.max_battles} 场）：优先宝箱，其次首领，再次小怪；'
+                return (f'在地图上找怪（已打 {run.attacks} 场）：优先宝箱，其次首领，再次小怪；'
                         '都没有就向右滑动，滑 4 次仍没有则退出本章')
-            return f'继续找怪（已打 {run.attacks}/{s.max_battles} 场）'
+            return f'继续找怪（已打 {run.attacks} 场）'
         if phase is Phase.BATTLE:
             monster = MONSTER_NAMES.get(run.progress.monster, '怪')
             if first:
@@ -83,9 +81,9 @@ class ExplorationHandler:
             return f'退出本章：{self.exit_text(run)}'
         if phase is Phase.LIST_CHEST:
             return (f'回到章节列表：有章节宝箱先领；再判断是否继续（通关 {run.completed}/{s.times} 章，'
-                    f'进入 {run.entries}/{s.max_entries} 次）')
+                    f'已进入 {run.entries} 次）')
         if phase is Phase.ENTER:
-            return f'进入第 {s.chapter} 章（第 {run.entries + 1}/{s.max_entries} 次进入）'
+            return f'进入第 {s.chapter} 章（第 {run.entries + 1} 次进入）'
         if phase is Phase.FINISHED:
             tail = f'；没达到目标的原因：{run.reason}' if run.reason else ''
             return f'探索结束：通关 {run.completed}/{s.times} 章，共战斗 {run.attacks} 场{tail}'
@@ -126,7 +124,7 @@ class ExplorationHandler:
     def _lock(self, tick, run):
         if self.navigator.detect(tick) is not Scene.EXPLORE_MAP:
             return CONTINUE
-        if self.settings.fodder != 'off' and tick.match(locator('探索', '未开启自动轮换')):
+        if self.settings.fodder != 'off' and tick.match(locator('explore_rotation', '未开启自动轮换')):
             if run.fodder is None or run.fodder.result is not FodderResult.EXHAUSTED:
                 run.fodder = FodderReplacement(self.settings.fodder)
                 run.enter(Phase.FODDER, tick)
@@ -147,18 +145,18 @@ class ExplorationHandler:
 
     def _battle(self, tick, run):
         if run.progress.entered:
-            battle.step(tick, run.progress, self.settings.prepare_stable_ms)
+            state.battle_step(tick, run.progress, self.settings.prepare_stable_ms)
             return CONTINUE
         if self.navigator.detect(tick) is not Scene.EXPLORE_MAP:
             # Leaving the map is the legacy signal that the battle started.
             run.progress.entered = True
             run.misses = 0
-            battle.step(tick, run.progress, self.settings.prepare_stable_ms)
+            state.battle_step(tick, run.progress, self.settings.prepare_stable_ms)
             return CONTINUE
         if run.stable_since is None:
             run.stable_since = now(tick)
             return CONTINUE
-        is_boss = run.progress.monster is battle.Monster.BOSS
+        is_boss = run.progress.monster is state.Monster.BOSS
         if now(tick) - run.stable_since < (BOSS_RETRY_MS if is_boss else SMALL_MISS_MS):
             return CONTINUE
         run.misses += 1
@@ -168,10 +166,10 @@ class ExplorationHandler:
             run.exit_reason = ExitReason.START_NOT_CONFIRMED
             run.enter(Phase.EXIT, tick)
             return CONTINUE
-        if is_boss and click(tick, '探索', '大怪'):
+        if is_boss and click(tick, 'explore_map', '大怪'):
             run.stable_since = None
             return CONTINUE
-        # No battle started, so the click does not consume the battle budget.
+        # No battle started, so the click does not count as a battle.
         run.attacks -= 1
         run.enter(Phase.SEARCH, tick)
         return CONTINUE
@@ -180,7 +178,7 @@ class ExplorationHandler:
         scene = self.navigator.detect(tick)
         if scene not in (Scene.EXPLORE_MAP, Scene.EXPLORE_CHAPTER, Scene.EXPLORE):
             return CONTINUE
-        victories, chapters = battle.counts(run.progress.monster, run.outcome is Outcome.SUCCESS)
+        victories, chapters = state.counts(run.progress.monster, run.outcome is Outcome.SUCCESS)
         run.victories += victories
         run.completed += chapters
         monster = MONSTER_NAMES.get(run.progress.monster, '怪')
@@ -189,9 +187,7 @@ class ExplorationHandler:
                       f'通关 {run.completed}/{self.settings.times} 章（只有打赢首领才算通关一章）')
         if run.outcome is Outcome.FAILURE:
             run.exit_reason = ExitReason.FAILURE
-        elif run.attacks >= self.settings.max_battles:
-            run.exit_reason = ExitReason.LIMIT
-        elif run.progress.monster is battle.Monster.BOSS:
+        elif run.progress.monster is state.Monster.BOSS:
             run.exit_reason = ExitReason.BOSS
         else:
             run.enter(Phase.LOCK, tick)
@@ -200,65 +196,60 @@ class ExplorationHandler:
         return CONTINUE
 
     def _chest(self, tick, run):
-        if run.chest_state is chest.ChestState.FIND:
+        if run.chest_state is state.ChestState.FIND:
             scene = self.navigator.detect(tick)
             if scene not in (Scene.EXPLORE_MAP, Scene.EXPLORE):
                 return CONTINUE
-            found = chest.pickup(tick, scene is Scene.EXPLORE_MAP)
-            run.chest_state = chest.decide(run.chest_state, {'chest'} if found else set())
-        elif run.chest_state is chest.ChestState.REWARD:
-            if chest.reward_step(tick) is Outcome.SUCCESS:
-                run.chest_state = chest.decide(run.chest_state, {'reward'})
-        elif run.chest_state is chest.ChestState.RETURN:
-            if chest.reward_step(tick) is not Outcome.NONE:
+            found = state.pickup_chest(tick, scene is Scene.EXPLORE_MAP)
+            run.chest_state = state.chest_action(run.chest_state, {'chest'} if found else set())
+        elif run.chest_state is state.ChestState.REWARD:
+            if state.reward_step(tick) is Outcome.SUCCESS:
+                run.chest_state = state.chest_action(run.chest_state, {'reward'})
+        elif run.chest_state is state.ChestState.RETURN:
+            if state.reward_step(tick) is not Outcome.NONE:
                 return CONTINUE
             if self.navigator.detect(tick) in (Scene.EXPLORE_MAP, Scene.EXPLORE):
-                run.chest_state = chest.decide(run.chest_state, {'page'})
-        if run.chest_state is chest.ChestState.DONE:
+                run.chest_state = state.chest_action(run.chest_state, {'page'})
+        if run.chest_state is state.ChestState.DONE:
             run.enter(run.chest_return, tick)
         return CONTINUE
 
     def _exit(self, tick, run):
-        if exit.step(tick, self.navigator) is NavigationState.READY:
+        if state.exit_step(tick, self.navigator) is NavigationState.READY:
             run.enter(Phase.LIST_CHEST, tick)
         return CONTINUE
 
     def _list_chest(self, tick, run):
         if self.navigator.detect(tick) is not Scene.EXPLORE:
             return CONTINUE
-        if tick.match(locator('探索', '宝箱')):
+        if tick.match(locator('explore', '宝箱')):
             run.chest_return = Phase.LIST_CHEST
-            run.chest_state = chest.ChestState.FIND
+            run.chest_state = state.ChestState.FIND
             run.enter(Phase.CHEST, tick)
             return CONTINUE
         if now(tick) - run.since < 2000:
             return CONTINUE
-        tickets_full = self.settings.stop_when_tickets_full and any_hit(tick, '探索', ('突破满票', '结界挑战券满'))
+        tickets_full = self.settings.stop_when_tickets_full and any_hit(tick, 'raid_ticket_full_dialog', ('突破满票', '结界挑战券满'))
         if tickets_full:
             run.exit_reason = ExitReason.LIMIT
-        if run.exit_reason in (ExitReason.LIMIT, ExitReason.FAILURE, ExitReason.START_NOT_CONFIRMED) or run.completed >= self.settings.times or run.entries >= self.settings.max_entries:
+        if run.exit_reason in (ExitReason.LIMIT, ExitReason.FAILURE, ExitReason.START_NOT_CONFIRMED) or run.completed >= self.settings.times:
             run.reason = self._stop_reason(run, tickets_full)
             run.enter(Phase.FINISHED, tick)
             if run.exit_reason is ExitReason.FAILURE:
                 raise RuntimeError('Exploration lost; returned to chapter list')
             if run.exit_reason is ExitReason.START_NOT_CONFIRMED:
-                raise RuntimeError('Exploration attack did not start; budget retained; returned to chapter list')
+                raise RuntimeError('Exploration attack did not start; returned to chapter list')
             return DONE
         run.enter(Phase.ENTER, tick)
         # A chapter is finished and the chapter list is settled: the one safe place to hand over.
         return round_boundary(run, self.spec)
 
     def _stop_reason(self, run, tickets_full):
-        """Live 2026-11-16: 探索 ×30 ended after three battles as "done, 0 completed" with no word
-        why (the config capped it at max_battles = 3). Say which limit ended the run."""
+        """Explain why exploration stopped before reaching the requested chapter count."""
         if run.completed >= self.settings.times:
             return ''
         if tickets_full:
             return '突破券已满，按设置停止探索'
-        if run.exit_reason is ExitReason.LIMIT and run.attacks >= self.settings.max_battles:
-            return f'已打满配置里的单次战斗上限 max_battles = {self.settings.max_battles} 场'
-        if run.entries >= self.settings.max_entries:
-            return f'已达到配置里的进入章节上限 max_entries = {self.settings.max_entries} 次'
         return ''
 
     def _enter(self, tick, run):

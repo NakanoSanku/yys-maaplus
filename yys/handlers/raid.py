@@ -1,17 +1,177 @@
-"""Bounded raid executor. Guards own interruptions; GraphNavigator owns entry."""
+"""Task-local policies, state and execution for raid."""
+from dataclasses import dataclass, field
+from enum import Enum, auto
+from yys.ui.screens.raid.personal_board import PersonalCells, PERSONAL_AREAS
+from yys.ui.screens.raid.guild_board import GuildCells, GUILD_AREAS, GUILD_STATUS_AREAS
+from yys.steps.common import StableButton, now, lock_team_step, resumed, round_boundary
+from yys.steps.raid_battle import Withdrawal, fight, withdraw
+from yys.steps.settlement import Outcome, step as settlement_step
+from yys.steps.marking import Marking
 import logging
 import time
 from maaplus import CONTINUE, DONE
-from ..decisions.raid import LEVEL_PRIORITY, Action, Cell, Strategy, guild, level_strategy, personal
-from ..state import RefreshCooldown
-from ..steps.common import StableButton, lock_team_step, now, resumed, round_boundary
-from ..steps.raid_battle import Withdrawal, fight, withdraw
-from ..steps.settlement import Outcome, step as settlement_step
-from ..ui import click, locator
-from ..ui.raid import GUILD_AREAS, PERSONAL_AREAS, read_cells
-from ..steps.marking import Marking
-from ..steps.preset import optional_step
-from ..logic import PhaseTeller, explain
+from yys.state import RefreshCooldown
+from yys.ui import click, locator
+from yys.steps.preset import optional_step
+from yys.logic import PhaseTeller, explain
+
+
+class Cell(Enum):
+    AVAILABLE = 'available'
+    DEFEATED = 'defeated'
+    FAILED = 'failed'
+    UNKNOWN = 'unknown'
+
+
+class Strategy(Enum):
+    OFF = 'off'
+    KEEP = 'keep'
+    DROP = 'drop'
+
+
+class Action(Enum):
+    ATTACK = 'attack'
+    LOSE = 'deliberate_loss'
+    REFRESH = 'refresh'
+    WAIT = 'wait'
+    STOP = 'stop'
+    SCROLL = 'scroll'
+
+
+# Auto.js 个突新.js levelPriority: (level, strategy) in priority order. A level
+# counts only when at least four board badges match it. 57/58 keep the current
+# breakthrough level, 55/56 attack normally (旧"升级策略"), 59/60 drop a level.
+LEVEL_PRIORITY = (
+    (57, Strategy.KEEP),
+    (58, Strategy.KEEP),
+    (56, Strategy.OFF),
+    (55, Strategy.OFF),
+    (59, Strategy.DROP),
+    (60, Strategy.DROP),
+)
+LEVEL_MIN_COUNT = 4
+
+
+def level_strategy(counts):
+    """Map badge counts per opponent level to the legacy automatic strategy."""
+    for level, strategy in LEVEL_PRIORITY:
+        if counts.get(level, 0) >= LEVEL_MIN_COUNT:
+            return strategy
+    return Strategy.OFF
+
+
+@dataclass(frozen=True)
+class Decision:
+    action: Action
+    target: int | None = None
+    reason: str = ''
+
+
+def personal(cells, failures, *, strategy=Strategy.OFF, deliberate=0,
+             ninth_failures=0, cooldown_until=0, now=0, tickets=True):
+    if len(cells) != 9 or len(failures) != 9:
+        raise ValueError('Personal board must have nine cells and counters')
+    if not isinstance(strategy, Strategy) or any(not isinstance(cell, Cell) for cell in cells):
+        raise ValueError('Explicit cell and strategy enums required')
+    if any(type(n) is not int or n < 0 for n in (*failures, deliberate, ninth_failures)):
+        raise ValueError('Failure counters must be nonnegative integers')
+    if not tickets:
+        return Decision(Action.STOP, reason='no tickets')
+    if Cell.UNKNOWN in cells:
+        return Decision(Action.WAIT, reason='incomplete board')
+    defeated = cells.count(Cell.DEFEATED)
+    if defeated == 9:
+        return Decision(Action.WAIT, reason='automatic nine-win refresh')
+    remaining = [i for i, cell in enumerate(cells) if cell is not Cell.DEFEATED]
+    keeping_ninth = strategy is Strategy.KEEP and defeated == 8
+    refresh = (strategy is Strategy.DROP and deliberate >= 9) or (keeping_ninth and ninth_failures >= 6)
+    if not refresh:
+        if strategy is Strategy.DROP or (keeping_ninth and deliberate < 4):
+            return Decision(Action.LOSE, remaining[0])
+        if keeping_ninth:
+            return Decision(Action.ATTACK, remaining[0])
+        available = [i for i in remaining if failures[i] < 3]
+        if available:
+            return Decision(Action.ATTACK, available[0])
+    if now < cooldown_until:
+        return Decision(Action.WAIT, reason='five-minute refresh cooldown')
+    return Decision(Action.REFRESH, reason='all targets exhausted or strategy complete')
+
+
+def guild(cells, *, attempts=True, selected=True):
+    if len(cells) != 8:
+        raise ValueError('Guild viewport must have eight cells')
+    if any(not isinstance(cell, Cell) for cell in cells):
+        raise ValueError('Explicit cell enums required')
+    if not selected:
+        return Decision(Action.STOP, reason='no guild selected')
+    if not attempts:
+        return Decision(Action.STOP, reason='no guild attempts')
+    if Cell.UNKNOWN in cells:
+        return Decision(Action.WAIT, reason='incomplete guild viewport')
+    # Legacy scans in row order: a defeated target stops this pass; failed rows
+    # are skipped immediately, unlike personal retries. No personal refresh.
+    for index, cell in enumerate(cells):
+        if cell is Cell.FAILED:
+            continue
+        if cell is Cell.DEFEATED:
+            return Decision(Action.STOP, reason='guild target already defeated')
+        return Decision(Action.ATTACK, index)
+    return Decision(Action.SCROLL)
+
+
+def read_cells(tick, guild=False):
+    ui = GuildCells if guild else PersonalCells
+    count = 8 if guild else 9
+    cells = []
+    for index in range(count):
+        if tick.match(getattr(ui, f'defeated_{index}')):
+            cells.append(Cell.DEFEATED)
+        elif tick.match(getattr(ui, f'failed_{index}')):
+            cells.append(Cell.FAILED)
+        else:
+            cells.append(Cell.AVAILABLE)
+    return tuple(cells)
+
+
+class Phase(Enum):
+    BOARD = auto()
+    SELECT = auto()
+    BATTLE = auto()
+    RESULT = auto()
+    REFRESH = auto()
+    REFRESH_RETURN = auto()
+    FINISHED = auto()
+
+
+@dataclass
+class RaidRun:
+    phase: Phase = Phase.BOARD
+    completed: int = 0
+    attacks: int = 0
+    failures: list = field(default_factory=lambda: [0] * 9)
+    deliberate: int = 0
+    ninth_failures: int = 0
+    previous_defeated: int = 0
+    target: int | None = None
+    # Effective personal strategy for the current board; None = not decided yet.
+    strategy: Strategy | None = None
+    intent: Action = Action.ATTACK
+    outcome: Outcome = Outcome.NONE
+    since: float = 0
+    cooldown_until: float = 0
+    reason: str = ''
+    scrolls: int = 0
+    withdrawal: Withdrawal = Withdrawal.RETURN
+    prepare: StableButton = field(default_factory=StableButton)
+    auto: StableButton = field(default_factory=StableButton)
+    marking: Marking | None = None
+    yielded: bool = False
+
+    def enter(self, phase, tick):
+        self.phase = phase
+        self.since = now(tick)
+
 
 STRATEGY_TEXT = {
     Strategy.OFF: '正常进攻：按格子顺序打，同一个对手失败 3 次就跳过',
@@ -28,7 +188,7 @@ REASON_TEXT = {
     'no guild attempts': '寮突次数已用完，停止',
     'incomplete guild viewport': '寮突列表还没全部认出来，等待',
     'guild target already defeated': '按顺序遇到已击败的目标，今天这轮寮突结束',
-    'requested victories or attack budget reached': '已达到目标胜场或进攻次数上限',
+    'requested victories reached': '已达到目标胜场',
     'four guild viewports exhausted': '向下翻了 4 屏都没有可打的目标',
 }
 CELL_TEXT = {Cell.DEFEATED: '已击败', Cell.FAILED: '失败过', Cell.AVAILABLE: '可打', Cell.UNKNOWN: '未认出'}
@@ -47,7 +207,7 @@ def board_text(cells):
 logger = logging.getLogger(__name__)
 
 
-from ..raid_state import Phase, RaidRun
+
 
 
 class RaidHandler:
@@ -71,7 +231,7 @@ class RaidHandler:
         s = self.settings
         if phase is Phase.BOARD:
             return (f'在{self.spec.name}界面读取对手格子，决定下一步（胜 {run.completed}/{s.times}，'
-                    f'已进攻 {run.attacks}/{s.max_attacks} 次）')
+                    f'已进攻 {run.attacks} 次）')
         if phase is Phase.SELECT:
             return f'选中第 {run.target + 1} 格对手，点「进攻」'
         if phase is Phase.BATTLE:
@@ -142,13 +302,13 @@ class RaidHandler:
     def _board(self, tick, run):
         if not self.spec.on_page(tick):
             return CONTINUE
-        if run.completed >= self.settings.times or run.attacks >= self.settings.max_attacks:
-            return self._finish(run, 'requested victories or attack budget reached')
+        if run.completed >= self.settings.times:
+            return self._finish(run, 'requested victories reached')
         is_guild = self.spec.key == 'guild'
         cells = read_cells(tick, guild=is_guild)
         if is_guild:
-            decision = guild(cells, attempts=not tick.match(locator('寮突', '击败无次数')),
-                             selected=not tick.match(locator('寮突', '选择阴阳寮')))
+            decision = guild(cells, attempts=not tick.match(locator('guild_board', '击败无次数')),
+                             selected=not tick.match(locator('guild_select', '选择阴阳寮')))
         else:
             defeated = cells.count(Cell.DEFEATED)
             if run.previous_defeated >= 8 and defeated == 0:
@@ -164,7 +324,7 @@ class RaidHandler:
             decision = personal(cells, run.failures, strategy=run.strategy,
                                 deliberate=run.deliberate, ninth_failures=run.ninth_failures,
                                 cooldown_until=run.cooldown_until, now=time.time(),
-                                tickets=not tick.match(locator('个人突破', '突破无票')))
+                                tickets=not tick.match(locator('personal_no_ticket_dialog', '突破无票')))
         self._explain_decision(tick, run, cells, decision)
         if decision.action is Action.STOP:
             return self._finish(run, decision.reason)
@@ -173,7 +333,7 @@ class RaidHandler:
                 return self._finish(run, decision.reason)
             return CONTINUE
         if decision.action is Action.REFRESH:
-            if click(tick, '个人突破', '刷新'):
+            if click(tick, 'personal_board', '刷新'):
                 run.enter(Phase.REFRESH, tick)
             return CONTINUE
         if decision.action is Action.SCROLL:
@@ -253,14 +413,14 @@ class RaidHandler:
     def _refresh(self, tick, run):
         # Write ahead of confirmation: a crash may impose extra waiting, never
         # permit a second refresh inside five minutes.
-        if tick.match(locator('个人突破', '刷新确认')):
+        if tick.match(locator('personal_refresh_dialog', '刷新确认')):
             run.cooldown_until = self.cooldown.start(time.time())
-            click(tick, '个人突破', '刷新确认')
+            click(tick, 'personal_refresh_dialog', '刷新确认')
             run.enter(Phase.REFRESH_RETURN, tick)
         return CONTINUE
 
     def _refresh_return(self, tick, run):
-        if self.spec.on_page(tick) and not tick.match(locator('个人突破', '刷新确认')):
+        if self.spec.on_page(tick) and not tick.match(locator('personal_refresh_dialog', '刷新确认')):
             self._reset_board(run)
             run.enter(Phase.BOARD, tick)
         return CONTINUE

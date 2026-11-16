@@ -26,7 +26,7 @@ def active_safety_warnings(settings: Settings, task: str | None = None) -> list[
             current = getattr(value, field.name)
             risky = (
                 (field.name in RISKY_TRUE_FIELDS and current is True)
-                or (field.name in ('read_only', 'owned_only') and current is False)
+                or (field.name == 'owned_only' and current is False)
                 or (field.name == 'invitations' and current != 'refuse')
                 or (field.name == 'strategy' and current in ('auto', 'keep', 'drop'))
                 or (field.name == 'fodder' and current != 'off')
@@ -116,13 +116,13 @@ def detect_safety_warnings(old_settings: Settings, new_settings: Settings) -> li
             fname = sec_field.name
             new_val = getattr(new_sec, fname)
             old_val = getattr(old_sec, fname, None) if is_dataclass(old_sec) else None
-            if fname in ('read_only', 'owned_only') and old_val is True and new_val is False:
+            if fname == 'owned_only' and old_val is True and new_val is False:
                 warnings.append({
                     'key': f'{sec_name}.{fname}',
                     'label': f'{section_label}.{fname} 安全保护已关闭',
                     'old_value': old_val,
                     'new_value': new_val,
-                    'reason': '将放宽执行或消费限制（如取消只读或允许挑战非拥有式神），请确认配置无误。',
+                    'reason': '将放宽执行或消费限制（如允许挑战非拥有式神），请确认配置无误。',
                 })
                 continue
             if isinstance(new_val, bool) and fname in RISKY_TRUE_FIELDS:
