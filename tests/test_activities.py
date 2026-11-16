@@ -1,4 +1,5 @@
 """Round 5 semantic frames only. No new live screenshots or device operations."""
+from tests.safe_config import SAFE_CONFIG
 import ast
 from dataclasses import replace
 from itertools import product
@@ -294,7 +295,7 @@ def test_sensitive_switch_off_has_no_input(key, option, frame, fake_clock):
 
 def test_new_defaults_and_explicit_live_gates(tmp_path):
     from yys.diagnostics import validate_live_settings
-    s = load('config.live.toml')
+    s = load(SAFE_CONFIG)
     defaults = Settings()
     for key in ACTIVITY_KEYS:
         assert getattr(defaults, key).times == (12 if key == 'dark_domain' else 40 if key == 'lbs' else 520)
@@ -499,11 +500,11 @@ def test_event_disabled_and_unknown_title_rejected_before_device(monkeypatch):
     monkeypatch.setattr(bootstrap, 'create_app', lambda *a, **kw: pytest.fail('connected before config validation'))
     for task in ('golden', 'event_phase2', 'monthly'):
         with pytest.raises(SystemExit):
-            cli.main(['run', task, '--times', '1', '--config', 'config.live.toml', '--live-check'])
+            cli.main(['run', task, '--times', '1', '--config', str(SAFE_CONFIG), '--live-check'])
 
 
 def test_all_new_safe_config_sections_and_forbidden_betting_code():
-    s = load('config.live.toml')
+    s = load(SAFE_CONFIG)
     load('config.example.toml')
     for key in ACTIVITY_KEYS:
         assert getattr(s, key).times == 1
@@ -578,7 +579,7 @@ def test_timed_withdrawal_uses_stable_return_and_confirm(key, fake_clock):
 
 def test_actual_toml_opt_in_is_preserved(tmp_path):
     from yys.diagnostics import validate_live_settings
-    text = Path('config.live.toml').read_text(encoding='utf-8')
+    text = SAFE_CONFIG.read_text(encoding='utf-8')
     text = text.replace('[ultra]\ntimes = 1\nmax_attacks = 1\nauto_summon = false',
                         '[ultra]\ntimes = 1\nmax_attacks = 1\nauto_summon = true')
     file = tmp_path / 'explicit.toml'

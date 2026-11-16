@@ -442,13 +442,6 @@ def create_app(
     def list_schedules() -> dict[str, Any]:
         return resolved_service.list_schedules()
 
-    @app.get('/api/timeline')
-    def get_timeline(
-        device_id: str = Query('all'),
-        hours: int = Query(24, ge=1, le=168),
-    ) -> dict[str, Any]:
-        return _call(resolved_service.get_timeline, device_id=device_id, hours=hours)
-
     @app.post('/api/schedules')
     def upsert_schedule(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         return _call(resolved_service.upsert_schedule, payload)
@@ -522,21 +515,6 @@ def create_app(
     @app.put('/api/ui-config', dependencies=[Depends(require_admin)])
     def save_ui_config(payload: Any = Body(...)) -> dict[str, Any]:
         return _call(resolved_service.save_ui_config, payload)
-
-    @app.get('/api/history')
-    def list_history(limit: int = Query(100, ge=1, le=500), task: str = Query(''),
-                     device_id: str = Query('')) -> dict[str, Any]:
-        return {'items': resolved_service.list_history(limit=limit, task=task, device_id=device_id)}
-
-    @app.get('/api/history/assets/{run_id}/{asset_path:path}')
-    def get_history_asset(run_id: str, asset_path: str) -> FileResponse:
-        try:
-            target = resolved_service.get_failure_asset(run_id, asset_path)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return FileResponse(target)
 
     @app.websocket('/api/ws')
     async def websocket_endpoint(websocket: WebSocket, device_id: str | None = Query(default=None)) -> None:

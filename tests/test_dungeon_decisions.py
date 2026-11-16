@@ -1,3 +1,4 @@
+from tests.safe_config import SAFE_CONFIG
 from dataclasses import replace
 from itertools import product, permutations
 from datetime import datetime, timezone, timedelta
@@ -70,7 +71,7 @@ def test_source_defaults_and_safe_profile():
     assert defaults.qiling.max_searches == 10
     assert defaults.scroll.random_rest and not defaults.scroll.guild
     assert defaults.scroll.times == defaults.team.times == defaults.qiling.times == 520
-    safe = load('config.live.toml')
+    safe = load(SAFE_CONFIG)
     for key in ('team', 'digui', 'secret', 'qiling', 'hero_experience', 'hero_skill', 'scroll'):
         validate_live_settings(safe, find_task(key), 1)
     load('config.example.toml')
@@ -87,13 +88,13 @@ def test_source_defaults_and_safe_profile():
     ('hero_skill', {}, 'upgrade_skill'), ('hero_experience', {}, 'suppress_boost_reminder'),
 ])
 def test_live_check_requires_explicit_sensitive_opt_in(key, options, flag, tmp_path):
-    settings = load('config.live.toml')
+    settings = load(SAFE_CONFIG)
     settings = replace(settings, **{key: replace(getattr(settings, key), **options, **{flag: True})})
     # Programmatic defaults/replacements are not evidence of an explicit TOML choice.
     with pytest.raises(ValueError, match='explicit'):
         validate_live_settings(settings, find_task(key), 1)
     path = tmp_path / 'explicit.toml'
-    source = open('config.live.toml', encoding='utf-8-sig').read()
+    source = open(SAFE_CONFIG, encoding='utf-8-sig').read()
     import re
     section = re.search(r'(?ms)^\[' + key + r'\]\n(.*?)(?=^\[|\Z)', source)
     content = section.group(1)

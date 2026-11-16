@@ -80,18 +80,6 @@ def test_device_identity_is_resolved_not_client_supplied_and_bad_update_is_atomi
         service.update_device('d1', {'safe_mode': 'false'})
 
 
-def test_failure_run_symlink_cannot_escape_workspace(service, tmp_path, monkeypatch):
-    from yys.console.history import resolve_failure_asset
-    run = tmp_path / '.maaplus/runs/alias'
-    outside = tmp_path.parent / 'outside-report'
-    outside.mkdir(exist_ok=True)
-    (outside / 'secret.txt').write_text('private', encoding='utf-8')
-    resolve = Path.resolve
-    monkeypatch.setattr(Path, 'resolve', lambda p, *a, **kw: outside if p == run else resolve(p, *a, **kw))
-    with pytest.raises(ValueError, match='escapes'):
-        resolve_failure_asset(tmp_path, 'alias', 'secret.txt')
-
-
 @pytest.mark.parametrize('times', [True, 1.5, '2', 0, -1])
 def test_queue_does_not_silently_coerce_task_budget(service, times):
     service.add_device({'id': 'd1', 'serial': 'fake'})

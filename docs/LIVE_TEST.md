@@ -1,5 +1,7 @@
 # Live verification — 2026-11-12
 
+> 2026-11-16 清理：文中提到的测试输出、操作记录 JSON、验证记录、控制台评审等文件已删除，需要时可在 git 提交 `f9b4cd3` 中找到。
+
 ## Round 5 live test plan — 2026-11-14（未执行）
 
 **本轮完全离线。以下只是交接计划，没有执行任何命令、设备发现或输入。** 每项以后须单独确认页面和安全配置；出现未知遮挡、购买或邀请立即停止。原生截图的新增须走人工审阅/promotion流程；不能将本轮语义fake帧当live fixture。不要把十一项连续执行成一次未经限额的会话。
@@ -159,8 +161,8 @@ The cumulative exploration cap was never increased or reset for a retry.
 | 16:34:13 `goto COURTYARD` | Courtyard confirmed at **16:34:20**, final screenshot above. All device work ended. |
 
 Paths without prefixes are under `.maaplus/captures/`. Controller inputs, retained
-failure and task events: [ROUND3_ACTIONS.json](ROUND3_ACTIONS.json). The incident's
-two actions alone: [ROUND3_AGENCY_INCIDENT.json](ROUND3_AGENCY_INCIDENT.json).
+failure and task events: ROUND3_ACTIONS.json（`ROUND3_ACTIONS.json`，已删除）. The incident's
+two actions alone: ROUND3_AGENCY_INCIDENT.json（`ROUND3_AGENCY_INCIDENT.json`，已删除）.
 Raw logs remain in `.maaplus/round3_*.log`; full traces remain in `.maaplus/runs/`.
 
 ### Fixes and evidence
@@ -241,7 +243,7 @@ incident confirmation crop and final full-frame courtyard. Promotions use
 `promote_fixture` tool; every PNG has reviewed native assertions. Debug images stay
 ignored. OCR models are separate runtime assets, not screenshot fixtures.
 
-Full regression output is retained in [ROUND3_TEST_OUTPUT.txt](ROUND3_TEST_OUTPUT.txt).
+Full regression output is retained in ROUND3_TEST_OUTPUT.txt（`ROUND3_TEST_OUTPUT.txt`，已删除）.
 Final tail: **206 passed in 14.40s** (`uv run pytest -q` through `tools/uv.ps1`).
 Offline doctor reports 44 UI groups, 982 locators and zero missing generated images;
 both TOML profiles load, and all three native OCR model hashes match the manifest.
@@ -396,7 +398,7 @@ After adding Round 2 evidence: **30 annotated PNGs, 17,610,919 bytes (16.80 MiB)
 
 ### Commands and results
 
-All commands below used `uv run` through `tools/uv.ps1` and `--config config.live.toml`. Before **each** `run` command, `yys inspect --scene` captured and recognized the expected page. `tools/live_step.py` was used for individually reviewed navigation controls and saves before/after images. It is not a general battle-click tool. The exact controller coordinates, run IDs and task outcomes are in [ROUND2_ACTIONS.json](ROUND2_ACTIONS.json); full evidence remains in `.maaplus/runs/<run-id>/`.
+All commands below used `uv run` through `tools/uv.ps1` and `--config config.live.toml`. Before **each** `run` command, `yys inspect --scene` captured and recognized the expected page. `tools/live_step.py` was used for individually reviewed navigation controls and saves before/after images. It is not a general battle-click tool. The exact controller coordinates, run IDs and task outcomes are in ROUND2_ACTIONS.json（`ROUND2_ACTIONS.json`，已删除）; full evidence remains in `.maaplus/runs/<run-id>/`.
 
 | Local time / command or step | Observed result and evidence |
 |---|---|
@@ -440,7 +442,7 @@ uv run pytest -q
 162 passed in 6.34s
 ```
 
-Full output: [ROUND2_TEST_OUTPUT.txt](ROUND2_TEST_OUTPUT.txt). Includes exhaustive pure board policies, strategy/cooldown boundaries, real MaaPlus fake-device runs per task with guards/navigation/duplicate rewards, optional fodder/glutton helper tests, and real MaaFramework gold/cross-scene tests. Tests prohibit ADB and discovery. No dependencies were upgraded, reference sources modified, commits created, or device input sent during final regression.
+Full output: ROUND2_TEST_OUTPUT.txt（`ROUND2_TEST_OUTPUT.txt`，已删除）. Includes exhaustive pure board policies, strategy/cooldown boundaries, real MaaPlus fake-device runs per task with guards/navigation/duplicate rewards, optional fodder/glutton helper tests, and real MaaFramework gold/cross-scene tests. Tests prohibit ADB and discovery. No dependencies were upgraded, reference sources modified, commits created, or device input sent during final regression.
 
 Final offline review also connected the exploration exit decision module to the handler: an unknown/non-exploration page waits for the bounded timeout instead of requesting another route. The existing graph still performs every exit action. The full 162-test suite above was rerun after this change; no further live run was needed or attempted. `yys doctor` reports zero missing generated images and `yys list` lists all seven tasks.
 

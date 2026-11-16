@@ -1,5 +1,7 @@
 # 移植范围与核对记录
 
+> 2026-11-16 清理：文中提到的测试输出、操作记录 JSON、验证记录、控制台评审等文件已删除，需要时可在 git 提交 `f9b4cd3` 中找到。
+
 ## Round 5 — 2026-11-14（仅离线）
 
 本轮未运行 adb、未发现或连接设备、未执行 live `yys run/goto/capture/inspect`。Auto.js `打包版` 和 MaaPlus 只读；无提交、无依赖升级、无新版本选择、无新实机截图。以下状态只表示代码和离线脚本测试，**不是游戏界面已验证**。六道椒图既有 5 局实测记录保留，本轮抽出共用评分提交和宝箱策略。
@@ -160,7 +162,7 @@ Qiling `auto_summon=true`、`intermediate_compass=true`、技能 `upgrade_skill=
 | `config.example.toml`, `config.live.toml`, `tools/porting_inventory.py` | ported+offline-only：中文选项、普通旧默认与安全显式关闭值、逐文件状态生成 |
 | `README.md`, `docs/PORTING.md`, `VERIFICATION.md`, `FRAMEWORK_GAPS.md`, `LIVE_TEST.md`, `ROUND4_TEST_OUTPUT.txt` | 本轮交付文档/离线证据，全部未实机验收 |
 
-详见 [验证记录](VERIFICATION.md) 和 [下一轮实机计划](LIVE_TEST.md)。
+详见 验证记录（`VERIFICATION.md`，已删除） 和 [下一轮实机计划](LIVE_TEST.md)。
 
 ## Round 3 — 2026-11-12
 

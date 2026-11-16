@@ -281,23 +281,3 @@ def scan_run_history(workspace_dir: Path, *, limit: int | None = 100,
     records.sort(key=timestamp, reverse=True)
     return records[:limit]
 
-
-def resolve_failure_asset(workspace_dir: Path, run_id: str, rel_path: str) -> Path:
-    """Safely resolve a screenshot or report file strictly inside `<runs_root>/<run_id>`."""
-    clean_run_id = Path(run_id).name
-    if not clean_run_id or clean_run_id != run_id or clean_run_id in ('.', '..'):
-        raise ValueError('Invalid run_id')
-    for runs_root in _run_roots(workspace_dir):
-        run_dir = (runs_root / clean_run_id).resolve()
-        if not run_dir.is_relative_to(runs_root):
-            raise ValueError('Run directory escapes project')
-        if not run_dir.is_dir():
-            continue
-        candidate = (run_dir / rel_path).resolve()
-        if not candidate.is_relative_to(run_dir):
-            raise ValueError('Path escapes run directory')
-        if candidate.suffix.lower() not in ALLOWED_ASSET_SUFFIXES:
-            raise ValueError('Unsupported asset file type')
-        if candidate.is_file():
-            return candidate
-    raise FileNotFoundError(f'Asset not found: {run_id}/{rel_path}')

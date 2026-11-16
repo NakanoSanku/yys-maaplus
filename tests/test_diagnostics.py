@@ -1,3 +1,4 @@
+from tests.safe_config import SAFE_CONFIG
 from dataclasses import replace
 
 import pytest
@@ -8,7 +9,7 @@ from yys.tasks import find_task
 
 
 def test_live_profile_refuses_unsafe_settings():
-    settings = load('config.live.toml')
+    settings = load(SAFE_CONFIG)
     spec = find_task('solo')
     validate_live_settings(settings, spec, 1)
     for count in (None, 0, 4):
@@ -29,7 +30,7 @@ def test_inspect_png_cli_reports_scene_without_device(capsys):
     from yys.cli import main
     assert main([
         'inspect', '--image', 'tests/fixtures/live/courtyard/20261112T151027_589417.png',
-        '--config', 'config.live.toml', '--group', 'LiveUI', '--scene',
+        '--config', str(SAFE_CONFIG), '--group', 'LiveUI', '--scene',
     ]) == 0
     output = capsys.readouterr().out
     assert 'scene=COURTYARD' in output
@@ -42,7 +43,7 @@ def test_single_step_navigation_refuses_observed_overlays(fake_clock, overlay):
     from yys.diagnostics import navigation_step
     from yys.navigation import create_navigator, Scene
     from .fakes import FakeDevice, Frame, evidence
-    settings = load('config.live.toml')
+    settings = load(SAFE_CONFIG)
     device = FakeDevice([Frame('blocked', evidence(('庭院灯笼', '加成'), overlay))], 'blocked', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
         with pytest.raises(RuntimeError, match='blocked by overlay'):
@@ -56,7 +57,7 @@ def test_single_step_navigation_runs_global_guards(fake_clock):
     from yys.navigation import create_navigator, Scene
     from yys.guards import register_guards
     from .fakes import FakeDevice, Frame, evidence
-    settings = load('config.live.toml')
+    settings = load(SAFE_CONFIG)
     device = FakeDevice([Frame('fatal', evidence(('庭院灯笼', '加成'), ('监听游戏异常', '无体力')))], 'fatal', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
         register_guards(app, settings)
@@ -71,7 +72,7 @@ def test_single_step_navigation_uses_app_graph_once(fake_clock):
     from yys.navigation import create_navigator, Scene
     from yys.guards import register_guards
     from .fakes import FakeDevice, Frame, evidence
-    settings = load('config.live.toml')
+    settings = load(SAFE_CONFIG)
     device = FakeDevice([
         Frame('mail', evidence(('领取邮箱', '无邮件'), ('领取邮箱', '红叉')), 'home'),
         Frame('home', evidence(('庭院灯笼', '加成')))], 'mail', fake_clock)

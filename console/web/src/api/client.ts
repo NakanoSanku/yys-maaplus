@@ -7,7 +7,6 @@ import type {
   DeviceConfig,
   DiscoveredAliasGroup,
   FeedbackBundle,
-  HistoryItem,
   LanInfo,
   LogEntry,
   PresetItemSpec,
@@ -18,7 +17,6 @@ import type {
   SchedulesState,
   ScreenshotCaptureResult,
   SkipResult,
-  TimelineResponse,
   UiConfig,
   WorkerSnapshot, CleanupPolicy, CleanupResult, MaintenanceStatus } from './types';
 
@@ -259,14 +257,6 @@ export const consoleApi = {
   clearMissedSchedules: () =>
     requestJson<{ ok: boolean }>('/api/schedules/missed/clear', { method: 'POST' }),
 
-  getTimeline: (deviceId = 'all', hours = 24) => {
-    const qs = new URLSearchParams({
-      device_id: deviceId,
-      hours: String(hours),
-    });
-    return requestJson<TimelineResponse>(`/api/timeline?${qs.toString()}`);
-  },
-
   getConfig: (params: { device_id?: string; config_file?: string }) => {
     const qs = new URLSearchParams();
     if (params.device_id) qs.set('device_id', params.device_id);
@@ -314,20 +304,6 @@ export const consoleApi = {
       body: JSON.stringify(payload),
     }),
 
-  listHistory: (limit = 100, task = '', deviceId = '') => {
-    const query = new URLSearchParams({ limit: String(limit) });
-    if (task) query.set('task', task);
-    if (deviceId) query.set('device_id', deviceId);
-    return requestJson<{ items: HistoryItem[] }>(`/api/history?${query}`);
-  },
-
-  historyAssetUrl: (runId: string, relPath: string) => {
-    const encodedPath = relPath
-      .split('/')
-      .map((part) => encodeURIComponent(part))
-      .join('/');
-    return `/api/history/assets/${encodeURIComponent(runId)}/${encodedPath}`;
-  },
 };
 
 export interface WsConnectionHandlers {

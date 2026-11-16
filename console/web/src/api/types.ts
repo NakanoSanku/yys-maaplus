@@ -181,59 +181,7 @@ export interface FailureReport {
   images: string[];
 }
 
-export interface HistoryItem {
-  id: string;
-  source: 'queue' | 'run_dir';
-  run_id: string;
-  device_id: string;
-  device_name: string;
-  task: string;
-  task_name: string;
-  outcome: string;
-  completed: number;
-  times: number | null;
-  result: Record<string, unknown> | null;
-  error: string;
-  report_path: string;
-  schedule_id?: string;
-  started_at?: string;
-  finished_at?: string;
-  duration_seconds?: number | null;
-  timestamp: string;
-  failures: FailureReport[];
-}
 
-export type TimelineSource = 'running' | 'queue' | 'schedule' | 'foster' | 'history';
-export type EstimateBasis = 'history' | 'default' | 'unknown';
-
-export interface TimelineEntry {
-  id: string;
-  device_id: string;
-  device_name: string;
-  source: TimelineSource;
-  task_key: string;
-  task_name: string;
-  times: number;
-  completed: number;
-  status: string;
-  planned_at: string;
-  expected_start: string;
-  expected_end: string;
-  estimate_seconds: number | null;
-  estimate_basis: EstimateBasis;
-  schedule_id: string;
-  schedule_name: string;
-  queue_item_id: string;
-  auto_start: boolean;
-  note: string;
-}
-
-export interface TimelineResponse {
-  now: string;
-  hours: number;
-  device_id: string;
-  entries: TimelineEntry[];
-}
 
 export interface SafetyWarning {
   key: string;

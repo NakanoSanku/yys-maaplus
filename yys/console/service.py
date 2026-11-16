@@ -29,9 +29,8 @@ from .state_paths import device_state_root
 from .synchronization import serialized_lifecycle, serialized_config
 from .task_info import get_task_info
 from .task_settings import NON_BATTLE_ONCE_KEYS
-from .timeline import build_timeline
 from .discovery import discover_devices
-from .history import append_queue_history, resolve_failure_asset, scan_run_history
+from .history import append_queue_history, scan_run_history
 from .logs import (
     DeviceLogStore,
     EventBroadcaster,
@@ -921,9 +920,6 @@ class ConsoleService:
     def list_schedules(self) -> dict[str, Any]:
         return self.scheduler.list_state()
 
-    def get_timeline(self, *, device_id: str = 'all', hours: int = 24) -> dict[str, Any]:
-        return build_timeline(self, device_id=device_id, hours=hours)
-
     def upsert_schedule(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._ensure_device(str(payload.get('device_id') or ''))
         for name in ('enabled', 'auto_start', 'cut_in'):
@@ -1010,9 +1006,6 @@ class ConsoleService:
 
     def list_history(self, *, limit: int = 100, task: str = '', device_id: str = '') -> list[dict[str, Any]]:
         return scan_run_history(self.workspace_dir, limit=limit, task=task, device_id=device_id)
-
-    def get_failure_asset(self, run_id: str, rel_path: str) -> Path:
-        return resolve_failure_asset(self.workspace_dir, run_id, rel_path)
 
     def query_logs(self, device_id: str, **filters: Any) -> list[dict[str, Any]]:
         self._ensure_device(device_id)

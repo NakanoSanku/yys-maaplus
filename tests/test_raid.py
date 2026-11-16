@@ -1,3 +1,4 @@
+from tests.safe_config import SAFE_CONFIG
 from dataclasses import replace
 from itertools import product
 import json
@@ -111,7 +112,7 @@ def test_raid_fake_navigation_battle_duplicate_result_return(key, fake_clock, tm
 
 def test_live_strategy_and_fodder_rejected():
     from yys.diagnostics import validate_live_settings
-    settings = load('config.live.toml')
+    settings = load(SAFE_CONFIG)
     for strategy in ('keep', 'drop'):
         with pytest.raises(ValueError):
             validate_live_settings(replace(settings, personal=replace(settings.personal, strategy=strategy)), find_task('personal'), 1)
@@ -225,6 +226,6 @@ def test_auto_strategy_is_detected_per_board_and_redetected_after_reset():
 
 def test_live_check_accepts_auto_strategy():
     from yys.diagnostics import validate_live_settings
-    settings = load('config.live.toml')
+    settings = load(SAFE_CONFIG)
     auto = replace(settings, personal=replace(settings.personal, strategy='auto'))
     validate_live_settings(auto, find_task('personal'), 1)

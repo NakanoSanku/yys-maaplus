@@ -86,13 +86,9 @@ def test_api_rest_websocket_history_and_static_spa(tmp_path):
         assert ok_res['saved'] is True
         assert Path(ok_res['backup_path']).is_file()
 
-        # History & safe failure asset serving
-        hist = client.get('/api/history').json()['items']
-        assert any(item['run_id'] == 'run123' for item in hist)
-        img_resp = client.get('/api/history/assets/run123/failures/step_01/snap.png')
-        assert img_resp.status_code == 200
-        assert img_resp.content.startswith(b'\x89PNG')
-        assert client.get('/api/history/assets/run123/..%2F..%2Fsecret.txt').status_code in (400, 404)
+        # Run history stays available to the service (feedback bundles), not as a route
+        assert any(item['run_id'] == 'run123' for item in svc.list_history())
+        assert client.get('/api/history').status_code == 404
 
         # Logs query & download + WebSocket live stream
         svc.log_store.append(dev_id, level='INFO', task='单人御魂', message='hello-ws-log')

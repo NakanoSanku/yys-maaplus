@@ -29,7 +29,6 @@ const mocks = vi.hoisted(() => ({
   deletePreset: vi.fn(),
   capture: vi.fn(),
   clearLogs: vi.fn(),
-  listHistory: vi.fn(),
   getConfig: vi.fn(),
   discoverDevices: vi.fn(),
   toast: vi.fn(),
@@ -67,7 +66,6 @@ vi.mock('../api/client', () => ({
     deletePreset: mocks.deletePreset,
     captureScreenshot: mocks.capture,
     clearLogs: mocks.clearLogs,
-    listHistory: mocks.listHistory,
     getConfig: mocks.getConfig,
     discoverDevices: mocks.discoverDevices,
     screenshotUrl: (id: string, v?: string | number) => `/api/devices/${id}/screenshot?v=${v ?? ''}`,
@@ -262,7 +260,6 @@ describe('Mobile layout and LAN pairing flows', () => {
     mocks.getLogs.mockResolvedValue({ entries: [] });
     mocks.connect.mockReturnValue(() => {});
     mocks.capture.mockResolvedValue({ captured: true, skipped: false, captured_at: '2026-11-14T12:05:00+08:00' });
-    mocks.listHistory.mockResolvedValue({ items: [] });
     mocks.getConfig.mockResolvedValue({
       path: 'config.toml',
       exists: true,
@@ -496,26 +493,6 @@ describe('Mobile layout and LAN pairing flows', () => {
 
   it('renders per-row MoreMenu on QueuePanel in phone mode', async () => {
     installViewportMock(360);
-    mocks.listHistory.mockResolvedValue({
-      items: [
-        {
-          id: 'h1',
-          timestamp: '2026-11-14T11:00:00+08:00',
-          task: 'daily',
-          task_name: '一键日常',
-          outcome: 'done',
-          completed: 1,
-          times: 1,
-          device_id: 'd1',
-          device_name: '主机',
-          source: 'queue',
-          run_id: 'r1',
-          report_path: '',
-          error: '',
-          failures: [],
-        },
-      ],
-    });
 
     const onRemove = vi.fn();
     render(
