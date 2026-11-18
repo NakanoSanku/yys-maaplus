@@ -106,11 +106,12 @@ def fight(s, kind, settings, navigator):
                 outcome = result
             yield CONTINUE
             continue
-        scene = navigator.detect(s.tick)
-        if scene in (Scene.BOUNTY_FRAGMENT, Scene.SECRET, Scene.EXPLORE, Scene.COURTYARD):
-            if outcome is not Outcome.NONE:
-                return outcome
-            if now(s.tick) - started > settings.wait_timeout_ms:
+        waiting_for_return = outcome is not Outcome.NONE
+        if waiting_for_return or now(s.tick) - started > settings.wait_timeout_ms:
+            scene = navigator.detect(s.tick)
+            if scene in (Scene.BOUNTY_FRAGMENT, Scene.SECRET, Scene.EXPLORE, Scene.COURTYARD):
+                if waiting_for_return:
+                    return outcome
                 raise RuntimeError('Bounty returned without settlement; attack already recorded')
         if prepare_step(s.tick, prepare, settings.prepare_stable_ms):
             yield CONTINUE

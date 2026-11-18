@@ -606,6 +606,46 @@ def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monke
     assert deadline.read()['reason'] == 'placement confirmed'
 
 
+@pytest.mark.parametrize('settles', [True, False])
+def test_bounty_checks_return_after_settlement_or_wait_timeout(settles, fake_clock):
+    from maaplus import DONE, TaskFailedError, script
+    from yys.handlers.bounty import fight
+    from yys.navigation import Scene
+    from yys.steps import Outcome
+
+    config = replace(Settings().bounty, wait_timeout_ms=1500)
+    frames = [
+        Frame('challenge', evidence(('悬赏封印', '式神碎片挑战')), 'battle'),
+        Frame('battle', after_captures=(2, 'reward' if settles else 'returned')),
+        Frame('reward', evidence(('结算', 'settlements/通用达摩奖励')), 'returned'),
+        Frame('returned'),
+    ]
+    device = FakeDevice(frames, 'challenge', fake_clock)
+    checks = []
+
+    def detect(tick):
+        checks.append((tick.image['frame'], tick.image['capture']))
+        return Scene.EXPLORE if tick.image['frame'] == 'returned' else None
+
+    @script
+    def battle(s):
+        assert (yield from fight(s, 'fragment', config, SimpleNamespace(detect=detect))) is Outcome.SUCCESS
+        yield DONE
+
+    with App.from_runtime(device) as app:
+        app.task('bounty', battle).submit()
+        if settles:
+            app.run(interval=0, raise_on_failure=True)
+        else:
+            with pytest.raises(TaskFailedError, match='Bounty returned without settlement'):
+                app.run(interval=0, raise_on_failure=True)
+
+    assert len(checks) == 1
+    assert checks[0][0] == 'returned'
+    assert checks[0][1] > 4
+    assert [name for name, _ in device.actions] == (['challenge', 'reward'] if settles else ['challenge'])
+
+
 @pytest.mark.parametrize(('opening', 'claim_capture'), [('steady', 2), ('moving', 3), ('late', 4)])
 def test_bounty_claim_checks_stable_button_before_the_settle_deadline(opening, claim_capture, fake_clock):
     from yys.handlers.bounty import BountyHandler

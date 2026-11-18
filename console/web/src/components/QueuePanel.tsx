@@ -18,6 +18,7 @@ import { ArrowDown, ArrowUp, ChevronRight, Layers, ListFilter, Pencil, Plus, Rep
 import type { PresetItemSpec, QueueEdit, QueueItem, QueuePreset, TaskCatalogEntry } from '../api/types';
 import { QUEUE_STATUS_META, formatActionableError } from '../utils/labels';
 import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } from './BarrierCardPriorityField';
+import { FailureScreenshotButton, failureScreenshotUrl } from './FailureScreenshotButton';
 
 
 const LazyQueueDialogs = lazy(() => import('./QueueDialogs'));
@@ -77,7 +78,8 @@ function queueResultStatus(item: QueueItem) {
   return item.status === 'skipped' && item.error === 'skipped by user' ? { ...meta, label: '手动跳过' } : meta;
 }
 
-function QueueResultDialog({ item, counted, onClose, onOpenLogs, onRetry, retryDisabled }: {
+function QueueResultDialog({ deviceId, item, counted, onClose, onOpenLogs, onRetry, retryDisabled }: {
+  deviceId: string;
   item: QueueItem;
   counted: boolean;
   onClose: () => void;
@@ -98,6 +100,7 @@ function QueueResultDialog({ item, counted, onClose, onOpenLogs, onRetry, retryD
   const target = item.progress_target;
   const progress = target != null && target > 0 ? `${item.completed} / ${target} 次` : `${item.completed} 次`;
   const showLogs = onOpenLogs && Boolean(item.started_at);
+  const screenshot = item.status === 'failed' ? failureScreenshotUrl(deviceId, item.run_id, item.report_path) : '';
   const handleOpenChange = (open: boolean) => {
     if (!open && !retrying) onClose();
   };
@@ -123,6 +126,7 @@ function QueueResultDialog({ item, counted, onClose, onOpenLogs, onRetry, retryD
           <div className="queue-result-detail">
             <Badge label={meta.label} variant={meta.badgeVariant} />
             {message && <p className="queue-result-message">{message}</p>}
+            {screenshot && <FailureScreenshotButton src={screenshot} closeLabel="返回结果" isDisabled={retrying} />}
             {(dates.length > 0 || duration || counted || item.group_name || cardTypes?.length) && (
               <dl className="queue-result-facts">
                 {counted && <div><dt>完成进度</dt><dd>{progress}</dd></div>}
@@ -201,25 +205,26 @@ export interface QueuePanelProps {
     task: string,
     times: number | null,
     options?: Record<string, unknown>,
-  ) => Promise<void> | void;
+  ) => Promise<QueueItem | void> | void;
   onReorder: (orderedIds: string[]) => Promise<void> | void;
   onMove?: (itemId: string, position: number) => Promise<void> | void;
   onPrioritize?: (itemId: string) => Promise<void> | void;
   onRemove: (itemId: string) => Promise<void> | void;
   onRetry: (itemId: string) => Promise<boolean | void> | void;
   onOpenLogs?: (task: string, problemsOnly: boolean, runId?: string) => void;
-  onUpdate?: (itemId: string, patch: QueueEdit) => Promise<void> | void;
+  onUpdate?: (itemId: string, patch: QueueEdit) => Promise<QueueItem | void> | void;
   onRepeat?: (itemIds: string[], rounds: number) => Promise<void> | void;
   onEndLoops?: () => Promise<void> | void;
   onClearFinished: () => Promise<void> | void;
   onClearAll?: () => Promise<void> | void;
-  onApplyPreset: (presetId: string) => Promise<void> | void;
+  onApplyPreset: (presetId: string) => Promise<QueueItem | void> | void;
   onSavePreset: (name: string, items: PresetItemSpec[], rounds?: number) => Promise<void> | void;
   onDeletePreset: (presetId: string) => Promise<void> | void;
 }
 
 export function QueuePanel({
   ref,
+  deviceId,
   items,
   currentItem,
   tasks,
@@ -258,9 +263,9 @@ export function QueuePanel({
   const updatePhoneFilters = phoneFilters?.update ?? setLocalFilters;
   const phoneToolsRef = useRef<HTMLDivElement>(null);
   const currentRowRef = useRef<HTMLDivElement>(null);
-  const retriedRowRef = useRef<HTMLDivElement>(null);
-  const retryFocusPending = useRef(false);
-  const [retriedId, setRetriedId] = useState<string | null>(null);
+  const revealedRowRef = useRef<HTMLDivElement>(null);
+  const revealFocusPending = useRef(false);
+  const [revealedId, setRevealedId] = useState<string | null>(null);
   const pendingLocation = useRef<QueueItem | null>(null);
   const moveFeedback = useRef<(() => void) | null>(null);
   const term = isPhone ? search.trim().toLowerCase() : '';
@@ -311,12 +316,12 @@ export function QueuePanel({
     () => term ? currentItems.filter((item) => queueSearchLabels(item).some((label) => label.includes(term))) : currentItems,
     [currentItems, term],
   );
-  const clearRetryLocation = () => {
-    retryFocusPending.current = false;
-    setRetriedId(null);
+  const clearRevealedTask = () => {
+    revealFocusPending.current = false;
+    setRevealedId(null);
   };
   const changeSearch = (value: string) => {
-    clearRetryLocation();
+    clearRevealedTask();
     updatePhoneFilters((filters) => ({
       ...filters, search: value, currentLimit: PHONE_QUEUE_BATCH, resultLimit: PHONE_QUEUE_BATCH,
     }));
@@ -328,12 +333,24 @@ export function QueuePanel({
     }
     return { ...filters, phoneView: 'current' };
   });
+  const locateQueuedItem = (item: QueueItem) => {
+    revealFocusPending.current = true;
+    setRevealedId(item.id);
+    revealCurrent(item);
+  };
+  const revealAddition = (item: QueueItem | void) => {
+    if (!isPhone) return;
+    if (item?.id) locateQueuedItem(item);
+    else updatePhoneFilters((filters) => ({ ...filters, phoneView: null }));
+  };
   const retryFromPhone = async (item: QueueItem) => {
     if (await onRetry(item.id) === false) return false;
-    retryFocusPending.current = true;
-    setRetriedId(item.id);
-    revealCurrent({ ...item, status: 'pending', group_name: '' });
+    locateQueuedItem({ ...item, status: 'pending', group_name: '' });
     return true;
+  };
+  const updateQueueItem = async (id: string, patch: QueueEdit) => {
+    const saved = await onUpdate?.(id, patch);
+    if (isPhone && saved) locateQueuedItem(saved);
   };
   useImperativeHandle(ref, () => ({
     locateCurrent(item) {
@@ -354,22 +371,23 @@ export function QueuePanel({
     }
   }, [currentItem, showResults, term]);
   useLayoutEffect(() => {
-    if (selectedResult || showResults || !retryFocusPending.current || !retriedRowRef.current) return;
-    // Let the result sheet restore focus before moving focus to the queued task.
+    if (addOpen || presetModal || management || selectedResult || showResults
+        || !revealFocusPending.current || !revealedRowRef.current) return;
+    // Let the closing dialog restore focus first.
     const frame = requestAnimationFrame(() => {
-      if (!retriedRowRef.current) return;
-      retryFocusPending.current = false;
-      focusQueueTarget(retriedRowRef.current);
+      if (!revealedRowRef.current) return;
+      revealFocusPending.current = false;
+      focusQueueTarget(revealedRowRef.current);
     });
     return () => cancelAnimationFrame(frame);
-  }, [retriedId, selectedResult, showResults, matchingCurrent]);
+  }, [addOpen, presetModal, management, revealedId, selectedResult, showResults, matchingCurrent]);
 
   const availableCount = showResults ? results.length : matchingCurrent.length;
   let visibleItems = items;
   if (isPhone) {
     visibleItems = showResults
       ? results.slice(0, resultLimit).map(({ item }) => item)
-      : matchingCurrent.filter((item, index) => index < currentLimit || item.status !== 'pending' || item.id === retriedId);
+      : matchingCurrent.filter((item, index) => index < currentLimit || item.status !== 'pending' || item.id === revealedId);
   }
   const hasMore = isPhone && availableCount > visibleItems.length;
   const showPhoneSearch = isPhone && (items.length > PHONE_QUEUE_BATCH || search !== '');
@@ -466,7 +484,7 @@ export function QueuePanel({
             <div className="queue-phone-views">
               <SegmentedControl label="队列视图" value={showResults ? 'finished' : 'current'}
                 onChange={(value) => {
-                  clearRetryLocation();
+                  clearRevealedTask();
                   updatePhoneFilters((filters) => ({ ...filters, phoneView: value === 'finished' ? 'finished' : 'current' }));
                 }}>
                 <SegmentedControlItem value="current" label={`当前任务 ${currentItems.length}`} />
@@ -516,7 +534,7 @@ export function QueuePanel({
             const isCurrentAttempt = running && currentItem?.id === item.id && currentItem.attempt_id === item.attempt_id;
             const progress = isCurrentAttempt && item.attempt_id ? currentItem : item;
             const locatable = isPhone && isCurrentAttempt;
-            const retried = isPhone && !showResults && item.id === retriedId;
+            const revealed = isPhone && !showResults && item.id === revealedId;
             const meta = queueResultStatus(item);
             const skipped = item.status === 'skipped';
             const manualSkip = skipped && item.error === 'skipped by user';
@@ -540,7 +558,7 @@ export function QueuePanel({
               <span className="queue-row-title-line">
                 <span className="queue-row-name">{item.task_name}</span>
                 <Badge label={meta.label} variant={meta.badgeVariant} />
-                {(term || retried) && pendingIdx >= 0 && <span className="console-muted">队列第 {pendingIdx + 1} 项</span>}
+                {(term || revealed) && pendingIdx >= 0 && <span className="console-muted">队列第 {pendingIdx + 1} 项</span>}
                 {cardOrder && !resultMessage && <span className="console-muted">{cardOrder}</span>}
                 {(!oneTimeTasks.has(item.task) || (progress.progress_target ?? 0) > 1) && <span className="console-muted">
                   {item.status === 'pending'
@@ -573,13 +591,13 @@ export function QueuePanel({
             </>;
             return (
               <div key={item.id} className="queue-row" data-status={item.status} data-testid={`queue-item-${item.id}`}
-                ref={locatable || retried ? (node) => {
+                ref={locatable || revealed ? (node) => {
                   if (locatable) currentRowRef.current = node;
-                  if (retried) retriedRowRef.current = node;
+                  if (revealed) revealedRowRef.current = node;
                 } : undefined}
-                tabIndex={locatable || retried ? -1 : undefined}
-                role={locatable || retried ? 'group' : undefined}
-                aria-label={locatable || retried ? `${item.task_name}，${meta.label}` : undefined}>
+                tabIndex={locatable || revealed ? -1 : undefined}
+                role={locatable || revealed ? 'group' : undefined}
+                aria-label={locatable || revealed ? `${item.task_name}，${meta.label}` : undefined}>
                 {showResults ? (
                   <button type="button" className="queue-result-open" aria-haspopup="dialog"
                     aria-label={`查看 ${item.task_name} 运行结果，${meta.label}`} onClick={() => setSelectedResult(item)}>
@@ -733,10 +751,10 @@ export function QueuePanel({
         </Suspense>
       ) : management && <QueueManagementDialog
         mode={management} items={items} tasks={tasks} isPhone={isPhone}
-        onClose={() => setManagement(null)} onUpdate={onUpdate} onRepeat={onRepeat} />}
+        onClose={() => setManagement(null)} onUpdate={updateQueueItem} onRepeat={onRepeat} />}
       {selectedResult && (
         <Suspense fallback={null}>
-          <QueueResultDialog item={selectedResult} onClose={() => setSelectedResult(null)}
+          <QueueResultDialog deviceId={deviceId} item={selectedResult} onClose={() => setSelectedResult(null)}
             counted={!oneTimeTasks.has(selectedResult.task) || (selectedResult.progress_target ?? 0) > 1}
             onOpenLogs={onOpenLogs} retryDisabled={!canRetryResult}
             onRetry={selectedResult.status === 'failed' ? () => retryFromPhone(selectedResult) : undefined} />
@@ -755,12 +773,10 @@ export function QueuePanel({
             savablePresetItems={savablePresetItems}
             isPhone={isPhone}
             onEnqueue={async (task, times, options) => {
-              await onEnqueue(task, times, options);
-              if (isPhone) updatePhoneFilters((filters) => ({ ...filters, phoneView: null }));
+              revealAddition(await onEnqueue(task, times, options));
             }}
             onApplyPreset={async (presetId) => {
-              await onApplyPreset(presetId);
-              if (isPhone) updatePhoneFilters((filters) => ({ ...filters, phoneView: null }));
+              revealAddition(await onApplyPreset(presetId));
             }}
             onSavePreset={onSavePreset}
             onDeletePreset={onDeletePreset}

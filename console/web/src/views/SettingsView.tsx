@@ -71,6 +71,7 @@ export function SettingsView({
   const [selectedTab, setTab] = useState<SettingsTabKey>(
     availableTabs.some(({ value }) => value === initialTab) ? initialTab : 'devices',
   );
+  const [notificationHasDraft, setNotificationHasDraft] = useState(false);
   const tab = availableTabs.some(({ value }) => value === selectedTab) ? selectedTab : 'devices';
   const selectTab = (next: string) => setTab(next as SettingsTabKey);
 
@@ -119,9 +120,9 @@ export function SettingsView({
         />
       )}
 
-      {tab === 'notifications' && canConfigureNotifications && (
+      {canConfigureNotifications && (tab === 'notifications' || notificationHasDraft) && (
         <Suspense fallback={<Card padding={4}><span className="console-muted">正在加载消息推送设置…</span></Card>}>
-          <LazyNotificationsTab />
+          <LazyNotificationsTab active={tab === 'notifications'} onDraftChange={setNotificationHasDraft} />
         </Suspense>
       )}
 

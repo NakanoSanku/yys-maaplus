@@ -200,6 +200,60 @@ def test_hero_skill_retries_a_missed_reward_tap_and_confirms_only_after_selectio
     ]
 
 
+@pytest.mark.parametrize('resolves', [False, True])
+def test_hero_skill_waits_for_reward_submission_without_more_input(fake_clock, resolves):
+    from yys.handlers.dungeon import Hook
+    from yys.handlers.hero_skill import SkillHook
+
+    covered = evidence(('英杰技能本', '技能确定'), ('hero_skill_upgrade', '首张奖励提交中'))
+    device = FakeDevice([
+        Frame('submitting', covered, after_captures=(6, 'returned') if resolves else None),
+        Frame('returned'),
+    ], 'submitting', fake_clock)
+    hook = SkillHook('英杰技能本', replace(Settings().hero_skill, wait_timeout_ms=4000))
+
+    @script
+    def run(session):
+        assert (yield from hook.dialog(session, Phase.RESULT)) is Hook.HANDLED
+        assert session.tick.image['frame'] == 'returned'
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('英杰技能本', run, retries=0).submit()
+        if resolves:
+            app.run(interval=0, raise_on_failure=True)
+            assert device.captures == 7
+        else:
+            with pytest.raises(TaskFailedError, match='英杰技能奖励提交后未确认结果'):
+                app.run(interval=0, raise_on_failure=True)
+
+    assert not device.actions
+
+
+def test_hero_skill_uses_the_first_confirmed_choice_after_loading(fake_clock):
+    from yys.handlers.hero_skill import SkillHook
+
+    confirm = evidence(('英杰技能本', '技能确定'))
+    device = FakeDevice([
+        Frame('loading', confirm, after_captures=(1, 'choice')),
+        Frame('choice', confirm | evidence(('hero_skill_upgrade', '首张奖励未选')), 'selected'),
+        Frame('selected', confirm | evidence(('hero_skill_upgrade', '首张奖励已选')), 'returned'),
+        Frame('returned'),
+    ], 'loading', fake_clock)
+    hook = SkillHook('英杰技能本', Settings().hero_skill)
+
+    @script
+    def run(session):
+        yield from hook.dialog(session, Phase.RESULT)
+
+    with App.from_runtime(device) as app:
+        app.task('英杰技能本', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert device.acted == {2, 3}
+    assert [frame for frame, _ in device.actions] == ['choice', 'selected']
+
+
 @pytest.mark.parametrize('deployed', [True, False])
 def test_secret_preparation_verifies_the_deployed_row_before_releasing_the_drum(fake_clock, deployed):
     from yys.handlers.secret import deploy_ready_preset

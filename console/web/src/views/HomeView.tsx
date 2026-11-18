@@ -72,17 +72,17 @@ export interface HomeViewProps {
     task: string,
     times: number | null,
     options?: Record<string, unknown>,
-  ) => Promise<void> | void;
+  ) => Promise<QueueItem | void> | void;
   onReorderQueue: (deviceId: string, orderedIds: string[]) => Promise<void> | void;
   onMoveQueueItem?: (deviceId: string, itemId: string, position: number) => Promise<void> | void;
   onPrioritizeQueueItem?: (deviceId: string, itemId: string) => Promise<void> | void;
   onRemoveQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
   onRetryQueueItem: (deviceId: string, itemId: string) => Promise<boolean | void> | void;
-  onUpdateQueueItem?: (deviceId: string, itemId: string, patch: QueueEdit) => Promise<void> | void;
+  onUpdateQueueItem?: (deviceId: string, itemId: string, patch: QueueEdit) => Promise<QueueItem | void> | void;
   onRepeatQueue?: (deviceId: string, itemIds: string[], rounds: number) => Promise<void> | void;
   onEndQueueLoops?: (deviceId: string) => Promise<void> | void;
   onClearQueue: (deviceId: string, onlyFinished: boolean) => Promise<void> | void;
-  onApplyPreset: (deviceId: string, presetId: string) => Promise<void> | void;
+  onApplyPreset: (deviceId: string, presetId: string) => Promise<QueueItem | void> | void;
   onSavePreset: (name: string, items: PresetItemSpec[], rounds?: number) => Promise<void> | void;
   onDeletePreset: (presetId: string) => Promise<void> | void;
   onCaptureScreenshot: (deviceId: string) => Promise<void> | void;

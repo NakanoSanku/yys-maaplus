@@ -607,7 +607,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     setLogSelection((current) => current?.deviceId === logDeviceId ? { ...current, allRuns: true } : current);
   };
 
-  const withBusyDevice = async (deviceId: string, fn: () => Promise<void>) => {
+  const withBusyDevice = async <T,>(deviceId: string, fn: () => Promise<T>) => {
     const adjust = (delta: number) => setBusyDevices((previous) => {
       const next = new Map(previous);
       const count = (next.get(deviceId) ?? 0) + delta;
@@ -617,13 +617,13 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     });
     adjust(1);
     try {
-      await fn();
+      return await fn();
     } finally {
       adjust(-1);
     }
   };
 
-  const runDeviceOp = async (deviceId: string, fn: () => Promise<void>) => {
+  const runDeviceOp = async (deviceId: string, fn: () => Promise<unknown>) => {
     try {
       await withBusyDevice(deviceId, fn);
     } catch (err) {
@@ -667,6 +667,20 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     });
   };
 
+  const finishQueueAddition = async (deviceId: string, item: QueueItem | undefined, subject: '任务' | '方案') => {
+    // The response identifies added tasks. The queue event or refresh gives the full list.
+    if (!currentQueues.current[deviceId]?.some((row) => row.id === item?.id)) {
+      try {
+        await refreshQueue(deviceId);
+      } catch (error) {
+        reportDeviceReadFailure(error, `${subject}已加入，队列暂未刷新`);
+        return item;
+      }
+    }
+    notify(`${subject}已加入队列`);
+    return item;
+  };
+
   const handleEnqueue = (
     deviceId: string,
     task: string,
@@ -674,29 +688,23 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     options?: Record<string, unknown>,
   ) => withBusyDevice(deviceId, async () => {
     const { item } = await consoleApi.enqueue(deviceId, { task, times, options });
-    // The queue event also covers plans that expand into several items.
-    if (!currentQueues.current[deviceId]?.some((row) => row.id === item?.id)) {
-      try {
-        await refreshQueue(deviceId);
-      } catch (error) {
-        reportDeviceReadFailure(error, '任务已加入，队列暂未刷新');
-        return;
-      }
-    }
-    notify('已加入任务队列');
+    return finishQueueAddition(deviceId, item, '任务');
   });
 
   const sendQueueUpdate = async (deviceId: string, request: () => Promise<{ items: QueueItem[] }>) => {
     const before = currentQueues.current[deviceId];
     const { items } = await request();
     if (!connectedRef.current || currentQueues.current[deviceId] === before) updateQueue(deviceId, items);
+    return items;
   };
 
   const handleReorderQueue = (deviceId: string, orderedIds: string[]) =>
     runDeviceOp(deviceId, () => sendQueueUpdate(deviceId, () => consoleApi.reorderQueue(deviceId, orderedIds)));
 
   const handleMoveQueueItem = (deviceId: string, itemId: string, position: number) =>
-    withBusyDevice(deviceId, () => sendQueueUpdate(deviceId, () => consoleApi.moveQueueItem(deviceId, itemId, position)));
+    withBusyDevice(deviceId, async () => {
+      await sendQueueUpdate(deviceId, () => consoleApi.moveQueueItem(deviceId, itemId, position));
+    });
 
   const handlePrioritizeQueueItem = async (deviceId: string, itemId: string) => {
     await runDeviceOp(deviceId, async () => {
@@ -725,8 +733,9 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
   const handleUpdateQueueItem = (deviceId: string, itemId: string, patch: QueueEdit) =>
     withBusyDevice(deviceId, async () => {
-      await sendQueueUpdate(deviceId, () => consoleApi.updateQueueItem(deviceId, itemId, patch));
+      const items = await sendQueueUpdate(deviceId, () => consoleApi.updateQueueItem(deviceId, itemId, patch));
       notify('队列任务已修改');
+      return items.find((item) => item.id === itemId);
     });
 
   const handleRepeatQueue = (deviceId: string, itemIds: string[], rounds: number) =>
@@ -750,8 +759,8 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
   const handleApplyPreset = (deviceId: string, presetId: string) =>
     withBusyDevice(deviceId, async () => {
-      await sendQueueUpdate(deviceId, () => consoleApi.applyPreset(deviceId, presetId));
-      notify('方案已加入队列');
+      const { items } = await consoleApi.applyPreset(deviceId, presetId);
+      return finishQueueAddition(deviceId, items[0], '方案');
     });
 
   const handleSavePreset = async (name: string, items: PresetItemSpec[], rounds = 1) => {

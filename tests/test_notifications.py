@@ -39,6 +39,17 @@ def test_wxpusher_checks_recipient_result_without_echoing_provider_text(monkeypa
     assert config.token not in repr(config)
 
 
+@pytest.mark.parametrize('separator', [',', '，', ';', '；'])
+def test_wxpusher_rejects_multiple_recipients_before_network_request(monkeypatch, separator):
+    def unexpected_request(*args):
+        pytest.fail('Invalid credentials reached the network transport')
+
+    monkeypatch.setattr(notifications, '_post_json', unexpected_request)
+    config = PushConfig(token='fixture-token', uid=f'UID_first{separator}UID_second')
+    with pytest.raises(ValueError, match='请填写单个接收人 UID'):
+        send_push(config, '测试', '正文')
+
+
 def test_config_is_write_only_and_test_uses_saved_credentials(tmp_path, monkeypatch):
     requests = []
     monkeypatch.setattr(notifications, '_post_json',

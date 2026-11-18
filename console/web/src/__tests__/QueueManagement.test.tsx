@@ -68,6 +68,58 @@ describe('queue editing and repeat controls', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it('locates an edited phone task beyond the first page after its name changes', async () => {
+    const waiting = Array.from({ length: 24 }, (_, index) => item(`mail-${index}`, { task: 'mail', task_name: '领取邮箱', times: 1 }));
+    const saved = item('a', { task: 'digui', task_name: '地域鬼王', times: 3 });
+    const update = vi.fn().mockResolvedValue(saved);
+    const props = { isPhone: true, onUpdate: update, tasks: [...tasks, { ...tasks[0], key: 'digui', name: '地域鬼王' }] };
+    const view = render(panel({ ...props, items: [...waiting, item('a', { times: 3 })] }));
+    const search = screen.getByRole('textbox', { name: '搜索队列' });
+    fireEvent.change(search, { target: { value: '单人副本' } });
+    fireEvent.click(screen.getByRole('button', { name: '操作 单人副本' }));
+    const menu = within(await screen.findByRole('dialog', { name: '操作 单人副本' }));
+    fireEvent.click(menu.getByRole('button', { name: '修改设置' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '修改队列任务' }));
+    fireEvent.click(dialog.getByRole('button', { name: /任务类型/ }));
+    const taskSearch = await screen.findByPlaceholderText('搜索任务名称');
+    fireEvent.change(taskSearch, { target: { value: '地域' } });
+    fireEvent.click(await screen.findByRole('option', { name: '地域鬼王' }));
+    fireEvent.click(dialog.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith('a', { task: 'digui', times: 3 }));
+    view.rerender(panel({ ...props, items: [...waiting, saved] }));
+
+    const row = screen.getByTestId('queue-item-a');
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(row).toHaveTextContent('地域鬼王');
+    expect(row).toHaveTextContent('队列第 25 项');
+    expect(search).toHaveValue('');
+    expect(screen.queryByTestId('queue-item-mail-20')).not.toBeInTheDocument();
+  });
+
+  it('brings an added phone task into view from a filtered results list', async () => {
+    const previous = [item('finished', { status: 'done' }), ...Array.from({ length: 25 }, (_, index) => item(`waiting-${index}`))];
+    const added = item('mail-new', { task: 'mail', task_name: '领取邮箱', times: 1 });
+    const enqueue = vi.fn().mockResolvedValue(added);
+    const props = { isPhone: true, onEnqueue: enqueue };
+    const view = render(panel({ ...props, items: previous }));
+    fireEvent.click(screen.getByRole('radio', { name: '已结束 1' }));
+    const search = screen.getByRole('textbox', { name: '搜索队列' });
+    fireEvent.change(search, { target: { value: '单人副本' } });
+    fireEvent.click(screen.getByRole('button', { name: '添加任务' }));
+    const picker = within(await screen.findByTestId('add-task-dialog'));
+    fireEvent.change(picker.getByRole('textbox', { name: '搜索任务' }), { target: { value: '领取邮箱' } });
+    fireEvent.click(picker.getByRole('button', { name: '加入队列' }));
+    await waitFor(() => expect(enqueue).toHaveBeenCalledExactlyOnceWith('mail', 1, {}));
+    view.rerender(panel({ ...props, items: [...previous, added] }));
+
+    const row = await screen.findByTestId('queue-item-mail-new');
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(search).toHaveValue('');
+    expect(screen.getByRole('radio', { name: '当前任务 26' })).toHaveAttribute('aria-checked', 'true');
+    expect(row).toHaveTextContent('队列第 26 项');
+    expect(screen.queryByTestId('queue-item-waiting-24')).not.toBeInTheDocument();
+  });
+
   it('moves a filtered phone task by its position in the whole waiting queue', async () => {
     const move = vi.fn().mockRejectedValueOnce(new Error('暂时无法保存队列')).mockResolvedValueOnce(undefined);
     const dismiss = vi.fn();

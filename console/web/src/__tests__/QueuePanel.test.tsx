@@ -429,7 +429,8 @@ describe('QueuePanel', () => {
   it('opens the full message of a failed phone result with its confirmed progress', async () => {
     const openLogs = vi.fn();
     const failed = { ...SAMPLE_ITEMS[0], task: 'solo', task_name: '单人副本', completed: 3, progress_target: 8,
-      error: '返回挑战页后未见结算。请核对最后一张画面。', run_id: 'isolated-run', started_at: '2026-11-19T08:00:00Z' };
+      error: '返回挑战页后未见结算。请核对最后一张画面。', run_id: 'isolated-run', started_at: '2026-11-19T08:00:00Z',
+      report_path: 'runs/previous-run/failures/结算超时/summary.md' };
     render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
       items={[failed]} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
       onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()} onOpenLogs={openLogs} onClearFinished={vi.fn()}
@@ -439,8 +440,33 @@ describe('QueuePanel', () => {
     expect(detail.getByText(failed.error)).toBeInTheDocument();
     expect(detail.getByText('3 / 8 次')).toBeInTheDocument();
     expect(detail.queryByText('结束时间')).not.toBeInTheDocument();
+    expect(detail.queryByRole('button', { name: '查看故障截图' })).not.toBeInTheDocument();
     fireEvent.click(detail.getByRole('button', { name: '查看本次日志' }));
     expect(openLogs).toHaveBeenCalledWith('单人副本', true, 'isolated-run');
+  });
+
+  it('opens the screenshot from the failed phone result and returns to that result', async () => {
+    const failed: QueueItem = { ...SAMPLE_ITEMS[0], status: 'failed', error: '结算超时', run_id: 'failed-run',
+      report_path: 'runs/failed-run/failures/结算未确认/summary.md' };
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+      items={[failed]} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
+      onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()} onClearFinished={vi.fn()}
+      onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} /></Theme>);
+    fireEvent.click(screen.getByRole('button', { name: `查看 ${failed.task_name} 运行结果，失败` }));
+    const resultName = `${failed.task_name}运行结果`;
+    const detail = await screen.findByRole('dialog', { name: resultName });
+    expect(screen.queryByRole('img', { name: '故障截图' })).not.toBeInTheDocument();
+    fireEvent.click(within(detail).getByRole('button', { name: '查看故障截图' }));
+
+    const viewer = within(await screen.findByRole('dialog', { name: '故障截图' }));
+    const url = new URL(viewer.getByRole('img', { name: '故障截图' }).getAttribute('src')!, 'http://localhost');
+    expect(url.pathname).toBe('/api/devices/dev1/logs/failure-image');
+    expect(url.searchParams.get('run_id')).toBe('failed-run');
+    expect(url.searchParams.get('report_id')).toBe('结算未确认');
+    fireEvent.click(viewer.getByRole('button', { name: '返回结果' }));
+    expect(screen.queryByRole('dialog', { name: '故障截图' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: resultName })).toBe(detail);
+    expect(within(detail).getByText(failed.error)).toBeInTheDocument();
   });
 
   it('retries from the phone result, keeping the detail open when queueing fails', async () => {

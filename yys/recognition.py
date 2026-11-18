@@ -24,6 +24,7 @@ _PROJECTION_MIN_AREA = {
     **{name: 200_000 for name in _PREPARATION_TEMPLATES},
 }
 _PROJECTION_WEIGHTS = 9, 10, 4
+_PROJECTION_CHANNELS = np.asarray(_PROJECTION_WEIGHTS, dtype=np.uint16)
 _PROJECTION_NORM_SQUARED = sum(weight * weight for weight in _PROJECTION_WEIGHTS)
 _NORMALIZED_CCOEFF = 5
 
@@ -235,11 +236,7 @@ def color_check(image, template, box, tolerance=30, samples=1, ratio=.7):
 
 
 def _project_bgr(image):
-    blue, green, red = _PROJECTION_WEIGHTS
-    projected = image[..., 0].astype(np.uint16) * blue
-    projected += image[..., 1].astype(np.uint16) * green
-    projected += image[..., 2].astype(np.uint16) * red
-    return projected
+    return np.matmul(image, _PROJECTION_CHANNELS, dtype=np.uint16, casting='unsafe')
 
 
 def _integral_image(image):
@@ -315,10 +312,10 @@ class _ProjectedTemplate:
         frame = project_frame(image, self.fft_shape)
         height, width = self.height, self.width
         count = height * width
-        spectrum = frame.spectrum * self.spectrum
-        covariance = np.fft.irfft2(spectrum, s=self.fft_shape, axes=(0, 1))
-        # Each retained window lies fully inside the image, so it cannot wrap.
-        covariance = covariance[:image.shape[0] - height + 1, :image.shape[1] - width + 1]
+        rows, columns = image.shape[0] - height + 1, image.shape[1] - width + 1
+        # The horizontal inverse transform only needs rows with a complete template window.
+        vertical = np.fft.ifft(frame.spectrum * self.spectrum, axis=0)
+        covariance = np.fft.irfft(vertical[:rows], n=self.fft_shape[1], axis=1)[:, :columns]
         covariance += count  # Allow transform round-off in the scaled covariance.
         np.maximum(covariance, 0, out=covariance)
         np.square(covariance, out=covariance)

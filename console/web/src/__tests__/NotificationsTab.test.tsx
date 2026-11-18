@@ -3,7 +3,9 @@ import { Theme } from '@astryxdesign/core/theme';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultThemeSlug, themes } from '../../astryx-themes.js';
 import type { NotificationSettings } from '../api/types';
+import { DEFAULT_UI_CONFIG } from '../guide/defaults';
 import NotificationsTab from '../views/NotificationsTab';
+import SettingsView from '../views/SettingsView';
 
 const api = vi.hoisted(() => ({
   getNotificationSettings: vi.fn(),
@@ -87,5 +89,50 @@ describe('设置 → 消息推送', () => {
       enabled: false, provider: 'pushplus', token: 'fixture-plus', uid: '', on_success: true, on_failure: true,
     });
     expect(screen.getByLabelText('pushplus Token')).toHaveValue('');
+  });
+
+  it('keeps an inactive provider draft when switching settings categories', async () => {
+    api.getNotificationSettings.mockResolvedValue({ ...DEFAULT, has_token: true, uid: 'UID_saved' });
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light">
+      <SettingsView initialTab="notifications" devices={[]} tasks={[]} uiConfig={DEFAULT_UI_CONFIG} wsConnected
+        onRefresh={vi.fn()} onOpenDeviceOnHome={vi.fn()} onUiConfigSaved={vi.fn()}
+        onReopenGuide={vi.fn()} onResetTips={vi.fn()} onNotify={vi.fn()} />
+    </Theme>);
+    await screen.findByLabelText('WxPusher AppToken');
+
+    async function choose(name: string) {
+      fireEvent.click(screen.getByRole('combobox', { name: '推送服务' }));
+      fireEvent.click(await screen.findByRole('option', { name }));
+    }
+
+    await choose('pushplus（推送加）');
+    fireEvent.change(screen.getByLabelText('pushplus Token'), { target: { value: 'fixture-draft' } });
+    await choose('WxPusher');
+    fireEvent.click(screen.getByRole('button', { name: '关于' }));
+    expect(screen.queryByLabelText('WxPusher AppToken')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '消息推送' }));
+
+    await choose('pushplus（推送加）');
+    expect(screen.getByLabelText('pushplus Token')).toHaveValue('fixture-draft');
+    expect(api.getNotificationSettings).toHaveBeenCalledOnce();
+  });
+
+  it('allows saving again after replacing a pasted list of UIDs with one UID', async () => {
+    api.getNotificationSettings.mockResolvedValue({ ...DEFAULT, has_token: true });
+    api.saveNotificationSettings.mockResolvedValue({ ...DEFAULT, has_token: true, uid: 'UID_first' });
+    renderTab();
+    const uid = await screen.findByLabelText('接收人 UID');
+    const save = screen.getByRole('button', { name: '保存设置' });
+    fireEvent.change(uid, { target: { value: 'UID_first，UID_second' } });
+    expect(screen.getByText('请填写单个接收人 UID')).toBeInTheDocument();
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    expect(api.saveNotificationSettings).not.toHaveBeenCalled();
+
+    fireEvent.change(uid, { target: { value: 'UID_first' } });
+    fireEvent.click(save);
+    await screen.findByText('推送设置已保存');
+    expect(api.saveNotificationSettings).toHaveBeenCalledExactlyOnceWith({
+      enabled: false, provider: 'wxpusher', uid: 'UID_first', on_success: true, on_failure: true,
+    });
   });
 });

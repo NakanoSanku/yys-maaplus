@@ -1,5 +1,5 @@
 import { copyText } from '../utils/clipboard';
-import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -9,6 +9,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Download, SlidersHorizontal } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import { FeedbackButton } from './FeedbackButton';
+import { FailureScreenshotButton, failureScreenshotUrl } from './FailureScreenshotButton';
 import type { LogEntry } from '../api/types';
 import type { LogHistoryState } from '../hooks/useConsoleLogs';
 
@@ -18,7 +19,6 @@ const FALLBACK_VIEWPORT_HEIGHT = 440;
 const MOBILE_PAGE_SIZE = 200;
 const PROBLEM_LEVELS = ['WARNING', 'ERROR', 'CRITICAL'];
 const PROBLEMS = PROBLEM_LEVELS.join(',');
-const LazyScreenshotFullscreenDialog = lazy(() => import('./ScreenshotFullscreenDialog'));
 
 export interface LogFocus {
   task: string;
@@ -67,22 +67,6 @@ function FailureImagePreview({ src }: { src: string }) {
     {state === 'visible' && <img className="log-failure-image" src={src} alt="故障截图"
       onError={() => setState('unavailable')} />}
     {state === 'unavailable' && <p role="status">故障截图暂不可用</p>}
-  </>;
-}
-
-function MobileFailureImage({ src }: { src: string }) {
-  const [open, setOpen] = useState(false);
-  return <>
-    <div className="console-row log-failure-actions">
-      <Button label="查看故障截图" variant="secondary" size="md" className="touch-target-btn"
-        aria-haspopup="dialog" onClick={() => setOpen(true)} />
-    </div>
-    {open && (
-      <Suspense fallback={null}>
-        <LazyScreenshotFullscreenDialog isOpen onOpenChange={setOpen} isPhone imageUrl={src}
-          title="故障截图" imageAlt="故障截图" closeLabel="返回日志" imageErrorMessage="故障截图暂不可用" />
-      </Suspense>
-    )}
   </>;
 }
 
@@ -345,17 +329,18 @@ export function VirtualizedLogPane({
   const searchTerm = searchText.trim();
   const hasActiveFilter = levelFilter !== 'ALL' || taskFilter !== 'ALL' || searchTerm.length > 0;
   const onlyProblems = levelFilter === PROBLEMS;
+  const selectorLayout = isPhone ? {
+    size: 'md' as const,
+    width: '100%',
+    presentation: 'bottom-sheet' as const,
+    renderOption: (option: { label?: string }) => <span className="phone-selector-option-label">{option.label}</span>,
+  } : { size: 'sm' as const };
   const mobileFilterSummary = isPhone && !filtersExpanded ? [
     levelFilter !== 'ALL' && !onlyProblems && LEVEL_LABELS[levelFilter],
     taskFilter !== 'ALL' && !(runId && taskFilter === focus?.task) && taskFilter,
     searchTerm && `“${searchTerm}”`,
   ].filter(Boolean).join(' · ') : '';
-  const reportPath = selectedLog?.fields.report_path;
-  const [reportRunId, folder, reportId, reportFile] = typeof reportPath === 'string'
-    ? reportPath.split(/[\\/]/).slice(-4) : [];
-  const failureImage = selectedLog?.run_id && selectedLog.run_id === reportRunId
-    && folder === 'failures' && reportId && reportFile === 'summary.md'
-    ? consoleApi.failureImageUrl(deviceId, selectedLog.run_id, reportId) : '';
+  const failureImage = failureScreenshotUrl(deviceId, selectedLog?.run_id, selectedLog?.fields.report_path);
   const logDetail = selectedLog && (
     <section className="console-log-detail" ref={detailRef} aria-label="日志详情">
       <div className="console-row-between">
@@ -364,7 +349,9 @@ export function VirtualizedLogPane({
       </div>
       <p>{selectedLog.message}</p>
       {failureImage && (isPhone
-        ? <MobileFailureImage key={failureImage} src={failureImage} />
+        ? <div className="console-row log-failure-actions">
+          <FailureScreenshotButton key={failureImage} src={failureImage} closeLabel="返回日志" />
+        </div>
         : <FailureImagePreview key={failureImage} src={failureImage} />)}
       {typeof selectedLog.fields.traceback === 'string' && (
         <details><summary>异常堆栈</summary><pre>{selectedLog.fields.traceback}</pre></details>
@@ -509,9 +496,9 @@ export function VirtualizedLogPane({
         <div className={isPhone ? 'mobile-log-filters' : 'console-row'}>
           <div style={isPhone ? undefined : { width: 130 }}>
             <Selector
+              {...selectorLayout}
               label="级别"
               isLabelHidden={!isPhone}
-              size={isPhone ? 'md' : 'sm'}
               options={LEVEL_OPTIONS}
               value={levelFilter}
               onChange={(value) => {
@@ -522,11 +509,14 @@ export function VirtualizedLogPane({
           </div>
           <div style={isPhone ? undefined : { width: 160 }}>
             <Selector
+              {...selectorLayout}
               label="任务"
               isLabelHidden={!isPhone}
-              size={isPhone ? 'md' : 'sm'}
               options={taskOptions}
               value={taskFilter}
+              hasSearch={isPhone}
+              searchPlaceholder="搜索任务名称"
+              emptySearchText="没有匹配的任务"
               onChange={(value) => {
                 setTaskFilter(value);
                 resetMobileFilter();

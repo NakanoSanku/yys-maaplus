@@ -134,14 +134,17 @@ class Selection:
 
 
 def difficulty(s, extreme):
+    group = 'digui_challenge'
+    # The displayed switch names the other mode.
+    selected, switch = ('普', '极') if extreme else ('极', '普')
+    mode = locator(group, selected)
+    if not s.tick.match(mode) and click(s.tick, group, switch):
+        yield CONTINUE
+        if (yield from stable(s, mode, 3000)) is None:
+            raise TimeoutError(f'地域鬼王难度切换到「{switch}」后未确认生效')
     if extreme:
-        if not any_hit(s.tick, 'digui_challenge', ('普',)):
-            click(s.tick, 'digui_challenge', '极')
-            yield from s.sleep(800)
         return
-    if not any_hit(s.tick, 'digui_challenge', ('极',)) and click(s.tick, 'digui_challenge', '普'):
-        yield from s.sleep(800)
-    level_one = locator('digui_challenge', '一级')
+    level_one = locator(group, '一级')
     for _ in range(8):
         if s.tick.match(level_one):
             return

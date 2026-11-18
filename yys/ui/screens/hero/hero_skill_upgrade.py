@@ -59,5 +59,14 @@ class HeroSkillUpgradeUI(HeroSkillUpgradeUI):
                        [124, 343, '#fefbe1'], [193, -135, '#feffe8']],
         },
     )
+    # The confirmation button still matches beneath the submission overlay.
+    首张奖励提交中 = JCustomRecognition(
+        roi=(46, 256, 7, 9), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={
+            'first': '#66665c', 'tolerance': 12,
+            'points': [[0, 110, '#66665c'], [0, 262, '#66665c'], [53, 343, '#66645a'],
+                       [124, 343, '#66645a'], [193, -135, '#66665d']],
+        },
+    )
 
 LOCATORS = HeroSkillUpgradeUI.locators()

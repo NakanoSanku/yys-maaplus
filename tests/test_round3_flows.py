@@ -194,6 +194,67 @@ def test_free_row_waits_for_daily_tab_after_connection_overlay(fake_clock):
     assert [name for name, _ in device.actions] == ['special']
 
 
+@pytest.mark.parametrize('samples,frames_after_swipe', [
+    ((30, 60, 61), 2),
+    ((30, 30, 30, 60, 61), 4),
+    ((30, 60, 30, 62, 51, 45), 5),
+])
+def test_free_row_scroll_checks_movement_and_stability(fake_clock, monkeypatch, samples, frames_after_swipe):
+    import numpy as np
+    from maaplus import script
+    from yys.handlers import claims
+    from yys.handlers.courtyard_bonus import CourtyardBonusHandler
+
+    class IntervalDevice(FakeDevice):
+        def screenshot(self):
+            started = self.clock[0]
+            image = super().screenshot()
+            self.clock[0] = started + 0.3
+            return image
+
+    def titles(tick):
+        index = min(tick.image['capture'] - 1, len(samples) - 1)
+        return np.full((1, 1), samples[index], dtype=np.int16)
+
+    monkeypatch.setattr(claims, 'row_titles', titles)
+    handler = CourtyardBonusHandler(Settings().courtyard_bonus, None)
+    device = IntervalDevice([Frame('daily', evidence(('agency', '日常已点击')))], 'daily', fake_clock)
+
+    @script
+    def scroll(session):
+        yield from handler.scroll_rows(session)
+
+    with App.from_runtime(device) as app:
+        app.task('滚动庭院事务', scroll).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert len(device.actions) == 1
+    assert device.captures - min(device.acted) == frames_after_swipe
+
+
+def test_free_row_scrolls_only_between_the_ten_scanned_pages(fake_clock, monkeypatch):
+    from maaplus import script
+    from yys.handlers import claims
+    from yys.handlers.courtyard_bonus import CourtyardBonusHandler
+    from yys.ui.screens.daily.agency import AgencyUI
+
+    handler = CourtyardBonusHandler(Settings().courtyard_bonus, None)
+    monkeypatch.setattr(claims, 'navigate', lambda *args: iter(()))
+    device = FakeDevice([Frame('daily', evidence(('agency', '日常已点击')))], 'daily', fake_clock)
+
+    @script
+    def scan(session):
+        result = yield from handler.select_row(session, None)
+        assert result.status is Status.SKIPPED
+
+    with App.from_runtime(device) as app:
+        app.task('检查庭院事务', scan).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert len(device.actions) == 9
+    assert sum(marker == id(AgencyUI.agency_rows) for _, marker in device.matches) == 10
+
+
 def test_weekly_shop_scrolls_to_category_before_purchasing(fake_clock, tmp_path):
     from yys.handlers.weekly_shop import WeeklyShopHandler
     from yys.ui import locator

@@ -25,7 +25,10 @@ const PROVIDER_DOCS: Record<PushProvider, string> = {
   pushplus: 'https://www.pushplus.plus/doc/guide/api.html',
 };
 
-export default function NotificationsTab() {
+export default function NotificationsTab({ active = true, onDraftChange }: {
+  active?: boolean;
+  onDraftChange?: (hasDraft: boolean) => void;
+}) {
   const { isPhone } = useBreakpoint();
   const [saved, setSaved] = useState<NotificationSettings | null>(null);
   const [draft, setDraft] = useState<PushPreferences | null>(null);
@@ -55,6 +58,17 @@ export default function NotificationsTab() {
 
   useEffect(() => { void load(); }, [load]);
 
+  const { uid = '', token } = draft ? credentials[draft.provider] ?? {} : {};
+  const sameProvider = draft?.provider === saved?.provider;
+  const changedUid = !sameProvider || uid.trim() !== saved?.uid;
+  const dirty = Boolean(saved && draft && (changedUid || token !== undefined || draft.enabled !== saved.enabled
+    || draft.on_success !== saved.on_success || draft.on_failure !== saved.on_failure));
+  const hasDraft = dirty || Object.entries(credentials).some(([provider, fields]) => (
+    fields.token !== undefined || (fields.uid ?? '').trim() !== (provider === saved?.provider ? saved.uid : '')
+  ));
+  useEffect(() => { onDraftChange?.(hasDraft); }, [onDraftChange, hasDraft]);
+
+  if (!active) return null;
   if (!saved || !draft) {
     return (
       <Card padding={4} data-testid="notifications-tab">
@@ -70,18 +84,16 @@ export default function NotificationsTab() {
 
   const wxpusher = draft.provider === 'wxpusher';
   const tokenLabel = wxpusher ? 'WxPusher AppToken' : 'pushplus Token';
-  const { uid = '', token } = credentials[draft.provider] ?? {};
-  const sameProvider = draft.provider === saved.provider;
   const usesSavedToken = sameProvider && saved.has_token;
   const hasToken = token === undefined ? usesSavedToken : Boolean(token.trim());
-  const ready = hasToken && (!wxpusher || Boolean(uid.trim()));
-  const dirty = !sameProvider || token !== undefined || draft.enabled !== saved.enabled
-    || uid.trim() !== saved.uid || draft.on_success !== saved.on_success || draft.on_failure !== saved.on_failure;
-  const invalidReason = draft.enabled && !ready
+  const invalidUid = wxpusher && /[,，;；]/.test(uid);
+  const uidNeedsCorrection = invalidUid && (changedUid || draft.enabled);
+  const ready = hasToken && (!wxpusher || (Boolean(uid.trim()) && !invalidUid));
+  const invalidReason = draft.enabled && !ready && !invalidUid
     ? '启用前需要填写当前服务的接收凭据。'
     : draft.enabled && !draft.on_success && !draft.on_failure ? '请选择至少一种任务结果。' : '';
 
-  const actionHint = invalidReason || (dirty && ready ? '保存后可用当前凭据发送测试消息。' : '');
+  const actionHint = invalidReason || (dirty && !uidNeedsCorrection ? '有未保存的修改。' : '');
 
   const update = (changes: Partial<PushPreferences>) => {
     setDraft({ ...draft, ...changes });
@@ -98,7 +110,7 @@ export default function NotificationsTab() {
   };
 
   const handleSave = async () => {
-    if (busy || !dirty || invalidReason) return;
+    if (busy || !dirty || uidNeedsCorrection || invalidReason) return;
     setBusy('save');
     setNotice(null);
     try {
@@ -143,7 +155,8 @@ export default function NotificationsTab() {
           onChange={(value) => update({ provider: value as PushProvider })} />
         <div className="notification-credentials">
           <div className="console-col">
-            <TextInput label={tokenLabel} type="password" autoComplete="off" isDisabled={Boolean(busy)}
+            <TextInput label={tokenLabel} type="password" autoComplete="off" autoCapitalize="none"
+              hasAutoCorrect={false} hasSpellCheck={false} isDisabled={Boolean(busy)}
               placeholder={usesSavedToken && token !== '' ? '留空保留已保存的 Token' : '粘贴推送服务提供的 Token'}
               value={token ?? ''} onChange={(value) => updateCredentials({ token: value || undefined })} />
             {usesSavedToken && (
@@ -154,7 +167,9 @@ export default function NotificationsTab() {
               </div>
             )}
           </div>
-          {wxpusher && <TextInput label="接收人 UID" autoComplete="off" placeholder="UID_…" isDisabled={Boolean(busy)}
+          {wxpusher && <TextInput label="接收人 UID" autoComplete="off" autoCapitalize="none"
+            hasAutoCorrect={false} hasSpellCheck={false} hasClear placeholder="UID_…" isDisabled={Boolean(busy)}
+            status={invalidUid ? { type: 'error', message: '请填写单个接收人 UID' } : undefined}
             value={uid} onChange={(value) => updateCredentials({ uid: value })} />}
         </div>
         <a className="notification-doc-link" href={PROVIDER_DOCS[draft.provider]} target="_blank" rel="noreferrer">
@@ -175,7 +190,7 @@ export default function NotificationsTab() {
             actionHint && <span className="console-muted" role="status">{actionHint}</span>
           )}
           <div className="console-row notification-action-buttons">
-            <Button label="保存设置" variant="primary" isDisabled={Boolean(busy) || !dirty || !!invalidReason}
+            <Button label="保存设置" variant="primary" isDisabled={Boolean(busy) || !dirty || uidNeedsCorrection || !!invalidReason}
               isLoading={busy === 'save'} onClick={() => void handleSave()} />
             <Button label="发送测试消息" variant="secondary" icon={isPhone ? undefined : <Send size={16} />}
               isDisabled={Boolean(busy) || dirty || !ready} isLoading={busy === 'test'} onClick={() => void handleTest()} />

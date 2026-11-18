@@ -1,7 +1,7 @@
 """Real App + graph + guards, scripted semantic frames, no device connections."""
 from dataclasses import replace
 import pytest
-from maaplus import App, TaskStatus
+from maaplus import App, TaskFailedError, TaskStatus
 from yys.settings import Settings
 from yys.navigation import create_navigator
 from yys.guards import register_guards
@@ -209,6 +209,57 @@ def test_digui_lazy_selection_remembers_later_bounties():
     selection.selected.add(0)
     assert selection.visible(Tick(device, device.screenshot()), 0, False) == 1
     assert all((2, id(marker('bounty', 0, index))) not in device.matches for index in range(3))
+
+
+def test_digui_without_a_mode_switch_can_prepare_immediately(fake_clock):
+    from maaplus import script
+    from yys.handlers.digui import difficulty
+
+    page = evidence(('digui_challenge', '地鬼挑战按钮'), ('digui_challenge', '一级'))
+    device = FakeDevice([Frame('ready', page)], 'ready', fake_clock)
+
+    @script
+    def prepare(session):
+        yield from difficulty(session, True)
+
+    with App.from_runtime(device) as app:
+        app.task('地域鬼王', prepare).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert device.captures == 1 and not device.actions
+
+
+@pytest.mark.parametrize('extreme', [False, True])
+@pytest.mark.parametrize('response', ['settled', 'flicker', 'unchanged'])
+def test_digui_confirms_a_clicked_mode_switch_before_proceeding(fake_clock, extreme, response):
+    from maaplus import script
+    from yys.handlers.digui import difficulty
+
+    selected, switch = ('普', '极') if extreme else ('极', '普')
+    before = evidence(('digui_challenge', switch), ('digui_challenge', '一级'))
+    after = evidence(('digui_challenge', selected), ('digui_challenge', '一级'))
+    device = FakeDevice([
+        Frame('ready', before, {'settled': 'selected', 'flicker': 'transient'}.get(response)),
+        Frame('transient', after, after_captures=(1, 'moving')),
+        Frame('moving', before, after_captures=(1, 'selected')),
+        Frame('selected', after),
+    ], 'ready', fake_clock)
+
+    @script
+    def prepare(session):
+        yield from difficulty(session, extreme)
+        assert session.tick.image['frame'] == 'selected'
+
+    with App.from_runtime(device) as app:
+        app.task('地域鬼王', prepare, retries=0).submit()
+        if response == 'unchanged':
+            with pytest.raises(TaskFailedError, match=f'TimeoutError: 地域鬼王难度切换到「{switch}」后未确认生效'):
+                app.run(interval=0, raise_on_failure=True)
+        else:
+            app.run(interval=0, raise_on_failure=True)
+            assert device.captures - min(device.acted) == (4 if response == 'flicker' else 2)
+
+    assert len(device.actions) == 1
 
 
 @pytest.mark.parametrize('flickers', [False, True])

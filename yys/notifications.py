@@ -66,8 +66,11 @@ class PushConfig:
     def require_credentials(self) -> None:
         if not self.token:
             raise ValueError('请先保存推送 Token')
-        if self.provider == 'wxpusher' and not self.uid:
-            raise ValueError('请填写 WxPusher 接收人 UID')
+        if self.provider == 'wxpusher':
+            if not self.uid:
+                raise ValueError('请填写 WxPusher 接收人 UID')
+            if any(separator in self.uid for separator in ',，;；'):
+                raise ValueError('请填写单个接收人 UID')
 
     def includes(self, status: str) -> bool:
         return self.enabled and (status == 'skipped' or (status == 'done' and self.on_success)

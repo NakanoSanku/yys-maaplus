@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   schedules: vi.fn(),
   discover: vi.fn(),
   enqueue: vi.fn(),
+  applyPreset: vi.fn(),
   reorder: vi.fn(),
   retry: vi.fn(),
   control: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('../api/client', () => ({
     listSchedules: mocks.schedules,
     discoverDevices: mocks.discover,
     enqueue: mocks.enqueue,
+    applyPreset: mocks.applyPreset,
     reorderQueue: mocks.reorder,
     retryQueueItem: mocks.retry,
     controlDevice: mocks.control,
@@ -297,6 +299,32 @@ describe('console protocol', () => {
     expect(mocks.enqueue).toHaveBeenCalledTimes(2);
     expect(mocks.queue).not.toHaveBeenCalled();
     expect(mocks.logs).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('keeps existing tasks when applying a preset (connected=%s)', async (connected) => {
+    const preset = { id: 'morning', name: '晨间领取', items: [{ task: 'mail', times: 1 }] };
+    const added = { ...queuedMail, id: 'preset-mail', group_id: 'morning-run', group_name: preset.name };
+    const completeQueue = [queuedMail, added];
+    mocks.snapshot.mockResolvedValue({ ...empty, devices: [device], presets: [preset], queues: { d1: [queuedMail] } });
+    mocks.queue.mockResolvedValue({ items: [queuedMail] });
+    mocks.applyPreset.mockImplementationOnce(async () => {
+      mocks.queue.mockResolvedValue({ items: completeQueue });
+      if (connected) emit({ type: 'queue_updated', device_id: 'd1', items: completeQueue });
+      return { items: [added] };
+    });
+
+    render(<App />);
+    await screen.findByTestId('queue-item-mail-1');
+    if (connected) act(() => setConnected(true));
+    mocks.queue.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '应用方案' }));
+    const dialog = within(await screen.findByTestId('apply-preset-dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: '应用' }));
+
+    expect(await screen.findByTestId('queue-item-preset-mail')).toBeInTheDocument();
+    expect(screen.getByTestId('queue-item-mail-1')).toBeInTheDocument();
+    expect(mocks.applyPreset).toHaveBeenCalledExactlyOnceWith('d1', preset.id);
+    expect(mocks.queue).toHaveBeenCalledTimes(connected ? 0 : 1);
   });
 
   it('loads only the open device history and ignores a delayed read after log replacement', async () => {

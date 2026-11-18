@@ -171,6 +171,31 @@ describe('VirtualizedLogPane', () => {
     expect(screen.getByText('同任务上次的错误')).toBeInTheDocument();
   });
 
+  it('searches the phone task list and combines the task and severity filters', async () => {
+    const entries = makeEntries(25).map((entry, index) => ({ ...entry, task: `其他任务 ${index + 1}` }));
+    entries.push({ ...entries[0], seq: 26, task: '放置结界卡', message: '已找到可用卡种' });
+    entries.push({ ...entries[0], seq: 27, task: '放置结界卡', level: 'WARNING', message: '所选卡种已用完' });
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light">
+      <VirtualizedLogPane deviceId="dev1" entries={entries} isPhone />
+    </Theme>);
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    fireEvent.click(screen.getByRole('button', { name: /^任务/ }));
+    const search = await screen.findByPlaceholderText('搜索任务名称');
+    fireEvent.change(search, { target: { value: '不存在的任务' } });
+    expect(await screen.findByText('没有匹配的任务')).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: '放置结界' } });
+    fireEvent.click(await screen.findByRole('option', { name: '放置结界卡' }));
+    expect(screen.getByText('2 / 27 条')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('combobox', { name: '级别' }));
+    fireEvent.click(await screen.findByRole('option', { name: '警告' }));
+
+    expect(screen.getByText('1 / 27 条')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /所选卡种已用完/ }));
+    expect(screen.getByRole('region', { name: '日志详情' })).toHaveTextContent('所选卡种已用完');
+    expect(screen.getByText('警告 · 放置结界卡')).toBeInTheDocument();
+    expect(screen.queryByText('已找到可用卡种')).not.toBeInTheDocument();
+  });
+
   it('keeps phone filters when opening details and clears them within the selected run', () => {
     const base = makeEntries(100)[99];
     const entries = [

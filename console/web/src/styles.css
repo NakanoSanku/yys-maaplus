@@ -3015,6 +3015,7 @@ body,
 
   .notification-credentials input {
     min-height: 44px;
+    font-size: 16px;
   }
 
   .notification-actions {

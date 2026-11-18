@@ -1,4 +1,5 @@
 """庭院事务免费行的匹配、领取及奖励确认。"""
+import numpy as np
 from maaplus import CONTINUE
 
 from ..navigation import Scene
@@ -31,6 +32,15 @@ def completed_row(labels, stamps, allowed):
     return None
 
 
+def row_titles(tick):
+    image = tick.image
+    if not isinstance(image, np.ndarray):
+        return None
+    x, y, _, height = AgencyUI.agency_rows.roi
+    # Sample the title column away from the animated rewards and counters.
+    return image[y:y + height:3, x:x + 170:3, 1].astype(np.int16)
+
+
 class FreeRowHandler(Handler):
     stop_when_completed = False
 
@@ -54,8 +64,26 @@ class FreeRowHandler(Handler):
             yield CONTINUE
         raise TimeoutError('未确认庭院事务的日常页签已加载')
 
+    def scroll_rows(self, s):
+        before = row_titles(s.tick)
+        s.tick.swipe([(900, 580), (900, 220)], duration=650)
+        yield CONTINUE
+        deadline = now(s.tick) + 1000
+        previous = None
+        while now(s.tick) < deadline:
+            current = row_titles(s.tick) if before is not None and s.tick.match(AgencyUI.日常已点击) else None
+            if (current is not None and previous is not None
+                    and np.abs(previous - current).mean() <= 1
+                    and np.abs(before - current).mean() >= 8):
+                break
+            previous = current
+            yield CONTINUE
+        yield from self.wait_for_daily_tab(s)
+
     def select_row(self, s, run):
         for page in range(10):
+            if page:
+                yield from self.scroll_rows(s)
             result = s.tick.match(AgencyUI.agency_rows)
             observations = list(zip(result.texts, result.boxes))
             if claim := claim_row(observations, observations, self.allowed_rows):
@@ -69,10 +97,6 @@ class FreeRowHandler(Handler):
                 if label := completed_row(observations, stamps, self.allowed_rows):
                     yield from navigate(s, self.navigator, Scene.COURTYARD)
                     return self.finish(Status.SKIPPED, f'「{label}」已完成', flow=self.key)
-            s.tick.swipe([(900, 580), (900, 220)], duration=650)
-            yield CONTINUE
-            yield from s.sleep(1000)
-            yield from self.wait_for_daily_tab(s)
         yield from navigate(s, self.navigator, Scene.COURTYARD)
         return self.finish(Status.SKIPPED, 'no individually recognized free row', flow=self.key)
 
