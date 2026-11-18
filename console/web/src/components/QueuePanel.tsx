@@ -5,6 +5,7 @@ import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Selector } from '@astryxdesign/core/Selector';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { Suspense, lazy, useMemo, useState } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
@@ -19,15 +20,23 @@ import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } fr
 
 
 const LazyQueueDialogs = lazy(() => import('./QueueDialogs'));
-const PHONE_RESULT_BATCH = 20;
+const PHONE_QUEUE_BATCH = 20;
 const terminalStatuses = new Set<QueueItem['status']>(['done', 'failed', 'cancelled', 'skipped']);
 const resultTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
+function matchesQueueSearch(item: QueueItem, term: string): boolean {
+  if (!term) return true;
+  const cardTypes = cardTypesFromOptions(item.options) ?? [];
+  return [item.task_name, item.task, item.group_name ?? '', ...cardTypes]
+    .some((label) => label.toLowerCase().includes(term));
+}
+
 export interface QueuePanelProps {
   deviceId: string;
   items: QueueItem[];
+  currentItem?: QueueItem | null;
   tasks: TaskCatalogEntry[];
   presets: QueuePreset[];
   busy?: boolean;
@@ -53,6 +62,7 @@ export interface QueuePanelProps {
 
 export function QueuePanel({
   items,
+  currentItem,
   tasks,
   presets,
   busy = false,
@@ -78,7 +88,10 @@ export function QueuePanel({
   const [presetModal, setPresetModal] = useState<'apply' | 'save' | null>(null);
   const [phoneView, setPhoneView] = useState<'current' | 'finished' | null>(null);
   const [failuresOnly, setFailuresOnly] = useState(false);
-  const [resultLimit, setResultLimit] = useState(PHONE_RESULT_BATCH);
+  const [search, setSearch] = useState('');
+  const [currentLimit, setCurrentLimit] = useState(PHONE_QUEUE_BATCH);
+  const [resultLimit, setResultLimit] = useState(PHONE_QUEUE_BATCH);
+  const term = isPhone ? search.trim().toLowerCase() : '';
 
   const { currentItems, finishedItems, pendingPositions } = useMemo(() => {
     const currentItems: QueueItem[] = [];
@@ -103,14 +116,26 @@ export function QueuePanel({
   const results = useMemo(() => {
     if (!showResults) return [];
     return finishedItems
-      .filter((item) => !failuresOnly || item.status === 'failed')
+      .filter((item) => (!failuresOnly || item.status === 'failed') && matchesQueueSearch(item, term))
       .map((item) => ({ item, finishedAt: Date.parse(item.finished_at) || 0 }))
       .reverse()
       .sort((left, right) => right.finishedAt - left.finishedAt);
-  }, [showResults, finishedItems, failuresOnly]);
-  const visibleItems = isPhone
-    ? (showResults ? results.slice(0, resultLimit).map(({ item }) => item) : currentItems)
-    : items;
+  }, [showResults, finishedItems, failuresOnly, term]);
+  const matchingCurrent = useMemo(
+    () => term ? currentItems.filter((item) => matchesQueueSearch(item, term)) : currentItems,
+    [currentItems, term],
+  );
+  const availableCount = showResults ? results.length : matchingCurrent.length;
+  let visibleItems = items;
+  if (isPhone) {
+    visibleItems = showResults
+      ? results.slice(0, resultLimit).map(({ item }) => item)
+      : matchingCurrent.filter((item, index) => index < currentLimit || item.status !== 'pending');
+  }
+  const hasMore = isPhone && availableCount > visibleItems.length;
+  const emptyTitle = term ? '没有匹配的任务'
+    : items.length === 0 ? '队列为空'
+    : showResults ? '没有失败任务' : '没有待执行的任务';
   const oneTimeTasks = useMemo(() => new Set(tasks.filter((task) => !task.takes_times).map((task) => task.key)), [tasks]);
   const counts = [
     pendingCount ? `${pendingCount} 项等待` : '',
@@ -206,8 +231,25 @@ export function QueuePanel({
           </SegmentedControl>
           {showResults && <Switch label="仅失败" value={failuresOnly} onChange={(value) => {
             setFailuresOnly(value);
-            setResultLimit(PHONE_RESULT_BATCH);
+            setResultLimit(PHONE_QUEUE_BATCH);
           }} />}
+        </div>
+      )}
+
+      {isPhone && (items.length > PHONE_QUEUE_BATCH || search !== '') && (
+        <div className="queue-phone-search">
+          <TextInput label="搜索队列" isLabelHidden placeholder="任务名 / 方案名 / 卡种" size="lg" hasClear
+            enterKeyHint="search" controlClassName="queue-phone-search-control" value={search}
+            onChange={(value) => {
+              setSearch(value);
+              setCurrentLimit(PHONE_QUEUE_BATCH);
+              setResultLimit(PHONE_QUEUE_BATCH);
+            }} />
+          {(hasMore || (term && availableCount > 0)) && (
+            <span className="console-muted" role="status">
+              {hasMore ? `已显示 ${visibleItems.length} / ${availableCount} 项` : `找到 ${availableCount} 项`}
+            </span>
+          )}
         </div>
       )}
 
@@ -215,12 +257,15 @@ export function QueuePanel({
         <div className="queue-empty-wrap" data-testid="queue-empty-state">
           <EmptyState
             isCompact
-            title={items.length === 0 ? '队列为空' : (showResults ? '没有失败任务' : '没有待执行的任务')}
+            title={emptyTitle}
           />
         </div>
       ) : (
         <div className={isPhone ? 'queue-list queue-list-phone' : 'queue-list'} data-testid="queue-list">
           {visibleItems.map((item, idx) => {
+            const running = item.status === 'running' || item.status === 'paused';
+            const progress = running && item.attempt_id && currentItem?.id === item.id
+              && currentItem.attempt_id === item.attempt_id ? currentItem : item;
             const meta = QUEUE_STATUS_META[item.status] ?? QUEUE_STATUS_META.pending;
             const skipped = item.status === 'skipped';
             const manualSkip = skipped && item.error === 'skipped by user';
@@ -230,7 +275,7 @@ export function QueuePanel({
             const canMoveUp = !busy && pendingIdx > 0;
             const canMoveDown = !busy && pendingIdx !== -1 && pendingIdx < pendingCount - 1;
             const canRetry = !busy && terminalStatuses.has(item.status);
-            const canRemove = !busy && item.status !== 'running' && item.status !== 'paused';
+            const canRemove = !busy && !running;
             const showLogs = onOpenLogs && item.status !== 'pending' && Boolean(item.started_at);
             const cardOrder = cardTypesFromOptions(item.options)?.join(' → ');
             const finishedAt = showResults ? results[idx].finishedAt : 0;
@@ -241,12 +286,13 @@ export function QueuePanel({
                   <div className="queue-row-title-line">
                     <span className="queue-row-name">{item.task_name}</span>
                     <Badge label={manualSkip ? '手动跳过' : meta.label} variant={meta.badgeVariant} />
+                    {term && pendingIdx >= 0 && <span className="console-muted">队列第 {pendingIdx + 1} 项</span>}
                     {cardOrder && <span className="console-muted">{cardOrder}</span>}
-                    {(!oneTimeTasks.has(item.task) || (item.progress_target ?? 0) > 1) && <span className="console-muted">
+                    {(!oneTimeTasks.has(item.task) || (progress.progress_target ?? 0) > 1) && <span className="console-muted">
                       {item.status === 'pending'
                         ? (item.times == null ? '按配置运行' : `配置 ${item.times} 次`)
-                        : item.progress_target != null && item.progress_target > 0
-                          ? `${item.completed}/${item.progress_target} 次` : `已完成 ${item.completed} 次`}
+                        : progress.progress_target != null && progress.progress_target > 0
+                          ? `${progress.completed}/${progress.progress_target} 次` : `已完成 ${progress.completed} 次`}
                     </span>}
                   </div>
                   {item.group_name && (
@@ -355,9 +401,13 @@ export function QueuePanel({
           })}
         </div>
       )}
-      {showResults && results.length > resultLimit && (
-        <Button className="queue-phone-more-results" label="查看更早结果" variant="secondary"
-          onClick={() => setResultLimit((limit) => limit + PHONE_RESULT_BATCH)} />
+      {hasMore && (
+        <Button className="queue-phone-more" label={showResults ? '查看更早结果' : '显示更多任务'}
+          variant="secondary"
+          onClick={() => {
+            if (showResults) setResultLimit((limit) => limit + PHONE_QUEUE_BATCH);
+            else setCurrentLimit((limit) => limit + PHONE_QUEUE_BATCH);
+          }} />
       )}
 
       {management && <QueueManagementDialog

@@ -10,6 +10,34 @@ from yys.console.api import create_app
 from yys.console.service import ConsoleService
 
 
+def test_compact_progress_clients_keep_structure_updates_and_skip_redundant_queues(tmp_path):
+    svc = ConsoleService(tmp_path, start_scheduler=False, discovery_runner=lambda *args, **kwargs: None)
+    svc.add_device({'id': 'd1', 'serial': 'fake'})
+    svc.enqueue('d1', task='solo', times=5)
+    item = svc._pop_next_pending('d1')
+    url = '/api/ws?device_id=d1&log_backlog=false'
+
+    with TestClient(create_app(svc, owns_service=True)) as client:
+        with client.websocket_connect(url) as legacy, client.websocket_connect(f'{url}&compact_progress=true') as compact:
+            assert legacy.receive_json()['type'] == compact.receive_json()['type'] == 'snapshot'
+
+            item.completed, item.progress_target = 1, 5
+            svc._handle_item_updated('d1', item, progress_in_state=True)
+            # The running worker publishes this state after committing the active item's progress.
+            state = {'type': 'device_state', 'device_id': 'd1', 'state': 'running', 'current_item': item.to_dict()}
+            svc.broadcaster.publish(state)
+            update = legacy.receive_json()
+            assert update['type'] == 'queue_updated' and update['items'][0]['completed'] == 1
+            assert legacy.receive_json() == compact.receive_json() == state
+
+            # A cut-in task can report progress outside of the current worker item.
+            item.completed = 2
+            svc._handle_item_updated('d1', item)
+            compact.send_text('ping')
+            update = compact.receive_json()
+            assert update['type'] == 'queue_updated' and update['items'][0]['completed'] == 2
+
+
 def test_api_rest_websocket_history_and_static_spa(tmp_path):
     (tmp_path / 'config.toml').write_text(
         '[device]\nserial = "127.0.0.1:16384"\npackage = "com.netease.onmyoji"\n\n[guards]\nauto_login = false\n',

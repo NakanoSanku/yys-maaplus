@@ -47,6 +47,43 @@ def test_claim_is_durable_atomic_and_not_shared_with_worker(tmp_path):
         restarted.close()
 
 
+@pytest.mark.parametrize('replace_snapshot', [False, True])
+def test_restarts_recover_progress_for_the_current_snapshot(tmp_path, replace_snapshot):
+    svc = service_at(tmp_path)
+    try:
+        svc.add_device({'id': 'd1', 'serial': 'fake'})
+        svc.enqueue('d1', task='solo', times=15)
+        item = svc._pop_next_pending('d1')
+        item.run_id = 'active-run'
+        svc._handle_item_updated('d1', item)
+        original = svc._queues_path.read_bytes()
+
+        item.completed, item.progress_target = 4, 15
+        svc._handle_item_updated('d1', item, progress_in_state=True)
+        assert svc._queues_path.read_bytes() == original
+        checkpoint = svc._queue_progress_path.read_bytes()
+        assert svc.get_queue('d1')[0]['completed'] == 4
+
+        if replace_snapshot:
+            item.status, item.completed = 'paused', 5
+            svc._handle_item_updated('d1', item)
+            assert svc._queue_progress_path.read_bytes() == checkpoint
+    finally:
+        svc.close()
+
+    restarted = service_at(tmp_path)
+    try:
+        saved, = restarted.get_queue('d1')
+        assert saved['error'] == 'interrupted'
+        assert saved['run_id'] == 'active-run'
+        assert saved['completed'] == (5 if replace_snapshot else 4)
+        assert saved['progress_target'] == 15
+        history_item, = load_queue_history(tmp_path)
+        assert history_item['completed'] == saved['completed']
+    finally:
+        restarted.close()
+
+
 def test_simultaneous_history_results_are_not_lost(tmp_path):
     with ThreadPoolExecutor(max_workers=8) as executor:
         list(executor.map(lambda i: append_queue_history(tmp_path, {'id': str(i)}), range(40)))

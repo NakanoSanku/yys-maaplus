@@ -27,7 +27,7 @@ MAX_BYTES = 20 * 1024 * 1024          # most mail providers refuse attachments o
 MAX_TRACE_BYTES = 60 * 1024 * 1024    # run.jsonl is text and shrinks ~15x; skip only absurd ones
 MAX_STEPS_BYTES = 256 * 1024          # keep the most recent decisions and terminal reason
 FILENAME = re.compile(r'yys-feedback-[0-9]{8}-[0-9]{6}(?:-[0-9a-f]{32})?\.zip')
-CONSOLE_STATE = ('history.json', 'queues.json', 'schedules.json')
+CONSOLE_STATE = ('history.json', 'queues.json', 'queue-progress.json', 'schedules.json')
 MAX_IMAGES_PER_FAILURE = 8            # frames are ~100 ms apart; the last few show where it stuck
 
 

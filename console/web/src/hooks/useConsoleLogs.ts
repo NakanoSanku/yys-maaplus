@@ -10,19 +10,24 @@ export interface LogHistoryState {
   onRetry: () => void;
 }
 
-export function useConsoleLogs(deviceId: string, open: boolean) {
+export function useConsoleLogs(deviceId: string, open: boolean, runId = '') {
   const [logsByDevice, setLogsByDevice] = useState<Record<string, LogEntry[]>>({});
-  const [loaded, setLoaded] = useState(() => new Set<string>());
-  const [failure, setFailure] = useState<{ deviceId: string; message: string } | null>(null);
+  const [loaded, setLoaded] = useState(() => new Map<string, string>());
+  const [failure, setFailure] = useState<{ deviceId: string; runId: string; message: string } | null>(null);
   const [readVersion, setReadVersion] = useState(0);
   const pending = useRef<Record<string, LogEntry[]>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeRead = useRef<{ deviceId: string; controller: AbortController } | null>(null);
   const replacements = useRef(new Map<string, symbol>());
-  const historyLoaded = loaded.has(deviceId);
+  // A device-wide response covers every run in its retained history.
+  const loadedRunId = loaded.get(deviceId);
+  const historyLoaded = loadedRunId === '' || loadedRunId === runId;
 
-  const markLoaded = useCallback((id: string) => {
-    setLoaded((previous) => previous.has(id) ? previous : new Set([...previous, id]));
+  const markLoaded = useCallback((id: string, scope = '') => {
+    setLoaded((previous) => {
+      const current = previous.get(id);
+      return current === '' || current === scope ? previous : new Map(previous).set(id, scope);
+    });
   }, []);
 
   const retry = useCallback(() => {
@@ -38,16 +43,18 @@ export function useConsoleLogs(deviceId: string, open: boolean) {
     setFailure(null);
     void (async () => {
       try {
-        const { entries } = await consoleApi.getLogs(deviceId, { limit: MAX_LOG_BUFFER }, controller.signal);
+        const { entries } = await consoleApi.getLogs(
+          deviceId, { limit: MAX_LOG_BUFFER, ...(runId ? { run_id: runId } : {}) }, controller.signal,
+        );
         if (controller.signal.aborted) return;
         setLogsByDevice((previous) => ({
           ...previous,
           [deviceId]: mergeLogEntries(previous[deviceId] ?? [], entries),
         }));
-        markLoaded(deviceId);
+        markLoaded(deviceId, runId);
       } catch (error) {
         if (!controller.signal.aborted) {
-          setFailure({ deviceId, message: formatActionableError(error, '历史日志读取失败') });
+          setFailure({ deviceId, runId, message: formatActionableError(error, '历史日志读取失败') });
         }
       }
     })();
@@ -55,7 +62,7 @@ export function useConsoleLogs(deviceId: string, open: boolean) {
       controller.abort();
       if (activeRead.current === read) activeRead.current = null;
     };
-  }, [deviceId, historyLoaded, markLoaded, open, readVersion]);
+  }, [deviceId, historyLoaded, markLoaded, open, readVersion, runId]);
 
   const append = useCallback((id: string, entry: LogEntry) => {
     const batch = pending.current[id] ?? [];
@@ -101,7 +108,7 @@ export function useConsoleLogs(deviceId: string, open: boolean) {
     activeRead.current?.controller.abort();
     pending.current = {};
     replacements.current = new Map();
-    setLoaded(new Set());
+    setLoaded(new Map());
     setLogsByDevice({});
     retry();
   }, [retry]);
@@ -118,7 +125,7 @@ export function useConsoleLogs(deviceId: string, open: boolean) {
 
   const history: LogHistoryState = {
     loaded: historyLoaded,
-    error: failure?.deviceId === deviceId ? failure.message : '',
+    error: failure?.deviceId === deviceId && failure.runId === runId ? failure.message : '',
     onRetry: retry,
   };
 

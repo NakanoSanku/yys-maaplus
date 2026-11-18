@@ -13,6 +13,9 @@ from maa.define import AlgorithmEnum, CustomRecognitionResult, RecognitionDetail
 from maa.pipeline import JCustomRecognition, JRecognitionType, JTemplateMatch
 
 
+SINGLE_COLOR_SAMPLE_SIZE = 10
+
+
 def bgr(color):
     if isinstance(color, str):
         color = int(color.removeprefix('#'), 16)
@@ -56,10 +59,13 @@ def multi_color(image, roi, params):
     if left >= right or top >= bottom:
         return None
     crop = image[top:bottom, left:right]
-    yy, xx = np.nonzero(_matching_pixels(crop, params['first'], tolerance))
-    if not xx.size:
+    anchors = np.flatnonzero(_matching_pixels(crop, params['first'], tolerance))
+    if not anchors.size:
         return None
-    xx, yy = xx + left, yy + top
+    # Convert only candidate pixels to coordinates, retaining row-major search order.
+    yy, xx = np.divmod(anchors, right - left)
+    xx += left
+    yy += top
     for dx, dy, color in points:
         samples = image[yy + dy, xx + dx]
         valid = _matching_pixels(samples, color, tolerance)
@@ -138,7 +144,7 @@ def color_check(image, template, box, tolerance=30, samples=1, ratio=.7):
     if x < 0 or y < 0 or x + width > image.shape[1] or y + height > image.shape[0]:
         return False
     if samples <= 1:
-        patch = image[y:y + 10, x:x + 10, :3].astype(np.int16)
+        patch = image[y:y + SINGLE_COLOR_SAMPLE_SIZE, x:x + SINGLE_COLOR_SAMPLE_SIZE, :3].astype(np.int16)
         return bool(np.any(np.max(np.abs(patch - template[0, 0, :3]), axis=2) <= tolerance))
     size = math.ceil(math.sqrt(samples))
     offsets = [(math.floor((c + 1) * (width - 1) / (size + 1) + .5),

@@ -123,6 +123,26 @@ beforeEach(() => {
 });
 
 describe('console protocol', () => {
+  it('syncs active queue progress from device state for the matching attempt only', async () => {
+    const running = { ...queuedMail, status: 'running' as const, attempt_id: 'first', progress_target: 5, run_id: 'run-1' };
+    const worker = { ...device.worker, state: 'running' as const, current_item: running };
+    mocks.snapshot.mockResolvedValue({ ...empty, devices: [{ ...device, worker }], queues: { d1: [running] } });
+    mocks.queue.mockResolvedValue({ items: [running] });
+    render(<App />);
+    const queue = within(await screen.findByTestId('queue-panel'));
+    expect(queue.getByText('0/5 次')).toBeInTheDocument();
+    expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ compactProgress: true }));
+    act(() => setConnected(true));
+    mocks.queue.mockClear();
+
+    act(() => emit({ type: 'device_state', ...worker, current_item: { ...running, completed: 3 } }));
+    expect(queue.getByText('3/5 次')).toBeInTheDocument();
+    expect(screen.getByText('3 / 5 次')).toBeInTheDocument();
+    act(() => emit({ type: 'queue_updated', device_id: 'd1', items: [{ ...running, attempt_id: 'second' }] }));
+    expect(queue.getByText('0/5 次')).toBeInTheDocument();
+    expect(mocks.queue).not.toHaveBeenCalled();
+  });
+
   it('handles devices_updated invalidation payload directly in single-device Home view', async () => {
     mocks.snapshot.mockResolvedValue({ ...empty, devices: [device] });
     render(<App />);
@@ -220,6 +240,55 @@ describe('console protocol', () => {
     expect(await screen.findByText('重连后内容')).toBeInTheDocument();
     expect(screen.queryByText('首次读取内容')).not.toBeInTheDocument();
     expect(mocks.logs.mock.calls.map(([id]) => id)).toEqual(['d1', 'd1', 'd1']);
+  });
+
+  it('requests a queue run before loading the device history and reuses full history afterwards', async () => {
+    const runId = 'mail-this-run';
+    const finished = { ...queuedMail, status: 'done' as const, started_at: '2026-11-18T08:00:00Z', run_id: runId };
+    const current = { ...entry(2, '本次运行的邮件记录'), task: finished.task_name, run_id: runId };
+    const older = { ...entry(1, '往次运行的邮件记录'), task: finished.task_name, run_id: 'mail-previous' };
+    mocks.snapshot.mockResolvedValue({ ...empty, devices: [device], queues: { d1: [finished] } });
+    mocks.queue.mockResolvedValue({ items: [finished] });
+    mocks.logs.mockResolvedValueOnce({ entries: [current] }).mockResolvedValueOnce({ entries: [older, current] });
+    render(<App />);
+
+    const rowLogs = await screen.findByRole('button', { name: '查看 领取邮箱 日志' });
+    expect(mocks.logs).not.toHaveBeenCalled();
+    fireEvent.click(rowLogs);
+    expect(await screen.findByText(current.message)).toBeInTheDocument();
+    expect(mocks.logs).toHaveBeenCalledExactlyOnceWith('d1', { limit: 20000, run_id: runId }, expect.any(AbortSignal));
+    expect(screen.queryByText(older.message)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '查看全部运行' }));
+    expect(await screen.findByText(older.message)).toBeInTheDocument();
+    expect(mocks.logs).toHaveBeenLastCalledWith('d1', { limit: 20000 }, expect.any(AbortSignal));
+
+    fireEvent.click(rowLogs);
+    expect(await screen.findByText('本次运行')).toBeInTheDocument();
+    expect(screen.queryByText(older.message)).not.toBeInTheDocument();
+    expect(mocks.logs).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the exception filter and discards a pending run response when widening the log scope', async () => {
+    let finishRun!: (response: { entries: LogEntry[] }) => void;
+    const failed = { ...queuedMail, status: 'failed' as const, started_at: '2026-11-18T08:00:00Z', run_id: 'failed-run' };
+    const warning = { ...entry(1, '往次运行警告'), task: failed.task_name, level: 'WARNING', run_id: 'older' };
+    const info = { ...entry(2, '往次运行信息'), task: failed.task_name, run_id: 'older' };
+    mocks.snapshot.mockResolvedValue({ ...empty, devices: [device], queues: { d1: [failed] } });
+    mocks.queue.mockResolvedValue({ items: [failed] });
+    mocks.logs.mockReturnValueOnce(new Promise((resolve) => { finishRun = resolve; }))
+      .mockResolvedValueOnce({ entries: [warning, info] });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '查看 领取邮箱 日志' }));
+    expect(await screen.findByText('正在读取本次运行日志…')).toBeInTheDocument();
+    const [, , signal] = mocks.logs.mock.calls[0];
+    fireEvent.click(screen.getByRole('button', { name: '查看全部运行' }));
+    expect(await screen.findByText(warning.message)).toBeInTheDocument();
+    expect(signal.aborted).toBe(true);
+    expect(screen.queryByText(info.message)).not.toBeInTheDocument();
+    await act(async () => finishRun({ entries: [{ ...warning, seq: 3, message: '超时返回的运行日志', run_id: failed.run_id }] }));
+    expect(screen.queryByText('超时返回的运行日志')).not.toBeInTheDocument();
   });
 
   it('shows initial loading and fetch failure, then supports retry', async () => {

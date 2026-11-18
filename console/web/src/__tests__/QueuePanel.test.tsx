@@ -306,6 +306,47 @@ describe('QueuePanel', () => {
     expect(screen.getByTestId('queue-item-finished-2')).toBeInTheDocument();
   });
 
+  it('limits the phone queue, keeps the running item visible, and searches beyond either page', async () => {
+    const pending = Array.from({ length: 27 }, (_, index) => ({ ...SAMPLE_ITEMS[1], id: `pending-${index}` }));
+    const card = { ...SAMPLE_ITEMS[1], id: 'hidden-card', task: BARRIER_TASK.key,
+      task_name: BARRIER_TASK.name, options: { card_types: ['太鼓', '斗鱼'] } };
+    const running = { ...SAMPLE_ITEMS[1], id: 'running', status: 'running' as const };
+    const oldCard = { ...card, id: 'older-card', status: 'done' as const, finished_at: '2026-11-10T00:00:00Z' };
+    const recent = Array.from({ length: 20 }, (_, index) => ({ ...SAMPLE_ITEMS[0], id: `recent-${index}`,
+      finished_at: '2026-11-18T00:00:00Z' }));
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+      items={[...pending, card, running, oldCard, ...recent]} tasks={[...SAMPLE_TASKS, BARRIER_TASK]}
+      presets={[]} onEnqueue={vi.fn()} onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()}
+      onUpdate={onUpdate} onClearFinished={vi.fn()} onApplyPreset={vi.fn()}
+      onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
+    </Theme>);
+
+    expect(screen.getByTestId('queue-list').children).toHaveLength(21);
+    expect(screen.getByTestId('queue-item-running')).toBeInTheDocument();
+    expect(screen.queryByTestId('queue-item-hidden-card')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '显示更多任务' }));
+    expect(screen.getByTestId('queue-item-hidden-card')).toBeInTheDocument();
+
+    const search = screen.getByRole('textbox', { name: '搜索队列' });
+    fireEvent.change(search, { target: { value: '太鼓' } });
+    expect(screen.getByTestId('queue-list').children).toHaveLength(1);
+    expect(screen.getByText('队列第 28 项')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '操作 放置结界卡' }));
+    fireEvent.click(await screen.findByText('修改设置'));
+    fireEvent.click(screen.getByRole('button', { name: '上移 斗鱼' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith('hidden-card', {
+      task: 'barrier_card', times: 1, options: { card_types: ['斗鱼', '太鼓'] },
+    }));
+    await waitFor(() => expect(screen.queryByText('修改队列任务')).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('radio', { name: '已结束 21' }));
+    expect(screen.getByTestId('queue-item-older-card')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: '仅失败' }));
+    expect(screen.getByText('没有匹配的任务')).toBeInTheDocument();
+  });
+
   it('shows what a plan contains, its round on each queue item, and saves a round count', async () => {
     const onSavePreset = vi.fn();
     const plan: QueuePreset = {
@@ -343,6 +384,39 @@ describe('QueuePanel', () => {
     fireEvent.change(screen.getByLabelText(/循环轮数/), { target: { value: '4' } });
     fireEvent.click(screen.getByRole('button', { name: '保存方案' }));
     expect(onSavePreset).toHaveBeenCalledWith('我的循环', expect.any(Array), 4);
+  });
+
+  it('searches collapsed phone presets and keeps the selection when application fails', async () => {
+    const plan: QueuePreset = {
+      id: 'night-card', name: '深夜结界补给', created_at: '', rounds: 2,
+      items: [{ task: 'barrier_card', times: 1, options: { card_types: ['太鼓', '斗鱼'] } }],
+    };
+    const apply = vi.fn().mockRejectedValueOnce(new Error('设备暂时不可用')).mockResolvedValueOnce(undefined);
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+      items={[]} tasks={[...SAMPLE_TASKS, BARRIER_TASK]} presets={[...SAMPLE_PRESETS, plan]}
+      onEnqueue={vi.fn()} onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()}
+      onClearFinished={vi.fn()} onApplyPreset={apply} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
+    </Theme>);
+
+    fireEvent.click(screen.getByRole('button', { name: '应用方案' }));
+    const dialog = await screen.findByTestId('apply-preset-dialog');
+    const search = within(dialog).getByRole('textbox', { name: '搜索方案' });
+    expect(within(dialog).queryByTestId('plan-items-night-card')).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: '太鼓' } });
+    expect(within(dialog).getByText('找到 1 / 2 个方案')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '查看方案 深夜结界补给' }));
+    expect(within(dialog).getByTestId('plan-items-night-card')).toHaveTextContent('放置结界卡 · 太鼓 → 斗鱼');
+
+    const applyButton = within(dialog).getByRole('button', { name: '应用 深夜结界补给' });
+    fireEvent.click(applyButton);
+    expect(await within(dialog).findByText('设备暂时不可用')).toBeInTheDocument();
+    expect(search).toHaveValue('太鼓');
+    expect(within(dialog).getByTestId('plan-items-night-card')).toBeInTheDocument();
+    expect(apply).toHaveBeenCalledExactlyOnceWith('night-card');
+
+    fireEvent.click(applyButton);
+    await waitFor(() => expect(screen.queryByTestId('apply-preset-dialog')).not.toBeInTheDocument());
+    expect(apply).toHaveBeenCalledTimes(2);
   });
 
   it('only adds a visible search result and can request the configured count', async () => {

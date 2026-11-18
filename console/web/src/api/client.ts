@@ -336,6 +336,7 @@ export const consoleApi = {
 
 export interface WsConnectionHandlers {
   logBacklog?: boolean;
+  compactProgress?: boolean;
   onEvent: (event: ConsoleWsEvent) => void;
   onStatusChange?: (connected: boolean) => void;
   onUnauthorized?: () => void;
@@ -361,8 +362,11 @@ export function connectConsoleWs(handlers: WsConnectionHandlers): () => void {
   const open = () => {
     if (closedByUser) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const query = handlers.logBacklog === false ? '?log_backlog=false' : '';
-    const ws = new WebSocket(`${proto}//${window.location.host}/api/ws${query}`);
+    const params = new URLSearchParams();
+    if (handlers.logBacklog === false) params.set('log_backlog', 'false');
+    if (handlers.compactProgress) params.set('compact_progress', 'true');
+    const query = params.toString();
+    const ws = new WebSocket(`${proto}//${window.location.host}/api/ws${query ? `?${query}` : ''}`);
     socket = ws;
 
     ws.onopen = () => {

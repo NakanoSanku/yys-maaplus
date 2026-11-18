@@ -138,110 +138,115 @@ export function ControlsBar({
 
   const noPending = nextItem === null || (nextItem === undefined && device.pending_count === 0);
   const primary = getPrimaryAction(state, busy || (isIdle && (noPending || !device.enabled)), { onStart, onPause, onResume });
-  const currentTask = snapshot.current_item?.task_name ?? '';
+  const currentItem = snapshot.current_item;
+  const currentTask = currentItem?.task_name ?? '';
+  const target = currentItem?.progress_target;
   const hasError = Boolean(snapshot.last_error || device.last_error);
 
+  const statusBadges = (
+    <>
+      <Badge label={meta.label} variant={meta.badgeVariant} />
+      {device.safe_mode && (
+        <Tooltip content="安全试运行每次最多运行 1～3 次。可在「设备」页编辑这台设备时关闭。">
+          <span><Badge label="安全试运行" variant="info" /></span>
+        </Tooltip>
+      )}
+    </>
+  );
+  const progress = <CurrentTaskProgress snapshot={snapshot} deviceError={device.last_error} nextItem={nextItem} />;
+  const actions = (
+    <div className={isPhone ? 'controls-action-row is-phone' : 'controls-action-row'}>
+      <Button
+        label={primary.label}
+        variant="primary"
+        size="md"
+        icon={primary.icon}
+        isDisabled={primary.disabled}
+        onClick={primary.onClick}
+        className={isPhone ? 'controls-primary-btn' : undefined}
+      />
+      {!isPhone && (
+        <Button label="停止" variant="secondary" size="md" icon={<Square size={15} />}
+          isDisabled={!canStop} onClick={onStop} />
+      )}
+      {!isPhone && onOpenLogs && (currentTask || hasError) && (
+        <Button
+          label={currentTask ? '任务日志' : '查看异常'}
+          variant="ghost"
+          size="md"
+          icon={<ListFilter size={16} />}
+          onClick={() => onOpenLogs(currentTask, !currentTask, snapshot.current_item?.run_id)}
+        />
+      )}
+      <MoreMenu
+        label="更多控制"
+        variant={isPhone ? 'secondary' : 'ghost'}
+        size="md"
+        className={isPhone ? 'touch-target-btn' : undefined}
+        items={[
+          ...(isPhone && onOpenLogs && (currentTask || hasError) ? [{
+            label: currentTask ? '任务日志' : '查看异常',
+            onClick: () => onOpenLogs(currentTask, !currentTask, snapshot.current_item?.run_id),
+          }] : []),
+          ...(isPhone ? [{
+            label: '停止任务',
+            variant: 'destructive' as const,
+            isDisabled: !canStop,
+            onClick: onStop,
+          }] : []),
+          {
+            label: '跳过当前任务',
+            isDisabled: !canSkip,
+            onClick: onSkip,
+          },
+        ]}
+      />
+      {!isPhone && <FeedbackButton deviceId={device.id} />}
+    </div>
+  );
+
+  if (isPhone) {
+    return (
+      <>
+        <Card padding={2} variant="default" elevation="low"
+          className="controls-bar-card is-phone" data-testid="controls-bar">
+          <div className="controls-mobile-device">
+            {deviceSelector ?? <h2 className="controls-device-name" title={device.name}>{device.name}</h2>}
+          </div>
+          {actions}
+          {currentItem && target != null && target > 0 && (
+            <progress
+              className="controls-dock-progress"
+              aria-label="当前运行进度"
+              aria-valuetext={`${currentItem.completed} / ${target} 次`}
+              value={currentItem.completed}
+              max={target}
+            />
+          )}
+        </Card>
+        <Card padding={3} variant="default" className="controls-phone-progress" data-testid="current-task-card">
+          <div className="controls-phone-status">{statusBadges}</div>
+          {progress}
+        </Card>
+      </>
+    );
+  }
+
   return (
-    <Card
-      padding={isPhone ? 3 : 4}
-      variant="default"
-      elevation="low"
-      className={isPhone ? 'controls-bar-card is-phone' : 'controls-bar-card'}
-      data-testid="controls-bar"
-    >
+    <Card padding={4} variant="default" elevation="low" className="controls-bar-card" data-testid="controls-bar">
       <div className="controls-header">
         <div className="controls-title-group">
           <div className="controls-title-row">
-            {isPhone && deviceSelector ? (
-              <div className="controls-mobile-device">{deviceSelector}</div>
-            ) : (
-              <h2 className="controls-device-name">{device.name}</h2>
-            )}
-            <Badge label={meta.label} variant={meta.badgeVariant} />
-            {device.safe_mode && (
-              <Tooltip content="安全试运行每次最多运行 1～3 次。可在「设备」页编辑这台设备时关闭。">
-                <span>
-                  <Badge label="安全试运行" variant="info" />
-                </span>
-              </Tooltip>
-            )}
+            <h2 className="controls-device-name">{device.name}</h2>
+            {statusBadges}
           </div>
-          {!isPhone && (
-            <div className="console-muted controls-subtitle">
-              连接地址：{device.serial} · 配置文件：{device.config_file}
-            </div>
-          )}
-        </div>
-
-        <div className={isPhone ? 'controls-action-row is-phone' : 'controls-action-row'}>
-          <div className={isPhone ? 'controls-primary-wrap is-phone' : 'controls-primary-wrap'}>
-            <Button
-              label={primary.label}
-              variant="primary"
-              size={isPhone ? 'lg' : 'md'}
-              icon={primary.icon}
-              isDisabled={primary.disabled}
-              onClick={primary.onClick}
-              className={isPhone ? 'controls-primary-btn' : undefined}
-            />
+          <div className="console-muted controls-subtitle">
+            连接地址：{device.serial} · 配置文件：{device.config_file}
           </div>
-          {!isPhone && (
-            <Button
-              label="停止"
-              variant="secondary"
-              size="md"
-              icon={<Square size={15} />}
-              isDisabled={!canStop}
-              onClick={onStop}
-            />
-          )}
-          {!isPhone && onOpenLogs && (currentTask || hasError) && (
-            <Button
-              label={currentTask ? '任务日志' : '查看异常'}
-              variant="ghost"
-              size="md"
-              icon={<ListFilter size={16} />}
-              onClick={() => onOpenLogs(currentTask, !currentTask, snapshot.current_item?.run_id)}
-            />
-          )}
-          <MoreMenu
-            label="更多控制"
-            variant={isPhone ? 'secondary' : 'ghost'}
-            size={isPhone ? 'lg' : 'md'}
-            className={isPhone ? 'touch-target-btn' : undefined}
-            items={[
-              ...(isPhone && onOpenLogs && (currentTask || hasError) ? [{
-                label: currentTask ? '任务日志' : '查看异常',
-                onClick: () => onOpenLogs(currentTask, !currentTask, snapshot.current_item?.run_id),
-              }] : []),
-              ...(isPhone
-                ? [
-                    {
-                      label: '停止任务',
-                      variant: 'destructive' as const,
-                      isDisabled: !canStop,
-                      onClick: onStop,
-                    },
-                  ]
-                : []),
-              {
-                label: '跳过当前任务',
-                isDisabled: !canSkip,
-                onClick: onSkip,
-              },
-            ]}
-          />
-          {!isPhone && <FeedbackButton deviceId={device.id} />}
         </div>
+        {actions}
       </div>
-
-      {isPhone ? (
-        <div className="controls-phone-progress" data-testid="current-task-card">
-          <CurrentTaskProgress snapshot={snapshot} deviceError={device.last_error} nextItem={nextItem} />
-        </div>
-      ) : (
-        <CurrentTaskProgress snapshot={snapshot} deviceError={device.last_error} nextItem={nextItem} />
-      )}
+      {progress}
     </Card>
   );
 }

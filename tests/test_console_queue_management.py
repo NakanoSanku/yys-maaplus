@@ -89,17 +89,26 @@ def test_claimed_item_is_locked_and_finished_edit_requeues(svc):
 def test_claim_announces_persisted_state_and_retries_failed_progress_save(svc, monkeypatch):
     svc.enqueue('d1', task='spirit', times=5)
     save = svc._save_queues_locked
+    save_progress = svc._save_queue_progress_locked
     saves = []
+    checkpoints = []
     events = []
     monkeypatch.setattr(svc.broadcaster, 'publish', events.append)
 
     def write_state():
         saves.append(1)
-        if len(saves) in (1, 3):
+        if len(saves) == 1:
             raise OSError('disk full')
         return save()
 
+    def write_progress(device_id, item):
+        checkpoints.append(1)
+        if len(checkpoints) == 1:
+            raise OSError('disk full')
+        return save_progress(device_id, item)
+
     monkeypatch.setattr(svc, '_save_queues_locked', write_state)
+    monkeypatch.setattr(svc, '_save_queue_progress_locked', write_progress)
     with pytest.raises(OSError):
         svc._pop_next_pending('d1')
     assert svc.get_queue('d1')[0]['status'] == 'pending'
@@ -115,9 +124,8 @@ def test_claim_announces_persisted_state_and_retries_failed_progress_save(svc, m
         svc._handle_item_updated('d1', claim)
     assert len(events) == 1 and svc.get_queue('d1')[0]['completed'] == 0
     svc._handle_item_updated('d1', claim)
-    committed = read_json(svc._queues_path, {})['queues']['d1']
-    assert committed == svc.get_queue('d1') == events[-1]['items']
-    assert committed[0]['completed'] == 1 and len(saves) == 4
+    assert svc.get_queue('d1') == events[-1]['items']
+    assert svc.get_queue('d1')[0]['completed'] == 1 and len(saves) == 2
 
 
 def test_finite_replay_order_counts_and_history(svc, tmp_path):

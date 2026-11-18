@@ -11,6 +11,8 @@ export interface MobileLogDrawerProps {
   entries: LogEntry[];
   history?: LogHistoryState;
   focus?: LogFocus;
+  runId?: string;
+  onShowAllRuns?: () => void;
   onClear?: () => void;
 }
 
@@ -21,19 +23,22 @@ export function MobileLogDrawer({
   entries,
   history,
   focus,
+  runId,
+  onShowAllRuns,
   onClear,
 }: MobileLogDrawerProps) {
+  const title = runId && focus?.task ? `${focus.task}日志` : '实时日志';
   return (
     <Drawer
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       width="100%"
       experimental={{ isFullWidthOnMobile: true }}
-      label="实时日志"
+      label={title}
       data-testid="mobile-log-drawer"
     >
       <Layout
-        header={<DrawerHeader title="实时日志" onOpenChange={onOpenChange} hasDivider />}
+        header={<DrawerHeader title={title} onOpenChange={onOpenChange} hasDivider />}
         content={
           <LayoutContent className="mobile-log-layout" isScrollable={false}>
             <VirtualizedLogPane
@@ -41,6 +46,8 @@ export function MobileLogDrawer({
               entries={entries}
               history={history}
               focus={focus}
+              runId={runId}
+              onShowAllRuns={onShowAllRuns}
               onClear={onClear}
               isPhone
             />

@@ -45,6 +45,18 @@ def test_multicolor_keeps_first_valid_anchor_with_offsets_outside_the_roi():
     assert multi_color(image, (0, 1, 9, 1), params) == (7, 1, 2, 4)
 
 
+def test_multicolor_scans_in_row_order_after_clipping_the_region():
+    image = np.zeros((8, 10, 3), dtype=np.uint8)
+    image[2, 5, 2] = image[4, 3, 2] = 255
+    image[1, 5, 1] = image[3, 3, 1] = 255
+    params = {'first': '#ff0000', 'points': [(0, -1, '#00ff00')], 'tolerance': 0}
+    roi = (-2, 2, 9, 4)
+
+    assert multi_color(image, roi, params) == (5, 2, 5, 6)
+    image[1, 5, 1] = 0
+    assert multi_color(image, roi, params) == (3, 4, 7, 4)
+
+
 def test_color_template_grid_ratio_and_single_first_color_search():
     template=np.full((12,12,3),[1,100,230],dtype=np.int16)
     image=np.zeros((30,30,3),dtype=np.uint8)
@@ -139,7 +151,8 @@ def test_compact_runtime_color_matches_agree_with_the_native_callback(native_run
 
 @pytest.mark.native
 @pytest.mark.parametrize('scalar_threshold', [False, True])
-def test_compact_runtime_reuses_a_fixed_template_only_for_the_same_region(native_runtime, tmp_path, scalar_threshold):
+def test_compact_runtime_reuses_a_fixed_template_only_for_the_same_region(
+        native_runtime, tmp_path, scalar_threshold, monkeypatch):
     from dataclasses import replace
     from yys.failure_images import FailureFrames
     from yys.narration import TaskTraceSession
@@ -169,18 +182,121 @@ def test_compact_runtime_reuses_a_fixed_template_only_for_the_same_region(native
         debug = FailureFrames(trace)
         compact = TaskRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
                               resource=native_runtime.resource, debug=debug, trace=trace)
-        first = Tick(compact, selected).match(marker)
+        native = compact._recognizer.match
+        record_debug = debug._match
+        crops, labels = [], []
+
+        def recognize(region_marker, region, **kwargs):
+            crops.append((region_marker.roi, region.shape))
+            return native(region_marker, region, **kwargs)
+
+        def record_frame(image, tested_marker, result, label):
+            assert image.shape == selected.shape and tested_marker is marker
+            labels.append(label)
+            return record_debug(image, tested_marker, result, label)
+
+        monkeypatch.setattr(compact, '_recognizer', SimpleNamespace(match=recognize))
+        monkeypatch.setattr(debug, '_match', record_frame)
+        first = Tick(compact, selected).match(marker, label='当前寄养收益')
         repeated = Tick(compact, other_screen_change).match(marker)
         updated = Tick(compact, updated_card).match(marker)
         repeated_miss = Tick(compact, updated_card.copy()).match(marker)
         assert first.hit and not updated.hit
         assert repeated.detail is first.detail
         assert repeated_miss.detail is updated.detail
+        _, _, width, height = marker.roi
+        assert crops == [((0, 0, width, height), (height, width, 3))] * 2
+        assert labels == ['当前寄养收益'] + [locator_name(marker)] * 3
 
         for pixels, cached in ((other_screen_change, repeated), (updated_card, repeated_miss)):
             expected = native_runtime.match(marker, pixels)
             assert (cached.hit, cached.box, cached.detail.raw_detail) == (
                 expected.hit, expected.box, expected.detail.raw_detail)
+            assert cached.detail.all_results == expected.detail.all_results
+            assert cached.detail.filtered_results == expected.detail.filtered_results
+            assert cached.detail.best_result == expected.detail.best_result
+
+
+@pytest.mark.native
+def test_compact_color_template_preserves_the_first_color_window_outside_the_search_region(tmp_path):
+    from yys.failure_images import FailureFrames
+    from yys.narration import TaskTraceSession
+    from yys.task_runtime import TaskRuntime
+
+    template = (np.arange(27, dtype=np.uint8).reshape(3, 3, 3) * 4) + 10
+    image_dir = tmp_path / 'image'
+    image_dir.mkdir()
+    Image.fromarray(template[..., ::-1]).save(image_dir / 'color.png')
+
+    class Color(UI):
+        marker = JCustomRecognition('LegacyColorTemplate', roi=(13, 11, 3, 3),
+                                    custom_recognition_param={'templates': ['color.png'], 'thresholds': [.95],
+                                                              'tolerance': 0, 'samples': 1, 'ratio': .7})
+
+    absent = np.zeros((21, 23, 3), dtype=np.uint8)
+    absent[11:14, 13:16] = template + 35
+    present = absent.copy()
+    present[20, 22] = template[0, 0]
+
+    controller = MemoryController()
+    assert controller.post_connection().wait().succeeded
+    resource = load_resource(tmp_path)
+    tasker = Tasker()
+    assert tasker.bind(resource, controller)
+    native = Runtime(tasker=tasker, controller=controller, resource=resource)
+    try:
+        with TaskTraceSession(tmp_path / 'runs', emit=lambda **_: None) as trace:
+            compact = TaskRuntime(tasker=tasker, controller=controller, resource=resource,
+                                  debug=FailureFrames(trace), trace=trace)
+            for frame, expected_hit in ((present, True), (absent, False)):
+                reference = native.match(Color.marker, frame)
+                result = compact.match(Color.marker, frame)
+                assert result.hit == reference.hit == expected_hit
+                assert (result.box, result.detail.raw_detail) == (reference.box, reference.detail.raw_detail)
+    finally:
+        native.stop()
+
+
+@pytest.mark.native
+@pytest.mark.parametrize(('folder', 'filename', 'group', 'key'), [
+    ('barrier_cards', 'inventory-first.png', 'barrier_cards', '首项时长'),
+    ('foster', 'remaining-time.png', 'foster_countdown', 'foster_time'),
+])
+def test_compact_ocr_keeps_text_and_boxes_in_full_screen_coordinates(
+        native_runtime, tmp_path, monkeypatch, folder, filename, group, key):
+    from yys.failure_images import FailureFrames
+    from yys.narration import TaskTraceSession
+    from yys.task_runtime import TaskRuntime
+
+    photos = Path(__file__).parent / 'fixtures/live' / folder
+    record = json.loads((photos / 'expected.json').read_text(encoding='utf-8'))[filename]
+    canvas = Image.new('RGB', (1280, 720))
+    with Image.open(photos / filename) as photo:
+        canvas.paste(photo, tuple(record['crop'][:2]))
+    image = np.asarray(canvas)[..., ::-1].copy()
+    marker = locator(group, key)
+    reference = native_runtime.match(marker, image)
+    assert reference.hit
+
+    with TaskTraceSession(tmp_path, emit=lambda **_: None) as trace:
+        compact = TaskRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
+                              resource=native_runtime.resource, debug=FailureFrames(trace), trace=trace)
+        recognize = compact._recognizer.match
+        _, _, width, height = marker.roi
+
+        def recognize_crop(local_marker, pixels):
+            assert local_marker.roi == (0, 0, width, height)
+            assert pixels.shape == (height, width, 3)
+            return recognize(local_marker, pixels)
+
+        monkeypatch.setattr(compact, '_recognizer', SimpleNamespace(match=recognize_crop))
+        result = compact.match(marker, image)
+        assert result.hit
+        assert result.box == reference.box
+        assert result.detail.raw_detail == reference.detail.raw_detail
+        assert result.detail.all_results == reference.detail.all_results
+        assert result.detail.filtered_results == reference.detail.filtered_results
+        assert result.detail.best_result == reference.detail.best_result
 
 
 @pytest.mark.native

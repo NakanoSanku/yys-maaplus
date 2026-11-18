@@ -40,8 +40,8 @@ class EventBroadcaster:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._clients: dict[str, tuple[asyncio.Queue[dict[str, Any]], str | None]] = {}
-        self._pending: deque[dict[str, Any]] = deque(maxlen=2000)
+        self._clients: dict[str, tuple[asyncio.Queue[dict[str, Any]], str | None, bool]] = {}
+        self._pending: deque[tuple[dict[str, Any], bool]] = deque(maxlen=2000)
         self._scheduled = False
         self._overflowed = False
 
@@ -52,11 +52,12 @@ class EventBroadcaster:
                 self._pending.clear()
                 self._scheduled = False
 
-    def subscribe(self, *, device_id: str | None = None, maxsize: int = 2000) -> tuple[str, asyncio.Queue[dict[str, Any]]]:
+    def subscribe(self, *, device_id: str | None = None, maxsize: int = 2000,
+                  compact_progress: bool = False) -> tuple[str, asyncio.Queue[dict[str, Any]]]:
         client_id = uuid.uuid4().hex
         client_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=max(2, maxsize))
         with self._lock:
-            self._clients[client_id] = (client_queue, device_id)
+            self._clients[client_id] = (client_queue, device_id, compact_progress)
         return client_id, client_queue
 
     def unsubscribe(self, client_id: str) -> None:
@@ -66,6 +67,10 @@ class EventBroadcaster:
     def client_count(self) -> int:
         with self._lock:
             return len(self._clients)
+
+    def needs_full_progress(self, device_id: str) -> bool:
+        with self._lock:
+            return any(not compact and device in (None, device_id) for _, device, compact in self._clients.values())
 
     @staticmethod
     def _push_nonblocking(target: asyncio.Queue[dict[str, Any]], event: dict[str, Any]) -> None:
@@ -80,14 +85,14 @@ class EventBroadcaster:
             except asyncio.QueueFull:
                 pass
 
-    def publish(self, event: dict[str, Any]) -> None:
+    def publish(self, event: dict[str, Any], *, legacy_progress_only: bool = False) -> None:
         with self._lock:
             loop = self._loop
             if not self._clients or loop is None or loop.is_closed():
                 return
             if len(self._pending) == self._pending.maxlen:
                 self._overflowed = True
-            self._pending.append(event)
+            self._pending.append((event, legacy_progress_only))
             if self._scheduled:
                 return
             self._scheduled = True
@@ -104,12 +109,14 @@ class EventBroadcaster:
             overflowed = self._overflowed
             self._overflowed = False
             self._scheduled = False
-        for event in pending:
-            for target, device in clients:
+        for event, legacy_progress_only in pending:
+            for target, device, compact in clients:
+                if compact and legacy_progress_only:
+                    continue
                 if device is None or event.get('device_id') in (None, device):
                     self._push_nonblocking(target, event)
         if overflowed:
-            for target, _device in clients:
+            for target, _device, _compact in clients:
                 self._push_nonblocking(target, {'type': 'resync_required'})
 
 

@@ -80,7 +80,7 @@ def load_resource(path=RESOURCE):
 
 
 class QueueResourceCache:
-    """Reuse the loaded bundle within one device queue while its files are unchanged."""
+    """Reuse one device's loaded bundle while its files are unchanged."""
 
     def __init__(self, path=None):
         self.path = Path(path) if path is not None else RESOURCE

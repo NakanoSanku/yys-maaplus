@@ -553,6 +553,7 @@ def create_app(
     @app.websocket('/api/ws')
     async def websocket_endpoint(
         websocket: WebSocket, device_id: str | None = Query(default=None), log_backlog: bool = Query(True),
+        compact_progress: bool = Query(False),
     ) -> None:
         origin = websocket.headers.get('origin')
         if not is_allowed_origin(origin, host_header=websocket.headers.get('host'), lan=resolved_lan,
@@ -568,7 +569,7 @@ def create_app(
         await websocket.accept()
         if is_remote:
             active_remote_websockets.add(websocket)
-        client_id, queue = resolved_service.broadcaster.subscribe(device_id=device_id)
+        client_id, queue = resolved_service.broadcaster.subscribe(device_id=device_id, compact_progress=compact_progress)
         try:
             async def send_snapshot() -> None:
                 snapshot = resolved_service.snapshot()

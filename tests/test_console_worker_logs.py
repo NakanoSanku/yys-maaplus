@@ -73,6 +73,57 @@ def test_old_queue_rows_recover_only_recorded_targets_and_reset_on_replay():
     assert (item.completed, item.progress_target, item.times) == (0, None, 9)
 
 
+def test_worker_reuses_bundle_between_queue_starts_and_reloads_an_edit(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
+    (tmp_path / 'config.toml').write_text(
+        '[guards]\nauto_login = false\nrestart_on_disconnect = false\n', encoding='utf-8',
+    )
+    bundle = tmp_path / 'resource'
+    bundle.mkdir()
+    asset = bundle / 'marker.png'
+    asset.write_bytes(b'original')
+    loaded, used = [], []
+
+    def load_bundle(path):
+        assert path == bundle
+        resource = object()
+        loaded.append(resource)
+        return resource
+
+    def build_app(settings, *, serial, debug_images, trace, resource_loader):
+        runtime = _FakeRuntime(trace=trace)
+        runtime.resource = resource_loader()
+        used.append(runtime.resource)
+        return App.from_runtime(runtime, trace=trace), serial, 'adb'
+
+    def register_mail(app, settings, overrides=None):
+        return {'mail': (app.task('mail', lambda tick: TaskResult.DONE), SimpleNamespace(completed=1, result=None))}
+
+    monkeypatch.setattr(bootstrap, 'load_resource', load_bundle)
+    monkeypatch.setattr(worker_mod, 'QueueResourceCache', lambda: bootstrap.QueueResourceCache(bundle))
+    monkeypatch.setattr(worker_mod, '_build_app', build_app)
+    monkeypatch.setattr(worker_mod, 'register_tasks', register_mail)
+
+    svc = ConsoleService(workspace_dir=tmp_path, start_scheduler=False,
+                         discovery_runner=lambda *a, **kw: SimpleNamespace(returncode=0, stdout='offline-cache-test'))
+    try:
+        svc.add_device({'id': 'dev1', 'name': 'Test device', 'serial': 'cache-offline'})
+        worker = svc.pool.get('dev1')
+        for attempt in range(3):
+            if attempt == 2:
+                asset.write_bytes(b'updated marker')
+            svc.enqueue('dev1', task='mail', times=1)
+            svc.start_device('dev1')
+            worker.join(timeout=5.0)
+            assert worker.status_snapshot()['state'] == 'idle'
+            assert svc.get_queue('dev1')[-1]['status'] == 'done'
+        assert len(loaded) == 2
+        assert used == [loaded[0], loaded[0], loaded[1]]
+    finally:
+        svc.close()
+    assert worker._resource_cache is None
+
+
 def test_worker_pausing_paused_stop_skip_and_screenshot_sync(tmp_path, monkeypatch):
     monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
     (tmp_path / 'config.toml').write_text(

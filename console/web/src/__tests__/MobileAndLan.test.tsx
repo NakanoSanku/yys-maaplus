@@ -346,11 +346,12 @@ describe('Mobile layout and LAN pairing flows', () => {
     const selector = await screen.findByRole('combobox', { name: '切换设备' });
     const controls = screen.getByTestId('controls-bar');
     expect(controls).toContainElement(selector);
-    expect(controls).toContainElement(screen.getByTestId('current-task-card'));
+    expect(controls.nextElementSibling).toBe(screen.getByTestId('current-task-card'));
 
     // The queue has room on screen until the user opens the preview.
     const workspace = screen.getByTestId('home-device-workspace');
     expect(workspace).not.toHaveTextContent('常用任务');
+    expect(within(workspace).getByRole('link', { name: '定时计划' })).toHaveAttribute('href', '#home-schedules');
     const preview = screen.getByRole('button', { name: '画面预览' });
     const logsEntry = screen.getByRole('button', { name: /查看日志/ });
     expect(logsEntry.compareDocumentPosition(screen.getByTestId('queue-panel')) &

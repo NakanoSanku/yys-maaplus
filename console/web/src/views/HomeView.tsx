@@ -6,7 +6,7 @@ import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
-import { ChevronDown, Maximize2, Monitor, MonitorSmartphone, RefreshCw, ScrollText } from 'lucide-react';
+import { CalendarClock, ChevronDown, Maximize2, Monitor, MonitorSmartphone, RefreshCw, ScrollText } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import type {
   Device,
@@ -43,11 +43,14 @@ export interface HomeViewProps {
   queuesByDevice: Record<string, QueueItem[]>;
   logsByDevice: Record<string, LogEntry[]>;
   logHistory?: LogHistoryState;
+  logFocus?: LogFocus;
+  logRunId?: string;
+  onShowAllLogRuns?: () => void;
   uiConfig: UiConfig;
   dismissedTips: Set<TipId>;
   onDismissTip: (tipId: TipId) => void;
   logsOpen: boolean;
-  onLogsOpenChange: (open: boolean) => void;
+  onLogsOpenChange: (open: boolean, focus?: LogFocus) => void;
   screenshotVersions: Record<string, string>;
   screenshotErrors?: Record<string, string>;
   capturingId: string | null;
@@ -98,6 +101,9 @@ export function HomeView({
   queuesByDevice,
   logsByDevice,
   logHistory,
+  logFocus,
+  logRunId,
+  onShowAllLogRuns,
   uiConfig,
   dismissedTips,
   onDismissTip,
@@ -134,7 +140,6 @@ export function HomeView({
   const [autoRefreshScreen, setAutoRefreshScreen] = useState(false);
   const [phonePreviewOpen, setPhonePreviewOpen] = useState(false);
   const [fullscreenShotOpen, setFullscreenShotOpen] = useState(false);
-  const [logFocus, setLogFocus] = useState<(LogFocus & { deviceId: string }) | undefined>();
   const logsRef = useRef<HTMLDivElement>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef(false);
@@ -151,10 +156,10 @@ export function HomeView({
   }, [autoRefreshScreen, activeDeviceId, isPhone, phonePreviewOpen, fullscreenShotOpen, onCaptureScreenshot]);
 
   useEffect(() => {
-    if (isPhone || !logsOpen || logFocus?.deviceId !== activeDeviceId) return;
+    if (isPhone || !logsOpen || !logFocus) return;
     logsRef.current?.focus({ preventScroll: true });
     logsRef.current?.scrollIntoView?.({ block: 'start' });
-  }, [isPhone, logsOpen, logFocus, activeDeviceId]);
+  }, [isPhone, logsOpen, logFocus]);
 
   useEffect(() => {
     return () => {
@@ -204,14 +209,8 @@ export function HomeView({
   const queue = queuesByDevice[activeDevice.id] ?? [];
   const logs = logsByDevice[activeDevice.id] ?? [];
   const nextItem = queue.find((entry) => entry.status === 'pending') ?? null;
-  const activeLogFocus = logFocus?.deviceId === activeDevice.id ? logFocus : undefined;
   const openLogs = (task: string, problemsOnly: boolean, runId?: string) => {
-    setLogFocus({ task, problemsOnly, runId, deviceId: activeDevice.id });
-    onLogsOpenChange(true);
-  };
-  const changeLogsOpen = (open: boolean) => {
-    if (!open) setLogFocus(undefined);
-    onLogsOpenChange(open);
+    onLogsOpenChange(true, { task, problemsOnly, runId });
   };
   const updatedAt = screenshotVersions[activeDevice.id] ?? snapshot.last_screenshot_at;
   const showScreenshotImg =
@@ -318,6 +317,7 @@ export function HomeView({
       key={activeDevice.id}
       deviceId={activeDevice.id}
       items={queue}
+      currentItem={snapshot.current_item}
       tasks={tasks}
       presets={presets}
       busy={isBusy}
@@ -432,13 +432,12 @@ export function HomeView({
         </Suspense>
       )}
 
-      {!isPhone && startTip}
-      {controlsElement}
-      {isPhone && startTip}
-
       {isPhone ? (
-        <>
-          <div className="mobile-workspace-tools" role="group" aria-label="设备工具">
+        <div className="home-stack is-phone">
+          {controlsElement}
+          {startTip}
+          <div className={`mobile-workspace-tools${schedulesSection ? ' with-schedules' : ''}`}
+            role="group" aria-label="设备工具">
             <button
               type="button"
               className="mobile-workspace-tool"
@@ -453,13 +452,19 @@ export function HomeView({
             <button
               type="button"
               className="mobile-workspace-tool"
-              onClick={() => changeLogsOpen(true)}
+              onClick={() => onLogsOpenChange(true)}
             >
               <ScrollText size={18} aria-hidden="true" />
               <span>查看日志</span>
               {logHistory?.loaded !== false && logs.length > 0 &&
                 <span className="mobile-tool-count" aria-label={`${logs.length} 条`}>{logs.length}</span>}
             </button>
+            {schedulesSection && (
+              <a className="mobile-workspace-tool" href="#home-schedules">
+                <CalendarClock size={18} aria-hidden="true" />
+                <span>定时计划</span>
+              </a>
+            )}
           </div>
           <div id="phone-game-preview" hidden={!phonePreviewOpen}>
             {phonePreviewOpen && screenshotCard}
@@ -471,19 +476,23 @@ export function HomeView({
             <Suspense fallback={<p className="console-muted" role="status">正在打开日志…</p>}>
               <LazyMobileLogDrawer
                 isOpen={logsOpen}
-                onOpenChange={changeLogsOpen}
+                onOpenChange={onLogsOpenChange}
                 key={activeDevice.id}
                 deviceId={activeDevice.id}
                 entries={logs}
                 history={logHistory}
-                focus={activeLogFocus}
+                focus={logFocus}
+                runId={logRunId}
+                onShowAllRuns={onShowAllLogRuns}
                 onClear={() => void onClearLogs(activeDevice.id)}
               />
             </Suspense>
           )}
-        </>
+        </div>
       ) : (
         <>
+          {startTip}
+          {controlsElement}
           <div className="home-workbench-grid">
             <div className="home-queue-col">{queuePanelElement}</div>
             <div className="home-screen-col">{screenshotCard}</div>
@@ -499,7 +508,7 @@ export function HomeView({
                   </div>
                 }
                 isOpen={logsOpen}
-                onOpenChange={changeLogsOpen}
+                onOpenChange={onLogsOpenChange}
               >
                 <div className="logs-collapsible-body">
                   {activeTipId === 'logs' && (
@@ -523,7 +532,9 @@ export function HomeView({
                         deviceId={activeDevice.id}
                         entries={logs}
                         history={logHistory}
-                        focus={activeLogFocus}
+                        focus={logFocus}
+                        runId={logRunId}
+                        onShowAllRuns={onShowAllLogRuns}
                         onClear={() => void onClearLogs(activeDevice.id)}
                       />
                     </Suspense>

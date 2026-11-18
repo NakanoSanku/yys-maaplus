@@ -22,6 +22,7 @@ import type {
   TaskCatalogEntry,
   UiConfig,
 } from './api/types';
+import type { LogFocus } from './components/VirtualizedLogPane';
 import { useBreakpoint } from './hooks/useBreakpoint';
 import { useConsoleLogs } from './hooks/useConsoleLogs';
 import { DEFAULT_UI_CONFIG, type TipId } from './guide/defaults';
@@ -147,6 +148,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const [dismissedTips, setDismissedTips] = useState<Set<TipId>>(() => readDismissedTips());
   // On a phone the log is a full-screen sheet; restoring it open would hide 首页 on every visit.
   const [logsOpen, setLogsOpen] = useState<boolean>(() => !isPhone && readLogsOpenPreference());
+  const [logSelection, setLogSelection] = useState<{ deviceId: string; focus: LogFocus; allRuns?: boolean }>();
   const [screenshotVersions, setScreenshotVersions] = useState<Record<string, string>>({});
   const [screenshotErrors, setScreenshotErrors] = useState<Record<string, string>>({});
   const capturesInFlight = useRef(new Set<string>());
@@ -291,9 +293,13 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const isRemote = Boolean(authState?.remote);
   const isPaired = authState ? authState.paired : false;
   const canAdmin = authState ? authState.can_admin : true;
+  const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? devices[0] ?? null;
+  const logDeviceId = selectedDevice?.id ?? '';
+  const activeLogSelection = logSelection?.deviceId === logDeviceId ? logSelection : undefined;
+  const logRunId = activeLogSelection?.allRuns ? '' : (activeLogSelection?.focus.runId ?? '');
   const { logsByDevice, history: logHistory, append: appendLog, applyBacklog,
     reset: resetLogs, clear: clearLogs } = useConsoleLogs(
-    selectedDeviceId, authChecked && isPaired && page === 'home' && logsOpen,
+    logDeviceId, authChecked && isPaired && page === 'home' && logsOpen, logRunId,
   );
 
   useEffect(() => {
@@ -345,6 +351,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     if (!authChecked || !isPaired) return;
     const disconnect = connectConsoleWs({
       logBacklog: false,
+      compactProgress: true,
       onStatusChange: (connected) => {
         if (connected) fallbackQueueRead.current?.abort();
         else if (connectedRef.current) resetLogs();
@@ -509,9 +516,14 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     notify('操作提示已重新开启');
   };
 
-  const handleLogsOpenChange = (open: boolean) => {
+  const handleLogsOpenChange = (open: boolean, focus?: LogFocus) => {
+    setLogSelection(open && focus ? { deviceId: logDeviceId, focus } : undefined);
     setLogsOpen(open);
     if (!isPhone) writeLogsOpenPreference(open);
+  };
+
+  const handleShowAllLogRuns = () => {
+    setLogSelection((current) => current?.deviceId === logDeviceId ? { ...current, allRuns: true } : current);
   };
 
   const runDeviceOp = async (deviceId: string, fn: () => Promise<void>) => {
@@ -640,11 +652,14 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   };
 
   const handleApplyPreset = async (deviceId: string, presetId: string) => {
-    await runDeviceOp(deviceId, async () => {
+    setBusyDeviceId(deviceId);
+    try {
       const res = await consoleApi.applyPreset(deviceId, presetId);
       updateQueue(deviceId, res.items);
       notify('方案已加入队列');
-    });
+    } finally {
+      setBusyDeviceId(null);
+    }
   };
 
   const handleSavePreset = async (name: string, items: PresetItemSpec[], rounds = 1) => {
@@ -702,9 +717,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
       notify(formatActionableError(err), true);
     }
   };
-
-  const selectedDevice =
-    devices.find((d) => d.id === selectedDeviceId) ?? devices[0] ?? null;
 
   const runningCount = devices.filter(
     (d) =>
@@ -901,6 +913,9 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 queuesByDevice={queuesByDevice}
                 logsByDevice={logsByDevice}
                 logHistory={logHistory}
+                logFocus={activeLogSelection?.focus}
+                logRunId={logRunId}
+                onShowAllLogRuns={handleShowAllLogRuns}
                 uiConfig={uiConfig}
                 dismissedTips={dismissedTips}
                 onDismissTip={handleDismissTip}

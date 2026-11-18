@@ -11,6 +11,7 @@ import logging
 import random
 import threading
 from typing import Any, Callable
+from uuid import uuid4
 
 from ..bootstrap import ROOT, resolve_device_identity
 from ..notifications import PushError, PushNotifications, TaskNotice, missing_barrier_card_types
@@ -81,6 +82,7 @@ class ConsoleService:
         self.workspace_dir = (workspace_dir or Path.cwd()).resolve()
         self._devices_path = self.workspace_dir / '.maaplus/console/devices.json'
         self._queues_path = self.workspace_dir / '.maaplus/console/queues.json'
+        self._queue_progress_path = self._queues_path.with_name('queue-progress.json')
         self._discovery_runner = discovery_runner
         self._toolkit_finder = toolkit_finder
         self._lock = threading.RLock()
@@ -95,6 +97,8 @@ class ConsoleService:
 
         self._devices: dict[str, DeviceConfig] = {}
         self._queues: dict[str, list[QueueItem]] = {}
+        self._progress_generation = ''
+        self._queue_progress: dict[str, dict[str, dict[str, Any]]] = {}
         self._presets: dict[str, QueuePreset] = {}
         self._plan_runs: dict[str, dict[str, Any]] = {}
         self._plans_seeded = False
@@ -203,6 +207,8 @@ class ConsoleService:
         recovered = False
         interrupted: list[tuple[str, QueueItem]] = []
         with self._lock:
+            self._progress_generation = str(raw.get('progress_generation') or '')
+            progress = self._read_queue_progress(self._progress_generation)
             self._completions = dict(raw.get('completions') or {})
             for completion in self._completions.values():
                 if completion['sending']:
@@ -220,8 +226,18 @@ class ConsoleService:
                     known_history = set()
             self._queues = {}
             for dev_id, raw_items in (raw.get('queues') or {}).items():
+                device_progress = progress.get(dev_id)
+                if not isinstance(device_progress, dict):
+                    device_progress = {}
                 parsed: list[QueueItem] = []
                 for entry in raw_items or []:
+                    saved = device_progress.get(entry.get('id'))
+                    if (isinstance(saved, dict) and entry.get('status') in ('running', 'paused')
+                            and entry.get('attempt_id') and saved.get('attempt_id') == entry['attempt_id']
+                            and type(saved.get('completed')) is int
+                            and 'progress_target' in saved
+                            and (saved['progress_target'] is None or type(saved['progress_target']) is int)):
+                        entry = {**entry, 'completed': saved['completed'], 'progress_target': saved['progress_target']}
                     item = QueueItem.from_dict(entry)
                     if item.status in ('running', 'paused'):
                         item.status = 'failed'
@@ -271,16 +287,33 @@ class ConsoleService:
             if recovered or not self._queues_path.is_file():
                 self._save_queues_locked()
 
+    def _read_queue_progress(self, generation: str) -> dict[str, Any]:
+        if not generation:
+            return {}
+        try:
+            saved = read_json(self._queue_progress_path, {})
+        except (OSError, ValueError):
+            logger.warning('无法读取队列进度检查点', exc_info=True)
+            return {}
+        if isinstance(saved, dict) and saved.get('generation') == generation and isinstance(saved.get('items'), dict):
+            return saved['items']
+        return {}
+
     def _save_queues_locked(self) -> dict[str, list[dict[str, Any]]]:
         queues = {dev_id: [item.to_dict() for item in items] for dev_id, items in self._queues.items()}
+        generation = uuid4().hex
         payload = {
             'queues': queues,
             'presets': [preset.to_dict() for preset in self._presets.values()],
             'plan_runs': self._plan_runs,
             'plans_seeded': self._plans_seeded,
             'completions': self._completions,
+            'progress_generation': generation,
         }
         write_json(self._queues_path, payload, compact=True)
+        # Only checkpoints written against this snapshot can be applied on restart.
+        self._progress_generation = generation
+        self._queue_progress = {}
         self._completion_dirty = False
         self._completion_save_failed = False
         return queues
@@ -309,7 +342,19 @@ class ConsoleService:
                     return QueueItem.from_dict(snapshot)
         return None
 
-    def _handle_item_updated(self, device_id: str, item: QueueItem) -> None:
+    def _save_queue_progress_locked(self, device_id: str, item: QueueItem) -> None:
+        items = {
+            **self._queue_progress,
+            device_id: {
+                **self._queue_progress.get(device_id, {}),
+                item.id: {'attempt_id': item.attempt_id, 'completed': item.completed,
+                          'progress_target': item.progress_target},
+            },
+        }
+        write_json(self._queue_progress_path, {'generation': self._progress_generation, 'items': items}, compact=True)
+        self._queue_progress = items
+
+    def _handle_item_updated(self, device_id: str, item: QueueItem, progress_in_state: bool = False) -> None:
         if item.status in TERMINAL_QUEUE_STATUSES:
             return  # Terminal outcomes are committed by the finished callback.
         with self._lock:
@@ -318,16 +363,32 @@ class ConsoleService:
                 return
             index, previous = replaced
             queue = self._queues[device_id]
-            if queue[index] == previous and not self._completion_dirty:
-                # The startup callback announces the claim already recorded on disk.
-                snapshot = [q.to_dict() for q in queue]
-            else:
-                try:
+            current = queue[index]
+            progress_only = (
+                bool(self._progress_generation and current.attempt_id)
+                and not self._completion_dirty and current.status in ('running', 'paused') and current != previous
+                and replace(current, completed=previous.completed, progress_target=previous.progress_target) == previous
+            )
+            snapshot = None
+            try:
+                if progress_only:
+                    self._save_queue_progress_locked(device_id, current)
+                elif current != previous or self._completion_dirty:
                     snapshot = self._save_queues_locked()[device_id]
-                except BaseException:
-                    queue[index] = previous
-                    raise
-        self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
+            except BaseException:
+                queue[index] = previous
+                raise
+            legacy_progress_only = progress_only and progress_in_state
+            if legacy_progress_only and not self.broadcaster.needs_full_progress(device_id):
+                return
+            if snapshot is None:
+                # A repeated startup callback announces the claim already recorded on disk.
+                snapshot = [q.to_dict() for q in queue]
+        event = {'type': 'queue_updated', 'device_id': device_id, 'items': snapshot}
+        if legacy_progress_only:
+            self.broadcaster.publish(event, legacy_progress_only=True)
+        else:
+            self.broadcaster.publish(event)
 
     def _handle_item_finished(self, device_id: str, item: QueueItem) -> None:
         with self._lock:

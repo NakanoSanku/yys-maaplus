@@ -1,21 +1,34 @@
 """Compact task tracing and recognition on the current frame."""
 from collections import OrderedDict
+from dataclasses import replace
 from time import perf_counter
 
 import numpy as np
-from maa.pipeline import JTemplateMatch
+from maa.define import Rect
+from maa.pipeline import JCustomRecognition, JOCR, JTemplateMatch
 from maaplus import MatchResult, Runtime
-from maaplus.locator import locator_name
-from .recognition import match_fixed_multi_color
+from maaplus.locator import locator_name, recognition_type
+from .recognition import SINGLE_COLOR_SAMPLE_SIZE, match_fixed_multi_color
 
 
 _TEMPLATE_CACHE_LIMIT = 32
 _TEMPLATE_REGION_BYTES = 128 * 1024
 
 
-def _template_snapshot(locator, image):
-    if (type(locator) is not JTemplateMatch or locator.roi_offset != (0, 0, 0, 0)
-            or locator.order_by not in ('Horizontal', 'Vertical', 'Score', 'Area')):
+def _fixed_recognition_region(locator, image):
+    if type(locator) in (JTemplateMatch, JOCR):
+        if locator.order_by not in ('Horizontal', 'Vertical', 'Score', 'Area'):
+            return None
+        padding = 0
+    elif type(locator) is JCustomRecognition and locator.custom_recognition == 'LegacyColorTemplate':
+        params = locator.custom_recognition_param
+        if locator.index != 0 or not isinstance(params, dict) or type(params.get('samples')) is not int:
+            return None
+        # The callback may verify the first color beyond the template's search area.
+        padding = SINGLE_COLOR_SAMPLE_SIZE - 1 if params['samples'] <= 1 else 0
+    else:
+        return None
+    if locator.roi_offset != (0, 0, 0, 0):
         return None
     roi = locator.roi
     if not isinstance(roi, (list, tuple)) or len(roi) != 4 or any(type(v) is not int for v in roi):
@@ -23,16 +36,58 @@ def _template_snapshot(locator, image):
     x, y, width, height = roi
     if (image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8
             or x < 0 or y < 0 or width <= 0 or height <= 0
-            or x + width > image.shape[1] or y + height > image.shape[0]
-            or width * height * 3 > _TEMPLATE_REGION_BYTES):
+            or x + width > image.shape[1] or y + height > image.shape[0]):
+        return None
+    return x, y, width, height, padding
+
+
+def _template_snapshot(locator, image, region):
+    x, y, width, height, _ = region
+    if type(locator) is not JTemplateMatch or width * height * 3 > _TEMPLATE_REGION_BYTES:
         return None
     # Compare the complete search region. Other screen changes, such as animated
     # avatars, cannot affect a template that searches only these pixels.
     templates = tuple(locator.template) if isinstance(locator.template, list) else locator.template
     thresholds = tuple(locator.threshold) if isinstance(locator.threshold, list) else locator.threshold
-    return (image.shape, (x, y, width, height), templates, thresholds,
+    return (image.shape, region, templates, thresholds,
             locator.order_by, locator.index, locator.method, locator.green_mask,
             image[y:y + height, x:x + width].tobytes())
+
+
+def _absolute_recognition_detail(detail, x, y):
+    if x == 0 and y == 0:
+        return detail
+
+    def absolute_box(box):
+        if box is None:
+            return None
+        left, top, width, height = box
+        # Maa can also report an empty placeholder when it has no candidate.
+        if not width or not height:
+            return box
+        absolute = (left + x, top + y, width, height)
+        if isinstance(box, Rect):
+            return Rect(*absolute)
+        return list(absolute) if isinstance(box, list) else absolute
+
+    def absolute_result(result):
+        return replace(result, box=absolute_box(result.box))
+
+    def absolute_entry(entry):
+        return {**entry, 'box': absolute_box(entry['box'])}
+
+    raw = detail.raw_detail.copy()
+    for key in ('all', 'filtered'):
+        if key in raw:
+            raw[key] = [absolute_entry(entry) for entry in raw[key]]
+    if raw.get('best') is not None:
+        raw['best'] = absolute_entry(raw['best'])
+    return replace(
+        detail, box=absolute_box(detail.box), raw_detail=raw,
+        all_results=[absolute_result(result) for result in detail.all_results],
+        filtered_results=[absolute_result(result) for result in detail.filtered_results],
+        best_result=absolute_result(detail.best_result) if detail.best_result is not None else None,
+    )
 
 
 class TaskRuntime(Runtime):
@@ -42,24 +97,39 @@ class TaskRuntime(Runtime):
         super().__init__(tasker=tasker, controller=controller, resource=resource,
                          debug=debug, trace=trace, interaction=interaction)
         # Borrow the bound tasker for recognition. Input and resource ownership stay here.
-        self._recognizer = Runtime(tasker=tasker, controller=controller, resource=resource, debug=debug)
+        self._recognizer = Runtime(tasker=tasker, controller=controller, resource=resource)
         self._template_matches = OrderedDict()
+
+    def _native_detail(self, locator, image, region):
+        if region is not None:
+            x, y, width, height, padding = region
+            right = min(x + width + padding, image.shape[1])
+            bottom = min(y + height + padding, image.shape[0])
+            # A near-full crop saves little when transferring the frame to Maa.
+            if (right - x) * (bottom - y) * 4 < image.shape[0] * image.shape[1] * 3:
+                crop = image[y:bottom, x:right]
+                marker = replace(locator, roi=(0, 0, width, height))
+                detail = self._recognizer.match(marker, crop).detail
+                if not detail.raw_image.size and not detail.draw_images:
+                    return _absolute_recognition_detail(detail, x, y)
+        return self._recognizer.match(locator, image).detail
 
     def match(self, locator, image, *, label=None):
         started = perf_counter()
         name = locator_name(locator)
         detail = match_fixed_multi_color(image, locator, name)
-        snapshot = _template_snapshot(locator, image) if name is not None and detail is None else None
+        region = _fixed_recognition_region(locator, image) if name is not None and detail is None else None
+        snapshot = _template_snapshot(locator, image, region) if region is not None else None
         if snapshot is not None:
             remembered = self._template_matches.pop(id(locator), None)
             if remembered is not None and remembered[0] == snapshot:
                 detail = remembered[1]
         if detail is None:
-            result = self._recognizer.match(locator, image, label=label)
-            match = MatchResult(result.detail, self.click_area, result.debug_path)
-        else:
-            match = MatchResult(detail, self.click_area)
-            match.debug_path = self.debug._match(image, locator, match, name if label is None else label)
+            detail = self._native_detail(locator, image, region)
+        match = MatchResult(detail, self.click_area)
+        if label is None:
+            label = name if name is not None else getattr(locator, 'custom_recognition', recognition_type(locator).name)
+        match.debug_path = self.debug._match(image, locator, match, label)
         if snapshot is not None and not match.detail.raw_image.size and not match.detail.draw_images:
             self._template_matches[id(locator)] = (snapshot, match.detail)
             if len(self._template_matches) > _TEMPLATE_CACHE_LIMIT:

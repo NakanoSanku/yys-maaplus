@@ -141,7 +141,7 @@ class DeviceWorker:
         log_store: DeviceLogStore,
         broadcaster: EventBroadcaster,
         pop_next_item: Callable[[str], QueueItem | None],
-        on_item_updated: Callable[[str, QueueItem], None],
+        on_item_updated: Callable[[str, QueueItem, bool], None],
         on_item_finished: Callable[[str, QueueItem], None],
         app_builder: Callable[..., Any] | None = None,
         idle_capture_fn: Callable[[DeviceConfig, Path], bytes] | None = None,
@@ -183,6 +183,7 @@ class DeviceWorker:
         self._skip_requested = False
         self._pause_requested = False
         self._thread: threading.Thread | None = None
+        self._resource_cache: QueueResourceCache | None = None
         self._closed = False
         self._last_screenshot_png: bytes | None = None
         self._last_screenshot_at = ''
@@ -336,8 +337,11 @@ class DeviceWorker:
             self._pause_requested = False
             self._last_error = ''
             self._state = 'starting'
+            if self._resource_cache is None:
+                self._resource_cache = QueueResourceCache()
             thread = threading.Thread(
                 target=self._run_loop,
+                args=(self._resource_cache,),
                 name=f'yys-worker-{self._device.id}',
                 daemon=True,
             )
@@ -447,6 +451,8 @@ class DeviceWorker:
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            # An active thread owns its reference until it exits.
+            self._resource_cache = None
         self.stop(wait=False)
 
     def capture_screenshot(self, *, use_task_frame: bool = False) -> dict[str, Any]:
@@ -505,7 +511,7 @@ class DeviceWorker:
                 self._last_screenshot_at = captured_at
             return {'captured': True, 'skipped': False, 'captured_at': captured_at, 'size': len(png)}
 
-    def _run_loop(self) -> None:
+    def _run_loop(self, resources: QueueResourceCache) -> None:
         final_state = 'idle'
         final_error = ''
         device = self._device
@@ -515,7 +521,6 @@ class DeviceWorker:
                 device = replace(device, identity=identity)
                 with ExitStack() as leases:
                     leases.enter_context(device_lease(identity))
-                    resources = QueueResourceCache()
                     while True:
                         with self._lock:
                             if self._stop_requested:
@@ -545,11 +550,14 @@ class DeviceWorker:
                         self._last_error = final_error
                 self._emit_state()
 
-    def _notify_item(self, device_id: str, item: QueueItem, *, finished: bool = False) -> None:
+    def _notify_item(self, device_id: str, item: QueueItem, *, finished: bool = False,
+                     progress_in_state: bool = False) -> None:
         with self._lock:
             snapshot = QueueItem.from_dict(item.to_dict())
-        callback = self._on_item_finished if finished else self._on_item_updated
-        callback(device_id, snapshot)
+        if finished:
+            self._on_item_finished(device_id, snapshot)
+        else:
+            self._on_item_updated(device_id, snapshot, progress_in_state)
 
     def _build_device_app(
         self, device: DeviceConfig, settings: Settings, *, debug_images: str, trace: ConsoleTraceSession,
@@ -609,7 +617,7 @@ class DeviceWorker:
                             self._state = 'paused'
                             item.status = 'paused'
                     if changed or paused:
-                        self._notify_item(self._device.id, item)
+                        self._notify_item(self._device.id, item, progress_in_state=changed and not paused)
                         self._emit_state()
                     if self._interrupt is not None:
                         self._settle_interrupt(observed_task=task_name)

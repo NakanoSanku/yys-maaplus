@@ -10,7 +10,7 @@ import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { ArrowLeft, Check, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Trash2 } from 'lucide-react';
 import type { PresetItemSpec, QueuePreset, TaskCatalogEntry } from '../api/types';
 import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } from './BarrierCardPriorityField';
 import {
@@ -26,6 +26,14 @@ const DISABLED_REASON = '请在「设置 → 配置」中确认该任务已启�
 
 function hasTaskSettings(task: TaskCatalogEntry | null) {
   return Boolean(task?.takes_times || task?.card_types?.length);
+}
+
+function describePresetItems(preset: QueuePreset, taskNames: ReadonlyMap<string, string>) {
+  return preset.items.map((item) => {
+    const name = taskNames.get(item.task) ?? item.task;
+    const priorities = cardTypesFromOptions(item.options)?.join(' → ');
+    return `${name}${priorities ? ` · ${priorities}` : ''}${item.times && item.times > 1 ? ` ×${item.times}` : ''}`;
+  });
 }
 
 export interface QueueDialogsProps {
@@ -74,11 +82,7 @@ export function QueueDialogs({
   const pickerContent = useRef<HTMLDivElement>(null);
   const pickerHeader = useRef<HTMLDivElement>(null);
   const browseScroll = useRef<number | null>(null);
-  const taskName = (key: string) => tasks.find((t) => t.key === key)?.name ?? key;
-  const describeItems = (preset: QueuePreset) => preset.items.map((item) => {
-    const priorities = cardTypesFromOptions(item.options)?.join(' → ');
-    return `${taskName(item.task)}${priorities ? ` · ${priorities}` : ''}${item.times && item.times > 1 ? ` ×${item.times}` : ''}`;
-  });
+  const taskNames = useMemo(() => new Map(tasks.map((task) => [task.key, task.name])), [tasks]);
 
   useEffect(() => {
     if (!addOpen) return;
@@ -213,7 +217,7 @@ export function QueueDialogs({
   const cardFields = <BarrierCardPriorityField types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />;
   const planHint = selectedPlan && (
     <small data-testid="plan-expansion-hint">
-      {describeItems(selectedPlan).join('、')}
+      {describePresetItems(selectedPlan, taskNames).join('、')}
       {planRounds > 1 && ` · 循环 ${planRounds} 轮`}
     </small>
   );
@@ -368,85 +372,11 @@ export function QueueDialogs({
         />
       </Dialog>
 
-      <Dialog
-        isOpen={presetModal === 'apply'}
-        onOpenChange={(open) => !open && onPresetModalChange(null)}
-        variant={isPhone ? 'fullscreen' : 'standard'}
-        width={isPhone ? undefined : '520px'}
-        purpose="info"
-      >
-        <Layout
-          header={
-            <DialogHeader
-              title="应用组合方案"
-              onOpenChange={(open) => !open && onPresetModalChange(null)}
-              hasDivider
-            />
-          }
-          content={
-            <LayoutContent>
-              <div className="dialog-stack">
-                {presets.length === 0 ? (
-                  <EmptyState
-                    isCompact
-                    title="还没有方案"
-                    description="先往队列加好几个任务，再从右上菜单选「存为方案」即可。"
-                  />
-                ) : (
-                  <div className="preset-list">
-                    {presets.map((preset) => (
-                      <div key={preset.id} className="preset-row">
-                        <div>
-                          <div className="queue-row-name">
-                            {preset.name}
-                            {(preset.rounds ?? 1) > 1 && (
-                              <span className="console-muted"> · 循环 {preset.rounds} 轮</span>
-                            )}
-                          </div>
-                          {preset.description && <div className="console-muted">{preset.description}</div>}
-                          <ol className="plan-items" data-testid={`plan-items-${preset.id}`}>
-                            {describeItems(preset).map((label, index) => (
-                              <li key={index}>{label}</li>
-                            ))}
-                          </ol>
-                          {preset.rest && <div className="console-muted">每隔几轮随机休息几分钟</div>}
-                        </div>
-                        <div className="console-inline-gap">
-                          <Button
-                            label="应用"
-                            variant="primary"
-                            size="sm"
-                            onClick={() => {
-                              void onApplyPreset(preset.id);
-                              onPresetModalChange(null);
-                            }}
-                          />
-                          <IconButton
-                            label={`删除方案 ${preset.name}`}
-                            icon={<Trash2 size={14} />}
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => void onDeletePreset(preset.id)}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </LayoutContent>
-          }
-          footer={
-            isPhone ? (
-              <LayoutFooter hasDivider>
-                <div className="dialog-footer-actions">
-                  <Button label="关闭" variant="secondary" onClick={() => onPresetModalChange(null)} />
-                </div>
-              </LayoutFooter>
-            ) : undefined
-          }
-        />
-      </Dialog>
+      {presetModal === 'apply' && (
+        <ApplyPresetDialog presets={presets} taskNames={taskNames} isPhone={isPhone}
+          onApplyPreset={onApplyPreset} onDeletePreset={onDeletePreset}
+          onClose={() => onPresetModalChange(null)} />
+      )}
 
       <Dialog
         isOpen={presetModal === 'save'}
@@ -505,6 +435,127 @@ export function QueueDialogs({
         />
       </Dialog>
     </>
+  );
+}
+
+type ApplyPresetDialogProps = Pick<QueueDialogsProps, 'presets' | 'isPhone' | 'onApplyPreset' | 'onDeletePreset'> & {
+  taskNames: ReadonlyMap<string, string>;
+  onClose: () => void;
+};
+
+function ApplyPresetDialog({ presets, isPhone, taskNames, onApplyPreset, onDeletePreset, onClose }: ApplyPresetDialogProps) {
+  const [search, setSearch] = useState('');
+  const [expandedId, setExpandedId] = useState('');
+  const [applyingId, setApplyingId] = useState('');
+  const [error, setError] = useState('');
+  const term = isPhone ? search.trim().toLowerCase() : '';
+  const visible = useMemo(() => {
+    if (!term) return presets;
+    const includesTerm = (label: string) => label.toLowerCase().includes(term);
+    return presets.filter((preset) => (
+      includesTerm(preset.name) || includesTerm(preset.description ?? '') ||
+      preset.items.some((item) => [
+        item.task, taskNames.get(item.task) ?? '', ...(cardTypesFromOptions(item.options) ?? []),
+      ].some(includesTerm))
+    ));
+  }, [presets, taskNames, term]);
+
+  const handleApply = async (id: string) => {
+    if (applyingId) return;
+    setApplyingId(id);
+    setError('');
+    try {
+      await onApplyPreset(id);
+      onClose();
+    } catch (err) {
+      setError(formatActionableError(err, '请检查当前队列后重试。'));
+    } finally {
+      setApplyingId('');
+    }
+  };
+  const changeOpen = (open: boolean) => { if (!open && !applyingId) onClose(); };
+
+  return (
+    <Dialog isOpen onOpenChange={changeOpen} variant={isPhone ? 'fullscreen' : 'standard'}
+      width={isPhone ? undefined : '520px'} purpose="info"
+      className={isPhone ? 'queue-dialog-phone' : undefined} data-testid="apply-preset-dialog">
+      <Layout
+        header={<>
+          <DialogHeader title="应用组合方案" onOpenChange={changeOpen} hasDivider />
+          {isPhone && presets.length > 0 && (
+            <div className="preset-phone-search">
+              <TextInput label="搜索方案" isLabelHidden placeholder="方案名 / 任务名 / 卡种"
+                size="lg" enterKeyHint="search" hasClear value={search} onChange={setSearch} />
+              <span className="console-muted" role="status">
+                {term ? `找到 ${visible.length} / ${presets.length} 个方案` : `${presets.length} 个方案`}
+              </span>
+            </div>
+          )}
+          {error && <div className="preset-apply-error">
+            <Banner status="error" role="alert" title="方案应用未完成" description={error} />
+          </div>}
+        </>}
+        content={<LayoutContent>
+          {visible.length === 0 ? (
+            <EmptyState isCompact title={presets.length ? '没有匹配的方案' : '还没有方案'}
+              description={presets.length ? undefined : '先往队列加好几个任务，再从右上菜单选「存为方案」即可。'} />
+          ) : (
+            <div className="preset-list" data-testid="apply-preset-list">
+              {visible.map((preset) => {
+                const expanded = expandedId === preset.id;
+                const deleteButton = (
+                  <IconButton label={`删除方案 ${preset.name}`} icon={<Trash2 size={14} />}
+                    variant="ghost" size="sm" isDisabled={Boolean(applyingId)}
+                    onClick={() => void onDeletePreset(preset.id)} />
+                );
+                const details = (!isPhone || expanded) && (
+                  <div className={isPhone ? 'preset-phone-details' : undefined}>
+                    {preset.description && <div className="console-muted">{preset.description}</div>}
+                    <ol className="plan-items" data-testid={`plan-items-${preset.id}`}>
+                      {describePresetItems(preset, taskNames).map((label, index) => <li key={index}>{label}</li>)}
+                    </ol>
+                    {preset.rest && <div className="console-muted">每隔几轮随机休息几分钟</div>}
+                    {isPhone && <div className="preset-phone-delete">{deleteButton}</div>}
+                  </div>
+                );
+                return (
+                  <div key={preset.id} className={isPhone ? 'preset-row is-phone' : 'preset-row'}>
+                    {isPhone ? (
+                      <button type="button" className="preset-phone-toggle"
+                        aria-label={`查看方案 ${preset.name}`} aria-expanded={expanded}
+                        onClick={() => setExpandedId(expanded ? '' : preset.id)}>
+                        <span className="preset-phone-summary">
+                          <strong>{preset.name}</strong>
+                          <span className="console-muted">
+                            {preset.items.length} 项任务{(preset.rounds ?? 1) > 1 && ` · 循环 ${preset.rounds} 轮`}
+                          </span>
+                        </span>
+                        <ChevronDown size={16} aria-hidden="true" />
+                      </button>
+                    ) : (
+                      <div>
+                        <div className="queue-row-name">
+                          {preset.name}{(preset.rounds ?? 1) > 1 &&
+                            <span className="console-muted"> · 循环 {preset.rounds} 轮</span>}
+                        </div>
+                        {details}
+                      </div>
+                    )}
+                    <div className="console-inline-gap">
+                      <Button label={applyingId === preset.id ? '应用中…' : '应用'} variant="primary" size="sm"
+                        aria-label={isPhone ? `应用 ${preset.name}` : undefined} isDisabled={Boolean(applyingId)}
+                        onClick={() => void handleApply(preset.id)} />
+                      {!isPhone && deleteButton}
+                    </div>
+                    {isPhone && details}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </LayoutContent>}
+      />
+    </Dialog>
   );
 }
 

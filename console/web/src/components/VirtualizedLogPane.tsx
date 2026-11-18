@@ -32,6 +32,8 @@ export interface VirtualizedLogPaneProps {
   onClear?: () => void;
   isPhone?: boolean;
   focus?: LogFocus;
+  runId?: string;
+  onShowAllRuns?: () => void;
 }
 
 const LEVEL_OPTIONS = [
@@ -59,6 +61,8 @@ export function VirtualizedLogPane({
   onClear,
   isPhone = false,
   focus,
+  runId,
+  onShowAllRuns,
 }: VirtualizedLogPaneProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const programmaticTargetRef = useRef<number | null>(null);
@@ -66,7 +70,8 @@ export function VirtualizedLogPane({
   const detailRef = useRef<HTMLElement | null>(null);
   const [levelFilter, setLevelFilter] = useState(focus?.problemsOnly ? PROBLEMS : 'ALL');
   const [taskFilter, setTaskFilter] = useState(focus?.task || 'ALL');
-  const [runFilter, setRunFilter] = useState(focus?.runId || '');
+  const [localRunFilter, setLocalRunFilter] = useState(focus?.runId || '');
+  const runFilter = runId ?? localRunFilter;
   const [searchText, setSearchText] = useState('');
   const [mobilePanel, setMobilePanel] = useState<'filters' | 'actions' | null>(null);
   const [mobileLimit, setMobileLimit] = useState(MOBILE_PAGE_SIZE);
@@ -83,7 +88,7 @@ export function VirtualizedLogPane({
     if (!focus) return;
     setLevelFilter(focus.problemsOnly ? PROBLEMS : 'ALL');
     setTaskFilter(focus.task || 'ALL');
-    setRunFilter(focus.runId || '');
+    setLocalRunFilter(focus.runId || '');
     setSearchText('');
     setSelectedSeq(null);
     setMobilePanel(null);
@@ -298,13 +303,15 @@ export function VirtualizedLogPane({
 
   const awaitingHistory = history?.loaded === false;
   const countBadge = !awaitingHistory && <Badge
-    label={hasActiveFilter ? `${filtered.length} / ${scopedEntries.length} 条` : `${scopedEntries.length} 条`}
+    label={filtered.length < scopedEntries.length
+      ? `${filtered.length} / ${scopedEntries.length} 条` : `${scopedEntries.length} 条`}
     variant="neutral"
   />;
   const runControls = runFilter && <>
     <Badge label="本次运行" variant="info" />
     <Button label="查看全部运行" variant="ghost" size="sm" className={isPhone ? 'mobile-log-run-all' : undefined} onClick={() => {
-      setRunFilter('');
+      onShowAllRuns?.();
+      setLocalRunFilter('');
       setSelectedSeq(null);
       setMobileLimit(MOBILE_PAGE_SIZE);
       setAutoScroll(true);
@@ -331,7 +338,7 @@ export function VirtualizedLogPane({
     {isPhone && <FeedbackButton deviceId={deviceId} isPhone />}
     {onClear && (
       <Button
-        label={isPhone ? '清空设备日志' : '清空'}
+        label={isPhone || runFilter ? '清空设备日志' : '清空'}
         variant="ghost"
         size="sm"
         isDisabled={entries.length === 0}
@@ -346,7 +353,8 @@ export function VirtualizedLogPane({
         <div className="mobile-log-toolbar">
           <div className="console-row mobile-log-context">
             {countBadge}
-            {taskFilter !== 'ALL' && <Badge label={taskFilter} variant="neutral" />}
+            {taskFilter !== 'ALL' && !(runId && taskFilter === focus?.task) &&
+              <Badge label={taskFilter} variant="neutral" />}
             {runControls}
           </div>
           <div className="mobile-log-toolbar-buttons">
@@ -440,7 +448,9 @@ export function VirtualizedLogPane({
         history.error
           ? <Banner status="error" role="alert" title="历史日志读取失败" description={history.error}
               endContent={<Button label="重试读取" size="sm" variant="secondary" onClick={history.onRetry} />} />
-          : <p className="console-muted log-history-loading" role="status">正在读取历史日志…</p>
+          : <p className="console-muted log-history-loading" role="status">
+              {runFilter ? '正在读取本次运行日志…' : '正在读取历史日志…'}
+            </p>
       )}
 
       <div

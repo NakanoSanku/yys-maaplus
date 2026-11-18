@@ -469,7 +469,17 @@ body,
   overflow-wrap: anywhere;
 }
 
-.queue-list-phone + .queue-phone-more-results {
+.queue-phone-search {
+  display: grid;
+  gap: 6px;
+  margin-block-end: 12px;
+}
+
+.queue-phone-search-control input {
+  font-size: 16px;
+}
+
+.queue-list-phone + .queue-phone-more {
   width: 100%;
   min-height: 44px;
   margin-block-start: 12px;
@@ -832,6 +842,82 @@ body,
   border: 1px solid rgba(128, 128, 128, 0.22);
 }
 
+.preset-phone-search {
+  display: grid;
+  gap: 6px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border, rgba(128, 128, 128, 0.22));
+}
+
+.preset-phone-search input {
+  font-size: 16px;
+}
+
+.preset-apply-error {
+  padding: 8px 16px;
+}
+
+.preset-row.is-phone {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 8px;
+}
+
+.preset-phone-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.preset-phone-toggle:focus-visible {
+  outline: 2px solid var(--color-primary, #2563eb);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.preset-phone-toggle > svg {
+  flex: none;
+}
+
+.preset-phone-toggle[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+
+.preset-phone-summary {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.preset-row.is-phone .console-inline-gap button,
+.preset-phone-delete button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.preset-phone-details {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border, rgba(128, 128, 128, 0.22));
+  overflow-wrap: anywhere;
+}
+
+.preset-phone-delete {
+  justify-self: end;
+}
+
 /* Logs collapsible & virtualizer */
 .home-logs-section {
   min-width: 0;
@@ -1150,6 +1236,108 @@ body,
   flex-wrap: wrap;
 }
 
+.schedule-foster-device {
+  min-width: 200px;
+}
+
+.schedule-phone-create,
+.schedule-phone-foster-body > button {
+  min-height: 44px;
+}
+
+.schedule-phone-list {
+  display: grid;
+}
+
+.schedule-phone-rule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 8px;
+  padding-block: 8px;
+  border-top: 1px solid var(--color-border, rgba(128, 128, 128, 0.24));
+}
+
+.schedule-phone-edit {
+  display: grid;
+  gap: 4px;
+  min-height: 44px;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.schedule-phone-rule-name {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.schedule-phone-rule-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.schedule-phone-rule-actions > button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.schedule-phone-rule-meta {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.schedule-phone-next {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-phone-foster > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.schedule-phone-foster > summary::-webkit-details-marker {
+  display: none;
+}
+
+.schedule-phone-foster > summary > svg {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.schedule-phone-foster-title {
+  display: grid;
+  gap: 4px;
+}
+
+.schedule-phone-foster[open] > summary > svg {
+  transform: rotate(180deg);
+}
+
+.schedule-phone-foster-body {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+}
+
+.schedule-phone-foster-body .schedule-foster-grid {
+  display: grid;
+  gap: 10px;
+}
+
 .guide-settings-switches {
   display: flex;
   flex-direction: column;
@@ -1358,30 +1546,70 @@ body,
   position: sticky;
   top: 0;
   z-index: 20;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
 }
 
-.controls-bar-card.is-phone .controls-title-group {
-  width: 100%;
+.controls-action-row.is-phone {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.controls-dock-progress {
+  position: absolute;
+  inset-inline: 8px;
+  bottom: 3px;
+  width: calc(100% - 16px);
+  height: 3px;
+  border: 0;
+  accent-color: var(--color-primary, #2563eb);
+  pointer-events: none;
 }
 
 .controls-mobile-device {
-  flex: 1 1 9rem;
   min-width: 0;
 }
 
 .controls-mobile-device [role="combobox"] {
+  width: 100%;
+  min-width: 0;
   min-height: 44px;
 }
 
+.controls-mobile-device .controls-device-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9375rem;
+}
+
+.controls-primary-btn {
+  white-space: nowrap;
+}
+
 .controls-phone-progress {
-  border-top: 1px solid var(--color-border, rgba(128, 128, 128, 0.22));
-  padding-top: 10px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.controls-phone-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .controls-phone-progress .controls-progress-row {
+  margin-top: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.controls-phone-progress .controls-error-row {
+  grid-column: 1 / -1;
   margin-top: 0;
 }
 
@@ -1527,7 +1755,33 @@ body,
   font-size: 0.875rem;
   font-weight: 600;
   white-space: nowrap;
+  text-decoration: none;
   cursor: pointer;
+}
+
+.mobile-workspace-tools.with-schedules {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.with-schedules .mobile-workspace-tool {
+  position: relative;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 54px;
+  padding-inline: 4px;
+  font-size: 0.8125rem;
+}
+
+.with-schedules .mobile-tool-chevron {
+  display: none;
+}
+
+.with-schedules .mobile-tool-count {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 3px;
+  padding: 1px 3px;
+  font-size: 0.625rem;
 }
 
 .mobile-workspace-tool svg {
@@ -1569,6 +1823,8 @@ body,
   flex: 0 0 44px;
 }
 
+.schedule-phone-edit:focus-visible,
+.schedule-phone-foster > summary:focus-visible,
 .mobile-workspace-tool:focus-visible,
 .mobile-bottom-nav-item:focus-visible {
   outline: 2px solid var(--color-primary, #2563eb);
@@ -2068,9 +2324,6 @@ body,
   .quick-action-stepper-controls button { flex-shrink: 0; }
   .quick-action-count-val { min-width: 0; }
 
-  .controls-action-row.is-phone { width: 100%; flex-wrap: nowrap; }
-  .controls-primary-wrap.is-phone { flex: 1; }
-  .controls-primary-btn { width: 100%; }
   .controls-device-name { overflow-wrap: anywhere; }
 
   .phone-header-actions { flex-wrap: nowrap; gap: 4px; }
@@ -2216,6 +2469,27 @@ body,
   scroll-margin-top: 72px;
   padding-top: 8px;
   border-top: 1px solid var(--color-border, rgba(127, 127, 127, 0.25));
+}
+
+@media (max-width: 767px) {
+  .home-schedules {
+    scroll-margin-top: 12px;
+  }
+
+  .home-schedules:focus {
+    outline: none;
+  }
+
+  .home-schedules:focus-visible .schedule-section-header h3 {
+    text-decoration: underline;
+    text-decoration-color: var(--color-primary, #2563eb);
+    text-underline-offset: 4px;
+  }
+
+  .schedule-section-header {
+    flex-direction: row;
+    align-items: center;
+  }
 }
 
 .queue-repeat-selection { display: flex; flex-direction: column; gap: 8px; max-height: 32vh; overflow-y: auto; }

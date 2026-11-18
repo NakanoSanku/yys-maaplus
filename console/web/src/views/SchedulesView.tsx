@@ -6,12 +6,13 @@ import { Card } from '@astryxdesign/core/Card';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, Plus, Trash2 } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } from '../components/BarrierCardPriorityField';
 import type {
@@ -303,21 +304,40 @@ export function SchedulesView({
   const changeModalOpen = (open: boolean) => {
     if (!saving) setModalOpen(open);
   };
+  const fosterDescription = schedules.foster.next_due_at
+    ? `下次预计到期：${schedules.foster.next_due_at.replace('T', ' ').slice(0, 16)}`
+    : '记录到结界寄养剩余时间后，到期自动派单重挂';
+  const fosterSave = (
+    <Button label="保存寄养设置" variant="secondary" size="sm" isDisabled={saving}
+      onClick={() => void handleSaveFoster()} />
+  );
+  const fosterSettings = (
+    <div className="schedule-foster-grid">
+      <Switch label="开启到期自动续签" value={fosterEnabled} onChange={setFosterEnabled} />
+      <Switch label="到期后立即自动运行" value={fosterAutoStart} onChange={setFosterAutoStart} />
+      <div className="schedule-foster-device">
+        <Selector label="执行设备" size="sm" options={deviceOptions} value={fosterDeviceId}
+          onChange={setFosterDeviceId} />
+      </div>
+    </div>
+  );
 
   return (
     <div
       className={embedded ? 'console-page home-schedules' : 'console-page'}
       id={embedded ? 'home-schedules' : undefined}
+      tabIndex={embedded && isPhone ? -1 : undefined}
       data-testid="schedules-view"
     >
-      <div className="console-section-header">
+      <div className="console-section-header schedule-section-header">
         <div>
           {embedded ? <h3 className="panel-title">定时计划</h3> : <h2 className="console-title">定时计划</h2>}
-          <p className="console-subtitle">到点自动加入队列并运行，适合每天定闹钟收菜或每隔几小时挂机</p>
+          {!isPhone && <p className="console-subtitle">到点自动加入队列并运行，适合每天定闹钟收菜或每隔几小时挂机</p>}
         </div>
         <Button
           label="新建计划"
           variant="primary"
+          className={isPhone ? 'schedule-phone-create' : undefined}
           icon={<Plus size={16} />}
           isDisabled={devices.length === 0}
           onClick={openCreateModal}
@@ -346,47 +366,18 @@ export function SchedulesView({
         />
       )}
 
-          {/* 寄养自动重挂 */}
-          <Card padding={4}>
-        <div className="panel-header-row">
-          <div>
-            <h3 className="panel-title">寄养到期自动续签</h3>
-            <span className="console-muted">
-              {schedules.foster.next_due_at
-                ? `下次预计到期：${schedules.foster.next_due_at.replace('T', ' ').slice(0, 16)}`
-                : '记录到结界寄养剩余时间后，到期自动派单重挂'}
-            </span>
+      {!isPhone && (
+        <Card padding={4}>
+          <div className="panel-header-row">
+            <div>
+              <h3 className="panel-title">寄养到期自动续签</h3>
+              <span className="console-muted">{fosterDescription}</span>
+            </div>
+            {fosterSave}
           </div>
-          <Button
-            label="保存寄养设置"
-            variant="secondary"
-            size="sm"
-            isDisabled={saving}
-            onClick={() => void handleSaveFoster()}
-          />
-        </div>
-        <div className="schedule-foster-grid">
-          <Switch
-            label="开启到期自动续签"
-            value={fosterEnabled}
-            onChange={setFosterEnabled}
-          />
-          <Switch
-            label="到期后立即自动运行"
-            value={fosterAutoStart}
-            onChange={setFosterAutoStart}
-          />
-          <div style={{ minWidth: 200 }}>
-            <Selector
-              label="执行设备"
-              size="sm"
-              options={deviceOptions}
-              value={fosterDeviceId}
-              onChange={setFosterDeviceId}
-            />
-          </div>
-        </div>
-      </Card>
+          {fosterSettings}
+        </Card>
+      )}
 
       {/* 定时列表 */}
       <Card padding={4}>
@@ -402,13 +393,49 @@ export function SchedulesView({
             description="点右上角「新建计划」，可设置每天几点、每隔多久或单次执行。"
           />
         ) : (
-          <div className="queue-list">
+          <div className={isPhone ? 'schedule-phone-list' : 'queue-list'}>
             {schedules.rules.map((rule) => {
               const cardOrder = cardTypesFromOptions(rule.options)?.join(' → ');
               const targetLabel =
                 rule.target_type === 'task'
                   ? `${taskByKey.get(rule.target_key)?.name ?? rule.target_key}${cardOrder ? ` · ${cardOrder}` : ''} × ${rule.times ?? 1}`
                   : `方案：${presetById.get(rule.target_key)?.name ?? rule.target_key}`;
+              const timing = describeScheduleTiming(rule);
+              const deviceName = deviceNameById.get(rule.device_id) ?? '默认设备';
+              const nextRun = rule.next_run_at?.replace('T', ' ').slice(0, 16);
+              const toggle = (
+                <Switch label={`启用 ${rule.name}`} isLabelHidden size="sm" value={rule.enabled}
+                  onChange={(next) => void handleToggleRule(rule, next)} />
+              );
+
+              if (isPhone) {
+                return (
+                  <div key={rule.id} className="schedule-phone-rule">
+                    <button type="button" className="schedule-phone-edit" aria-label={`编辑 ${rule.name}`}
+                      onClick={() => openEditModal(rule)}>
+                      <span className="schedule-phone-rule-name">{rule.name}</span>
+                      <span className="console-muted">{timing}</span>
+                    </button>
+                    <div className="schedule-phone-rule-actions">
+                      {toggle}
+                      <MoreMenu label={`计划操作 ${rule.name}`} size="sm" variant="ghost"
+                        items={[
+                          { label: '编辑计划', onClick: () => openEditModal(rule) },
+                          { label: '删除计划', onClick: () => void handleDeleteRule(rule.id) },
+                        ]} />
+                    </div>
+                    <div className="schedule-phone-rule-meta">
+                      <span className="console-muted">{targetLabel} · {deviceName}</span>
+                      <div className="console-row">
+                        {nextRun && !(rule.kind === 'once' && timing === `单次 ${nextRun}`) &&
+                          <span className="schedule-phone-next">下次 {nextRun}</span>}
+                        {rule.cut_in && <Badge label="到点插队" variant="warning" />}
+                        {!rule.enabled && <Badge label="已暂停" variant="neutral" />}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
 
               return (
                 <div key={rule.id} className="queue-row">
@@ -423,21 +450,13 @@ export function SchedulesView({
                       />
                     </div>
                     <div className="console-muted">
-                      {describeScheduleTiming(rule)} · {deviceNameById.get(rule.device_id) ?? '默认设备'} ·{' '}
+                      {timing} · {deviceName} ·{' '}
                       {targetLabel}
-                      {rule.next_run_at
-                        ? ` · 下次：${rule.next_run_at.replace('T', ' ').slice(0, 16)}`
-                        : ''}
+                      {nextRun ? ` · 下次：${nextRun}` : ''}
                     </div>
                   </div>
                   <div className="queue-row-actions">
-                    <Switch
-                      label={`启用 ${rule.name}`}
-                      isLabelHidden
-                      size="sm"
-                      value={rule.enabled}
-                      onChange={(next) => void handleToggleRule(rule, next)}
-                    />
+                    {toggle}
                     <Button
                       label="编辑"
                       variant="ghost"
@@ -458,6 +477,27 @@ export function SchedulesView({
           </div>
         )}
       </Card>
+
+      {isPhone && (
+        <Card padding={4}>
+          <details className="schedule-phone-foster">
+            <summary>
+              <span className="schedule-phone-foster-title">
+                <span className="panel-title">寄养到期自动续签</span>
+                {schedules.foster.next_due_at && <span className="console-muted">{fosterDescription}</span>}
+              </span>
+              <Badge label={schedules.foster.auto_refoster ? '已开启' : '未开启'}
+                variant={schedules.foster.auto_refoster ? 'success' : 'neutral'} />
+              <ChevronDown size={16} aria-hidden="true" />
+            </summary>
+            <div className="schedule-phone-foster-body">
+              {!schedules.foster.next_due_at && <span className="console-muted">{fosterDescription}</span>}
+              {fosterSettings}
+              {fosterSave}
+            </div>
+          </details>
+        </Card>
+      )}
 
       <Dialog
         isOpen={modalOpen}

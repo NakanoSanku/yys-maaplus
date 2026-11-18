@@ -57,7 +57,7 @@ class WorkerPool:
         log_store: DeviceLogStore,
         broadcaster: EventBroadcaster,
         pop_next_item: Callable[[str], QueueItem | None],
-        on_item_updated: Callable[[str, QueueItem], None],
+        on_item_updated: Callable[[str, QueueItem, bool], None],
         on_item_finished: Callable[[str, QueueItem], None],
         app_builder: Callable[..., Any] | None = None,
         idle_capture_fn: Callable[[DeviceConfig, Path], bytes] | None = None,
