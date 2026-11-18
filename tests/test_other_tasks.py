@@ -4,10 +4,10 @@ import pytest
 from maaplus import App, CONTINUE, ExecutionContext, TaskStatus, Tick, YIELD
 from yys.guards import register_guards
 from yys.handlers.battle import BattleHandler, BattleRun, Phase
-from yys.interaction import human_path
+from yys.bootstrap import human_path
 from yys.navigation import create_navigator
 from yys.settings import Settings
-from yys.steps.common import StableButton, prepare_step
+from yys.steps import StableButton, prepare_step
 from yys.tasks import REGISTRY, register_tasks
 from yys.ui.live import LiveUI
 from .fakes import FakeDevice, Frame, evidence

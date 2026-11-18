@@ -11,8 +11,8 @@ from datetime import datetime, timedelta, timezone
 import random
 from typing import Any
 
-from ..decisions.dungeons import rest_range, rest_rounds
-from ..scroll import guild_day
+from ..decisions import rest_range, rest_rounds
+from ..daily import guild_day
 from ..settings import Settings
 
 DAILY_PLAN_ID = 'plan-daily'

@@ -13,9 +13,9 @@ from yys.console.logs import EventBroadcaster, DeviceLogStore, log_context, ensu
 from yys.console.models import ScheduleRule, write_json
 from yys.console.scheduler import compute_next_run, read_foster_state
 from yys.console.service import ConsoleService
-from yys.console.state_paths import initialize_device_state
+from yys.console.paths import initialize_device_state
 from yys.persistence import Journal, FosterDeadline, journal_scope
-from yys.state import RefreshCooldown
+from yys.persistence import RefreshCooldown
 
 
 def service_at(tmp_path, **kwargs):

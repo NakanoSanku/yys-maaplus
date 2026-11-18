@@ -1,14 +1,14 @@
 """Task-local policies, state and execution for activities."""
 from dataclasses import dataclass, field
-from yys.steps.screen import InputGate, settlement, prepare, withdraw
-from yys.steps.raid_battle import Withdrawal
+from yys.steps import InputGate, settlement, prepare, withdraw_stable
+from yys.steps import Withdrawal
 from yys.ui.screens.qiling.qiling_map import QilingMapUI
 import random
-from yys.steps.common import now
-from yys.steps.marking import Marking
-from yys.steps.observed import region_box
-from yys.steps.preset import optional_step
-from yys.steps.settlement import Outcome
+from yys.steps import now
+from yys.steps import Marking
+from yys.steps import region_box
+from yys.steps import optional_step
+from yys.steps import Outcome
 from yys.ui import locator
 from maaplus import CONTINUE, DONE
 from yys.ui.titles import title_marker
@@ -226,7 +226,7 @@ class Screens:
         if not r.active:
             return False
         if r.timed_exit and r.withdrawal is not Withdrawal.RESULT:
-            r.withdrawal = withdraw(self.tick, r.withdrawal, r.gate)
+            r.withdrawal = withdraw_stable(self.tick, r.withdrawal, r.gate)
             return True
         if self.key == 'dojo' and self.hit('道馆准备'):
             self.press('道馆准备')

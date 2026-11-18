@@ -83,9 +83,9 @@ LANTERNS = ('初语谧景', '笔墨山河图色', '庭院灯笼', '狐栖归处'
 
 def create_navigator(settings):
     navigator = GraphNavigator[Scene]()
-    from .routes.daily import register_scenes, register_links
+    from .routes import register_scenes, register_links
     register_scenes(navigator)
-    from .routes.dungeons import register_scenes as dungeon_scenes, register_links as dungeon_links
+    from .routes import register_dungeon_scenes as dungeon_scenes, register_dungeon_links as dungeon_links
     navigator.scene(Scene.SKIN_PROMOTION, SkinPromotionUI.skin_promotion)
     navigator.scene(Scene.EXPLORE_EXIT_CONFIRM, lambda tick: bool(
         tick.match(locator('explore_exit_dialog', '探索退出战斗')) and tick.match(locator('explore_exit_dialog', '探索_退出确认'))
@@ -128,7 +128,7 @@ def create_navigator(settings):
     link(Scene.GUILD_BREAKTHROUGH, Scene.PERSONAL_BREAKTHROUGH, '进入突破界面', '个人突破一')
     link(Scene.PERSONAL_BREAKTHROUGH, Scene.EXPLORE, '退出突破界面', '退出')
     link(Scene.GUILD_BREAKTHROUGH, Scene.EXPLORE, '退出突破界面', '退出')
-    from yys.exploration.state import ChapterEntry
+    from yys.handlers.exploration import ChapterEntry
     navigator.link(Scene.EXPLORE, Scene.EXPLORE_CHAPTER, ChapterEntry(settings.exploration.chapter))
     link(Scene.EXPLORE_CHAPTER, Scene.EXPLORE_MAP, '探索', '探索按钮')
     link(Scene.EXPLORE_MAP, Scene.EXPLORE_EXIT_CONFIRM, '探索', '探索退出按钮')

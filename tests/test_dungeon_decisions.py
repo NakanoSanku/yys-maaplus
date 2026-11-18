@@ -3,12 +3,12 @@ from dataclasses import replace
 from itertools import product, permutations
 from datetime import datetime, timezone, timedelta
 import pytest
-from yys.decisions.dungeons import team_ready, choose_digui, daily_target, rest_rounds, rest_range, qiling_map
-from yys.decisions.marking import mark_region, merge, onmyoji, formation
+from yys.decisions import team_ready, choose_digui, daily_target, rest_rounds, rest_range, qiling_map
+from yys.decisions import mark_region, merge, onmyoji, formation
 from yys.settings import Settings, load
 from yys.diagnostics import validate_live_settings
 from yys.tasks import find_task
-from yys.scroll import guild_day
+from yys.daily import guild_day
 
 
 def test_all_team_readiness_combinations():

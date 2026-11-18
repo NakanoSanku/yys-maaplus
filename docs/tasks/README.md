@@ -40,7 +40,7 @@
 | 六道觉（liudao_jue） | [handlers/liudao_jue.py](../../yys/handlers/liudao_jue.py) | |
 | 狭间暗域（dark_domain） | [handlers/dark_domain.py](../../yys/handlers/dark_domain.py) | |
 | 探查、斗技、百鬼夜行、超鬼王、道馆、LBS、月活动、黄金之河、活动二阶段 | [handlers/activities.py](../../yys/handlers/activities.py) | 手动进入的活动类；移植情况见 [../PORTING.md](../PORTING.md) |
-| 一键每日（daily）、一键绘卷（scroll） | [daily.py](../../yys/daily.py)、[scroll.py](../../yys/scroll.py) | 命令行用的组合任务；控制台里已改为「组合方案」，逐项排队 |
+| 一键每日（daily）、一键绘卷（scroll） | [daily.py](../../yys/daily.py)、[daily.py](../../yys/daily.py) | 命令行用的组合任务；控制台里已改为「组合方案」，逐项排队 |
 
 ## 改写时的几条约定
 

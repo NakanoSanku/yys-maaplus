@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from yys import bootstrap, cli
+from yys import bootstrap
+from yys import cli
 from yys.console import config_store, discovery
 
 

@@ -167,7 +167,7 @@ def test_qiling_unfound_target_searches_then_contracts(fake_clock, searches):
 
 
 def test_parse_qiling_count_and_map_action():
-    from yys.decisions.dungeons import QilingMapAction, parse_qiling_count, qiling_map_action
+    from yys.decisions import QilingMapAction, parse_qiling_count, qiling_map_action
     assert [parse_qiling_count(text) for text in ('x1', '×1', 'X12', ' x 3 ')] == [1, 1, 12, 3]
     assert [parse_qiling_count(text) for text in ('+', 'X', '十', 'Tk', 'f', '', None)] == [0] * 7
     assert qiling_map_action(1) is QilingMapAction.CONTRACT

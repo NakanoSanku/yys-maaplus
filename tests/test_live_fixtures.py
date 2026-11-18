@@ -108,7 +108,7 @@ def test_reviewed_fixture_sets(runtime):
     from yys.ui import locator
     from yys.ui.live import LiveUI
     from yys.ui.ocr import OCR
-    from yys.decisions.dungeons import parse_qiling_count
+    from yys.decisions import parse_qiling_count
     for expected_path in Path('tests/fixtures/live').rglob('expected.json'):
         for fixture in FixtureSet(expected_path.parent):
             if not fixture.expected:

@@ -3,12 +3,12 @@ import pytest
 from maaplus import App, DONE, GuardResult, Tick, script
 from maaplus.task import ExecutionContext
 from yys.settings import Settings
-from yys.steps.preset import apply, offset
+from yys.steps import apply, offset
 from yys.flows.qiling import summon
 from yys.flows.qiling import CaptureHook
-from yys.steps.dungeon_battle import Phase
+from yys.flows.dungeon import Phase
 from yys.guards import register_guards
-from yys.team_guards import team_dialog_guard
+from yys.guards import team_dialog_guard
 from .fakes import FakeDevice, Frame, evidence
 
 

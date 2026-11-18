@@ -2,10 +2,20 @@
 from itertools import product
 import pytest
 from maaplus import ExecutionContext, Tick
-from yys.decisions.liudao import (BossAction, RewardAction, RewardView, RouteState, boss_action,
-                                  island_priority, record_low, reward_action, settle, should_refresh)
-from yys.liudao import screens
-from yys.liudao.state import Run
+from yys.handlers.liudao import (
+    BossAction,
+    RewardAction,
+    RewardView,
+    RouteState,
+    boss_action,
+    island_priority,
+    next_low_streak,
+    reward_action,
+    settle,
+    should_refresh,
+)
+from yys.handlers import liudao as screens
+from yys.handlers.liudao import Run
 from yys.settings import Settings
 from .fakes import FakeDevice, Frame, evidence
 
@@ -52,7 +62,7 @@ def test_boss_and_rating_rules():
     assert settle(True, 2).counted and settle(True, 2).low_streak == 0
     assert settle(False, 2).stop and settle(False, 2).low_streak == 3
     assert settle(False, 2, already_low=True).low_streak == 2
-    assert record_low(2) == (3, True)
+    assert next_low_streak(2) == (3, True)
 
 
 def tick_on(fake_clock, frames, current=None):

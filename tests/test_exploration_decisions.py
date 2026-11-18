@@ -1,13 +1,13 @@
 from itertools import product
 import pytest
-from yys.exploration.search import SearchAction, choose
-from yys.exploration.state import ChestState
-from yys.exploration.state import chest_action as decide
-from yys.exploration.state import ExitAction
-from yys.exploration.state import exit_action as exit_choice
-from yys.exploration.state import Monster
-from yys.exploration.state import counts
-from yys.exploration.fodder import Choice, candidate_area, choose_candidate
+from yys.decisions import SearchAction, choose
+from yys.handlers.exploration import ChestState
+from yys.handlers.exploration import chest_action as decide
+from yys.handlers.exploration import ExitAction
+from yys.handlers.exploration import exit_action as exit_choice
+from yys.handlers.exploration import Monster
+from yys.handlers.exploration import counts
+from yys.handlers.exploration import Choice, candidate_area, choose_candidate
 
 
 def test_search_all_observations_and_swipe_boundaries():

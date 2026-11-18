@@ -29,7 +29,7 @@ def test_old_exploration_and_bounty_caps_are_ignored(tmp_path):
 def test_console_task_preparation_does_not_restore_exploration_battle_cap(task, safe_mode):
     from dataclasses import asdict
     from types import SimpleNamespace
-    from yys.console.task_settings import prepare_task_settings
+    from yys.console.config_store import prepare_task_settings
     from tests.safe_config import SAFE_CONFIG
     original = load(SAFE_CONFIG)
     settings, overrides = prepare_task_settings(original, SimpleNamespace(key=task), 30 if task == 'exploration' else 1, safe_mode=safe_mode)

@@ -1,9 +1,566 @@
-"""六道之门·月之海 handler: one screen step per tick, in the Auto.js main-loop priority."""
-from maaplus import CONTINUE, DONE
-from ..liudao import screens
-from ..liudao.state import Run
-from ..steps.common import now
+"""六道之门·月之海：判断规则、运行状态、各画面处理和主循环。"""
 
+import random
+from dataclasses import dataclass, field
+from enum import auto, Enum
+from maaplus import CONTINUE, DONE
+from ..steps import now, region_box, withdraw, Withdrawal
+from ..ui import any_hit, click, locator
+
+
+# ── 判断规则 ────────────────────────────────────────────────────
+# 六道之门·月之海（Auto.js 六道椒图.js）的纯决策：柔风抱暖路线、岛屿优先级、首领与评分。
+#
+# 旧版用「柔风选择次数」表示柔风抱暖的等级（开局即 1 级）；4 级以上才挑战首领。
+
+MAX_REFRESHES = 3          # 每次奖励界面最多刷新 3 次
+REFRESH_COST = 50          # 每次刷新 50 金币
+SHOP_PRICE = 300           # 宁息之屿购买柔风 300 金币
+BOSS_LEVEL = 4             # 柔风 4 级才打首领，否则放弃试炼
+MAX_BOSS_ATTEMPTS = 2      # 首领战斗超时最多重打 2 次
+LOW_RATING_STOP = 3        # 连续 3 次低评分后退出副本并停止
+
+# 旧版 岛屿选择：柔风不足 4 级优先鏖战路线，达到 4 级优先速通。
+ISLANDS_GROWING = ('神秘', '鏖战', '星之屿', '宁息', '混沌')
+ISLANDS_RUSH = ('星之屿', '神秘', '宁息', '鏖战', '混沌')
+
+
+def island_priority(level):
+    return ISLANDS_RUSH if level >= BOSS_LEVEL else ISLANDS_GROWING
+
+
+@dataclass(frozen=True)
+class RewardView:
+    """What the 万相之赐/刷新 reward page shows on one screenshot."""
+    rufeng_slot: int | None   # 1..3 when 柔风抱暖 is offered in that slot
+    rufeng_any: bool          # legacy 柔风四: 柔风 visible anywhere in the row
+    refresh: bool             # 刷新 button visible (still on the reward page)
+    reminder: bool            # 不再提醒 popup visible
+
+
+@dataclass(frozen=True)
+class RouteState:
+    level: int
+    refreshes: int
+    coins: int
+    star_visits: int
+    elite: bool
+    midway_refresh: bool
+
+
+class RewardAction(Enum):
+    REFRESH = 'refresh'
+    PICK = 'pick_rufeng'
+    FALLBACK = 'fallback'
+    WAIT = 'wait'
+
+
+def should_refresh(view, state):
+    """Auto.js 选择技能/是否需要刷新."""
+    if view.rufeng_any or state.level >= 4 or state.refreshes >= MAX_REFRESHES:
+        return False
+    if state.coins < REFRESH_COST or view.reminder:
+        return False
+    return state.star_visits >= 2 or (state.elite and state.coins > 300) or state.midway_refresh
+
+
+def reward_action(view, state):
+    """Auto.js 选择技能: refresh, take 柔风, else 万相之赐 when it no longer pays to wait."""
+    if should_refresh(view, state):
+        return RewardAction.REFRESH
+    if view.rufeng_slot is not None:
+        return RewardAction.PICK
+    if view.refresh and not view.rufeng_any:
+        if state.level > 4 or state.refreshes >= MAX_REFRESHES or not should_refresh(view, state):
+            return RewardAction.FALLBACK
+    return RewardAction.WAIT
+
+
+class BossAction(Enum):
+    CHALLENGE = 'challenge'
+    GIVE_UP = 'give_up'
+
+
+def boss_action(level, attempts):
+    if level >= BOSS_LEVEL and attempts < MAX_BOSS_ATTEMPTS:
+        return BossAction.CHALLENGE
+    return BossAction.GIVE_UP
+
+
+@dataclass(frozen=True)
+class Rating:
+    counted: bool       # 获得「极」: counts towards times
+    low_streak: int
+    stop: bool          # leave the dungeon and stop after this settlement
+
+
+def settle(rating_ji, low_streak, already_low=False):
+    """Auto.js 结算: only a 极 rating counts; three low ratings in a row stop the task.
+
+    already_low: this round was already recorded as low (give up / abandoned battle).
+    """
+    if rating_ji:
+        return Rating(True, 0, False)
+    streak = low_streak if already_low else low_streak + 1
+    return Rating(False, streak, streak >= LOW_RATING_STOP)
+
+
+def next_low_streak(low_streak):
+    """A give-up or abandoned battle records one low rating for the round."""
+    streak = low_streak + 1
+    return streak, streak >= LOW_RATING_STOP
+
+
+# ── 共用 ────────────────────────────────────────────────────────
+# Identical 六道 settlement/chest/prompt policies, with caller-owned recognition/input.
+
+def finish_rating(run, rating_ji):
+    rating = settle(rating_ji, run.low_streak, already_low=run.round.low_recorded)
+    run.settlements += 1
+    run.low_streak = rating.low_streak
+    run.stop_pending |= rating.stop
+    run.completed += int(rating.counted)
+    run.reset_round()
+
+
+def chest(tick, run, settings, hit, press, *, eligible=True):
+    if not hit(tick, '双倍宝箱使用'):
+        return False
+    use = eligible and settings.double_chest and not run.round.abandoned
+    press(tick, '双倍宝箱使用' if use else '双倍宝箱取消')
+    run.round.boss_started = None
+    run.round.boss_attempts = 0
+    return True
+
+
+# ── 运行状态 ────────────────────────────────────────────────────
+# Explicit state for 六道之门·月之海: per-round route state and per-run counters.
+
+class Mystic(Enum):
+    """神秘之屿 仿造 sequence (Auto.js 神秘之屿): pick 柔风, confirm copy, then confirm."""
+    START = auto()
+    COPY = auto()
+    CONFIRM = auto()
+    CLOSE = auto()
+
+
+@dataclass
+class Round:
+    """Auto.js 创建局内状态: reset after every settlement."""
+    level: int = 1                # 柔风抱暖 level; the opening pick gives level 1
+    refreshes: int = 0
+    coins: int = 0
+    star_visits: int = 0
+    elite: bool = False
+    opened: bool = False          # this round was started here (开启), not resumed midway
+    resumed: bool = False         # 椒图继续 clicked: level must be read from 备战
+    skill_checked: bool = False
+    midway_refresh: bool = False
+    boss_attempts: int = 0
+    boss_started: float | None = None
+    abandoned: bool = False       # 放弃试炼/放弃前行: double chest is cancelled
+    low_recorded: bool = False
+    settled: bool = False         # 结算获得奖励 dismissed; waiting for 六道通关结算
+    rating_ji: bool = False
+    normal_chosen: bool = False   # 普通 picked on the current battle island
+    skip_pending: bool = False    # 开局跳过 clicked; next tick clicks the skip region
+    reminder_pending: bool = False
+    pick_pending: tuple | None = None   # (slot, clicked_at) until the reward page changes
+    resume_next: float = 0
+    island_next: float = 0
+    prep_next: float = 0
+    level_verified: bool = False  # level re-read from 备战 before giving up on the boss
+    mystic: Mystic = Mystic.START
+    withdrawal: Withdrawal = Withdrawal.RETURN
+
+    def route(self):
+        return RouteState(self.level, self.refreshes, self.coins, self.star_visits,
+                          self.elite, self.midway_refresh)
+
+
+@dataclass
+class Run:
+    """Auto.js module-level counters: they survive settlements."""
+    completed: int = 0            # rounds rated 极
+    settlements: int = 0
+    give_ups: int = 0
+    low_streak: int = 0
+    stop_pending: bool = False    # three low ratings: leave the dungeon, then stop
+    finishing: bool = False
+    finish_reason: str = ''
+    locks: dict = field(default_factory=lambda: {'small': False, 'elite': False, 'boss': False})
+    round: Round = field(default_factory=Round)
+
+    def reset_round(self):
+        self.round = Round()
+
+
+# ── 各画面处理 ──────────────────────────────────────────────────
+# One step per 月之海 screen. Each returns True when it handled this tick (at most one input).
+#
+# Ported from Auto.js 六道椒图.js; the legacy function each step mirrors is named in its
+# docstring. Legacy blocking waits become per-tick checks against the round state.
+
+GROUP = '六道椒图'
+SKIP_ANIMATION = (686, 398, 797, 440)
+REWARD_SLOTS = {1: (163, 578, 274, 613), 2: (436, 576, 546, 615), 3: (709, 577, 825, 617)}
+REWARD_FALLBACK = (1032, 583, 1144, 620)       # 万相之赐
+GIVE_UP_CANCEL = (1091, 294, 1233, 434)        # 放弃试炼 confirm on the island map: cancel
+MYSTIC_CLOSE = (1024, 450, 1185, 588)
+SHOP_OFFSET = (-51, -35, -54, 59)              # 商店柔风 hit -> its buy button
+LEVEL_KEYS = ('一级柔风', '二级柔风', '三级柔风', '四级柔风', '伍级柔风')
+PICK_CONFIRM_MS = 2500
+ISLAND_RECLICK_MS = 2000
+
+
+def hit(tick, key):
+    return tick.match(locator(GROUP, key))
+
+
+def press(tick, key):
+    return click(tick, GROUP, key)
+
+
+def area(tick, region):
+    return bool(tick.click_area(region_box(region)))
+
+
+def island_selection(tick):
+    return any_hit(tick, GROUP, ('唤息', '唤息一'))
+
+
+def overlays(tick, run, settings):
+    """Popups the legacy main loop checks every pass, independent of the current island."""
+    r = run.round
+    if any_hit(tick, GROUP, ('御魂满', '御魂不全')):
+        raise RuntimeError('六道椒图：御魂满或御魂不全，停止')
+    if r.reminder_pending and press(tick, '确定'):
+        r.reminder_pending = False
+        return True
+    if hit(tick, '购买万相赐福'):
+        # 购买万相赐福 prompt: tick 不再提醒, then 取消 (never buy).
+        return press(tick, '不再提醒') or press(tick, '取消')
+    if press(tick, '不再提醒'):
+        r.reminder_pending = True
+        return True
+    if abandon_battle(tick, run):
+        return True
+    if press(tick, '跳过动画'):
+        return True
+    if hit(tick, '双倍宝箱使用'):
+        return chest(tick, run, settings, hit, press)
+    for key, coins in (('一百奖励', 100), ('一百五奖励', 150)):
+        if press(tick, key):
+            r.coins += coins
+            r.boss_started = None
+            r.boss_attempts = 0
+            return True
+    if hit(tick, '召唤'):
+        return press(tick, '取消')
+    return False
+
+
+def abandon_battle(tick, run):
+    """Auto.js 处理战斗失败放弃前行."""
+    r = run.round
+    if press(tick, '放弃前行'):
+        r.abandoned = True
+        r.boss_started = None
+        return True
+    if hit(tick, '放弃弹窗') and press(tick, '放弃前行确认'):
+        r.abandoned = True
+        r.boss_started = None
+        r.boss_attempts = 0
+        record_low(run)
+        run.give_ups += 1
+        return True
+    return False
+
+
+def record_low(run):
+    if run.round.low_recorded:
+        return
+    run.round.low_recorded = True
+    run.low_streak, stop = next_low_streak(run.low_streak)
+    run.stop_pending = run.stop_pending or stop
+
+
+def settlement(tick, run):
+    """Auto.js 结算获得奖励 -> 御神升级 -> 六道通关结算 (rating 极 decides the count)."""
+    from ..steps import Outcome, step
+    r = run.round
+    if press(tick, '结算获得奖励'):
+        r.settled = True
+        r.boss_started = None
+        return True
+    if not r.settled:
+        return False
+    if press(tick, '御神升级'):
+        return True
+    r.rating_ji = r.rating_ji or bool(hit(tick, '六道评分极'))
+    if step(tick, success=('六道通关结算',), failure=(), intermediate=()) is not Outcome.SUCCESS:
+        return False
+    finish_rating(run, r.rating_ji)
+    return True
+
+
+def reward(tick, run):
+    """Auto.js 选择技能: refresh for 柔风抱暖, pick it, or take 万相之赐."""
+    r = run.round
+    if not hit(tick, '万相之赐'):
+        return False
+    if r.pick_pending:
+        slot, clicked_at = r.pick_pending
+        if not hit(tick, f'柔风{"一二三"[slot - 1]}') or not hit(tick, '刷新'):
+            r.level += 1
+            r.refreshes = 0
+            r.pick_pending = None
+        elif now(tick) - clicked_at > PICK_CONFIRM_MS:
+            r.pick_pending = None     # legacy: the page did not change, level unchanged
+        return True
+    slot = next((index for index in (1, 2, 3) if hit(tick, f'柔风{"一二三"[index - 1]}')), None)
+    view = RewardView(rufeng_slot=slot, rufeng_any=bool(hit(tick, '柔风四')),
+                      refresh=bool(hit(tick, '刷新')), reminder=bool(hit(tick, '不再提醒')))
+    action = reward_action(view, r.route())
+    if action is RewardAction.REFRESH and press(tick, '刷新'):
+        r.refreshes += 1
+        r.coins -= REFRESH_COST
+    elif action is RewardAction.PICK:
+        area(tick, REWARD_SLOTS[slot])
+        r.pick_pending = (slot, now(tick))
+    elif action is RewardAction.FALLBACK:
+        area(tick, REWARD_FALLBACK)
+        r.refreshes = 0   # an elite clear can offer a second, independent reward page
+    return True
+
+
+def boss_timeout(tick, run, settings):
+    """Auto.js: a boss battle running past the timeout is withdrawn and retried (max 2)."""
+    r = run.round
+    if not (settings.boss_timeout and r.boss_started is not None):
+        return False
+    if now(tick) - r.boss_started < settings.boss_timeout_ms:
+        return False
+    before = r.withdrawal
+    r.withdrawal = withdraw(tick, r.withdrawal)
+    if r.withdrawal is Withdrawal.RESULT:
+        r.boss_attempts += 1
+        r.boss_started = None
+        r.withdrawal = Withdrawal.RETURN
+    return r.withdrawal is not before
+
+
+def entry(tick):
+    """From the explore bar: 六道之门 -> 月之海 (Auto.js main loop, first two checks)."""
+    return press(tick, '六道椒图入口') or press(tick, '六道副本进入')
+
+
+def opening(tick, run):
+    """Auto.js 开局函数: 开启/确定/继续, skip the intro, take the opening 柔风抱暖."""
+    r = run.round
+    if r.skip_pending:
+        r.skip_pending = False
+        return area(tick, SKIP_ANIMATION)
+    if not hit(tick, '确定'):
+        for key in ('椒图开启', '椒图确定一', '椒图开启一'):
+            if press(tick, key):
+                r.opened = True
+                r.resumed = False
+                r.skill_checked = False
+                r.midway_refresh = False
+                return True
+        if now(tick) >= r.resume_next and press(tick, '椒图继续'):
+            r.resumed = True
+            r.resume_next = now(tick) + random.randint(3000, 5000)
+            return True
+    if press(tick, '开局跳过'):
+        r.skip_pending = True
+        return True
+    return press(tick, '开局柔风')
+
+
+def midway(tick, run):
+    """Auto.js 处理中途进入逻辑: read the 柔风 level from 备战 after resuming a round."""
+    r = run.round
+    if r.skill_checked or (r.opened and not r.resumed):
+        return False
+    for level, key in enumerate(LEVEL_KEYS, 1):
+        if hit(tick, key):
+            r.level = level
+            r.skill_checked = True
+            r.resumed = False
+            r.midway_refresh = True
+            return press(tick, '退出')
+    if hit(tick, '备战界面'):
+        # Auto.js clicks 备战界面 (its click area is the first skill icon) to open the skill
+        # detail, where the 柔风 level badge is read.
+        if now(tick) >= r.prep_next:
+            r.prep_next = now(tick) + 1500
+            return press(tick, '备战界面')
+        return True
+    if any_hit(tick, GROUP, ('召唤', '是否购买', '确定')):
+        return False
+    if hit(tick, '备战按钮'):
+        return press(tick, '备战按钮')
+    return False
+
+
+def select_island(tick, run):
+    """Auto.js 岛屿选择 with the level-dependent priority."""
+    r = run.round
+    if not (r.opened or r.skill_checked) or r.resumed or not island_selection(tick):
+        return False
+    if hit(tick, '首领界面') or any_hit(tick, GROUP, ('确定', '召唤', '是否购买')):
+        return False
+    if hit(tick, '放弃试炼'):
+        return area(tick, GIVE_UP_CANCEL)
+    if now(tick) < r.island_next:
+        return True
+    for name in island_priority(r.level):
+        target = (hit(tick, f'{name}_图色') if name != '混沌' else None) or hit(tick, name)
+        if target:
+            target.click()
+            r.island_next = now(tick) + ISLAND_RECLICK_MS
+            r.elite = False
+            r.normal_chosen = False
+            r.mystic = Mystic.START
+            return True
+    return False
+
+
+def lock(tick, run, kind, unlocked, locked):
+    if run.locks[kind]:
+        return False
+    if hit(tick, locked):
+        run.locks[kind] = True
+        return False
+    if press(tick, unlocked):
+        run.locks[kind] = True
+        return True
+    return False
+
+
+def battle_island(tick, run):
+    """Auto.js 战斗函数: 鏖战之屿 / 星之屿, normal monster."""
+    r = run.round
+    if not any_hit(tick, GROUP, ('鏖战之屿', '星之屿一')):
+        return False
+    if hit(tick, '星之屿一') and not r.normal_chosen and press(tick, '普通一'):
+        r.normal_chosen = True
+        r.star_visits += 1
+        return True
+    if not hit(tick, '挑战小怪') and press(tick, '普通'):
+        r.normal_chosen = True
+        return True
+    if lock(tick, run, 'small', '阵容解锁', '阵容上锁'):
+        return True
+    return bool(run.locks['small'] and press(tick, '挑战小怪'))
+
+
+def chaos_island(tick, run):
+    """Auto.js 混沌函数: leave a conversion event, or fight the elite."""
+    r = run.round
+    if not hit(tick, '混沌之屿'):
+        return False
+    if not hit(tick, '确定') and press(tick, '混沌离开'):
+        return True
+    if press(tick, '确定'):
+        return True
+    if not hit(tick, '挑战小怪') and press(tick, '精英'):
+        return True
+    if lock(tick, run, 'elite', '阵容解锁', '阵容上锁'):
+        return True
+    if run.locks['elite'] and press(tick, '挑战小怪'):
+        r.elite = True
+        return True
+    return False
+
+
+def rest_island(tick, run):
+    """Auto.js 宁息之屿函数: buy 柔风抱暖 for 300 coins when affordable, then leave."""
+    r = run.round
+    if not hit(tick, '宁息之屿'):
+        return False
+    if hit(tick, '是否购买'):
+        if press(tick, '确定'):
+            r.coins -= SHOP_PRICE
+            r.level += 1
+        return True
+    item = hit(tick, '商店柔风') if r.coins >= SHOP_PRICE else None
+    if item and item.box:
+        x, y, width, height = item.box
+        left, top, right, bottom = SHOP_OFFSET
+        return bool(tick.click_area((x + left, y + top, width + right - left, height + bottom - top)))
+    return press(tick, '取消') or press(tick, '离开')
+
+
+def mystic_island(tick, run):
+    """Auto.js 神秘之屿: copy 柔风抱暖 (仿造) until level 5; leave conversions."""
+    r = run.round
+    if not hit(tick, '神秘一'):
+        return False
+    if r.level > 4 or hit(tick, '五级柔风'):
+        return press(tick, '退出')
+    if hit(tick, '转换') and not hit(tick, '确定'):
+        return press(tick, '退出')
+    if r.mystic is Mystic.CLOSE:
+        r.mystic = Mystic.START
+        r.level += 1
+        return area(tick, MYSTIC_CLOSE)
+    if hit(tick, '确定'):
+        r.mystic = Mystic.CLOSE
+        return press(tick, '确定')
+    if r.mystic is Mystic.COPY and press(tick, '仿造一'):
+        r.mystic = Mystic.CONFIRM
+        return True
+    if hit(tick, '仿造') and press(tick, '仿造柔风'):
+        r.mystic = Mystic.COPY
+        return True
+    return False
+
+
+def boss(tick, run):
+    """Auto.js 挑战首领 / 放弃试炼."""
+    r = run.round
+    if not (r.opened or r.skill_checked) or not hit(tick, '首领界面'):
+        return False
+    if boss_action(r.level, r.boss_attempts) is BossAction.CHALLENGE:
+        if lock(tick, run, 'boss', '首领阵容解锁', '首领阵容上锁'):
+            return True
+        if (run.locks['boss'] or not hit(tick, '首领阵容解锁')) and press(tick, '首领挑战'):
+            r.boss_started = now(tick)
+            return True
+        return False
+    if r.level < BOSS_LEVEL and not r.level_verified:
+        # Live 2026-11-14: the counted level said < 4 while the real 柔风 was Lv.5 (upgrades
+        # also arrive through 万相之赐 and other events the legacy counter never saw).
+        # Read the real level from 备战 before giving up; midway() does the reading.
+        r.level_verified = True
+        if hit(tick, '备战按钮'):
+            r.skill_checked = False
+            r.resumed = True
+            return press(tick, '备战按钮')
+    # Not strong enough (柔风 < 4) or the boss timed out twice: give up the trial.
+    if hit(tick, '确定'):
+        press(tick, '确定')
+        r.abandoned = True
+        r.boss_started = None
+        run.give_ups += 1
+        record_low(run)
+        return True
+    return press(tick, '放弃试炼') or press(tick, '退出')
+
+
+def leave(tick):
+    """Auto.js 退出六道椒图返回探索主界面: top-left back until the explore page shows."""
+    if hit(tick, '探索主界面加成'):
+        return None
+    if hit(tick, '攻略'):
+        return press(tick, '左上角返回')
+    return False
+
+
+# ── 主循环 ──────────────────────────────────────────────────────
 
 class LiudaoHandler:
     def __init__(self, spec, settings):
@@ -22,28 +579,28 @@ class LiudaoHandler:
         run = tick.state['liudao']
         self.last_run = run
         if run.finishing:
-            left = screens.leave(tick)
+            left = leave(tick)
             if left is None:
                 return DONE
             return self.progress(tick, left)
         if run.completed >= self.settings.times:
             return self.finish(run, 'requested 极 clears reached')
-        if run.stop_pending and run.round.opened is False and screens.hit(tick, '攻略'):
+        if run.stop_pending and run.round.opened is False and hit(tick, '攻略'):
             return self.finish(run, 'three low ratings in a row')
         steps = (
-            lambda: screens.overlays(tick, run, self.settings),
-            lambda: screens.settlement(tick, run),
-            lambda: screens.reward(tick, run),
-            lambda: screens.boss_timeout(tick, run, self.settings),
-            lambda: screens.entry(tick),
-            lambda: screens.midway(tick, run) if run.stop_pending is False else False,
-            lambda: screens.opening(tick, run) if run.stop_pending is False else False,
-            lambda: screens.select_island(tick, run),
-            lambda: screens.battle_island(tick, run),
-            lambda: screens.rest_island(tick, run),
-            lambda: screens.chaos_island(tick, run),
-            lambda: screens.mystic_island(tick, run),
-            lambda: screens.boss(tick, run),
+            lambda: overlays(tick, run, self.settings),
+            lambda: settlement(tick, run),
+            lambda: reward(tick, run),
+            lambda: boss_timeout(tick, run, self.settings),
+            lambda: entry(tick),
+            lambda: midway(tick, run) if run.stop_pending is False else False,
+            lambda: opening(tick, run) if run.stop_pending is False else False,
+            lambda: select_island(tick, run),
+            lambda: battle_island(tick, run),
+            lambda: rest_island(tick, run),
+            lambda: chaos_island(tick, run),
+            lambda: mystic_island(tick, run),
+            lambda: boss(tick, run),
         )
         for step in steps:
             if step():

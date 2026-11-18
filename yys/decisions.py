@@ -1,8 +1,86 @@
-"""Blood-bar formation geometry from 血条标记.js, in normalized 1280×720 space."""
+"""纯判断规则（不碰设备）：副本组队/地鬼/休息、标记位置、探索怪物选择、稳定框判断。"""
+
+import re
 from dataclasses import dataclass
+from enum import Enum
 from itertools import combinations
+from math import floor
 from statistics import median
 
+
+# ── 副本规则 ────────────────────────────────────────────────────
+
+def team_ready(role, size, challenge, level_frames, second_empty):
+    if role != 'leader' or not challenge:
+        return False
+    return size == 2 or level_frames >= 2 or not second_empty
+
+
+def daily_target(requested, available):
+    return min(requested, 3) if available > 0 else 0
+
+
+def choose_digui(cards, selected, rejected, bounty_indices, *, bounty_only=False):
+    """cards are (index, challenge_visible, bounty_visible), in source row order."""
+    for index, challenge, bounty in cards:
+        if index in selected or index in rejected:
+            continue
+        if bounty_only and not bounty:
+            continue
+        if not bounty_only and index in bounty_indices:
+            continue
+        if challenge:
+            return index
+    return None
+
+
+def rest_rounds(first, second):
+    if not 5 <= first <= 10 or not 5 <= second <= 10:
+        raise ValueError('rest samples must be 5..10')
+    return floor((first + second) / 2 + .5)  # JS Math.round, not bankers rounding
+
+
+def rest_range(sample):
+    if not 0 <= sample < 1:
+        raise ValueError('sample must be [0,1)')
+    if sample < .55:
+        return 120, 240
+    if sample < .9:
+        return 241, 380
+    return 381, 500
+
+
+def qiling_map(target):
+    names = ('镇墓兽', '火灵', '茨球', '小黑', '针女', '薙魂', '月魔兔', '狐火')
+    index = names.index(target)
+    return index < 4, index % 4
+
+
+# 2026-11-13 live: the map shows "×N" under a found 契灵 and "+" (OCR noise such as
+# "X", "十", "f") when none was found yet.
+_QILING_COUNT = re.compile(r'^[x×X]\s*(\d{1,2})$')
+
+
+def parse_qiling_count(text):
+    """Found-count from the OCR text under a 契灵 portrait; anything else is zero."""
+    match = _QILING_COUNT.match((text or '').strip())
+    return int(match.group(1)) if match else 0
+
+
+class QilingMapAction(Enum):
+    CONTRACT = 'contract'
+    SEARCH = 'search'
+
+
+def qiling_map_action(count):
+    """Target found -> open its 结契 page; otherwise continue 探查."""
+    if count > 0:
+        return QilingMapAction.CONTRACT
+    return QilingMapAction.SEARCH
+
+
+# ── 标记规则 ────────────────────────────────────────────────────
+# Blood-bar formation geometry from 血条标记.js, in normalized 1280×720 space.
 
 @dataclass
 class Bar:
@@ -125,3 +203,50 @@ def mark_region(boxes, position):
     bottom = min(720, max(bottom, top + 12))
     left = max(0, round(target.x - 20))
     return left, max(0, round(top)), min(1280, round(target.x + 20)) - left, round(bottom - top)
+
+
+# ── 探索找怪规则 ────────────────────────────────────────────────
+# Normal (non-YOLO) search policy from 探索核心.js.
+
+class SearchAction(Enum):
+    WAIT = 'wait'
+    BOSS = 'boss'
+    SMALL = 'small'
+    CHEST = 'chest'
+    SWIPE = 'swipe'
+    EXIT = 'exit'
+
+
+def choose(visible, swipes, *, stable=True):
+    if swipes < 0:
+        raise ValueError('swipes cannot be negative')
+    if not stable:
+        return SearchAction.WAIT
+    if 'chest' in visible:
+        return SearchAction.CHEST
+    if 'boss' in visible:
+        return SearchAction.BOSS
+    if 'small' in visible:
+        return SearchAction.SMALL
+    return SearchAction.EXIT if swipes >= 4 else SearchAction.SWIPE
+
+
+def swipe(tick):
+    # Legacy normal-map swipe is deliberately high, away from monsters.
+    return tick.swipe([(1120, 160), (400, 160)], duration=470)
+
+
+# Live 2026-11-13: after a battle the remaining small monsters run off at
+# several hundred px/s, so the ADB screenshot-to-click delay misses a moving
+# icon. Click only an icon that stayed put between two observations.
+STEADY_TOLERANCE_PX = 8
+MAX_UNSTEADY_CHECKS = 6
+
+
+def steady_box(previous, current, tolerance=STEADY_TOLERANCE_PX):
+    """First current box whose position matches a box from the previous observation."""
+    for box in current:
+        for old in previous:
+            if abs(box[0] - old[0]) <= tolerance and abs(box[1] - old[1]) <= tolerance:
+                return box
+    return None

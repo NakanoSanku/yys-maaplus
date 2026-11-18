@@ -36,7 +36,7 @@ def test_missed_monster_clicks_resume_search_until_miss_limit(fake_clock):
 
 
 def test_steady_box_requires_an_icon_that_did_not_move():
-    from yys.exploration.search import steady_box
+    from yys.decisions import steady_box
     assert steady_box((), ((880, 365, 45, 48),)) is None
     assert steady_box(((880, 365, 45, 48),), ((1080, 380, 45, 48),)) is None
     moving_and_still = ((1080, 380, 45, 48), (1162, 270, 45, 48))

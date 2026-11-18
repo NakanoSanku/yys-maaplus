@@ -1,24 +1,68 @@
 """The only live entry point. Importing this module never discovers or connects devices."""
-from pathlib import Path
-from dataclasses import replace
-from contextlib import ExitStack, contextmanager
+
+from __future__ import annotations
+
 import hashlib
+import math
 import os
+import random
 import re
 import shutil
 import subprocess
 import threading
+from contextlib import contextmanager, ExitStack
+from dataclasses import replace
+from pathlib import Path
 from maa.controller import AdbController
-from maa.define import MaaAdbScreencapMethodEnum, MaaAdbInputMethodEnum
+from maa.define import MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
 from maa.resource import Resource
 from maa.tasker import Tasker
 from maa.toolkit import Toolkit
-from maaplus import App, GuardResult
+from maaplus import App, ClickConfig, GuardResult, InteractionConfig, point, SwipeConfig, timing
 from maaplus.dev import TraceSession
 from .guards import register_guards
-from .interaction import create_interaction
 from .navigation import create_navigator
 from .recognition import register
+
+
+# ── 拟人点击与滑动 ──────────────────────────────────────────────
+# 短按随机点、短延迟；滑动采用旧 actions.js 的小弯曲三次贝塞尔。
+
+def human_path(rng=None, samples=40):
+    rng = rng or random.Random()
+    if samples < 2:
+        raise ValueError('samples must be >= 2')
+
+    def interpolate(points):
+        result = []
+        for start, end in zip(points, points[1:]):
+            dx, dy = end[0] - start[0], end[1] - start[1]
+            length = math.hypot(dx, dy)
+            if length == 0:
+                result.extend((start, end))
+                continue
+            bend = rng.choice((-1, 1)) * min(22, max(3, length * rng.uniform(.012, .028)))
+            control_start = (start[0] + dx * .27 - dy / length * bend, start[1] + dy * .27 + dx / length * bend)
+            control_end = (start[0] + dx * .73 - dy / length * bend, start[1] + dy * .73 + dx / length * bend)
+            for index in range(samples):
+                progress = index / (samples - 1)
+                progress = progress * progress * (3 - 2 * progress)
+                position = tuple(round((1-progress)**3 * start[axis] + 3*(1-progress)**2*progress*control_start[axis] + 3*(1-progress)*progress*progress*control_end[axis] + progress**3*end[axis]) for axis in (0, 1))
+                result.append((min(1279, max(0, position[0])), min(719, max(0, position[1]))))
+        return tuple(result)
+    return interpolate
+
+
+def create_interaction():
+    return InteractionConfig(
+        click=ClickConfig(resolver=point.random(padding=.15), duration=timing.random(40, 90),
+                          pre_delay=timing.random(50, 100), post_delay=timing.random(200, 400)),
+        swipe=SwipeConfig(interpolation=human_path(), duration=timing.random(400, 650),
+                          post_delay=timing.random(250, 450)),
+        action_interval=timing.random(60, 120))
+
+
+# ── 启动 ────────────────────────────────────────────────────────
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCE = ROOT / 'resource'

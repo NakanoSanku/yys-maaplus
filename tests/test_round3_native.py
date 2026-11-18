@@ -24,7 +24,7 @@ def test_native_foster_ocr_on_synthetic_countdown():
 
 def test_settlement_keywords_are_resolvable():
     import ast
-    from yys.steps.settlement import expand
+    from yys.steps import expand
     for path in Path('yys').rglob('*.py'):
         for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
             if not isinstance(node, ast.Call):

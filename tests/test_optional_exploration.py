@@ -1,7 +1,7 @@
 from itertools import product
 from maaplus import App, TaskStatus
-from yys.exploration.glutton import GluttonFeed, Stage as GluttonStage, decide
-from yys.exploration.fodder import FodderReplacement, Result
+from yys.handlers.exploration import GluttonFeed, GluttonStage, decide
+from yys.handlers.exploration import FodderReplacement, Result
 from .fakes import FakeDevice, Frame, evidence
 
 
@@ -95,7 +95,7 @@ def test_fodder_uses_native_multi_results_and_900ms_card_press(fake_clock):
     from types import SimpleNamespace
     from maaplus import Tick, ExecutionContext
     from yys.ui import locator
-    from yys.exploration.fodder import Stage
+    from yys.handlers.exploration import Stage
 
     class CandidateDevice(FakeDevice):
         def match(self, marker, image, **kwargs):

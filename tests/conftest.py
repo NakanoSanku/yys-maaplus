@@ -29,8 +29,8 @@ def forbid_devices(monkeypatch):
 def fake_clock(monkeypatch):
     import time
     import maaplus.scripts
-    import yys.steps.common
+    import yys.steps
     clock = [time.monotonic()]
     monkeypatch.setattr(maaplus.scripts, 'monotonic', lambda: clock[0])
-    monkeypatch.setattr(yys.steps.common, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(yys.steps, 'monotonic', lambda: clock[0])
     return clock

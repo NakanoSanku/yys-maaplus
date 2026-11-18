@@ -6,7 +6,7 @@ from maaplus import App, CONTINUE, ExecutionContext, Tick
 
 from tests.fakes import FakeDevice, Frame, evidence
 from tests.safe_config import SAFE_CONFIG
-from yys.console.task_settings import prepare_task_settings
+from yys.console.config_store import prepare_task_settings
 from yys.settings import Settings, load
 from yys.tasks import find_task
 
@@ -69,7 +69,7 @@ def test_raid_keeps_attacking_past_old_caps_until_target_wins(key, fake_clock):
 def test_bounty_repeats_same_target_past_old_per_target_and_session_caps(kind, fake_clock, monkeypatch):
     from yys.flows.bounty import BountyCard
     from yys.flows.bounty import BountyFlow
-    from yys.steps.settlement import Outcome
+    from yys.steps import Outcome
 
     def navigate(*args, **kwargs):
         yield CONTINUE

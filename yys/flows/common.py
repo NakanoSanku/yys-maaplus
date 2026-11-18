@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field, asdict
 from enum import Enum
 from maaplus import CONTINUE, DONE, NavigationState, script
-from ..steps.common import now
+from ..steps import now
 from ..ui import click, locator
 from ..logic import explain
 

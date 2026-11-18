@@ -171,7 +171,7 @@ def main(argv=None):
             overrides = {spec.key: {'times': args.times}} if args.times is not None and spec.key in battle_keys else None
             tasks = register_tasks(app, settings, overrides=overrides)
             if spec.key == 'scroll':
-                from .scroll import ScrollQueue
+                from .daily import ScrollQueue
                 if args.live_check:
                     from .diagnostics import install_live_observer
                     install_live_observer(app, spec)

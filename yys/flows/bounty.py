@@ -4,8 +4,8 @@ from yys.ui import GROUPS, locator
 from maaplus import CONTINUE
 from yys.flows.common import center, press, Flow, Status, navigate
 from yys.navigation import Scene
-from yys.steps.common import StableButton, auto_battle_step, now, prepare_step
-from yys.steps.settlement import Outcome, step
+from yys.steps import StableButton, auto_battle_step, now, prepare_step
+from yys.steps import Outcome, step
 from enum import Enum, auto
 
 

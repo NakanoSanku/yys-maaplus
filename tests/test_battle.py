@@ -4,7 +4,7 @@ from maaplus import App, TaskFailedError, TaskStatus
 from yys.guards import register_guards
 from yys.navigation import create_navigator
 from yys.settings import Settings
-from yys.steps.buffs import BuffRowsUI, ROWS
+from yys.steps import BuffRowsUI, ROWS
 from yys.tasks import register_tasks
 from yys.ui import locator
 from .fakes import FakeDevice, Frame, evidence

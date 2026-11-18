@@ -11,7 +11,7 @@ from yys.handlers.raid import guild
 from yys.handlers.raid import personal
 from yys.navigation import create_navigator
 from yys.settings import Settings, load
-from yys.state import RefreshCooldown
+from yys.persistence import RefreshCooldown
 from yys.tasks import register_tasks, find_task
 from .fakes import FakeDevice, Frame, evidence
 

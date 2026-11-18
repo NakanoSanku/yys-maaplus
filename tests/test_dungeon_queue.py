@@ -4,10 +4,10 @@ from yys.settings import Settings, ScrollSettings, DailySettings
 from yys.navigation import create_navigator
 from yys.tasks import register_tasks
 from yys.guards import register_guards
-from yys.scroll import ScrollQueue
+from yys.daily import ScrollQueue
 from yys.daily import DailyQueue
 from yys.persistence import Journal
-from yys.state import RefreshCooldown
+from yys.persistence import RefreshCooldown
 from .fakes import Frame, FakeDevice, evidence
 
 

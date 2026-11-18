@@ -9,7 +9,7 @@ from yys.navigation import Scene
 from yys.persistence import FosterDeadline
 from yys.ui import GROUPS, locator
 from yys.ui.ocr import remaining_text
-from yys.steps.observed import stable, wait_for
+from yys.steps import stable, wait_for
 
 
 PRIORITY = ('太鼓76', '太鼓67', '斗鱼151', '太鼓59', '斗鱼143', '斗鱼134',

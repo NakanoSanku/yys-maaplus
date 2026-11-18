@@ -1,6 +1,6 @@
 import pytest
 from maaplus import Tick
-from yys.steps.settlement import Outcome, expand, step
+from yys.steps import Outcome, expand, step
 from yys.ui import GROUPS
 from .fakes import FakeDevice, Frame, evidence
 

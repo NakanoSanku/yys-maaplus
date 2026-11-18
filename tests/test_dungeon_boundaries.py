@@ -1,10 +1,10 @@
 from dataclasses import replace
 from maaplus import App, DONE, script
 from yys.settings import Settings
-from yys.steps.observed import transition
-from yys.steps.dungeon_battle import fight
-from yys.steps.dungeon_setup import challenge
-from yys.steps.settlement import Outcome
+from yys.steps import transition
+from yys.flows.dungeon import fight
+from yys.flows.dungeon import challenge
+from yys.steps import Outcome
 from yys.ui import locator, any_hit
 from yys.guards import register_guards
 from .fakes import Frame, FakeDevice, evidence

@@ -1,42 +1,107 @@
 """Dedicated per-device worker built on MaaPlus InstanceManager."""
+
 from __future__ import annotations
 
-from dataclasses import replace
-from contextlib import contextmanager
-from pathlib import Path
 import threading
+from contextlib import contextmanager
+from dataclasses import replace
+from functools import wraps
+from pathlib import Path
 from typing import Any, Callable
-
 from maaplus import InstanceManager
-
+from maaplus.scheduler import Scheduler
 from ..bootstrap import _build_app, device_lease, resolve_device_identity
 from ..diagnostics import install_live_observer
-from ..settings import Settings, load as load_settings
-from ..tasks import CUT_IN_KEYS, INTERRUPT_PRIORITY, SCROLL, find_task, register_tasks
+from ..persistence import Journal, journal_scope
+from ..settings import load as load_settings, Settings
+from ..tasks import CUT_IN_KEYS, find_task, INTERRUPT_PRIORITY, register_tasks, SCROLL
 from .config_store import prepare_task_settings, resolve_config_path, validate_toml_text
-from .paths import validate_adb_path
-from .safety import require_config_approval
-from .runtime import ConsoleScheduler
-from .synchronization import serialized_control
-from .state_paths import initialize_device_state
-from ..persistence import journal_scope, Journal
 from .logs import (
+    bind_device_thread,
     ConsoleTraceSession,
     DeviceLogStore,
     EventBroadcaster,
-    bind_device_thread,
     log_context,
     unbind_device_threads,
 )
-from .models import DeviceConfig, QueueItem, now_iso
+from .models import DeviceConfig, now_iso, QueueItem
+from .paths import initialize_device_state, validate_adb_path
 from .pool import (
+    encode_screenshot_png,
+    extract_report_path,
     ManagedAppProxy,
     QueueProgressReader,
     SkipTaskInterrupt,
-    encode_screenshot_png,
-    extract_report_path,
 )
+from .safety import require_config_approval
 
+
+# ── 调度器包装 ──────────────────────────────────────────────────
+# Instrument full MaaPlus ticks, including guards/navigation, and startup safe points.
+#
+# MaaPlus Scheduler has slots, so use a subclass with the same existing state instead
+# of monkey-patching methods on the instance. No framework file is modified.
+
+class ConsoleScheduler(Scheduler):
+    @classmethod
+    def wrap(cls, scheduler, *, tick_scope, on_started):
+        wrapped = cls.__new__(cls)
+        for name in Scheduler.__slots__:
+            setattr(wrapped, name, getattr(scheduler, name))
+        wrapped._console_tick_scope = tick_scope
+        wrapped._console_started = on_started
+        return wrapped
+
+    def _tick(self, task, execution):
+        from maaplus import TaskResult
+        with self._console_tick_scope(task.name) as allowed:
+            return super()._tick(task, execution) if allowed else TaskResult.CONTINUE
+
+    def run(self, *, on_started=None, **kwargs):
+        def started():
+            if on_started is not None:
+                on_started()
+            self._console_started()
+        return super().run(on_started=started, **kwargs)
+
+
+# ── 串行化 ──────────────────────────────────────────────────────
+# Small serialization helpers for lifecycle requests (never hold them while joining).
+
+def serialized_control(method):
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        wait = kwargs.get('wait', False)
+        if wait:
+            kwargs = {**kwargs, 'wait': False}
+        with self._control_lock:
+            result = method(self, *args, **kwargs)
+        if wait:
+            self.join(kwargs.get('timeout'))
+            return self.status_snapshot()['state']
+        return result
+    return call
+
+
+def serialized_lifecycle(method):
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self._lifecycle_lock:
+            if self._closed:
+                raise RuntimeError('Console service is closed')
+            return method(self, *args, **kwargs)
+    return call
+
+
+def serialized_config(method):
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self._config_lock:
+            return method(self, *args, **kwargs)
+    return call
+
+
+# ── 工作线程 ────────────────────────────────────────────────────
 
 class DeviceWorker:
     """Dedicated single-thread worker executing one device's queue via InstanceManager."""
@@ -582,7 +647,7 @@ class DeviceWorker:
                         app.raise_for_failures()
 
                 if spec.key == 'scroll':
-                    from ..scroll import ScrollQueue
+                    from ..daily import ScrollQueue
 
                     self._progress_reader = QueueProgressReader(item)
                     results = ScrollQueue(effective_settings.scroll).run(

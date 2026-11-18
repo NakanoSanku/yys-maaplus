@@ -10,7 +10,7 @@ from typing import Any
 from yys.tasks import ALL_TASKS
 
 from .models import read_json, write_json
-from .task_settings import NON_BATTLE_ONCE_KEYS
+from .config_store import NON_BATTLE_ONCE_KEYS
 
 logger = logging.getLogger(__name__)
 

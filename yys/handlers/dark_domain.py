@@ -1,11 +1,11 @@
 """Task-local policies, state and execution for dark_domain."""
 from dataclasses import dataclass, field
-from yys.steps.screen import InputGate, settlement, prepare, withdraw
-from yys.steps.raid_battle import Withdrawal
+from yys.steps import InputGate, settlement, prepare, withdraw_stable
+from yys.steps import Withdrawal
 from yys.ui.screens.dark_domain.dark_report import ReportUI, DOMAINS as REPORT_DOMAINS, TARGETS
-from yys.steps.common import now
-from yys.steps.observed import region_box
-from yys.steps.settlement import Outcome
+from yys.steps import now
+from yys.steps import region_box
+from yys.steps import Outcome
 from yys.ui import GROUPS, locator
 from maaplus import CONTINUE, DONE
 
@@ -304,7 +304,7 @@ class Screens:
     def battle(self):
         r = self.r
         if r.withdrawing:
-            r.withdrawal = withdraw(self.tick, r.withdrawal, r.gate)
+            r.withdrawal = withdraw_stable(self.tick, r.withdrawal, r.gate)
             if r.withdrawal is Withdrawal.RESULT:
                 r.withdrawing = False
                 r.exit_at = now(self.tick)

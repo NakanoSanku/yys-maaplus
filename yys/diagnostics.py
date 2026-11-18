@@ -155,7 +155,7 @@ def validate_live_settings(settings, spec, times):
 def install_live_observer(app, spec):
     """Save each lifecycle phase before guards/actions, and fail closed on recovery/popups."""
     from .ui import locator
-    from .steps.settlement import expand
+    from .steps import expand
 
     previous = [None]
     captured_results = set()

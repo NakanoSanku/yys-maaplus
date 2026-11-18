@@ -27,10 +27,10 @@ from .config_store import (
 from .ui_config import load_ui_config, save_ui_config as persist_ui_config
 from .cleanup import CleanupManager
 from .paths import validate_adb_path, validate_device_id
-from .state_paths import device_state_root
-from .synchronization import serialized_lifecycle, serialized_config
+from .paths import device_state_root
+from .worker import serialized_lifecycle, serialized_config
 from .task_info import get_task_info
-from .task_settings import NON_BATTLE_ONCE_KEYS
+from .config_store import NON_BATTLE_ONCE_KEYS
 from .discovery import discover_devices
 from .history import append_queue_history, scan_run_history
 from .logs import (

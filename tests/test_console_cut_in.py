@@ -195,7 +195,7 @@ def test_foster_outranks_every_task_and_round_tasks_can_hand_over():
 
 
 def test_round_boundary_yields_and_the_phase_clock_restarts_on_resume():
-    from yys.steps.common import resumed, round_boundary
+    from yys.steps import resumed, round_boundary
     tick = SimpleNamespace(context=SimpleNamespace(elapsed_ms=lambda _monotonic: 5000.0))
     run = SimpleNamespace(since=10.0, yielded=False)
     assert round_boundary(run, SimpleNamespace(preemptible=True)) is TaskResult.YIELD and run.yielded

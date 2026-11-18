@@ -153,7 +153,7 @@ def test_new_ocr_and_alias_conflicts(bench):
 def test_http_admin_boundary_and_errors(bench, monkeypatch):
     from yys.console.api import create_app
     from yys.console.service import ConsoleService
-    from yys.console import workbench_api
+    from yys.console import workbench as workbench_api
     monkeypatch.setattr(workbench_api, 'Workbench', lambda workspace: bench)
     service = ConsoleService(bench.root, start_scheduler=False)
     try:

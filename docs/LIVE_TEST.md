@@ -91,7 +91,7 @@ Times below are Asia/Bangkok (UTC+7); native traces use UTC.
 
 ## 六道椒图（月之海）— 2026-11-13 晚
 
-移植自 `src/yys/六道椒图.js`（1.3k 行）：`yys/decisions/liudao.py`（柔风路线、岛屿优先级、首领/评分纯规则）、`yys/liudao/screens.py`（每个界面一步）、`yys/handlers/liudao.py`（按旧主循环优先级逐 tick 派发）。
+移植自 `src/yys/六道椒图.js`（1.3k 行）：`yys/handlers/liudao.py`（柔风路线、岛屿优先级、首领/评分纯规则）、`yys/handlers/liudao.py`（每个界面一步）、`yys/handlers/liudao.py`（按旧主循环优先级逐 tick 派发）。
 
 | 运行 | 结果 |
 |---|---|

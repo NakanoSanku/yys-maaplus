@@ -10,7 +10,7 @@ from maa.define import MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
 from yys import bootstrap
 from yys.navigation import LANTERNS, SOLO_CHALLENGES
 from yys.settings import DeviceSettings, Settings
-from yys.steps.settlement import expand
+from yys.steps import expand
 from yys.tasks import ALL_TASKS
 from yys.ui import GROUPS, SCREENS, locator, namespace
 

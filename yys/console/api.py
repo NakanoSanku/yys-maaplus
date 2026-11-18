@@ -94,7 +94,7 @@ def create_app(
 ) -> FastAPI:
     """Create the FastAPI application exposing REST, WebSocket, and built SPA UI."""
     if service is None:
-        from .capture import adb_idle_capture
+        from .discovery import adb_idle_capture
         # Idle devices have no task controller; the preview takes one screencap under the lease.
         service = ConsoleService(workspace_dir=workspace_dir, idle_capture_fn=adb_idle_capture)
         owns_service = True if owns_service is None else owns_service
@@ -139,7 +139,7 @@ def create_app(
                   dependencies=[Depends(require_write_permission)])
     app.state.console_service = resolved_service
     app.state.lan_auth = resolved_auth
-    from .workbench_api import router as workbench_router
+    from .workbench import router as workbench_router
     app.include_router(workbench_router(resolved_service, require_admin))
 
     @app.middleware('http')

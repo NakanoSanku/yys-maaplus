@@ -1,15 +1,15 @@
 """Task-local policies, state and execution for team."""
 from maaplus import CONTINUE
 from yys.ui import GROUPS, click, locator, any_hit
-from yys.steps.observed import boxes, stable, require_transition, wait_for
+from yys.steps import boxes, stable, require_transition, wait_for
 from yys.flows.common import Flow, Status, navigate
 from yys.navigation import Scene
-from yys.steps.common import now
-from yys.steps.dungeon_battle import fight
-from yys.steps.dungeon_setup import challenge, lock
-from yys.steps.buffs import switch_buffs
-from yys.steps.settlement import Outcome
-from yys.decisions.dungeons import team_ready
+from yys.steps import now
+from yys.flows.dungeon import fight
+from yys.flows.dungeon import challenge, lock
+from yys.steps import switch_buffs
+from yys.steps import Outcome
+from yys.decisions import team_ready
 
 
 def invite_recent(s, config):

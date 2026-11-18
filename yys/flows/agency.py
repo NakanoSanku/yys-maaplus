@@ -6,8 +6,8 @@ Off (the default), only an already shown reward summary is dismissed: 一键完�
 from maaplus import CONTINUE
 from .common import Flow, Status, navigate
 from ..navigation import Scene
-from ..steps.common import now
-from ..steps.settlement import step, Outcome
+from ..steps import now
+from ..steps import step, Outcome
 from ..ui import click, locator
 
 MAX_CANCELS = 2   # Auto.js config.取消弹窗最大次数

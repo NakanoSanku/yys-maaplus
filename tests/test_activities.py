@@ -11,14 +11,14 @@ from yys.tasks import register_tasks, find_task, ACTIVITY_KEYS
 from yys.guards import register_guards, popup_guard
 from yys.navigation import create_navigator
 from yys.ui import GROUPS, locator
-from yys.steps.settlement import expand
-from yys.steps.screen import InputGate
-from yys.decisions import liudao_jue as jue
+from yys.steps import expand
+from yys.steps import InputGate
+from yys.handlers import liudao_jue as jue
 import yys.handlers.dark_domain as dark
-from yys.decisions.liudao import BossAction, settle
+from yys.handlers.liudao import BossAction, settle
 from yys.handlers.activities import count_return
-from yys.liudao.jue_state import JueRun
-from yys.liudao.jue_screens import Screens as JueScreens
+from yys.handlers.liudao_jue import JueRun
+from yys.handlers.liudao_jue import Screens as JueScreens
 from yys.handlers.activities import Screens
 from yys.handlers.activities import Run
 from yys.handlers.activities import SPECS
@@ -314,7 +314,7 @@ def test_new_defaults_and_explicit_live_gates(tmp_path):
 
 def test_generated_locator_keys_used_by_new_steps_exist():
     # Includes indirect hit()/press() calls which test_review's general scanner cannot infer.
-    for file, group in [('yys/liudao/jue_screens.py', '六道觉'), ('yys/handlers/dark_domain.py', '狭间暗域')]:
+    for file, group in [('yys/handlers/liudao_jue.py', '六道觉'), ('yys/handlers/dark_domain.py', '狭间暗域')]:
         tree = ast.parse(Path(file).read_text(encoding='utf-8'))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('hit', 'press', 'transact'):
@@ -326,7 +326,7 @@ def test_generated_locator_keys_used_by_new_steps_exist():
         for key in spec.success + spec.failure:
             for variant in expand(key):
                 locator('结算', 'settlements/' + variant)
-    from yys.liudao.jue_screens import POWER, REWARDS
+    from yys.handlers.liudao_jue import POWER, REWARDS
     for key in POWER + REWARDS:
         locator('六道觉', key)
     for name in ('神秘', '鏖战', '绽放', '宁息', '混沌'):
@@ -343,7 +343,7 @@ def test_coin_ocr_first_valid_label_and_reject_garbage(text, expected):
 
 
 def test_jue_shop_reads_real_balance_before_buying_and_commits_once(fake_clock):
-    from yys.liudao.jue_screens import CoinUI
+    from yys.handlers.liudao_jue import CoinUI
     r = JueRun()
     r.round.level_verified = True
     r.round.coins = 0  # counted events drifted; the screen has 450
@@ -391,8 +391,8 @@ def test_jue_shared_chest_policy(abandoned, double, expected, fake_clock):
 
 
 def test_shared_rating_three_low_stop_no_double_count_and_ji_reset():
-    from yys.liudao.shared import finish_rating
-    from yys.liudao.screens import record_low
+    from yys.handlers.liudao import finish_rating
+    from yys.handlers.liudao import record_low
     r = JueRun()
     for _ in range(3):
         record_low(r)
@@ -453,7 +453,7 @@ def test_dark_defeated_requires_three_consecutive_frames(fake_clock):
 def test_dark_snakes_never_timed_withdraw(fake_clock):
     from yys.handlers.dark_domain import Run as DarkRun
     from yys.handlers.dark_domain import Screens as DarkScreens
-    from yys.steps.common import now
+    from yys.steps import now
     r = DarkRun(phase='BATTLE', targets=[dark.Target('孔雀', '蛇魔小怪', 0)], battle_started=-100000)
     d = FakeDevice([Frame('battle', evidence(('狭间暗域', '检测在战斗场景')))], 'battle', fake_clock)
     ctx = ExecutionContext('狭间暗域')
@@ -499,7 +499,8 @@ def test_missed_challenges_stop_after_source_limit(key, fake_clock):
 
 
 def test_event_disabled_and_unknown_title_rejected_before_device(monkeypatch):
-    from yys import cli, bootstrap
+    from yys import cli
+    from yys import bootstrap
     monkeypatch.setattr(bootstrap, 'create_app', lambda *a, **kw: pytest.fail('connected before config validation'))
     for task in ('golden', 'event_phase2', 'monthly'):
         with pytest.raises(SystemExit):
@@ -545,7 +546,7 @@ def test_manual_screen_keys_are_all_generated_in_their_own_group():
 
 @pytest.mark.parametrize('key', ['liudao_jue', 'dark_domain', 'monthly'])
 def test_timed_withdrawal_uses_stable_return_and_confirm(key, fake_clock):
-    from yys.steps.raid_battle import Withdrawal
+    from yys.steps import Withdrawal
     from yys.handlers.dark_domain import Run as DarkRun
     from yys.handlers.dark_domain import Screens as DarkScreens
     from yys.handlers.activities import ManualHandler
@@ -604,7 +605,7 @@ def test_shared_settings_do_not_enable_unported_options():
 
 def test_battle_ticks_do_not_scan_page_title_or_reward_only_details(fake_clock):
     from yys.handlers.activities import ManualHandler
-    from yys.liudao.jue_screens import CoinUI
+    from yys.handlers.liudao_jue import CoinUI
     for key in ('duel', 'dojo', 'monthly', 'ultra'):
         h = ManualHandler(find_task(key), getattr(Settings(), key))
         r = Run(active=True, entered=True, phase='BATTLE')

@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import subprocess
 import pytest
-from yys.console.capture import PNG_SIGNATURE, adb_idle_capture
+from yys.console.discovery import PNG_SIGNATURE, adb_idle_capture
 from yys.console.models import DeviceConfig
 
 

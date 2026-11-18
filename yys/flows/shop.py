@@ -5,7 +5,7 @@ from maaplus import CONTINUE
 from yys.flows.common import Flow, Status, navigate, press
 from yys.navigation import Scene
 from yys.persistence import Journal
-from yys.steps.common import now
+from yys.steps import now
 from yys.ui import locator
 
 

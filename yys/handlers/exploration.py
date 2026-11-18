@@ -1,13 +1,410 @@
-"""Small exploration lifecycle; search, fight, rewards and routing are separate."""
-from maaplus import CONTINUE, DONE, NavigationState
-from ..exploration import state, search_flow
-from ..exploration.fodder import FodderReplacement, Result as FodderResult
-from ..navigation import Scene
-from ..steps.common import lock_team_step, now, resumed, round_boundary
-from ..steps.settlement import Outcome, step as settlement_step
-from ..ui import click, locator, any_hit
-from ..logic import PhaseTeller, explain
+"""探索：状态机主循环，以及章节进入、战斗、宝箱、退出、换狗粮、贪吃鬼的规则。"""
 
+from dataclasses import dataclass, field
+from enum import auto, Enum
+from maaplus import CONTINUE, DONE, NavigationState
+from .. import decisions as search
+from ..logic import explain, PhaseTeller
+from ..navigation import Scene
+from ..steps import (
+    fight,
+    lock_team_step,
+    now,
+    Outcome,
+    resumed,
+    round_boundary,
+    StableButton,
+    step as settlement_step,
+)
+from ..ui import any_hit, click, locator
+
+
+# ── 换狗粮 ──────────────────────────────────────────────────────
+# Opt-in legacy candidate replacement. Never used by safe live verification.
+
+class Stage(Enum):
+    OPEN = auto()
+    CANDIDATES = auto()
+    FILTER = auto()
+    MATERIAL = auto()
+    FILL = auto()
+    CONFIRM = auto()
+    CLOSE = auto()
+    DONE = auto()
+
+
+class Choice(Enum):
+    PRESS = auto()
+    SWIPE = auto()
+    CONFIRM = auto()
+
+
+class Result(Enum):
+    COMPLETE = auto()
+    EXHAUSTED = auto()
+
+
+def candidate_area(box):
+    x, y = box[:2]
+    left = max(0, x - 4)
+    top = max(0, y - 105)
+    right = min(1279, x + 85)
+    bottom = min(719, y - 13)
+    if right <= left or bottom <= top:
+        raise ValueError('Invalid candidate card')
+    return left, top, right - left, bottom - top
+
+
+def choose_candidate(count, full, attempts, slides):
+    if min(count, attempts, slides) < 0:
+        raise ValueError('Candidate counts cannot be negative')
+    if full or attempts >= 10 or slides >= 10:
+        return Choice.CONFIRM
+    return Choice.PRESS if count else Choice.SWIPE
+
+
+class FodderReplacement:
+    def __init__(self, material):
+        if material not in ('n', 'material'):
+            raise ValueError('Fodder replacement requires explicit n/material')
+        self.material = material
+        self.stage = Stage.OPEN
+        self.attempts = 0
+        self.slides = 0
+        self.result = Result.COMPLETE
+
+    def __call__(self, tick):
+        if self.stage is Stage.DONE:
+            return DONE
+        if self.stage is Stage.OPEN:
+            if tick.match(locator('explore_map', '式神录')):
+                tick.click_area((42, 646, 46, 50))
+                self.stage = Stage.CANDIDATES
+        elif self.stage is Stage.CANDIDATES:
+            if tick.match(locator('explore_fodder', '一键清空')):
+                tick.click_area((487, 171, 646, 211))
+                self.stage = Stage.FILTER
+        elif self.stage is Stage.FILTER:
+            if click(tick, 'explore_fodder', '全部'):
+                self.stage = Stage.MATERIAL
+        elif self.stage is Stage.MATERIAL:
+            if click(tick, '探索', 'N卡' if self.material == 'n' else '素材'):
+                self.stage = Stage.FILL
+        elif self.stage is Stage.FILL:
+            self._fill(tick)
+        elif self.stage is Stage.CONFIRM:
+            if click(tick, 'explore_fodder', '狗粮确定'):
+                self.stage = Stage.CLOSE
+        elif self.stage is Stage.CLOSE:
+            if tick.match(locator('explore_map', '式神录')):
+                if self.result is Result.COMPLETE:
+                    tick.click_area((102, 645, 52, 49))
+                else:
+                    tick.click_area((1158, 61, 30, 28))
+                self.stage = Stage.DONE
+        return CONTINUE
+
+    def _fill(self, tick):
+        full = bool(tick.match(locator('explore_fodder', '数量满')))
+        candidates = tick.match(locator('explore_fodder', '狗粮未选择图色')).boxes
+        action = choose_candidate(len(candidates), full, self.attempts, self.slides)
+        if action is Choice.CONFIRM:
+            self.result = Result.COMPLETE if full else Result.EXHAUSTED
+            self.stage = Stage.CONFIRM
+        elif action is Choice.SWIPE:
+            tick.swipe([(1025, 584), (204, 584)], duration=1000)
+            self.slides += 1
+            self.attempts += 1
+        else:
+            left, top, width, height = candidate_area(candidates[0])
+            point = (left + width // 2, top + height // 2)
+            tick.click(point, duration=900)
+            self.attempts += 1
+
+
+# ── 章节、战斗、宝箱、退出规则 ──────────────────────────────────
+# Exploration progress and chapter entry, battle, chest and exit actions.
+
+class ChapterEntry:
+    def __init__(self, chapter):
+        self.chapter = chapter
+        self.swipes = 0
+
+    def __call__(self, tick):
+        if click(tick, 'explore', '玩法界面'):
+            return True
+        key = '第一章' if self.chapter == 1 else '第二十八章'
+        if click(tick, '探索', key):
+            self.swipes = 0
+            return True
+        if click(tick, 'explore_chapter', '探索章节展开'):
+            return True
+        if self.swipes >= 12:
+            raise RuntimeError('Chapter not found after twelve list swipes')
+        points = [(1168, 227), (1181, 624)] if self.chapter == 1 else [(1157, 458), (1176, 215)]
+        self.swipes += 1
+        return tick.swipe(points, duration=300)
+
+
+class Monster(Enum):
+    SMALL = 'small'
+    BOSS = 'boss'
+
+
+@dataclass
+class BattleProgress:
+    monster: Monster = Monster.SMALL
+    entered: bool = False  # map left after the click: the battle has started
+    prepare: StableButton = field(default_factory=StableButton)
+    auto: StableButton = field(default_factory=StableButton)
+
+
+def counts(monster, victory):
+    if not victory:
+        return (0, 0)
+    return (1, 1 if monster is Monster.BOSS else 0)
+
+
+def battle_step(tick, progress, stable_ms):
+    fight(tick, progress, stable_ms)
+
+
+class ChestState(Enum):
+    FIND = auto()
+    REWARD = auto()
+    RETURN = auto()
+    DONE = auto()
+
+
+def chest_action(state, visible):
+    if state is ChestState.FIND:
+        return ChestState.REWARD if 'chest' in visible else ChestState.DONE
+    if state is ChestState.REWARD and 'reward' in visible:
+        return ChestState.RETURN
+    if state is ChestState.RETURN and 'page' in visible:
+        return ChestState.DONE
+    return state
+
+
+def reward_step(tick):
+    return settlement_step(tick, success=('宝箱奖励',), failure=(), intermediate=())
+
+
+def pickup_chest(tick, in_map):
+    return click(tick, '探索', '局内宝箱' if in_map else '宝箱')
+
+
+class ExitAction(Enum):
+    MAP_BACK = 'map_back'
+    CONFIRM = 'confirm'
+    CHAPTER_BACK = 'chapter_back'
+    DONE = 'done'
+    WAIT = 'wait'
+
+
+def exit_action(scene):
+    return {
+        'EXPLORE_MAP': ExitAction.MAP_BACK,
+        'EXPLORE_EXIT_CONFIRM': ExitAction.CONFIRM,
+        'EXPLORE_CHAPTER': ExitAction.CHAPTER_BACK,
+        'EXPLORE': ExitAction.DONE,
+    }.get(scene, ExitAction.WAIT)
+
+
+def exit_step(tick, navigator):
+    """Only ask the graph to exit a recognized exploration page."""
+    from yys.navigation import Scene
+    scene = navigator.detect(tick)
+    action = exit_action(scene.name if scene else None)
+    if action is ExitAction.DONE:
+        return NavigationState.READY
+    if action is ExitAction.WAIT:
+        return None
+    return navigator.ensure(Scene.EXPLORE, tick)
+
+
+class Phase(Enum):
+    LOCK = auto()
+    FODDER = auto()
+    SEARCH = auto()
+    BATTLE = auto()
+    RESULT = auto()
+    CHEST = auto()
+    EXIT = auto()
+    LIST_CHEST = auto()
+    ENTER = auto()
+    FINISHED = auto()
+
+
+class ExitReason(Enum):
+    BOSS = auto()
+    LIMIT = auto()
+    SEARCH_EXHAUSTED = auto()
+    FAILURE = auto()
+    START_NOT_CONFIRMED = auto()
+
+
+@dataclass
+class ExploreRun:
+    phase: Phase = Phase.LOCK
+    completed: int = 0
+    attacks: int = 0
+    victories: int = 0
+    swipes: int = 0
+    misses: int = 0
+    small_boxes: tuple = ()
+    unsteady: int = 0
+    entries: int = 1
+    since: float = 0
+    stable_since: float | None = None
+    outcome: Outcome = Outcome.NONE
+    exit_reason: ExitReason = ExitReason.LIMIT
+    chest_state: ChestState = ChestState.FIND
+    chest_return: Phase = Phase.SEARCH
+    progress: BattleProgress = field(default_factory=BattleProgress)
+    fodder: FodderReplacement | None = None
+    yielded: bool = False
+    reason: str = ''          # why the run stopped short of `times`, in words for the user
+
+    def enter(self, phase, tick):
+        self.phase = phase
+        self.since = now(tick)
+        self.stable_since = None
+
+
+# ── 贪吃鬼 ──────────────────────────────────────────────────────
+# Offline-only port of 探索贪吃鬼's feeding workflow.
+#
+# This helper starts/ends on the soul page. It has no registered live task or
+# automatic inventory-full trigger: the caller must provide verified graph routes
+# to that page first. Normal exploration still aborts on a full inventory.
+
+class GluttonStage(Enum):
+    OPEN = auto()
+    HABITS = auto()
+    REALTIME = auto()
+    REALTIME_CONFIRM = auto()
+    FEED = auto()
+    CONFIRM = auto()
+    SAVE = auto()
+    CLOSE = auto()
+    RETURN = auto()
+    DONE = auto()
+
+
+@dataclass(frozen=True)
+class Decision:
+    stage: GluttonStage
+    button: str | None = None
+
+
+def decide(stage, visible):
+    transitions = {
+        GluttonStage.OPEN: ('进入奉纳', '贪吃鬼', GluttonStage.HABITS),
+        GluttonStage.HABITS: ('进食习惯', '进食习惯', GluttonStage.REALTIME),
+        GluttonStage.FEED: ('小屋确定', '立即进食', GluttonStage.CONFIRM),
+        GluttonStage.CONFIRM: ('弃置确定', '弃置确定', GluttonStage.SAVE),
+        GluttonStage.SAVE: ('小屋确定', '小屋确定', GluttonStage.CLOSE),
+        GluttonStage.CLOSE: ('进食习惯', '红叉', GluttonStage.RETURN),
+    }
+    if stage in transitions:
+        required, button, destination = transitions[stage]
+        if required in visible and button in visible:
+            return Decision(destination, button)
+    elif stage in (GluttonStage.REALTIME, GluttonStage.REALTIME_CONFIRM):
+        if '实时进食已选中' in visible:
+            return Decision(GluttonStage.FEED)
+        if stage is GluttonStage.REALTIME and '实时进食未选中' in visible:
+            return Decision(GluttonStage.REALTIME_CONFIRM, '实时进食未选中')
+    elif stage is GluttonStage.RETURN:
+        if '进入奉纳' in visible and not {'进食习惯', '红叉'} & visible:
+            return Decision(GluttonStage.DONE)
+    return Decision(stage)
+
+
+class GluttonFeed:
+    """Not wired into the live registry; executable with offline fake ticks."""
+    keys = ('进入奉纳', '贪吃鬼', '进食习惯', '实时进食已选中', '实时进食未选中',
+            '小屋确定', '立即进食', '弃置确定', '红叉')
+
+    def __init__(self, timeout_ms=8000):
+        self.stage = GluttonStage.OPEN
+        self.since = None
+        self.timeout_ms = timeout_ms
+
+    def __call__(self, tick):
+        if self.since is None:
+            self.since = now(tick)
+        if now(tick) - self.since > self.timeout_ms:
+            raise TimeoutError(f'Glutton {self.stage.name} timed out')
+        visible = {key for key in self.keys if tick.match(locator('清理御魂', key))}
+        decision = decide(self.stage, visible)
+        if decision.button:
+            click(tick, '清理御魂', decision.button)
+        if decision.stage is not self.stage:
+            self.stage = decision.stage
+            self.since = now(tick)
+        return DONE if self.stage is GluttonStage.DONE else CONTINUE
+
+
+# ── 找怪流程 ────────────────────────────────────────────────────
+# Exploration search execution; preserves the 2026-11-13 retry/stability policy.
+
+def step(tick, run, settings, navigator):
+    if navigator.detect(tick) is not Scene.EXPLORE_MAP:
+        run.stable_since = None
+        return CONTINUE
+    if settings.stop_when_tickets_full and any_hit(tick, 'raid_ticket_full_dialog', ('突破满票', '结界挑战券满')):
+        run.exit_reason = ExitReason.LIMIT
+        run.enter(Phase.EXIT, tick)
+        return CONTINUE
+    if run.stable_since is None:
+        run.stable_since = now(tick)
+        return CONTINUE
+    if now(tick) - run.stable_since < 750:
+        return CONTINUE
+    markers = {'chest': '局内宝箱', 'boss': '大怪', 'small': '小怪'}
+    visible = {name for name, key in markers.items() if tick.match(locator('探索', key))}
+    action = search.choose(visible, run.swipes)
+    if action is search.SearchAction.CHEST:
+        run.chest_return = Phase.SEARCH
+        run.chest_state = ChestState.FIND
+        run.enter(Phase.CHEST, tick)
+    elif action is search.SearchAction.EXIT:
+        run.exit_reason = ExitReason.SEARCH_EXHAUSTED
+        run.enter(Phase.EXIT, tick)
+    elif action is search.SearchAction.SWIPE:
+        search.swipe(tick)
+        run.swipes += 1
+        explain(tick, f'画面里没有怪，向右滑动继续找（第 {run.swipes}/4 次）')
+        run.stable_since = None
+    elif action is search.SearchAction.BOSS:
+        click(tick, 'explore_map', '大怪')
+        start_battle(tick, run, Monster.BOSS)
+    elif action is search.SearchAction.SMALL:
+        hit = tick.match(locator('explore_map', '小怪'))
+        boxes = hit.boxes or (hit.box,)
+        target = search.steady_box(run.small_boxes, boxes)
+        run.small_boxes = boxes
+        if target is None and run.unsteady < search.MAX_UNSTEADY_CHECKS:
+            run.unsteady += 1
+            # Bounded by MAX_UNSTEADY_CHECKS, so waiting does not use up the phase timeout.
+            run.since = now(tick)
+            return CONTINUE
+        tick.click_area(target or boxes[0])
+        start_battle(tick, run, Monster.SMALL)
+    return CONTINUE
+
+def start_battle(tick, run, monster):
+    run.progress = BattleProgress(monster=monster)
+    run.small_boxes = ()
+    run.unsteady = 0
+    run.attacks += 1
+    run.swipes = 0
+    run.enter(Phase.BATTLE, tick)
+
+
+# ── 主循环 ──────────────────────────────────────────────────────
 
 # Auto.js 探索核心.js: a monster click that leaves the map unchanged for 2 s
 # (small) is treated as not effective and searching resumes; a boss is clicked
@@ -18,9 +415,8 @@ BOSS_RETRY_MS = 5000
 MAX_CONSECUTIVE_MISSES = 5
 
 
-from yys.exploration.state import Phase, ExitReason, ExploreRun
 
-MONSTER_NAMES = {state.Monster.SMALL: '小怪', state.Monster.BOSS: '首领'}
+MONSTER_NAMES = {Monster.SMALL: '小怪', Monster.BOSS: '首领'}
 
 
 class ExplorationHandler:
@@ -141,22 +537,22 @@ class ExplorationHandler:
         return CONTINUE
 
     def _search(self, tick, run):
-        return search_flow.step(tick, run, self.settings, self.navigator)
+        return step(tick, run, self.settings, self.navigator)
 
     def _battle(self, tick, run):
         if run.progress.entered:
-            state.battle_step(tick, run.progress, self.settings.prepare_stable_ms)
+            battle_step(tick, run.progress, self.settings.prepare_stable_ms)
             return CONTINUE
         if self.navigator.detect(tick) is not Scene.EXPLORE_MAP:
             # Leaving the map is the legacy signal that the battle started.
             run.progress.entered = True
             run.misses = 0
-            state.battle_step(tick, run.progress, self.settings.prepare_stable_ms)
+            battle_step(tick, run.progress, self.settings.prepare_stable_ms)
             return CONTINUE
         if run.stable_since is None:
             run.stable_since = now(tick)
             return CONTINUE
-        is_boss = run.progress.monster is state.Monster.BOSS
+        is_boss = run.progress.monster is Monster.BOSS
         if now(tick) - run.stable_since < (BOSS_RETRY_MS if is_boss else SMALL_MISS_MS):
             return CONTINUE
         run.misses += 1
@@ -178,7 +574,7 @@ class ExplorationHandler:
         scene = self.navigator.detect(tick)
         if scene not in (Scene.EXPLORE_MAP, Scene.EXPLORE_CHAPTER, Scene.EXPLORE):
             return CONTINUE
-        victories, chapters = state.counts(run.progress.monster, run.outcome is Outcome.SUCCESS)
+        victories, chapters = counts(run.progress.monster, run.outcome is Outcome.SUCCESS)
         run.victories += victories
         run.completed += chapters
         monster = MONSTER_NAMES.get(run.progress.monster, '怪')
@@ -187,7 +583,7 @@ class ExplorationHandler:
                       f'通关 {run.completed}/{self.settings.times} 章（只有打赢首领才算通关一章）')
         if run.outcome is Outcome.FAILURE:
             run.exit_reason = ExitReason.FAILURE
-        elif run.progress.monster is state.Monster.BOSS:
+        elif run.progress.monster is Monster.BOSS:
             run.exit_reason = ExitReason.BOSS
         else:
             run.enter(Phase.LOCK, tick)
@@ -196,26 +592,26 @@ class ExplorationHandler:
         return CONTINUE
 
     def _chest(self, tick, run):
-        if run.chest_state is state.ChestState.FIND:
+        if run.chest_state is ChestState.FIND:
             scene = self.navigator.detect(tick)
             if scene not in (Scene.EXPLORE_MAP, Scene.EXPLORE):
                 return CONTINUE
-            found = state.pickup_chest(tick, scene is Scene.EXPLORE_MAP)
-            run.chest_state = state.chest_action(run.chest_state, {'chest'} if found else set())
-        elif run.chest_state is state.ChestState.REWARD:
-            if state.reward_step(tick) is Outcome.SUCCESS:
-                run.chest_state = state.chest_action(run.chest_state, {'reward'})
-        elif run.chest_state is state.ChestState.RETURN:
-            if state.reward_step(tick) is not Outcome.NONE:
+            found = pickup_chest(tick, scene is Scene.EXPLORE_MAP)
+            run.chest_state = chest_action(run.chest_state, {'chest'} if found else set())
+        elif run.chest_state is ChestState.REWARD:
+            if reward_step(tick) is Outcome.SUCCESS:
+                run.chest_state = chest_action(run.chest_state, {'reward'})
+        elif run.chest_state is ChestState.RETURN:
+            if reward_step(tick) is not Outcome.NONE:
                 return CONTINUE
             if self.navigator.detect(tick) in (Scene.EXPLORE_MAP, Scene.EXPLORE):
-                run.chest_state = state.chest_action(run.chest_state, {'page'})
-        if run.chest_state is state.ChestState.DONE:
+                run.chest_state = chest_action(run.chest_state, {'page'})
+        if run.chest_state is ChestState.DONE:
             run.enter(run.chest_return, tick)
         return CONTINUE
 
     def _exit(self, tick, run):
-        if state.exit_step(tick, self.navigator) is NavigationState.READY:
+        if exit_step(tick, self.navigator) is NavigationState.READY:
             run.enter(Phase.LIST_CHEST, tick)
         return CONTINUE
 
@@ -224,7 +620,7 @@ class ExplorationHandler:
             return CONTINUE
         if tick.match(locator('explore', '宝箱')):
             run.chest_return = Phase.LIST_CHEST
-            run.chest_state = state.ChestState.FIND
+            run.chest_state = ChestState.FIND
             run.enter(Phase.CHEST, tick)
             return CONTINUE
         if now(tick) - run.since < 2000:
@@ -258,3 +654,5 @@ class ExplorationHandler:
             run.swipes = 0
             run.enter(Phase.LOCK, tick)
         return CONTINUE
+
+FodderResult = Result

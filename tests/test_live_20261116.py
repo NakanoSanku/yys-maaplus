@@ -14,7 +14,7 @@ def test_closing_the_sign_in_card_confirms_the_claim(monkeypatch):
     # Live: 每日一签 showed only the sign-in card (no 获得奖励); the flow closed it, never counted it
     # as the reward and timed out on the agency page.
     import yys.flows.claims as claims
-    from yys.steps.settlement import Outcome
+    from yys.steps import Outcome
     clock = [0]
     shown = ['签到界面红叉']
 
@@ -122,8 +122,8 @@ def test_foster_refuses_to_reenter_from_an_unknown_page(fake_clock, tmp_path, mo
 
 
 def test_exploration_reports_ticket_full_without_removed_count_limits():
-    from yys.exploration.state import ExitReason
-    from yys.exploration.state import ExploreRun
+    from yys.handlers.exploration import ExitReason
+    from yys.handlers.exploration import ExploreRun
     from yys.handlers.exploration import ExplorationHandler
     settings = replace(Settings().exploration, times=30)
     handler = ExplorationHandler(None, settings, None)
