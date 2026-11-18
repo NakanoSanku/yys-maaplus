@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 from enum import auto, Enum
-from maaplus import CONTINUE
+from maaplus import CONTINUE, Tick
+from ..decisions import steady_box
 from ..navigation import Scene
 from ..steps import (
     apply,
@@ -36,16 +37,30 @@ class Hook(Enum):
     STOP = auto()
 
 
+@dataclass(frozen=True)
+class ChallengeButton:
+    group: str
+    key: str
+    box: tuple[int, int, int, int] | None
+
+    def steady_from(self, previous):
+        return (isinstance(previous, ChallengeButton) and self.group == previous.group
+                and self.key == previous.key and bool(self.box and previous.box)
+                and steady_box((previous.box,), (self.box,)) is not None)
+
+
 @dataclass
 class BattleResult:
     outcome: Outcome = Outcome.NONE
     reason: str = ''
     attempts: int = 0
     entered: bool = False
+    next_challenge: tuple[Tick, ChallengeButton] | None = None
 
 
 def fight(s, settings, *, page, start, success, max_misses=6,
-          hook=None, intermediate=('胜利结算',), member=False, confirm_return=False):
+          hook=None, intermediate=('胜利结算',), member=False, confirm_return=False,
+          confirmed_start=None):
     phase = Phase.START
     result = BattleResult()
     started = now(s.tick)
@@ -53,13 +68,14 @@ def fight(s, settings, *, page, start, success, max_misses=6,
     prepare = StableButton()
     automatic = StableButton()
     victory_seen = False
-    return_page_seen = False
+    previous_return = None
     while True:
         s.tick.state['battle_phase'] = phase.name
         paused_at = s.tick.state.pop('network_resumed_from', None)
         if paused_at is not None:
             started += max(0, now(s.tick) - max(started, paused_at))
-            return_page_seen = False
+            previous_return = None
+            confirmed_start = None
         limit = settings.wait_timeout_ms if phase is Phase.RESULT else settings.battle_timeout_ms
         if now(s.tick) - started > limit:
             raise TimeoutError(f'Battle {phase.name} timed out')
@@ -68,7 +84,7 @@ def fight(s, settings, *, page, start, success, max_misses=6,
         if outcome is Outcome.INTERMEDIATE and phase is not Phase.RESULT:
             victory_seen = True
         if outcome is not Outcome.NONE:
-            return_page_seen = False
+            previous_return = None
             if outcome in (Outcome.SUCCESS, Outcome.FAILURE) and phase is not Phase.RESULT:
                 result.entered = True
                 result.outcome = outcome
@@ -80,7 +96,7 @@ def fight(s, settings, *, page, start, success, max_misses=6,
         if hook and result.outcome is not Outcome.FAILURE:
             action = yield from hook(s, phase)
             if action is Hook.HANDLED:
-                return_page_seen = False
+                previous_return = None
                 continue
             if action is Hook.STOP:
                 result.reason = 'gameplay stop condition'
@@ -88,10 +104,12 @@ def fight(s, settings, *, page, start, success, max_misses=6,
         on_page = page(s.tick)
         if phase is Phase.RESULT:
             # A return frame can flash before the same settlement reappears.
-            if on_page and (not confirm_return or result.outcome is not Outcome.SUCCESS or return_page_seen):
+            if on_page and (not confirm_return or result.outcome is not Outcome.SUCCESS or previous_return):
+                if isinstance(on_page, ChallengeButton) and on_page.steady_from(previous_return):
+                    result.next_challenge = (s.tick, on_page)
                 s.tick.state.pop('battle_ended_offline', None)
                 return result
-            return_page_seen = bool(on_page)
+            previous_return = on_page
             yield CONTINUE
             continue
         if on_page and s.tick.state.pop('battle_ended_offline', False) and (result.entered or last_click is not None):
@@ -127,7 +145,7 @@ def fight(s, settings, *, page, start, success, max_misses=6,
                 phase = Phase.RESULT
                 s.tick.state['battle_phase'] = phase.name
                 started = now(s.tick)
-                return_page_seen = True
+                previous_return = on_page
                 yield CONTINUE
                 continue
             raise RuntimeError('Battle returned without a recognized settlement')
@@ -137,7 +155,12 @@ def fight(s, settings, *, page, start, success, max_misses=6,
         if result.attempts >= max_misses:
             result.reason = 'challenge unchanged after bounded retries'
             return result
-        if (yield from start(s)):
+        if confirmed_start is not None and confirmed_start[0] is s.tick and confirmed_start[1] == on_page:
+            clicked = click(s.tick, on_page.group, on_page.key)
+        else:
+            clicked = yield from start(s)
+        confirmed_start = None
+        if clicked:
             result.attempts += 1
             last_click = now(s.tick)
         yield CONTINUE
@@ -157,11 +180,19 @@ def lock(s, group, unlocked, locked, timeout, *, allow_missing=False):
         yield CONTINUE
 
 
+def challenge_button(tick, group, keys):
+    for key in keys:
+        hit = tick.match(locator(group, key))
+        if hit:
+            return ChallengeButton(group, key, tuple(hit.box) if hit.box else None)
+    return None
+
+
 def challenge(s, group, keys):
-    key = next((key for key in keys if s.tick.match(locator(group, key))), None)
-    if key is None:
+    button = challenge_button(s.tick, group, keys)
+    if button is None:
         return False
-    target = yield from stable(s, locator(group, key), 3000)
+    target = yield from stable(s, locator(group, button.key), 3000)
     if target:
         return click_any(s.tick, group, keys)
     return False
@@ -196,6 +227,7 @@ class DungeonRun(HandlerRun):
     clicks: int = 0
     reason: str = ''
     failed: bool = False
+    next_challenge: tuple[Tick, ChallengeButton] | None = None
 
 
 class DungeonHandler(CountedHandler):
@@ -221,7 +253,7 @@ class DungeonHandler(CountedHandler):
 
     def challenge_page(self, tick):
         spec = self.spec
-        return any_hit(tick, spec.group, spec.challenges + spec.locked)
+        return challenge_button(tick, spec.group, spec.challenges) or any_hit(tick, spec.group, spec.locked)
 
     def engage(self, s):
         return challenge(s, self.spec.group, self.spec.challenges)
@@ -232,10 +264,11 @@ class DungeonHandler(CountedHandler):
             return self.cleanup
         s.tick.state['battle_attacks'] = run.attacks
         hook = self.make_hook()
+        confirmed_start, run.next_challenge = run.next_challenge, None
         result = yield from fight(
             s, config, page=self.challenge_page, start=self.engage,
             success=spec.success, hook=hook.run,
-            max_misses=self.max_misses, confirm_return=True)
+            max_misses=self.max_misses, confirm_return=True, confirmed_start=confirmed_start)
         run.attacks += int(result.entered)
         run.clicks += result.attempts
         if result.outcome is not Outcome.SUCCESS:
@@ -243,6 +276,8 @@ class DungeonHandler(CountedHandler):
             run.reason = hook.stop_reason or result.reason or f'{spec.name}出现失败结算'
             return self.cleanup
         run.completed += 1
+        if run.completed < config.times:
+            run.next_challenge = result.next_challenge
         return self.battle
 
     def cleanup(self, s, run):

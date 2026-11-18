@@ -249,6 +249,44 @@ it.each([
   })));
 });
 
+it('keeps the phone plan targets and configuration-based count while editing', async () => {
+  const matchMedia = window.matchMedia.bind(window);
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    ...matchMedia(media),
+    matches: media === '(max-width: 767px)' || media === '(max-width: 1023px)',
+  }));
+  const rules: SchedulesState['rules'] = [{ id: 'default-count', name: '定时魂土', device_id: 'd1', enabled: true,
+    kind: 'daily', time_hhmm: '08:00', weekdays: [0], interval_minutes: 120, run_at: '',
+    target_type: 'task', target_key: 'solo', times: null, options: {}, auto_start: true,
+    next_run_at: '', last_run_at: '', missed_at: '', missed_reason: '', last_error: '' }];
+  const presets = [
+    { id: 'morning', name: '晨间例行', created_at: '', items: [{ task: 'mail' }] },
+    { id: 'evening', name: '晚间清理', created_at: '', items: [{ task: 'mail' }] },
+  ];
+  render(wrap(<SchedulesView {...props} presets={presets} schedules={{ ...schedules, rules }}
+    tasks={[...tasks, { ...tasks[0], key: 'solo', name: '单人副本', takes_times: true }]} />));
+  expect(screen.getByText(/单人副本 · 按配置次数/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '编辑 定时魂土' }));
+  const dialog = within(screen.getByTestId('schedule-dialog'));
+  const inherited = () => dialog.getByRole('switch', { name: '使用配置中的默认次数' });
+  expect(inherited()).toBeChecked();
+  expect(dialog.queryByLabelText('执行次数')).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole('radio', { name: '组合方案' }));
+  fireEvent.click(dialog.getByRole('button', { name: /^选择方案/ }));
+  fireEvent.click(await screen.findByRole('option', { name: '晚间清理' }));
+  fireEvent.click(dialog.getByRole('radio', { name: '单个任务' }));
+  expect(dialog.getByRole('button', { name: /^选择任务/ })).toHaveTextContent('单人副本');
+  expect(inherited()).toBeChecked();
+  fireEvent.click(dialog.getByRole('radio', { name: '组合方案' }));
+  expect(dialog.getByRole('button', { name: /^选择方案/ })).toHaveTextContent('晚间清理');
+  fireEvent.click(dialog.getByRole('radio', { name: '单个任务' }));
+  fireEvent.change(dialog.getByRole('textbox', { name: '计划名称' }), { target: { value: '每天魂土' } });
+  fireEvent.click(dialog.getByRole('button', { name: '保存计划' }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    id: 'default-count', name: '每天魂土', target_type: 'task', target_key: 'solo', times: null,
+  })));
+});
+
 it('does not erase unsaved foster choices when device progress or a fresh snapshot arrives', async () => {
   const { rerender } = render(wrap(<SchedulesView {...props} />));
   fireEvent.click(screen.getByRole('switch', { name: '开启到期自动续签' }));

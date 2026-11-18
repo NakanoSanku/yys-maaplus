@@ -14,7 +14,7 @@ from ..steps import (
 )
 from ..ui import any_hit, click, locator
 from .common import press
-from .dungeon import challenge, DungeonHandler, DungeonRun, Hook, lock, Phase
+from .dungeon import challenge, challenge_button, DungeonHandler, DungeonRun, Hook, lock, Phase
 
 
 ROSTER = '式神录队伍预设'
@@ -176,7 +176,7 @@ class SecretHandler(DungeonHandler):
         return self.battle
 
     def challenge_page(self, tick):
-        return tick.match(locator('secret_challenge', '体力挑战')) or super().challenge_page(tick)
+        return challenge_button(tick, 'secret_challenge', ('体力挑战',)) or super().challenge_page(tick)
 
     def engage(self, s):
         if s.tick.match(locator('secret_challenge', '体力挑战')):

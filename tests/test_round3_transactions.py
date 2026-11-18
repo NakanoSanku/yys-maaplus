@@ -606,6 +606,50 @@ def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monke
     assert deadline.read()['reason'] == 'placement confirmed'
 
 
+@pytest.mark.parametrize(('opening', 'claim_capture'), [('steady', 2), ('moving', 3), ('late', 4)])
+def test_bounty_claim_checks_stable_button_before_the_settle_deadline(opening, claim_capture, fake_clock):
+    from yys.handlers.bounty import BountyHandler
+
+    settings = Settings()
+    panel = evidence(('bounty_list', '悬赏封印界面'))
+    claim = id(locator('bounty_list', '悬赏领取'))
+    target = (372, 399, 80, 32)
+    frames = [
+        Frame('claim', {**panel, claim: target}, 'receipt'),
+        Frame('receipt', evidence(('reward_dialog', '悬赏封印_获得奖励')), 'first'),
+        Frame('first', panel, 'second'),
+        Frame('second', panel, 'home'),
+        Frame('home', evidence(('庭院灯笼', '加成'))),
+    ]
+    initial = 'claim'
+    if opening == 'moving':
+        frames.append(Frame('opening', {**panel, claim: (457, 399, 80, 32)}, after_captures=(1, 'claim')))
+        initial = 'opening'
+    elif opening == 'late':
+        frames.append(Frame('opening', panel, after_captures=(3, 'claim')))
+        initial = 'opening'
+
+    class ClaimReplay(FakeDevice):
+        def click_area(self, area, **kwargs):
+            if not self.actions:
+                assert self.captures == claim_capture
+            return super().click_area(area, **kwargs)
+
+    device = ClaimReplay(frames, initial, fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = BountyHandler(settings.bounty, app.navigator)
+        app.task('bounty', handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+        assert handler.result.details['claimed'] == 1
+    assert device.actions[0] == ('claim', target)
+    assert [name for name, _ in device.actions] == ['claim', 'receipt', 'first', 'second']
+    receipt_capture = sorted(device.acted)[1]
+    # Two empty viewports, each checked at opening and after settling.
+    assert sum(capture > receipt_capture and locator_id == claim for capture, locator_id in device.matches) == 4
+    progress = id(locator('bounty_list', '悬赏_自己进度已满'))
+    assert all(locator_id != progress for _, locator_id in device.matches)
+
+
 def test_bounty_one_battle_duplicate_rewards_count_once(fake_clock, monkeypatch):
     from yys.handlers.bounty import BountyCard
     from yys.handlers.bounty import BountyHandler

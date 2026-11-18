@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 from yys.ui import GROUPS, locator
 from maaplus import CONTINUE
+from yys.decisions import steady_box
 from yys.handlers.common import center, press, Handler, HandlerRun, Status, navigate
 from yys.navigation import Scene
 from yys.steps import StableButton, auto_battle_step, now, prepare_step
@@ -57,9 +58,34 @@ def boxes(tick, key):
 
 
 def cards(tick):
+    rewards = boxes(tick, '勾协图色')
+    if not rewards:
+        return []
     config = GROUPS['悬赏封印'].DATA
-    return discover(boxes(tick, '勾协图色'), boxes(tick, '悬赏_自己进度已满'),
+    return discover(rewards, boxes(tick, '悬赏_自己进度已满'),
                     offset=config['勾协图色']['cardOffset'], x_range=config['勾玉奖励完整卡片X范围'])
+
+
+def wait_for_claim(s):
+    """Use the opening frames for visible buttons and the settled frame for late ones."""
+    claim = locator('bounty_list', '悬赏领取')
+    panel = locator('bounty_list', '悬赏封印界面')
+    receipt = locator('reward_dialog', '悬赏封印_获得奖励')
+    deadline = now(s.tick) + 1500
+    previous = ()
+    while now(s.tick) < deadline:
+        hit = s.tick.match(claim)
+        if not (hit and hit.box and s.tick.match(panel)) or s.tick.match(receipt):
+            break
+        current = (hit.box,)
+        if steady_box(previous, current) is not None:
+            return True
+        previous = current
+        yield CONTINUE
+    # Keep the settled-page check for buttons that appear at the end of the animation.
+    while now(s.tick) < deadline:
+        yield CONTINUE
+    return bool(s.tick.match(claim))
 
 
 def destination(tick):
@@ -121,8 +147,7 @@ class BountyHandler(Handler):
             s.tick.swipe([(980, 280), (260, 280)], duration=900)
             yield CONTINUE
         run.panel_reopened = False
-        yield from s.sleep(1500)
-        if s.tick.match(locator('bounty_list', '悬赏领取')):
+        if (yield from wait_for_claim(s)):
             yield from press(s, 'bounty_list', '悬赏领取')
             yield from press(s, 'reward_dialog', '悬赏封印_获得奖励')
             run.claimed += 1

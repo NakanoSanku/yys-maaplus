@@ -134,9 +134,12 @@ export function SchedulesView({
   const [runAt, setRunAt] = useState(defaultOnceDatetime);
   const [originalOnceOffset, setOriginalOnceOffset] = useState('');
   const [targetType, setTargetType] = useState<'task' | 'preset'>('task');
-  const [targetKey, setTargetKey] = useState(tasks[0]?.key ?? 'daily');
+  const defaultTargets = { task: tasks[0]?.key ?? 'daily', preset: presets[0]?.id ?? '' };
+  const [targetKeys, setTargetKeys] = useState(defaultTargets);
+  const targetKey = targetKeys[targetType] || defaultTargets[targetType];
   const [cardTypes, setCardTypes] = useState<string[] | null>(null);
   const [times, setTimes] = useState(1);
+  const [useDefaultTimes, setUseDefaultTimes] = useState(false);
   const [autoStart, setAutoStart] = useState(true);
   const [cutIn, setCutIn] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -200,9 +203,10 @@ export function SchedulesView({
     setRunAt(defaultOnceDatetime());
     setOriginalOnceOffset('');
     setTargetType('task');
-    setTargetKey(tasks[0]?.key ?? 'daily');
+    setTargetKeys(defaultTargets);
     setCardTypes(null);
     setTimes(1);
+    setUseDefaultTimes(false);
     setAutoStart(true);
     setCutIn(false);
     setSaveError('');
@@ -221,9 +225,10 @@ export function SchedulesView({
     setRunAt(rule.run_at || defaultOnceDatetime());
     setOriginalOnceOffset(scheduleOffset(rule.run_at));
     setTargetType(rule.target_type);
-    setTargetKey(rule.target_key);
+    setTargetKeys({ ...defaultTargets, [rule.target_type]: rule.target_key });
     setCardTypes(cardTypesFromOptions(rule.options));
     setTimes(rule.times ?? 1);
+    setUseDefaultTimes(rule.target_type === 'task' && rule.times == null);
     setAutoStart(rule.auto_start);
     setCutIn(Boolean(rule.cut_in));
     setSaveError('');
@@ -233,6 +238,7 @@ export function SchedulesView({
   const handleSaveRule = async () => {
     if (!canSave || saving) return;
     const chosenTask = taskByKey.get(targetKey);
+    const taskTimes = chosenTask?.takes_times ? (useDefaultTimes ? null : Math.max(1, times)) : 1;
     const ruleLabel =
       name.trim() ||
       (targetType === 'task'
@@ -253,12 +259,7 @@ export function SchedulesView({
         run_at: kind === 'once' ? runAt : '',
         target_type: targetType,
         target_key: targetKey,
-        times:
-          targetType === 'task'
-            ? chosenTask?.takes_times
-              ? Math.max(1, times)
-              : 1
-            : null,
+        times: targetType === 'task' ? taskTimes : null,
         ...(targetType === 'task' && chosenTask?.card_types
           ? { options: barrierCardOptions(chosenTask.card_types, cardTypes) }
           : {}),
@@ -472,9 +473,10 @@ export function SchedulesView({
             {visibleRules.map((rule) => {
               const cardOrder = cardTypesFromOptions(rule.options)?.join(' → ');
               const targetName = ruleTargetName(rule);
+              const defaultCount = rule.times == null && taskByKey.get(rule.target_key)?.takes_times;
               const targetLabel =
                 rule.target_type === 'task'
-                  ? `${targetName}${cardOrder ? ` · ${cardOrder}` : ''} × ${rule.times ?? 1}`
+                  ? `${targetName}${cardOrder ? ` · ${cardOrder}` : ''}${defaultCount ? ' · 按配置次数' : ` × ${rule.times ?? 1}`}`
                   : `方案：${targetName}`;
               const timing = describeScheduleTiming(rule);
               const deviceName = deviceNameById.get(rule.device_id) ?? '默认设备';
@@ -735,12 +737,7 @@ export function SchedulesView({
                       label="计划内容类型"
                       value={targetType}
                       size="sm"
-                      onChange={(val) => {
-                        const nextType = val as 'task' | 'preset';
-                        setTargetType(nextType);
-                        if (nextType === 'task' && tasks[0]) setTargetKey(tasks[0].key);
-                        if (nextType === 'preset' && presets[0]) setTargetKey(presets[0].id);
-                      }}
+                      onChange={(val) => setTargetType(val as 'task' | 'preset')}
                     >
                       <SegmentedControlItem value="task" label="单个任务" />
                       <SegmentedControlItem
@@ -756,7 +753,7 @@ export function SchedulesView({
                     label={targetType === 'task' ? '选择任务' : '选择方案'}
                     options={targetType === 'task' ? taskOptions : presetOptions}
                     value={targetKey}
-                    onChange={setTargetKey}
+                    onChange={(key) => setTargetKeys((previous) => ({ ...previous, [targetType]: key }))}
                     width={isPhone ? '100%' : undefined}
                     presentation={isPhone ? 'bottom-sheet' : 'popover'}
                     hasSearch={isPhone}
@@ -767,8 +764,9 @@ export function SchedulesView({
                   {targetType === 'task' && (
                     <>
                       <BarrierCardPriorityField isPhone={isPhone} types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />
-                      {selectedTask?.takes_times && (
-                        <NumberInput
+                      {selectedTask?.takes_times && <>
+                        <Switch label="使用配置中的默认次数" value={useDefaultTimes} onChange={setUseDefaultTimes} />
+                        {!useDefaultTimes && <NumberInput
                           label="执行次数"
                           min={1}
                           isIntegerOnly
@@ -777,8 +775,8 @@ export function SchedulesView({
                           controlClassName={isPhone ? 'schedule-phone-input' : undefined}
                           value={times}
                           onChange={(v) => setTimes(Math.max(1, v))}
-                        />
-                      )}
+                        />}
+                      </>}
                     </>
                   )}
                 </section>

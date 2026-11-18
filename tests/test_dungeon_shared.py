@@ -294,6 +294,43 @@ def test_qiling_summon_setting_and_no_purchase(fake_clock, enabled):
         assert dict(device.actions)['purchase'] == (925,211,215,271)
 
 
+@pytest.mark.parametrize('destination', ['map', 'contract', None], ids=['map', 'contract', 'unresponsive'])
+def test_qiling_refresh_waits_for_summon_to_settle(fake_clock, destination):
+    from yys.handlers.qiling import QilingHandler, QilingRun
+
+    config = replace(Settings().qiling, auto_summon=True, wait_timeout_ms=1500)
+    map_page = evidence(('qiling_map', 'qiling_title'))
+    contract = evidence(('契灵', '挑战'), ('契灵', '契灵上锁'))
+    returned = contract if destination == 'contract' else map_page
+    confirm = evidence(('battle_reminder_dialog', '契灵_确定'))
+    overlay = evidence(('preset', '结契预设滑块')) if destination == 'contract' else confirm
+    frames = [Frame('entry', contract | evidence(('qiling_summon', '召唤按钮')), 'summon'),
+              Frame('summon', evidence(('qiling_summon', '鸣契召唤')), 'confirm'),
+              Frame('confirm', confirm, 'pending'),
+              Frame('pending', overlay | returned, after_captures=(2, 'returned') if destination else None),
+              Frame('returned', returned)]
+    device = FakeDevice(frames, 'entry', fake_clock)
+    handler = QilingHandler(config, None)
+    state = QilingRun(summoned_at=-1_800_001)
+    next_phase = []
+
+    @script
+    def run(s):
+        next_phase.append((yield from handler.prepare_battle(s, state)))
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('契灵', run, retries=0).submit()
+        if destination is None:
+            with pytest.raises(TaskFailedError, match='鸣契后未确认返回地图或结契界面'):
+                app.run(interval=0, raise_on_failure=True)
+        else:
+            app.run(interval=0, raise_on_failure=True)
+            assert next_phase == [handler.find_target if destination == 'map' else handler.battle]
+            assert device.captures - max(device.acted) == 4
+    assert [name for name, _ in device.actions] == ['entry', 'summon', 'confirm']
+
+
 def test_qiling_intermediate_compass_waits_then_draws_one_line_from_recommended_portrait(fake_clock):
     line = evidence(('qiling_compass', '连线三名'), ('qiling_compass', '连线推荐'))
     line[id(locator('qiling_compass', '连线推荐'))] = (860, 239, 44, 27)

@@ -151,6 +151,35 @@ describe('queue editing and repeat controls', () => {
     await waitFor(() => expect(repeat).toHaveBeenCalledWith(['a'], 3));
   });
 
+  it('clears and restores phone selections while keeping the queue order', async () => {
+    const repeat = vi.fn();
+    const items = [
+      item('old', { group_id: 'g', round: 1, status: 'done' }),
+      item('a', { group_id: 'g', round: 2, times: 7 }),
+      item('b', { task: 'mail', task_name: '领取邮箱', times: 1 }),
+      item('c', { times: 20 }),
+    ];
+    render(panel({ items, isPhone: true, onRepeat: repeat }));
+    fireEvent.click(screen.getByRole('button', { name: '循环运行' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const clear = dialog.getByRole('button', { name: '清空选择' });
+    const selectAll = dialog.getByRole('button', { name: '全选任务' });
+    const start = dialog.getByRole('button', { name: '开始运行' });
+    expect(dialog.getByText('已选 3 / 3 项')).toBeInTheDocument();
+
+    fireEvent.click(clear);
+    expect(dialog.getByText('已选 0 / 3 项')).toBeInTheDocument();
+    expect(start).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(selectAll);
+    expect(dialog.getByText('已选 3 / 3 项')).toBeInTheDocument();
+    fireEvent.click(clear);
+    fireEvent.click(dialog.getByRole('checkbox', { name: /领取邮箱/ }));
+    fireEvent.click(dialog.getByRole('checkbox', { name: /单人副本 · 7 次/ }));
+    expect(dialog.getByText('已选 2 / 3 项')).toBeInTheDocument();
+    fireEvent.click(start);
+    await waitFor(() => expect(repeat).toHaveBeenCalledExactlyOnceWith(['a', 'b'], 2));
+  });
+
   it('supports continuous looping and finishing the current round', async () => {
     const repeat = vi.fn(), end = vi.fn();
     const view = render(panel({ onRepeat: repeat }));

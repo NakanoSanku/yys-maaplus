@@ -33,8 +33,20 @@ def invite_recent(s, config):
             s.tick.click_area((438, 543, 134, 67))
             yield CONTINUE
             return False
-    click(s.tick, 'team_friend_invite', '组队邀请')
-    yield from s.sleep(1000)
+    if not click(s.tick, 'team_friend_invite', '组队邀请'):
+        return False
+    yield CONTINUE
+    room_seen = False
+
+    def returned(tick):
+        nonlocal room_seen
+        visible = not any_hit(tick, 'team_friend_invite', ('组队最近', '组队邀请')) and room(tick)
+        confirmed = room_seen and visible
+        room_seen = visible
+        return confirmed
+
+    if not (yield from wait_for(s, returned, config.wait_timeout_ms)):
+        raise TimeoutError('提交组队邀请后未确认返回房间')
     return True
 
 
@@ -117,6 +129,8 @@ class TeamHandler(CountedHandler):
                     raise RuntimeError('Teammates absent after eight invitations')
                 if (yield from invite_recent(s, self.settings)):
                     invites += 1
+                    if ready(s.tick, self.settings):
+                        return
                 next_invite = now(s.tick) + 7000
             yield CONTINUE
         raise TimeoutError('Team did not become ready in 90 seconds')

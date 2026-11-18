@@ -114,11 +114,11 @@ class TaskRuntime(Runtime):
         self._observed_frame = None
 
     def observe_frame(self, image, task_name):
-        self.debug.observe(image, task_name)
+        fingerprint = self.debug.observe(image, task_name)
         previous = self._observed_frame
         # A controller that republishes the same buffer still starts a fresh observation.
         digest = (sha256(np.ascontiguousarray(image)).digest() if previous is not None and previous[0] is image
-                  else bytes.fromhex(self.debug.image_digest(image)))
+                  else bytes.fromhex(fingerprint))
         self._observed_frame = (image, digest, {})
 
     def _region_digest(self, image, region):
@@ -177,12 +177,13 @@ class TaskRuntime(Runtime):
         match = MatchResult(detail, self.click_area)
         if label is None:
             label = name if name is not None else getattr(locator, 'custom_recognition', recognition_type(locator).name)
-        match.debug_path = self.debug._match(image, locator, match, label)
+        hit, box = match.hit, match.box
+        fingerprint = self.debug.record_recognition(image, label, hit, box)
         if key is not None and not match.detail.raw_image.size and not match.detail.draw_images:
             self._recognition_matches[key] = (digest, match.detail)
             if len(self._recognition_matches) > _RECOGNITION_CACHE_LIMIT:
                 self._recognition_matches.popitem(last=False)
-        self._trace('recognition', name=name, hit=match.hit, box=match.box,
-                    debug_path=match.debug_path, image_sha256=self.debug.image_digest(image),
+        self._trace('recognition', name=name, hit=hit, box=box,
+                    debug_path=match.debug_path, image_sha256=fingerprint,
                     elapsed_ms=round((perf_counter() - started) * 1000, 3))
         return match

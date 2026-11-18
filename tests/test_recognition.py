@@ -282,20 +282,20 @@ def test_compact_runtime_reuses_a_fixed_template_only_for_the_same_region(
         compact = TaskRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
                               resource=native_runtime.resource, debug=debug, trace=trace)
         native = compact._recognizer.match
-        record_debug = debug._match
-        crops, labels = [], []
+        record_debug = debug.record_recognition
+        crops, observations = [], []
 
         def recognize(region_marker, region, **kwargs):
             crops.append((region_marker.roi, region.shape))
             return native(region_marker, region, **kwargs)
 
-        def record_frame(image, tested_marker, result, label):
-            assert image.shape == selected.shape and tested_marker is marker
-            labels.append(label)
-            return record_debug(image, tested_marker, result, label)
+        def record_frame(image, label, hit, box):
+            assert image.shape == selected.shape
+            observations.append((label, hit, box))
+            return record_debug(image, label, hit, box)
 
         monkeypatch.setattr(compact, '_recognizer', SimpleNamespace(match=recognize))
-        monkeypatch.setattr(debug, '_match', record_frame)
+        monkeypatch.setattr(debug, 'record_recognition', record_frame)
         first = Tick(compact, selected).match(marker, label='当前寄养收益')
         repeated = Tick(compact, other_screen_change).match(marker)
         updated = Tick(compact, updated_card).match(marker)
@@ -305,7 +305,10 @@ def test_compact_runtime_reuses_a_fixed_template_only_for_the_same_region(
         assert repeated_miss.detail is updated.detail
         _, _, width, height = marker.roi
         assert crops == [((0, 0, width, height), (height, width, 3))] * 2
-        assert labels == ['当前寄养收益'] + [locator_name(marker)] * 3
+        assert observations == [
+            ('当前寄养收益' if index == 0 else locator_name(marker), result.hit, result.box)
+            for index, result in enumerate((first, repeated, updated, repeated_miss))
+        ]
 
         for pixels, cached in ((other_screen_change, repeated), (updated_card, repeated_miss)):
             expected = native_runtime.match(marker, pixels)

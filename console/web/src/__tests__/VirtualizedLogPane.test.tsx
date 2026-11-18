@@ -171,6 +171,37 @@ describe('VirtualizedLogPane', () => {
     expect(screen.getByText('同任务上次的错误')).toBeInTheDocument();
   });
 
+  it('keeps phone filters when opening details and clears them within the selected run', () => {
+    const base = makeEntries(100)[99];
+    const entries = [
+      { ...base, seq: 1, run_id: 'old', message: '上一次结算超时' },
+      { ...base, seq: 2, run_id: 'current', message: '本次结算超时' },
+      { ...base, seq: 3, run_id: 'current', level: 'INFO', task: 'daily', message: '本次领取奖励' },
+    ];
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light">
+      <VirtualizedLogPane deviceId="dev1" entries={entries} isPhone runId="current"
+        focus={{ task: 'solo', problemsOnly: true }} />
+    </Theme>);
+    const filters = screen.getByRole('button', { name: '筛选' });
+    const search = () => screen.getByRole('textbox', { name: '搜索日志' });
+    fireEvent.click(filters);
+    fireEvent.change(search(), { target: { value: '结算' } });
+    fireEvent.click(screen.getByRole('button', { name: /本次结算超时/ }));
+
+    expect(filters).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('“结算”')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '日志详情' })).toHaveTextContent('本次结算超时');
+    fireEvent.click(filters);
+    expect(search()).toHaveValue('结算');
+    fireEvent.click(filters);
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+
+    expect(screen.queryByRole('region', { name: '日志详情' })).not.toBeInTheDocument();
+    expect(screen.getByText('本次领取奖励')).toBeInTheDocument();
+    expect(screen.queryByText('上一次结算超时')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '仅看异常' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('keeps phone history paged and leaves open details in place when live logs arrive', () => {
     const history = (count: number) => (
       <Theme theme={themes[defaultThemeSlug]} mode="light">

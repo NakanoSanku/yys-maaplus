@@ -228,9 +228,10 @@ def test_compact_runtime_reuses_capture_digest_and_records_recognitions(tmp_path
 
     with TaskTraceSession(tmp_path, emit=lambda **entry: None) as trace:
         debug = create_task_debug(trace, 'on_failure')
+        monkeypatch.setattr(debug, 'image_digest', lambda _image: pytest.fail('Repeated frame digest lookup'))
         runtime = TaskRuntime(tasker=tasker, controller=None, resource=None, trace=trace, debug=debug)
         trace.write('task.started', task='测试截图')
-        debug.observe(frame, '测试截图')
+        runtime.observe_frame(frame, '测试截图')
         marker = JTemplateMatch(template=['resource.png'])
         for _ in range(3):
             assert runtime.match(marker, frame).box == (2, 3, 10, 12)

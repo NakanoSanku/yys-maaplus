@@ -450,15 +450,19 @@ describe('QueuePanel', () => {
     const done = Array.from({ length: 20 }, (_, index): QueueItem => ({
       ...SAMPLE_ITEMS[1], status: 'done', id: `finished-${index}`,
     }));
+    const waiting = Array.from({ length: 30 }, (_, index): QueueItem => ({
+      ...SAMPLE_ITEMS[1], status: 'pending', id: `waiting-${index}`,
+    }));
     const retry = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const panel = (item: QueueItem) => (
       <Theme theme={themes[defaultThemeSlug]} mode="light">
-        <QueuePanel deviceId="dev1" isPhone items={[item, ...done]} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
+        <QueuePanel deviceId="dev1" isPhone items={[...waiting, ...done, item]} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
           onReorder={vi.fn()} onRemove={vi.fn()} onRetry={retry} onClearFinished={vi.fn()}
           onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
       </Theme>
     );
     const { rerender } = render(panel(failed));
+    fireEvent.click(screen.getByRole('radio', { name: '已结束 21' }));
     fireEvent.change(screen.getByRole('textbox', { name: '搜索队列' }), { target: { value: '练级方案' } });
     fireEvent.click(screen.getByRole('button', { name: `查看 ${failed.task_name} 运行结果，失败` }));
     const sheet = await screen.findByRole('dialog', { name: `${failed.task_name}运行结果` });
@@ -470,9 +474,13 @@ describe('QueuePanel', () => {
     rerender(panel({ ...failed, status: 'pending', error: '', run_id: '', group_name: '' }));
     await waitFor(() => expect(sheet).not.toBeInTheDocument());
     expect(retry).toHaveBeenNthCalledWith(2, failed.id);
-    expect(screen.getByRole('radio', { name: '当前任务 1' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: '当前任务 31' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('textbox', { name: '搜索队列' })).toHaveValue('');
-    expect(screen.getByTestId(`queue-item-${failed.id}`)).toHaveAttribute('data-status', 'pending');
+    const requeued = screen.getByTestId(`queue-item-${failed.id}`);
+    expect(requeued).toHaveAttribute('data-status', 'pending');
+    expect(requeued).toHaveTextContent('队列第 31 项');
+    expect(screen.getByTestId('queue-list').children).toHaveLength(21);
+    await waitFor(() => expect(requeued).toHaveFocus());
   });
 
   it('shows elapsed time on phone results with a valid start and finish', () => {

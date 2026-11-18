@@ -7,6 +7,7 @@ from yys.navigation import create_navigator
 from yys.guards import register_guards
 from yys.tasks import register_tasks, find_task
 from yys.handlers.common import Status
+from yys.ui import locator
 from .fakes import FakeDevice, Frame, evidence, live, page_label
 
 
@@ -76,30 +77,42 @@ def test_secret_first_clear_victory_screen_then_page_counts_once(fake_clock):
     assert handler.result.details['attacks'] == 1
 
 
-def test_dungeon_waits_for_a_stable_return_before_counting_the_next_battle(fake_clock):
-    page = evidence(('秘闻副本', '秘闻挑战'), ('秘闻副本', '秘闻上锁'))
+@pytest.mark.parametrize(('key', 'button_moves'), [
+    ('secret', False), ('secret', True), ('hero_experience', False), ('hero_skill', False),
+])
+def test_dungeon_waits_for_a_stable_return_before_counting_the_next_battle(key, button_moves, fake_clock):
+    spec = find_task(key)
+    page = evidence((spec.group, spec.challenges[0]), (spec.group, spec.locked[0])) | page_label(key)
+    back = '秘闻界面关闭' if key == 'secret' else '退出'
     battle = evidence(('副本组队', '检测在战斗场景'))
-    reward = evidence(('结算', 'settlements/竞速结算'))
+    reward = evidence(('结算', 'settlements/' + spec.success[0]))
     frames = [
         Frame('first-page', page, 'first-battle'),
         Frame('first-battle', battle, after_captures=(2, 'first-reward')),
         Frame('first-reward', reward, 'transient-page'),
         Frame('transient-page', page, after_captures=(1, 'reappeared-reward')),
-        Frame('reappeared-reward', reward, 'second-page'),
+        Frame('reappeared-reward', reward, 'moving' if button_moves else 'second-page'),
         Frame('second-page', page, 'second-battle'),
         Frame('second-battle', battle, after_captures=(2, 'second-reward')),
         Frame('second-reward', reward, 'return'),
-        Frame('return', {**page, **evidence(('秘闻副本', '秘闻界面关闭'))}, 'selection'),
-        Frame('selection', evidence(('秘闻副本', '进入秘闻'), ('秘闻副本', '返回二')), 'explore'),
+        Frame('return', page | evidence((spec.group, back)), 'selection'),
+        Frame('selection', evidence((spec.group, '进入秘闻' if key == 'secret' else '鬼兵演武副本'),
+                                   (spec.group, '返回二' if key == 'secret' else '退出')), 'explore'),
         explore(),
     ]
-    device, handler = run_task('secret', frames, fake_clock, times=2)
+    if button_moves:
+        target = id(locator(spec.group, spec.challenges[0]))
+        frames.append(Frame('moving', page | {target: (80, 20, 30, 40)}, after_captures=(1, 'second-page')))
+    device, handler = run_task(key, frames, fake_clock, times=2)
 
     assert handler.completed == 2
     assert handler.result.details['attacks'] == handler.result.details['challenge_clicks'] == 2
     assert [name for name, _ in device.actions][:5] == [
         'first-page', 'first-reward', 'reappeared-reward', 'second-page', 'second-reward',
     ]
+    first, _, cleared, restarted, *_ = sorted(device.acted)
+    assert first == 2
+    assert restarted - cleared == (3 if button_moves else 2)
     assert device.current == 'explore'
 
 

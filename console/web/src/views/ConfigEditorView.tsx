@@ -11,7 +11,7 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { RefreshCw } from 'lucide-react';
 import { consoleApi } from '../api/client';
-import type { ConfigView, Device, SafetyWarning } from '../api/types';
+import type { ConfigView, Device, SafetyWarning, SaveConfigResponse } from '../api/types';
 import { useBreakpoint } from '../hooks/useBreakpoint';
 import { formatActionableError } from '../utils/labels';
 
@@ -24,6 +24,19 @@ export interface ConfigEditorViewProps {
 }
 
 type DraftPatch = Record<string, Record<string, unknown>>;
+type ConfigDraft = { patch?: DraftPatch; raw?: string };
+const EMPTY_PATCH: DraftPatch = {};
+
+function savedConfig(view: ConfigView, saved: SaveConfigResponse): ConfigView {
+  return {
+    ...view,
+    exists: true,
+    has_backup: Boolean(saved.backup_path) || view.has_backup,
+    raw_toml: saved.raw_toml ?? view.raw_toml,
+    settings: saved.settings ?? view.settings,
+    validation_error: '',
+  };
+}
 
 const CONFIG_SECTIONS = [
   { value: 'barrier', label: '寄养与结界' },
@@ -100,16 +113,20 @@ export function ConfigEditorView({
   const [saving, setSaving] = useState(false);
   const [loadedView, setView] = useState<(ConfigView & { target: string }) | null>(null);
   const view = loadedView?.target === targetValue ? loadedView : null;
-  const [rawText, setRawText] = useState('');
-  const [patch, setPatch] = useState<DraftPatch>({});
+  const [drafts, setDrafts] = useState(() => new Map<string, ConfigDraft>());
+  const fileDraft = view ? drafts.get(view.path) : undefined;
+  const patch = fileDraft?.patch ?? EMPTY_PATCH;
+  const rawText = fileDraft?.raw ?? view?.raw_toml ?? '';
   const [errorMsg, setErrorMsg] = useState('');
   const [pendingWarnings, setPendingWarnings] = useState<SafetyWarning[]>([]);
   const [pendingSource, setPendingSource] = useState<'form' | 'raw' | null>(null);
   const pendingPayload = useRef<Parameters<typeof consoleApi.saveConfig>[0] | null>(null);
   const loadRequest = useRef(0);
+  const latestSave = useRef<{ path: string; result: SaveConfigResponse } | null>(null);
   const showRaw = isPhone ? section === 'raw' : modeTab === 'raw';
   const show = (group: ConfigSection) => !isPhone || section === group;
   const readOnly = !canAdmin || loading || saving;
+  const hasDraft = showRaw ? fileDraft?.raw !== undefined : fileDraft?.patch !== undefined;
 
   const targetOptions = useMemo(() => {
     const base = [{ value: 'default', label: '默认配置 (config.toml)' }];
@@ -122,6 +139,7 @@ export function ConfigEditorView({
 
   const loadConfig = async (target: string) => {
     const request = ++loadRequest.current;
+    const saveAtStart = latestSave.current;
     setLoading(true);
     setView(null);
     setErrorMsg('');
@@ -131,11 +149,11 @@ export function ConfigEditorView({
         : { config_file: 'config.toml' };
       const data = await consoleApi.getConfig(params);
       if (request !== loadRequest.current) return;
-      setView({ ...data, target });
-      setRawText(data.raw_toml ?? '');
-      setPatch({});
-      if (data.validation_error) {
-        setErrorMsg(`当前文件校验异常：${data.validation_error}`);
+      const save = latestSave.current;
+      const current = save && save !== saveAtStart && save.path === data.path ? savedConfig(data, save.result) : data;
+      setView({ ...current, target });
+      if (current.validation_error) {
+        setErrorMsg(`当前文件校验异常：${current.validation_error}`);
       }
     } catch (err) {
       if (request !== loadRequest.current) return;
@@ -153,14 +171,29 @@ export function ConfigEditorView({
     return () => { loadRequest.current += 1; };
   }, [targetValue]);
 
+  const updateDraft = (path: string, change: (draft: ConfigDraft) => ConfigDraft) => {
+    setDrafts((current) => {
+      const previous = current.get(path) ?? {};
+      const updated = change(previous);
+      if (updated === previous) return current;
+      const next = new Map(current);
+      if (updated.patch === undefined && updated.raw === undefined) next.delete(path);
+      else next.set(path, updated);
+      return next;
+    });
+  };
+
   const setField = (section: string, key: string, value: unknown) => {
-    setPatch((prev) => ({
-      ...prev,
-      [section]: {
-        ...(prev[section] ?? {}),
-        [key]: value,
-      },
-    }));
+    if (!view) return;
+    updateDraft(view.path, (previous) => {
+      const edits = { ...previous.patch?.[section] };
+      if (JSON.stringify(value) === JSON.stringify(view.settings[section]?.[key])) delete edits[key];
+      else edits[key] = value;
+      const updated = { ...previous.patch };
+      if (Object.keys(edits).length) updated[section] = edits;
+      else delete updated[section];
+      return { ...previous, patch: Object.keys(updated).length ? updated : undefined };
+    });
   };
 
   const targetParams = () =>
@@ -180,6 +213,18 @@ export function ConfigEditorView({
         confirmed,
       };
       const res = await consoleApi.saveConfig(payload);
+      if (res.saved) {
+        const path = res.path || view.path;
+        latestSave.current = { path, result: res };
+        setView((prev) => prev?.path === path ? { ...savedConfig(prev, res), target: prev.target } : prev);
+        if (path === view.path) {
+          updateDraft(path, (draft) => {
+            if (source === 'raw' && draft.raw === payload.raw_toml) return { ...draft, raw: undefined };
+            if (source === 'form' && draft.patch === payload.patch) return { ...draft, patch: undefined };
+            return draft;
+          });
+        }
+      }
       if (request !== loadRequest.current) return;
       if (res.requires_confirmation && !confirmed) {
         setPendingWarnings(res.warnings);
@@ -187,23 +232,10 @@ export function ConfigEditorView({
         pendingPayload.current = payload;
         return;
       }
+      if (!res.saved) throw new Error('未确认配置已保存，请重试');
       setPendingWarnings([]);
       setPendingSource(null);
       pendingPayload.current = null;
-      if (res.raw_toml !== undefined) setRawText(res.raw_toml);
-      setPatch({});
-      setView((prev) =>
-        prev
-          ? {
-              ...prev,
-              exists: true,
-              has_backup: Boolean(res.backup_path) || prev.has_backup,
-              raw_toml: res.raw_toml ?? prev.raw_toml,
-              settings: res.settings ?? prev.settings,
-              validation_error: '',
-            }
-          : prev,
-      );
       const message = res.backup_path ? '配置已保存并创建备份' : '配置已校验并保存';
       const location = res.backup_path && !isPhone ? ` (${res.backup_path})` : '';
       onNotify(message + location);
@@ -312,6 +344,7 @@ export function ConfigEditorView({
             isIconOnly={isPhone}
             className={isPhone ? 'touch-target-btn' : undefined}
             isLoading={loading}
+            isDisabled={saving}
             onClick={() => void loadConfig(targetValue)}
           />
         </div>
@@ -498,7 +531,10 @@ export function ConfigEditorView({
             className="console-textarea"
             value={rawText}
             readOnly={readOnly}
-            onChange={(e) => setRawText(e.target.value)}
+            onChange={(e) => {
+              const text = e.currentTarget.value;
+              updateDraft(view.path, (prev) => ({ ...prev, raw: text === view.raw_toml ? undefined : text }));
+            }}
             spellCheck={false}
           />
         </Card>
@@ -508,13 +544,22 @@ export function ConfigEditorView({
         <div className="config-actions">
           {errorMsg && <Banner status="error" title="配置校验或读写提示" description={errorMsg} />}
           {view && canAdmin && (
-            <Button
-              label={showRaw ? '校验并保存 TOML（自动备份 .bak）' : isPhone ? '保存配置' : '保存配置（自动备份 .bak）'}
-              variant="primary"
-              isLoading={saving}
-              isDisabled={loading}
-              onClick={() => void submitSave(showRaw ? 'raw' : 'form', false)}
-            />
+            <div className="config-save-row">
+              {hasDraft && <>
+                <span className="console-muted" role="status">未保存修改</span>
+                <Button label="放弃" aria-label="放弃修改" size="sm" variant="ghost" isDisabled={readOnly}
+                  onClick={() => updateDraft(view.path, (draft) => showRaw
+                    ? { ...draft, raw: undefined } : { ...draft, patch: undefined })} />
+              </>}
+              <Button
+                label={isPhone ? (showRaw ? '保存 TOML' : '保存配置')
+                  : (showRaw ? '校验并保存 TOML（自动备份 .bak）' : '保存配置（自动备份 .bak）')}
+                variant="primary"
+                isLoading={saving}
+                isDisabled={loading}
+                onClick={() => void submitSave(showRaw ? 'raw' : 'form', false)}
+              />
+            </div>
           )}
         </div>
       )}

@@ -126,7 +126,9 @@ describe('view request races', () => {
 
   it.each([false, true])('ignores an old save response after changing config targets (confirmation=%s)', async (confirmation) => {
     let finish!: (value: unknown) => void;
-    mocks.getConfig.mockImplementation(({ device_id }) => Promise.resolve(view(device_id ? 'NEW' : 'OLD')));
+    mocks.getConfig.mockImplementation(({ device_id }) => Promise.resolve({
+      ...view(device_id ? 'NEW' : 'OLD'), path: device_id ? 'device.toml' : 'config.toml',
+    }));
     mocks.saveConfig.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     render(wrap(<ConfigEditorView devices={[device]} onNotify={vi.fn()} />));
     fireEvent.click(screen.getByRole('switch', { name: '高级：编辑原始 TOML' }));
@@ -134,10 +136,68 @@ describe('view request races', () => {
     fireEvent.click(screen.getByRole('button', { name: '校验并保存 TOML（自动备份 .bak）' }));
     fireEvent.change(screen.getByLabelText('目标配置文件'), { target: { value: 'dev:d1' } });
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('NEW'));
-    await act(async () => finish({ saved: !confirmation, requires_confirmation: confirmation,
+    await act(async () => finish({ saved: !confirmation, requires_confirmation: confirmation, path: 'config.toml',
       raw_toml: 'OLD', warnings: [{ key: 'shop.enabled', label: 'Old risk', reason: 'cost' }] }));
     expect(screen.getByRole('textbox')).toHaveValue('NEW');
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('restores each mobile configuration draft after switching files', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
+      matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    const config = (path: string, strategy: string) => ({
+      ...view(path), path, settings: { foster: { strategy } },
+    });
+    mocks.getConfig.mockImplementation(({ device_id }) => Promise.resolve(device_id
+      ? config('device.toml', 'taiko_only') : config('config.toml', 'all_cards')));
+    mocks.saveConfig.mockResolvedValue({
+      saved: true, requires_confirmation: false, warnings: [], ...config('device.toml', 'douyu_only'),
+    });
+    render(wrap(<ConfigEditorView devices={[device]} onNotify={vi.fn()} />));
+    const target = screen.getByRole('combobox', { name: '目标配置文件' });
+    const strategy = () => screen.findByRole('combobox', { name: '选卡策略' });
+    const edit = async (value: string) => fireEvent.change(await strategy(), { target: { value } });
+
+    await edit('taiko_only');
+    fireEvent.change(target, { target: { value: 'dev:d1' } });
+    expect(await strategy()).toHaveValue('taiko_only');
+    expect(screen.queryByText('未保存修改')).not.toBeInTheDocument();
+    await edit('douyu_only');
+    fireEvent.change(target, { target: { value: 'default' } });
+    expect(await strategy()).toHaveValue('taiko_only');
+    expect(screen.getByText('未保存修改')).toHaveAttribute('role', 'status');
+    fireEvent.change(target, { target: { value: 'dev:d1' } });
+    expect(await strategy()).toHaveValue('douyu_only');
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+    await waitFor(() => expect(screen.queryByText('未保存修改')).not.toBeInTheDocument());
+    expect(mocks.saveConfig).toHaveBeenCalledExactlyOnceWith({
+      device_id: 'd1', patch: { foster: { strategy: 'douyu_only' } }, confirmed: false,
+    });
+
+    fireEvent.change(target, { target: { value: 'default' } });
+    expect(await strategy()).toHaveValue('taiko_only');
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }));
+    expect(await strategy()).toHaveValue('all_cards');
+    expect(screen.queryByText('未保存修改')).not.toBeInTheDocument();
+  });
+
+  it('applies a successful save over an older read of the same configuration file', async () => {
+    let finishSave!: (value: unknown) => void;
+    let finishRead!: (value: ConfigView) => void;
+    mocks.getConfig.mockImplementation(({ device_id }) => device_id
+      ? new Promise((resolve) => { finishRead = resolve; }) : Promise.resolve(view('ON DISK')));
+    mocks.saveConfig.mockReturnValue(new Promise((resolve) => { finishSave = resolve; }));
+    render(wrap(<ConfigEditorView devices={[{ ...device, config_file: 'config.toml' }]} onNotify={vi.fn()} />));
+    fireEvent.click(screen.getByRole('switch', { name: '高级：编辑原始 TOML' }));
+    const raw = await screen.findByRole('textbox', { name: '原始 TOML' });
+    fireEvent.change(raw, { target: { value: 'SAVED' } });
+    fireEvent.click(screen.getByRole('button', { name: '校验并保存 TOML（自动备份 .bak）' }));
+    fireEvent.change(screen.getByLabelText('目标配置文件'), { target: { value: 'dev:d1' } });
+    await act(async () => finishSave({ ...view('SAVED'), saved: true, requires_confirmation: false, warnings: [] }));
+    await act(async () => finishRead(view('ON DISK')));
+    expect(screen.getByRole('textbox', { name: '原始 TOML' })).toHaveValue('SAVED');
+    expect(screen.queryByText('未保存修改')).not.toBeInTheDocument();
   });
 
   it('does not reload the previous target after a delayed create-from-example response', async () => {

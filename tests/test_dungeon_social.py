@@ -1,6 +1,6 @@
 from dataclasses import replace
 import pytest
-from maaplus import App, DONE, script
+from maaplus import App, DONE, TaskFailedError, script
 from yys.settings import Settings
 from yys.handlers.team import invite_recent
 from yys.handlers.qiling import create
@@ -42,21 +42,32 @@ def test_invite_friend_disabled_is_zero_input(fake_clock):
     assert not device.actions
 
 
-def test_two_person_invite_selects_one_recent_friend(fake_clock):
-    config = replace(Settings().team,role='leader',invite_friends=True)
+@pytest.mark.parametrize('after_invite', ['ready', 'flash', 'stuck'])
+def test_two_person_invite_selects_one_recent_friend_and_confirms_return(fake_clock, after_invite):
+    config = replace(Settings().team, role='leader', invite_friends=True, wait_timeout_ms=2000)
     panel = evidence(('副本组队','组队邀请'))
+    room = evidence(('team_room', '组队界面'))
+    destination = {'ready': 'room', 'flash': 'flash', 'stuck': 'blocked'}[after_invite]
     frames = [Frame('empty',evidence(('副本组队','第二队友空位')),'panel'),
               Frame('panel',{**panel,**evidence(('副本组队','组队最近'))},'recent'),
               Frame('recent',panel,'checked'),
-              Frame('checked',{**panel,**evidence(('副本组队','组队对勾'))},'room'), Frame('room')]
+              Frame('checked', panel | evidence(('副本组队','组队对勾')), destination),
+              Frame('flash', room, after_captures=(1, 'blocked')),
+              Frame('blocked', room | panel, after_captures=(1, 'room') if after_invite == 'flash' else None),
+              Frame('room', room)]
     device = FakeDevice(frames,'empty',fake_clock)
     @script
     def run(s):
         assert (yield from invite_recent(s,config))
         return DONE
     with App.from_runtime(device) as app:
-        app.task('invite',run).submit()
-        app.run(interval=0,raise_on_failure=True)
+        app.task('invite', run, retries=0).submit()
+        if after_invite == 'stuck':
+            with pytest.raises(TaskFailedError, match='提交组队邀请后未确认返回房间'):
+                app.run(interval=0, raise_on_failure=True)
+        else:
+            app.run(interval=0, raise_on_failure=True)
+            assert device.captures - max(device.acted) == (2 if after_invite == 'ready' else 4)
     assert dict(device.actions)['recent'] == (513,192,112,71)
     assert [name for name,_ in device.actions] == ['empty','panel','recent','checked']
 

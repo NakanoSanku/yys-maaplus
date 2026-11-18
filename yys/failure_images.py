@@ -66,16 +66,21 @@ class FailureFrames(Debug):
                 self._active_task = task_name
                 if task_name:
                     self._tasks.pop('', None)  # Named captures supersede any unassigned startup frame.
-            self._tasks[self._active_task].remember(image)
+            return self._tasks[self._active_task].remember(image).digest
 
     def _match(self, image, locator, result, label):
+        hit = result.hit
+        self.record_recognition(image, label, hit, result.box if hit else None)
+
+    def record_recognition(self, image, label, hit, box):
         with self._frames_lock:
             task = self._tasks[self._active_task]
             frame = task.remember(image)
-            if result.hit:
+            if hit:
                 frame.last_hit = label
-                frame.hit_box = tuple(map(int, result.box)) if result.box is not None else None
+                frame.hit_box = tuple(map(int, box)) if box is not None else None
                 task.last_hit = frame
+            return frame.digest
 
     def image_digest(self, image):
         with self._frames_lock:

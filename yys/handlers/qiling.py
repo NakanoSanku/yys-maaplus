@@ -26,6 +26,16 @@ def summon_page(tick):
     return any_hit(tick, 'qiling_summon', ('全部召唤', '鸣契召唤'))
 
 
+def summon_destination(tick):
+    if tick.match(locator('battle_reminder_dialog', '契灵_确定')) or summon_page(tick):
+        return None
+    if operation(tick):
+        return None if tick.match(locator('preset', '结契预设滑块')) else Scene.CONTRACT
+    if on_map(tick):
+        return Scene.CONTRACT_SELECT
+    return None
+
+
 def summon(s, config):
     if not config.auto_summon:
         click(s.tick, 'qiling_challenge', '契灵红叉')
@@ -36,17 +46,26 @@ def summon(s, config):
                                      lambda tick: any_hit(tick, 'qiling_summon', ('鸣契召唤',)))
     yield from require_transition(s, '契灵', '鸣契召唤', lambda tick: any_hit(
         tick, '契灵', ('确定', '购买鸣契石')) or not summon_page(tick))
-    if any_hit(s.tick, 'qiling_stone_dialog', ('购买鸣契石',)):
-        s.tick.click_area((925, 211, 215, 271))  # source backdrop, never purchase
-        yield from s.sleep(800)
-        click(s.tick, 'qiling_challenge', '契灵红叉')
+    stone_offer = locator('qiling_stone_dialog', '购买鸣契石')
+    if not s.tick.match(stone_offer) and click(s.tick, 'battle_reminder_dialog', '契灵_确定'):
         yield CONTINUE
-        yield from wait_for(s, lambda tick: operation(tick) or any_hit(tick, 'qiling_map', ('契灵之境',)))
-        return operation(s.tick)
-    click(s.tick, 'battle_reminder_dialog', '契灵_确定')
-    s.tick.state['qiling_summoned_at'] = now(s.tick)
-    yield from s.sleep(5000)
-    return True
+    deadline = now(s.tick) + config.wait_timeout_ms
+    previous = None
+    while not s.tick.match(stone_offer):
+        destination = summon_destination(s.tick)
+        if destination is not None and destination is previous:
+            return True
+        if now(s.tick) >= deadline:
+            raise TimeoutError('鸣契后未确认返回地图或结契界面')
+        previous = destination
+        yield CONTINUE
+
+    s.tick.click_area((925, 211, 215, 271))  # Dismiss the stone offer via its backdrop.
+    yield from s.sleep(800)
+    click(s.tick, 'qiling_challenge', '契灵红叉')
+    yield CONTINUE
+    yield from wait_for(s, lambda tick: operation(tick) or any_hit(tick, 'qiling_map', ('契灵之境',)))
+    return operation(s.tick)
 
 
 COMPASS_PORTRAITS = ((640, 145), (847, 292), (768, 535), (510, 535), (432, 291))
@@ -379,15 +398,17 @@ class QilingHandler(CountedHandler):
 
     def prepare_battle(self, s, run):
         config = self.settings
-        run.summoned_at = s.tick.state.pop('qiling_summoned_at', run.summoned_at)
         if config.auto_summon and run.summoned_at is not None and now(s.tick) - run.summoned_at >= 1800000:
+            run.summoned_at = now(s.tick)
             if click(s.tick, 'qiling_summon', '召唤按钮'):
                 yield CONTINUE
                 if (yield from wait_for(s, summon_page)):
                     if not (yield from summon(s, config)):
                         run.reason = 'no summoning stones/targets'
                         return self.cleanup
-            run.summoned_at = now(s.tick)
+                    run.summoned_at = now(s.tick)
+                    if on_map(s.tick):
+                        return self.find_target
         if config.preset_enabled and not run.preset_done:
             yield from apply(s, config.preset, entry=CONTRACT_PRESET_ENTRY)
             run.preset_done = True

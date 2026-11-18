@@ -258,6 +258,9 @@ export function QueuePanel({
   const updatePhoneFilters = phoneFilters?.update ?? setLocalFilters;
   const phoneToolsRef = useRef<HTMLDivElement>(null);
   const currentRowRef = useRef<HTMLDivElement>(null);
+  const retriedRowRef = useRef<HTMLDivElement>(null);
+  const retryFocusPending = useRef(false);
+  const [retriedId, setRetriedId] = useState<string | null>(null);
   const pendingLocation = useRef<QueueItem | null>(null);
   const moveFeedback = useRef<(() => void) | null>(null);
   const term = isPhone ? search.trim().toLowerCase() : '';
@@ -308,9 +311,16 @@ export function QueuePanel({
     () => term ? currentItems.filter((item) => queueSearchLabels(item).some((label) => label.includes(term))) : currentItems,
     [currentItems, term],
   );
-  const changeSearch = (value: string) => updatePhoneFilters((filters) => ({
-    ...filters, search: value, currentLimit: PHONE_QUEUE_BATCH, resultLimit: PHONE_QUEUE_BATCH,
-  }));
+  const clearRetryLocation = () => {
+    retryFocusPending.current = false;
+    setRetriedId(null);
+  };
+  const changeSearch = (value: string) => {
+    clearRetryLocation();
+    updatePhoneFilters((filters) => ({
+      ...filters, search: value, currentLimit: PHONE_QUEUE_BATCH, resultLimit: PHONE_QUEUE_BATCH,
+    }));
+  };
   const revealCurrent = (item: QueueItem) => updatePhoneFilters((filters) => {
     const query = filters.search.trim().toLowerCase();
     if (query && !queueSearchLabels(item).some((label) => label.includes(query))) {
@@ -318,6 +328,13 @@ export function QueuePanel({
     }
     return { ...filters, phoneView: 'current' };
   });
+  const retryFromPhone = async (item: QueueItem) => {
+    if (await onRetry(item.id) === false) return false;
+    retryFocusPending.current = true;
+    setRetriedId(item.id);
+    revealCurrent({ ...item, status: 'pending', group_name: '' });
+    return true;
+  };
   useImperativeHandle(ref, () => ({
     locateCurrent(item) {
       if (currentRowRef.current) {
@@ -336,13 +353,23 @@ export function QueuePanel({
       focusQueueTarget(currentRowRef.current);
     }
   }, [currentItem, showResults, term]);
+  useLayoutEffect(() => {
+    if (selectedResult || showResults || !retryFocusPending.current || !retriedRowRef.current) return;
+    // Let the result sheet restore focus before moving focus to the queued task.
+    const frame = requestAnimationFrame(() => {
+      if (!retriedRowRef.current) return;
+      retryFocusPending.current = false;
+      focusQueueTarget(retriedRowRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [retriedId, selectedResult, showResults, matchingCurrent]);
 
   const availableCount = showResults ? results.length : matchingCurrent.length;
   let visibleItems = items;
   if (isPhone) {
     visibleItems = showResults
       ? results.slice(0, resultLimit).map(({ item }) => item)
-      : matchingCurrent.filter((item, index) => index < currentLimit || item.status !== 'pending');
+      : matchingCurrent.filter((item, index) => index < currentLimit || item.status !== 'pending' || item.id === retriedId);
   }
   const hasMore = isPhone && availableCount > visibleItems.length;
   const showPhoneSearch = isPhone && (items.length > PHONE_QUEUE_BATCH || search !== '');
@@ -438,9 +465,10 @@ export function QueuePanel({
           {showPhoneViews && (
             <div className="queue-phone-views">
               <SegmentedControl label="队列视图" value={showResults ? 'finished' : 'current'}
-                onChange={(value) => updatePhoneFilters((filters) => ({
-                  ...filters, phoneView: value === 'finished' ? 'finished' : 'current',
-                }))}>
+                onChange={(value) => {
+                  clearRetryLocation();
+                  updatePhoneFilters((filters) => ({ ...filters, phoneView: value === 'finished' ? 'finished' : 'current' }));
+                }}>
                 <SegmentedControlItem value="current" label={`当前任务 ${currentItems.length}`} />
                 <SegmentedControlItem value="finished" label={`已结束 ${finishedCount}`} />
               </SegmentedControl>
@@ -488,6 +516,7 @@ export function QueuePanel({
             const isCurrentAttempt = running && currentItem?.id === item.id && currentItem.attempt_id === item.attempt_id;
             const progress = isCurrentAttempt && item.attempt_id ? currentItem : item;
             const locatable = isPhone && isCurrentAttempt;
+            const retried = isPhone && !showResults && item.id === retriedId;
             const meta = queueResultStatus(item);
             const skipped = item.status === 'skipped';
             const manualSkip = skipped && item.error === 'skipped by user';
@@ -511,7 +540,7 @@ export function QueuePanel({
               <span className="queue-row-title-line">
                 <span className="queue-row-name">{item.task_name}</span>
                 <Badge label={meta.label} variant={meta.badgeVariant} />
-                {term && pendingIdx >= 0 && <span className="console-muted">队列第 {pendingIdx + 1} 项</span>}
+                {(term || retried) && pendingIdx >= 0 && <span className="console-muted">队列第 {pendingIdx + 1} 项</span>}
                 {cardOrder && !resultMessage && <span className="console-muted">{cardOrder}</span>}
                 {(!oneTimeTasks.has(item.task) || (progress.progress_target ?? 0) > 1) && <span className="console-muted">
                   {item.status === 'pending'
@@ -544,8 +573,13 @@ export function QueuePanel({
             </>;
             return (
               <div key={item.id} className="queue-row" data-status={item.status} data-testid={`queue-item-${item.id}`}
-                ref={locatable ? currentRowRef : undefined} tabIndex={locatable ? -1 : undefined}
-                role={locatable ? 'group' : undefined} aria-label={locatable ? `${item.task_name}，${meta.label}` : undefined}>
+                ref={locatable || retried ? (node) => {
+                  if (locatable) currentRowRef.current = node;
+                  if (retried) retriedRowRef.current = node;
+                } : undefined}
+                tabIndex={locatable || retried ? -1 : undefined}
+                role={locatable || retried ? 'group' : undefined}
+                aria-label={locatable || retried ? `${item.task_name}，${meta.label}` : undefined}>
                 {showResults ? (
                   <button type="button" className="queue-result-open" aria-haspopup="dialog"
                     aria-label={`查看 ${item.task_name} 运行结果，${meta.label}`} onClick={() => setSelectedResult(item)}>
@@ -663,7 +697,7 @@ export function QueuePanel({
                         onClick={() => onOpenLogs(item.task_name, true, item.run_id)} />
                     )}
                     <Button label="重试" variant="secondary" size="sm" icon={<RotateCcw size={14} />}
-                      isDisabled={!canRetry} onClick={() => void onRetry(item.id)} />
+                      isDisabled={!canRetry} onClick={() => void retryFromPhone(item)} />
                   </div>
                 )}
               </div>
@@ -705,11 +739,7 @@ export function QueuePanel({
           <QueueResultDialog item={selectedResult} onClose={() => setSelectedResult(null)}
             counted={!oneTimeTasks.has(selectedResult.task) || (selectedResult.progress_target ?? 0) > 1}
             onOpenLogs={onOpenLogs} retryDisabled={!canRetryResult}
-            onRetry={selectedResult.status === 'failed' ? async () => {
-              if (await onRetry(selectedResult.id) === false) return false;
-              revealCurrent({ ...selectedResult, status: 'pending', group_name: '' });
-              return true;
-            } : undefined} />
+            onRetry={selectedResult.status === 'failed' ? () => retryFromPhone(selectedResult) : undefined} />
         </Suspense>
       )}
       {(addOpen || presetModal !== null) && (
@@ -818,11 +848,14 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
   const [useDefault, setUseDefault] = useState(editing?.times == null);
   const [rounds, setRounds] = useState(mode.kind === 'repeat' ? mode.rounds : 1);
   const [forever, setForever] = useState(false);
-  // Keep one round per group: past rounds are execution history, not extra task slots.
-  const latest = new Map<string, number>();
-  for (const item of items) if (item.group_id) latest.set(item.group_id, Math.max(latest.get(item.group_id) ?? 0, item.round ?? 0));
-  const candidates = items.filter((item) => !item.group_id || item.round === latest.get(item.group_id));
+  const candidates = useMemo(() => {
+    // Keep the latest round's tasks for each group.
+    const latest = new Map<string, number>();
+    for (const item of items) if (item.group_id) latest.set(item.group_id, Math.max(latest.get(item.group_id) ?? 0, item.round ?? 0));
+    return items.filter((item) => !item.group_id || item.round === latest.get(item.group_id));
+  }, [items]);
   const [selected, setSelected] = useState(() => new Set(candidates.map((item) => item.id)));
+  const selectedItems = candidates.filter((item) => selected.has(item.id));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [invalidTimes, setInvalidTimes] = useState(false);
@@ -832,7 +865,7 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
   const stale = editing ? !current || ['running', 'paused'].includes(current.status) : items.some((item) => ['running', 'paused'].includes(item.status));
   const countValid = !invalidTimes && Number.isSafeInteger(times) && times >= 1;
   const roundsValid = forever || (!invalidRounds && Number.isSafeInteger(rounds) && rounds >= 1);
-  const valid = editing ? !!spec && (!spec.takes_times || useDefault || countValid) : candidates.some((item) => selected.has(item.id)) && roundsValid;
+  const valid = editing ? !!spec && (!spec.takes_times || useDefault || countValid) : selectedItems.length > 0 && roundsValid;
   const numberInputLayout = isPhone ? { size: 'lg' as const, width: '100%', controlClassName: 'queue-phone-number-control' } : {};
   const close = () => { if (!submitting) onClose(); };
 
@@ -846,7 +879,7 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
         times: spec?.takes_times ? (useDefault ? null : times) : 1,
         ...(spec?.card_types ? { options: barrierCardOptions(spec.card_types, cardTypes) } : {}),
       });
-      else await onRepeat?.(candidates.filter((item) => selected.has(item.id)).map((item) => item.id), forever ? 0 : rounds);
+      else await onRepeat?.(selectedItems.map((item) => item.id), forever ? 0 : rounds);
       onClose();
     } catch (err) {
       setError(formatActionableError(err));
@@ -864,7 +897,13 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
         {stale && <Banner status="warning" title="任务状态已变化" description="请关闭窗口，等待任务结束或停止后再操作。" />}
         {editing ? <>
           <Selector label="任务类型" value={task} onChange={setTask}
-            options={tasks.filter((entry) => !entry.plan_id).map((entry) => ({ label: entry.name, value: entry.key }))} />
+            options={tasks.filter((entry) => !entry.plan_id).map((entry) => ({ label: entry.name, value: entry.key }))}
+            width={isPhone ? '100%' : undefined}
+            presentation={isPhone ? 'bottom-sheet' : undefined}
+            hasSearch={isPhone}
+            searchPlaceholder="搜索任务名称"
+            emptySearchText="没有匹配的任务"
+            renderOption={isPhone ? (option) => <span className="phone-selector-option-label">{option.label}</span> : undefined} />
           <BarrierCardPriorityField isPhone={isPhone} types={spec?.card_types} value={cardTypes} onChange={setCardTypes} />
           {spec?.takes_times ? <>
             <Switch label="使用配置中的默认次数" value={useDefault} onChange={setUseDefault} />
@@ -874,12 +913,25 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
           <p className="console-muted">只修改这条队列任务，不改变全局配置。{editing.status === 'pending' && editing.group_id && (editing.plan_index ?? -1) >= 0 ? '后续循环中的同一项也会使用新设置。' : ''}</p>
         </> : <>
           <p className="console-muted">按列表顺序执行勾选的任务。每轮全部结束后才开始下一轮；单项次数保持原设置。</p>
+          {isPhone && candidates.length > 1 && (
+            <div className="queue-repeat-controls">
+              <span className="console-muted" role="status">已选 {selectedItems.length} / {candidates.length} 项</span>
+              <Button label="全选" aria-label="全选任务" size="sm" variant="ghost"
+                isDisabled={stale || submitting || selectedItems.length === candidates.length}
+                onClick={() => setSelected(new Set(candidates.map(({ id }) => id)))} />
+              <Button label="清空选择" size="sm" variant="ghost"
+                isDisabled={stale || submitting || selectedItems.length === 0} onClick={() => setSelected(new Set())} />
+            </div>
+          )}
           <div className="queue-repeat-selection">
             {candidates.map((item) => <label key={item.id} className="queue-repeat-option">
-              <input type="checkbox" checked={selected.has(item.id)} onChange={(event) => {
-                const next = new Set(selected);
-                if (event.target.checked) next.add(item.id); else next.delete(item.id);
-                setSelected(next);
+              <input type="checkbox" checked={selected.has(item.id)} disabled={stale || submitting} onChange={(event) => {
+                const checked = event.currentTarget.checked;
+                setSelected((current) => {
+                  const next = new Set(current);
+                  if (checked) next.add(item.id); else next.delete(item.id);
+                  return next;
+                });
               }} />
               <span>{item.task_name} · {item.times == null ? '配置默认次数' : `${item.times} 次`}</span>
             </label>)}

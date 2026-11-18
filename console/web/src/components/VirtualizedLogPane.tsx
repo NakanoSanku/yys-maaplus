@@ -342,9 +342,14 @@ export function VirtualizedLogPane({
     ...(showingArchive ? { archive: true } : {}),
   });
 
-  const hasActiveFilter =
-    levelFilter !== 'ALL' || taskFilter !== 'ALL' || searchText.trim().length > 0;
+  const searchTerm = searchText.trim();
+  const hasActiveFilter = levelFilter !== 'ALL' || taskFilter !== 'ALL' || searchTerm.length > 0;
   const onlyProblems = levelFilter === PROBLEMS;
+  const mobileFilterSummary = isPhone && !filtersExpanded ? [
+    levelFilter !== 'ALL' && !onlyProblems && LEVEL_LABELS[levelFilter],
+    taskFilter !== 'ALL' && !(runId && taskFilter === focus?.task) && taskFilter,
+    searchTerm && `“${searchTerm}”`,
+  ].filter(Boolean).join(' · ') : '';
   const reportPath = selectedLog?.fields.report_path;
   const [reportRunId, folder, reportId, reportFile] = typeof reportPath === 'string'
     ? reportPath.split(/[\\/]/).slice(-4) : [];
@@ -374,7 +379,10 @@ export function VirtualizedLogPane({
         data-testid={isPhone ? 'mobile-log-row' : 'virtualized-log-row'}
         aria-pressed={entry.seq === selectedSeq}
         onClick={() => {
-          if (isPhone && !mobilePage && selectedSeq !== entry.seq) showMobilePage(mobileStart, mobileEnd);
+          if (isPhone && selectedSeq !== entry.seq) {
+            if (!mobilePage) showMobilePage(mobileStart, mobileEnd);
+            setMobilePanel(null);
+          }
           setSelectedSeq((current) => current === entry.seq ? null : entry.seq);
         }}
         title={isPhone ? undefined : entry.message}
@@ -445,8 +453,6 @@ export function VirtualizedLogPane({
         <div className="mobile-log-toolbar">
           <div className="console-row mobile-log-context">
             {countBadge}
-            {taskFilter !== 'ALL' && !(runId && taskFilter === focus?.task) &&
-              <Badge label={taskFilter} variant="neutral" />}
             {runControls}
           </div>
           <div className="mobile-log-toolbar-buttons">
@@ -463,6 +469,17 @@ export function VirtualizedLogPane({
               aria-expanded={mobilePanel === 'actions'}
               onClick={() => setMobilePanel(mobilePanel === 'actions' ? null : 'actions')} />
           </div>
+          {mobileFilterSummary && (
+            <div className="mobile-log-applied-filters">
+              <span className="console-muted" title={mobileFilterSummary}>{mobileFilterSummary}</span>
+              <Button label="清除" aria-label="清除筛选" size="sm" variant="ghost" onClick={() => {
+                setLevelFilter('ALL');
+                setTaskFilter('ALL');
+                setSearchText('');
+                resetMobileFilter();
+              }} />
+            </div>
+          )}
           {mobilePanel === 'actions' && <div className="console-row mobile-log-extra-actions">{logActions}</div>}
         </div>
       ) : (
