@@ -1164,9 +1164,9 @@ class ConsoleService:
             ids = list(self._devices)
         return [self.skip_device(device_id) for device_id in ids]
 
-    def capture_screenshot(self, device_id: str) -> dict[str, Any]:
+    def capture_screenshot(self, device_id: str, *, use_task_frame: bool = False) -> dict[str, Any]:
         self._ensure_device(device_id)
-        return self.pool.get(device_id).capture_screenshot()
+        return self.pool.get(device_id).capture_screenshot(use_task_frame=use_task_frame)
 
     def get_screenshot_png(self, device_id: str) -> tuple[bytes | None, str]:
         self._ensure_device(device_id)

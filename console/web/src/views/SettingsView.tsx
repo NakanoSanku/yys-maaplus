@@ -57,7 +57,7 @@ export function SettingsView({
 
   return (
     <div className="console-page" data-testid="settings-view">
-      <div className="console-section-header">
+      <div className="console-section-header settings-heading">
         <div>
           <h2 className="console-title">设置</h2>
         </div>

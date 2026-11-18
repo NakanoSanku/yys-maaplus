@@ -45,7 +45,7 @@ vi.mock('../api/client', () => ({
     getQueue: mocks.getQueue,
     getLogs: mocks.getLogs,
     listSchedules: mocks.listSchedules,
-    screenshotUrl: () => '',
+    screenshotUrl: () => '/preview.png',
     captureScreenshot: mocks.capture,
     logsDownloadUrl: () => '',
   },
@@ -461,9 +461,9 @@ describe('UI simplification regressions', () => {
       .mockResolvedValueOnce({ captured: false, skipped: true, reason: 'device_busy' });
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: '点击刷新游戏画面' }));
-    expect(await screen.findByText('最近更新：12:34:56')).toBeInTheDocument();
+    expect(await screen.findByText('最近更新 12:34:56')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '点击刷新游戏画面' }));
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining('设备被其他程序占用') })));
+    expect(await screen.findByText(/设备被其他程序占用/)).toHaveAttribute('role', 'alert');
   });
 });
 

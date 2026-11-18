@@ -125,6 +125,17 @@ def test_api_rest_websocket_history_and_static_spa(tmp_path):
         exported = client.get(f'/api/devices/{dev_id}/logs/download', params=scoped).text
         assert 'live-log-event' in exported and 'critical-log-event' not in exported
 
+        with client.websocket_connect(f'/api/ws?device_id={dev_id}&log_backlog=false') as ws:
+            assert ws.receive_json()['type'] == 'snapshot'
+            ws.send_text('ping')
+            assert ws.receive_json()['type'] == 'pong'
+            assert client.delete(f'/api/devices/{dev_id}/logs').json() == {'ok': True}
+            assert ws.receive_json() == {'type': 'log_backlog', 'device_id': dev_id,
+                                         'entries': [], 'replace': True}
+            receipt = svc.log_store.append(dev_id, message='after-clear')
+            assert ws.receive_json() == {'type': 'log', 'device_id': dev_id, 'entry': receipt}
+            assert client.get(f'/api/devices/{dev_id}/logs').json() == {'entries': [receipt]}
+
 
 def test_built_frontend_served_by_fastapi(tmp_path):
     built_dist = Path(__file__).resolve().parents[1] / 'console/web/dist'

@@ -115,6 +115,19 @@ def test_discover_groups_aliases_by_serialno():
     assert by_id['HW_SERIAL_2'].addresses == ['127.0.0.1:16416']
 
 
+def test_config_validation_accepts_bom_and_reports_the_real_source_without_creating_files(tmp_path):
+    config = tmp_path / 'missing' / 'device.toml'
+    settings = config_store.validate_toml_text(
+        '\ufeff[foster]\nstrategy = "taiko_only"\nread_only = true\n', config,
+    )
+    assert settings.foster.strategy == 'taiko_only'
+    assert settings.explicit_keys == {'foster.strategy'}
+    with pytest.raises(ValueError) as error:
+        config_store.validate_toml_text('[foster]\nstrategy = "unknown"\n', config)
+    assert str(config) in str(error.value)
+    assert not config.parent.exists()
+
+
 def test_config_store_validates_backs_up_and_guards_risky_switches(tmp_path):
     cfg = tmp_path / 'config.toml'
     initial_view = config_store.read_config_view(cfg)

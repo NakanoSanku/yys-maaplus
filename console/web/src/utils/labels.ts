@@ -55,6 +55,7 @@ export function formatActionableError(error: unknown, fallback = '操作未完�
 
   const lower = raw.toLowerCase();
   if (lower === 'tick_busy') return '当前操作正在使用画面，请稍后再刷新。';
+  if (lower === 'task_frame_pending') return '任务正在获取第一帧，请稍后刷新。';
   if (lower === 'worker_idle') return '当前没有可用的截图连接，请检查设备地址后重试。';
   if (lower === 'capture_failed') return '获取画面失败，请检查模拟器和 ADB 连接后重试。';
   if (raw.includes('另一个 live') || lower === 'device_busy') {

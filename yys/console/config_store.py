@@ -43,7 +43,7 @@ else:
     import tomli as tomllib
 
 from ..bootstrap import ROOT
-from ..settings import load as load_settings
+from ..settings import load as load_settings, parse_toml
 from .paths import config_path
 from .safety import active_safety_warnings, detect_safety_warnings, approve_config
 
@@ -133,16 +133,7 @@ def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
 
 
 def validate_toml_text(raw_toml: str, target_path: Path) -> Settings:
-    raw_toml = raw_toml.removeprefix('\ufeff')
-    tomllib.loads(raw_toml)
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-    probe = target_path.with_name(f'.validate-{uuid.uuid4().hex[:8]}.toml')
-    try:
-        probe.write_text(raw_toml, encoding='utf-8')
-        return load_settings(probe)
-    finally:
-        if probe.exists():
-            probe.unlink()
+    return parse_toml(raw_toml, source=target_path)
 
 
 def read_config_view(config_path: Path, *, fallback_dir: Path | None = None) -> dict[str, Any]:

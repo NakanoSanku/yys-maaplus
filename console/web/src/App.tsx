@@ -10,12 +10,10 @@ import { Theme, type ThemeMode } from '@astryxdesign/core/theme';
 import { Code2, HelpCircle, Home, Moon, Settings, Sun } from 'lucide-react';
 import { defaultThemeSlug, themes } from '../astryx-themes.js';
 import { connectConsoleWs, consoleApi } from './api/client';
-import { mergeLogEntries } from './api/logBuffer';
 import type {
   AuthStatus,
   ConsoleWsEvent,
   Device,
-  LogEntry,
   PresetItemSpec,
   QueueEdit,
   QueueItem,
@@ -25,6 +23,7 @@ import type {
   UiConfig,
 } from './api/types';
 import { useBreakpoint } from './hooks/useBreakpoint';
+import { useConsoleLogs } from './hooks/useConsoleLogs';
 import { DEFAULT_UI_CONFIG, type TipId } from './guide/defaults';
 import {
   clearDismissedTipsInStorage,
@@ -66,6 +65,14 @@ const NAV_ITEMS: Array<{ key: PageKey; label: string; title: string }> = [
   { key: 'developer', label: '开发者', title: '开发者工作台' },
 ];
 
+function withQueueCount(device: Device, items: QueueItem[]): Device {
+  return {
+    ...device,
+    queue_length: items.length,
+    pending_count: items.reduce((count, item) => count + Number(item.status === 'pending'), 0),
+  };
+}
+
 const EMPTY_SCHEDULES: SchedulesState = {
   rules: [],
   foster: {
@@ -101,6 +108,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const [pairBusy, setPairBusy] = useState(false);
   const authBootstrap = useRef<Promise<AuthStatus> | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
+  const connectedRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
@@ -126,7 +134,9 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const [schedules, setSchedules] = useState<SchedulesState>(EMPTY_SCHEDULES);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [queuesByDevice, setQueuesByDevice] = useState<Record<string, QueueItem[]>>({});
-  const [logsByDevice, setLogsByDevice] = useState<Record<string, LogEntry[]>>({});
+  const currentQueues = useRef(queuesByDevice);
+  const queueRequests = useRef(new Map<string, symbol>());
+  const fallbackQueueRead = useRef<AbortController | null>(null);
 
   const [uiConfig, setUiConfig] = useState<UiConfig>(DEFAULT_UI_CONFIG);
   const [uiConfigLoaded, setUiConfigLoaded] = useState(false);
@@ -137,26 +147,11 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const [dismissedTips, setDismissedTips] = useState<Set<TipId>>(() => readDismissedTips());
   // On a phone the log is a full-screen sheet; restoring it open would hide 首页 on every visit.
   const [logsOpen, setLogsOpen] = useState<boolean>(() => !isPhone && readLogsOpenPreference());
-  const [screenshotVersions, setScreenshotVersions] = useState<Record<string, number>>({});
-  const [capturingId, setCapturingId] = useState<string | null>(null);
+  const [screenshotVersions, setScreenshotVersions] = useState<Record<string, string>>({});
+  const [screenshotErrors, setScreenshotErrors] = useState<Record<string, string>>({});
+  const capturesInFlight = useRef(new Set<string>());
+  const [capturingDevices, setCapturingDevices] = useState(() => new Set<string>());
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
-
-  const pendingLogs = useRef<Record<string, LogEntry[]>>({});
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const pending = pendingLogs.current;
-      pendingLogs.current = {};
-      if (Object.keys(pending).length === 0) return;
-      setLogsByDevice((prev) => {
-        const next = { ...prev };
-        for (const [id, entries] of Object.entries(pending)) {
-          next[id] = mergeLogEntries(next[id] ?? [], entries);
-        }
-        return next;
-      });
-    }, 100);
-    return () => clearInterval(timer);
-  }, []);
 
   const notify = useCallback(
     (msg: string, isError = false) => {
@@ -169,15 +164,33 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     [toast],
   );
 
+  const replaceQueues = useCallback((queues: Record<string, QueueItem[]>) => {
+    currentQueues.current = queues;
+    setQueuesByDevice(queues);
+  }, []);
+
+  const updateQueue = useCallback((deviceId: string, items: QueueItem[]) => {
+    replaceQueues({ ...currentQueues.current, [deviceId]: items });
+    setDevices((prev) => prev.map((device) => device.id === deviceId ? withQueueCount(device, items) : device));
+  }, [replaceQueues]);
+
   const refreshSnapshot = useCallback(async () => {
+    const previousQueues = currentQueues.current;
     try {
       const snap = await consoleApi.getSnapshot();
+      const queues = { ...snap.queues };
+      const nextDevices = snap.devices.map((device) => {
+        const current = currentQueues.current[device.id];
+        if (current === undefined || current === previousQueues[device.id]) return device;
+        queues[device.id] = current;
+        return withQueueCount(device, current);
+      });
       setLoadError('');
       setTasks(snap.tasks);
-      setDevices(snap.devices);
+      setDevices(nextDevices);
       setPresets(snap.presets);
       setSchedules(snap.schedules);
-      setQueuesByDevice(snap.queues ?? {});
+      replaceQueues(queues);
       setSelectedDeviceId((prev) =>
         snap.devices.some((d) => d.id === prev) ? prev : (snap.devices[0]?.id ?? ''),
       );
@@ -195,7 +208,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [replaceQueues]);
 
   const loadUiConfig = useCallback(async () => {
     try {
@@ -212,34 +225,33 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     }
   }, []);
 
-  const refreshDeviceData = useCallback(
-    async (deviceId: string) => {
-      if (!deviceId) return;
-      try {
-        const [queueRes, logsRes] = await Promise.all([
-          consoleApi.getQueue(deviceId),
-          consoleApi.getLogs(deviceId, { limit: 20000 }),
-        ]);
-        setQueuesByDevice((prev) => ({ ...prev, [deviceId]: queueRes.items }));
-        setLogsByDevice((prev) => ({
-          ...prev,
-          [deviceId]: mergeLogEntries(prev[deviceId] ?? [], logsRes.entries),
-        }));
-      } catch (err) {
-        if (getHttpStatus(err) === 401) {
-          setAuthState((prev) =>
-            prev
-              ? { ...prev, remote: true, paired: false, can_admin: false }
-              : { lan: true, remote: true, paired: false, can_admin: false },
-          );
-          setPairError('访问会话已失效或已在电脑端断开，请重新配对。');
-          return;
-        }
-        notify(formatActionableError(err, '加载设备队列与日志失败'), true);
-      }
-    },
-    [notify],
-  );
+  const reportDeviceReadFailure = useCallback((err: unknown, message: string) => {
+    if (getHttpStatus(err) === 401) {
+      setAuthState((prev) =>
+        prev
+          ? { ...prev, remote: true, paired: false, can_admin: false }
+          : { lan: true, remote: true, paired: false, can_admin: false },
+      );
+      setPairError('访问会话已失效或已在电脑端断开，请重新配对。');
+      return;
+    }
+    notify(`${message}。${formatActionableError(err)}`, true);
+  }, [notify]);
+
+  const refreshQueue = useCallback(async (deviceId: string, signal?: AbortSignal) => {
+    const request = Symbol();
+    const current = currentQueues.current[deviceId];
+    queueRequests.current.set(deviceId, request);
+    try {
+      const { items } = await consoleApi.getQueue(deviceId, signal);
+      // A newer read or snapshot already supplied this device's queue.
+      if (signal?.aborted || queueRequests.current.get(deviceId) !== request
+        || currentQueues.current[deviceId] !== current) return;
+      updateQueue(deviceId, items);
+    } finally {
+      if (queueRequests.current.get(deviceId) === request) queueRequests.current.delete(deviceId);
+    }
+  }, [updateQueue]);
 
   // Bootstrap auth status and auto-pair from ?pair= while immediately removing token from URL.
   useEffect(() => {
@@ -279,6 +291,10 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const isRemote = Boolean(authState?.remote);
   const isPaired = authState ? authState.paired : false;
   const canAdmin = authState ? authState.can_admin : true;
+  const { logsByDevice, history: logHistory, append: appendLog, applyBacklog,
+    reset: resetLogs, clear: clearLogs } = useConsoleLogs(
+    selectedDeviceId, authChecked && isPaired && page === 'home' && logsOpen,
+  );
 
   useEffect(() => {
     if (!authChecked || !isPaired) return;
@@ -287,9 +303,18 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   }, [authChecked, isPaired, refreshSnapshot, loadUiConfig]);
 
   useEffect(() => {
-    if (!authChecked || !isPaired || !selectedDeviceId) return;
-    void refreshDeviceData(selectedDeviceId);
-  }, [authChecked, isPaired, selectedDeviceId, refreshDeviceData]);
+    if (!authChecked || !isPaired || !selectedDeviceId || wsConnected) return;
+    const controller = new AbortController();
+    fallbackQueueRead.current = controller;
+    const { signal } = controller;
+    void refreshQueue(selectedDeviceId, signal).catch((error) => {
+      if (!signal.aborted) reportDeviceReadFailure(error, '加载设备队列失败');
+    });
+    return () => {
+      controller.abort();
+      if (fallbackQueueRead.current === controller) fallbackQueueRead.current = null;
+    };
+  }, [authChecked, isPaired, selectedDeviceId, wsConnected, refreshQueue, reportDeviceReadFailure]);
 
   // Auto-open first-run guide once when starting locally with zero configured devices.
   useEffect(() => {
@@ -319,7 +344,13 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   useEffect(() => {
     if (!authChecked || !isPaired) return;
     const disconnect = connectConsoleWs({
-      onStatusChange: setWsConnected,
+      logBacklog: false,
+      onStatusChange: (connected) => {
+        if (connected) fallbackQueueRead.current?.abort();
+        else if (connectedRef.current) resetLogs();
+        connectedRef.current = connected;
+        setWsConnected(connected);
+      },
       onUnauthorized: () => {
         setWsConnected(false);
         setAuthState({ lan: true, remote: true, paired: false, can_admin: false });
@@ -328,13 +359,14 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
       onEvent: (event: ConsoleWsEvent) => {
         switch (event.type) {
           case 'snapshot':
+            resetLogs();
             setLoading(false);
             setLoadError('');
             setTasks(event.tasks);
             setDevices(event.devices);
             setPresets(event.presets);
             setSchedules(event.schedules);
-            setQueuesByDevice(event.queues ?? {});
+            replaceQueues(event.queues ?? {});
             setSelectedDeviceId((prev) =>
               event.devices.some((d) => d.id === prev) ? prev : (event.devices[0]?.id ?? ''),
             );
@@ -370,38 +402,16 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             break;
 
           case 'queue_updated':
-            setQueuesByDevice((prev) => ({ ...prev, [event.device_id]: event.items }));
-            setDevices((prev) =>
-              prev.map((d) =>
-                d.id === event.device_id
-                  ? {
-                      ...d,
-                      queue_length: event.items.length,
-                      pending_count: event.items.filter((it) => it.status === 'pending').length,
-                    }
-                  : d,
-              ),
-            );
+            updateQueue(event.device_id, event.items);
             break;
 
           case 'log_backlog':
-            pendingLogs.current[event.device_id] = [];
-            setLogsByDevice((prev) => ({
-              ...prev,
-              [event.device_id]: mergeLogEntries(
-                event.replace ? [] : (prev[event.device_id] ?? []),
-                event.entries,
-              ),
-            }));
+            applyBacklog(event.device_id, event.entries, Boolean(event.replace));
             break;
 
-          case 'log': {
-            const entries = pendingLogs.current[event.device_id] ?? [];
-            entries.push(event.entry);
-            if (entries.length > 20000) entries.shift();
-            pendingLogs.current[event.device_id] = entries;
+          case 'log':
+            appendLog(event.device_id, event.entry);
             break;
-          }
 
           case 'task_finished':
             if (event.item.status === 'done' || event.item.status === 'failed') {
@@ -422,12 +432,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
           case 'schedule_fired':
             notify(`定时计划已触发：${event.name}`);
             void refreshSnapshot();
-            void consoleApi
-              .getQueue(event.device_id)
-              .then((res) => {
-                setQueuesByDevice((prev) => ({ ...prev, [event.device_id]: res.items }));
-              })
-              .catch(() => {});
             break;
 
           case 'schedule_missed':
@@ -453,7 +457,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
       },
     });
     return disconnect;
-  }, [authChecked, isPaired, notify, refreshSnapshot]);
+  }, [appendLog, applyBacklog, authChecked, isPaired, notify, refreshSnapshot, replaceQueues, resetLogs, updateQueue]);
 
   const updateProgress = (next: GuideProgress) => {
     setGuideProgress(next);
@@ -556,31 +560,42 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     times: number | null,
     options?: Record<string, unknown>,
   ) => {
-    await runDeviceOp(deviceId, async () => {
-      await consoleApi.enqueue(deviceId, { task, times, options });
-      await refreshDeviceData(deviceId);
+    setBusyDeviceId(deviceId);
+    try {
+      const { item } = await consoleApi.enqueue(deviceId, { task, times, options });
+      // The queue event also covers plans that expand into several items.
+      if (!currentQueues.current[deviceId]?.some((row) => row.id === item?.id)) {
+        try {
+          await refreshQueue(deviceId);
+        } catch (error) {
+          reportDeviceReadFailure(error, '任务已加入，队列暂未刷新');
+          return;
+        }
+      }
       notify('已加入任务队列');
-    });
+    } finally {
+      setBusyDeviceId(null);
+    }
   };
 
   const handleReorderQueue = async (deviceId: string, orderedIds: string[]) => {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.reorderQueue(deviceId, orderedIds);
-      setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      updateQueue(deviceId, res.items);
     });
   };
 
   const handleRemoveQueueItem = async (deviceId: string, itemId: string) => {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.removeQueueItem(deviceId, itemId);
-      setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      updateQueue(deviceId, res.items);
     });
   };
 
   const handleRetryQueueItem = async (deviceId: string, itemId: string) => {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.retryQueueItem(deviceId, itemId);
-      setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      updateQueue(deviceId, res.items);
       await consoleApi.controlDevice(deviceId, 'start');
       await refreshSnapshot();
       notify('任务已重新排队运行');
@@ -591,7 +606,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     setBusyDeviceId(deviceId);
     try {
       const res = await consoleApi.updateQueueItem(deviceId, itemId, patch);
-      setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      updateQueue(deviceId, res.items);
       notify('队列任务已修改');
     } finally { setBusyDeviceId(null); }
   };
@@ -600,7 +615,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     setBusyDeviceId(deviceId);
     try {
       const res = await consoleApi.repeatQueue(deviceId, itemIds, rounds);
-      setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      updateQueue(deviceId, res.items);
       try {
         await consoleApi.controlDevice(deviceId, 'start');
         await refreshSnapshot();
@@ -612,7 +627,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const handleEndQueueLoops = async (deviceId: string) => {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.endQueueLoops(deviceId);
-      setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      updateQueue(deviceId, res.items);
       notify('当前轮结束后不再循环');
     });
   };
@@ -620,14 +635,14 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const handleClearQueue = async (deviceId: string, onlyFinished: boolean) => {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.clearQueue(deviceId, onlyFinished);
-      setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      updateQueue(deviceId, res.items);
     });
   };
 
   const handleApplyPreset = async (deviceId: string, presetId: string) => {
     await runDeviceOp(deviceId, async () => {
       const res = await consoleApi.applyPreset(deviceId, presetId);
-      setQueuesByDevice((prev) => ({ ...prev, [deviceId]: res.items }));
+      updateQueue(deviceId, res.items);
       notify('方案已加入队列');
     });
   };
@@ -653,31 +668,36 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
   const handleCaptureScreenshot = useCallback(
     async (deviceId: string) => {
-      setCapturingId(deviceId);
+      const requests = capturesInFlight.current;
+      if (requests.has(deviceId)) return;
+      requests.add(deviceId);
+      setCapturingDevices(new Set(requests));
+      let error = '';
       try {
-        const res = await consoleApi.captureScreenshot(deviceId);
+        const res = await consoleApi.captureScreenshot(deviceId, true);
         if (res.captured) {
-          setScreenshotVersions((prev) => ({ ...prev, [deviceId]: Date.now() }));
+          setScreenshotVersions((prev) => prev[deviceId] === res.captured_at
+            ? prev : { ...prev, [deviceId]: res.captured_at });
           setDevices((prev) => prev.map((device) => device.id === deviceId ? {
             ...device, worker: { ...device.worker, has_screenshot: true, last_screenshot_at: res.captured_at },
           } : device));
         } else {
-          notify(formatActionableError(res.reason || res.message, '暂时无法获取画面，请稍后重试。'));
+          error = formatActionableError(res.reason || res.message, '暂时无法获取画面，请稍后重试。');
         }
       } catch (err) {
-        notify(formatActionableError(err, '刷新画面失败'), true);
+        error = formatActionableError(err, '刷新画面失败');
       } finally {
-        setCapturingId((curr) => (curr === deviceId ? null : curr));
+        setScreenshotErrors((prev) => (prev[deviceId] ?? '') === error ? prev : { ...prev, [deviceId]: error });
+        requests.delete(deviceId);
+        setCapturingDevices(new Set(requests));
       }
     },
-    [notify],
+    [],
   );
 
   const handleClearLogs = async (deviceId: string) => {
     try {
-      await consoleApi.clearLogs(deviceId);
-      pendingLogs.current[deviceId] = [];
-      setLogsByDevice((prev) => ({ ...prev, [deviceId]: [] }));
+      await clearLogs(deviceId);
     } catch (err) {
       notify(formatActionableError(err), true);
     }
@@ -880,13 +900,15 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 presets={presets}
                 queuesByDevice={queuesByDevice}
                 logsByDevice={logsByDevice}
+                logHistory={logHistory}
                 uiConfig={uiConfig}
                 dismissedTips={dismissedTips}
                 onDismissTip={handleDismissTip}
                 logsOpen={logsOpen}
                 onLogsOpenChange={handleLogsOpenChange}
                 screenshotVersions={screenshotVersions}
-                capturingId={capturingId}
+                screenshotErrors={screenshotErrors}
+                capturingId={selectedDevice && capturingDevices.has(selectedDevice.id) ? selectedDevice.id : null}
                 busyDeviceId={busyDeviceId}
                 isPhone={isPhone}
                 canAdmin={canAdmin}

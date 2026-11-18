@@ -393,8 +393,8 @@ def create_app(
         return {'results': _call(resolved_service.skip_all)}
 
     @app.post('/api/devices/{device_id}/screenshot/capture')
-    def capture_screenshot(device_id: str) -> dict[str, Any]:
-        return _call(resolved_service.capture_screenshot, device_id)
+    def capture_screenshot(device_id: str, use_task_frame: bool = Query(False)) -> dict[str, Any]:
+        return _call(resolved_service.capture_screenshot, device_id, use_task_frame=use_task_frame)
 
     @app.get('/api/devices/{device_id}/screenshot')
     def get_screenshot(device_id: str) -> Response:
@@ -551,7 +551,9 @@ def create_app(
         return _call(resolved_service.save_ui_config, payload)
 
     @app.websocket('/api/ws')
-    async def websocket_endpoint(websocket: WebSocket, device_id: str | None = Query(default=None)) -> None:
+    async def websocket_endpoint(
+        websocket: WebSocket, device_id: str | None = Query(default=None), log_backlog: bool = Query(True),
+    ) -> None:
         origin = websocket.headers.get('origin')
         if not is_allowed_origin(origin, host_header=websocket.headers.get('host'), lan=resolved_lan,
                                  scheme=websocket.url.scheme):
@@ -571,6 +573,8 @@ def create_app(
             async def send_snapshot() -> None:
                 snapshot = resolved_service.snapshot()
                 await websocket.send_json({'type': 'snapshot', **snapshot})
+                if not log_backlog:
+                    return
                 ids = [device_id] if device_id else [dev['id'] for dev in snapshot['devices']]
                 for dev_id in ids:
                     backlog = resolved_service.log_store.query(dev_id, limit=20000)

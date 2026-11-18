@@ -1,6 +1,7 @@
 import { copyText } from '../utils/clipboard';
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
@@ -9,6 +10,7 @@ import { Download, SlidersHorizontal } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import { FeedbackButton } from './FeedbackButton';
 import type { LogEntry } from '../api/types';
+import type { LogHistoryState } from '../hooks/useConsoleLogs';
 
 export const LOG_ROW_HEIGHT = 24;
 const OVERSCAN_ROWS = 10;
@@ -26,6 +28,7 @@ export interface LogFocus {
 export interface VirtualizedLogPaneProps {
   deviceId: string;
   entries: LogEntry[];
+  history?: LogHistoryState;
   onClear?: () => void;
   isPhone?: boolean;
   focus?: LogFocus;
@@ -52,6 +55,7 @@ function formatTime(ts: string): string {
 export function VirtualizedLogPane({
   deviceId,
   entries,
+  history,
   onClear,
   isPhone = false,
   focus,
@@ -292,7 +296,8 @@ export function VirtualizedLogPane({
     </Fragment>
   );
 
-  const countBadge = <Badge
+  const awaitingHistory = history?.loaded === false;
+  const countBadge = !awaitingHistory && <Badge
     label={hasActiveFilter ? `${filtered.length} / ${scopedEntries.length} 条` : `${scopedEntries.length} 条`}
     variant="neutral"
   />;
@@ -431,6 +436,13 @@ export function VirtualizedLogPane({
         </div>
       )}
 
+      {awaitingHistory && (
+        history.error
+          ? <Banner status="error" role="alert" title="历史日志读取失败" description={history.error}
+              endContent={<Button label="重试读取" size="sm" variant="secondary" onClick={history.onRetry} />} />
+          : <p className="console-muted log-history-loading" role="status">正在读取历史日志…</p>
+      )}
+
       <div
         ref={viewportRef}
         className={`console-log-viewport${isPhone ? ' is-phone' : ''}`}
@@ -439,7 +451,7 @@ export function VirtualizedLogPane({
         onScroll={handleScroll}
       >
         {filtered.length === 0 ? (
-          <div style={{ padding: 24, textAlign: 'center', opacity: 0.65 }}>
+          !awaitingHistory && <div style={{ padding: 24, textAlign: 'center', opacity: 0.65 }}>
             {scopedEntries.length === 0 ? (runFilter ? '暂无本次运行的实时日志' : '暂无任务日志') : '暂无匹配日志'}
           </div>
         ) : isPhone ? (

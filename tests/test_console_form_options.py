@@ -28,6 +28,7 @@ def _accepted(section: str, field: str, candidates: list[str]) -> list[str]:
 @pytest.mark.parametrize('name, section, field, universe', [
     ('PERSONAL_STRATEGY_OPTIONS', 'personal', 'strategy', ['auto', 'off', 'keep', 'drop', 'normal']),
     ('EXPLORATION_FODDER_OPTIONS', 'exploration', 'fodder', ['off', 'n', 'material', 'normal', 'white']),
+    ('FOSTER_STRATEGY_OPTIONS', 'foster', 'strategy', ['all_cards', 'taiko_only', 'douyu_only', 'off']),
 ])
 def test_form_options_are_exactly_what_the_back_end_accepts(name, section, field, universe):
     offered = _options(name)
@@ -38,6 +39,8 @@ def test_form_options_are_exactly_what_the_back_end_accepts(name, section, field
 @pytest.mark.parametrize('pattern, section, field', [
     (r"strVal\(personalSec, 'strategy', '([^']+)'\)", 'personal', 'strategy'),
     (r"strVal\(explorationSec, 'fodder', '([^']+)'\)", 'exploration', 'fodder'),
+    (r"strVal\(fosterSec, 'strategy', '([^']+)'\)", 'foster', 'strategy'),
+    (r"numVal\(fosterSec, 'max_pages', (\d+)\)", 'foster', 'max_pages'),
     (r"boolVal\(guardSec, 'auto_login', (\w+)\)", 'guards', 'auto_login'),
     (r"boolVal\(guardSec, 'auto_confirm_kicked', (\w+)\)", 'guards', 'auto_confirm_kicked'),
     (r"boolVal\(guardSec, 'restart_on_disconnect', (\w+)\)", 'guards', 'restart_on_disconnect'),

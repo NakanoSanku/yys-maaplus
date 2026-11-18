@@ -118,8 +118,8 @@ export const consoleApi = {
       method: 'DELETE',
     }),
 
-  getQueue: (deviceId: string) =>
-    requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/queue`),
+  getQueue: (deviceId: string, signal?: AbortSignal) =>
+    requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/queue`, { signal }),
 
   enqueue: (
     deviceId: string,
@@ -197,9 +197,9 @@ export const consoleApi = {
   controlGlobal: (action: 'start' | 'pause' | 'resume' | 'stop' | 'skip') =>
     requestJson<Record<string, unknown>>(`/api/global/${action}`, { method: 'POST' }),
 
-  captureScreenshot: (deviceId: string) =>
+  captureScreenshot: (deviceId: string, useTaskFrame = false) =>
     requestJson<ScreenshotCaptureResult>(
-      `/api/devices/${encodeURIComponent(deviceId)}/screenshot/capture`,
+      `/api/devices/${encodeURIComponent(deviceId)}/screenshot/capture${useTaskFrame ? '?use_task_frame=true' : ''}`,
       { method: 'POST' },
     ),
 
@@ -209,6 +209,7 @@ export const consoleApi = {
   getLogs: (
     deviceId: string,
     params?: { after_seq?: number; limit?: number; level?: string; task?: string; search?: string; run_id?: string },
+    signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     if (params?.after_seq !== undefined) qs.set('after_seq', String(params.after_seq));
@@ -220,6 +221,7 @@ export const consoleApi = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return requestJson<{ entries: LogEntry[] }>(
       `/api/devices/${encodeURIComponent(deviceId)}/logs${suffix}`,
+      { signal },
     );
   },
 
@@ -333,6 +335,7 @@ export const consoleApi = {
 };
 
 export interface WsConnectionHandlers {
+  logBacklog?: boolean;
   onEvent: (event: ConsoleWsEvent) => void;
   onStatusChange?: (connected: boolean) => void;
   onUnauthorized?: () => void;
@@ -358,7 +361,8 @@ export function connectConsoleWs(handlers: WsConnectionHandlers): () => void {
   const open = () => {
     if (closedByUser) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/api/ws`);
+    const query = handlers.logBacklog === false ? '?log_backlog=false' : '';
+    const ws = new WebSocket(`${proto}//${window.location.host}/api/ws${query}`);
     socket = ws;
 
     ws.onopen = () => {

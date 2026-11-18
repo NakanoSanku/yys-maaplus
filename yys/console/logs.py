@@ -159,7 +159,7 @@ class DeviceLogStore:
                 buf = deque(maxlen=self._max_entries)
                 self._buffers[device_id] = buf
             buf.append(entry)
-        self._broadcaster.publish({'type': 'log', 'device_id': device_id, 'entry': entry})
+            self._broadcaster.publish({'type': 'log', 'device_id': device_id, 'entry': entry})
         return entry
 
     def query(
@@ -211,6 +211,9 @@ class DeviceLogStore:
             buf = self._buffers.get(device_id)
             if buf is not None:
                 buf.clear()
+            # Serialize this replacement with append events for every subscribed console.
+            self._broadcaster.publish({'type': 'log_backlog', 'device_id': device_id,
+                                       'entries': [], 'replace': True})
 
 
 @contextmanager

@@ -586,12 +586,21 @@ class Settings:
             raise ValueError('awakening.difficulty 必须为 1..10')
 
 
-def load(path: Path | str | None = None):
+def load(path: Path | str | None = None) -> Settings:
     path = Path(path) if path is not None else Path('config.toml')
     if not path.exists():
         raise ValueError(f'配置文件不存在: {path}；请复制 config.example.toml')
     try:
-        data = tomllib.loads(path.read_text(encoding='utf-8-sig'))
+        text = path.read_text(encoding='utf-8')
+    except UnicodeError as exc:
+        raise ValueError(f'{path}: {exc}') from exc
+    return parse_toml(text, source=path)
+
+
+def parse_toml(text: str, *, source: Path | str) -> Settings:
+    """Validate TOML text and attach its source to any error."""
+    try:
+        data = tomllib.loads(text.removeprefix('\ufeff'))
         defaults = Settings()
         unknown = set(data) - {f.name for f in fields(Settings) if f.init}
         if unknown:
@@ -623,4 +632,4 @@ def load(path: Path | str | None = None):
             f'{section}.{key}' for section, values in data.items() for key in values))
         return settings
     except (ValueError, TypeError) as exc:
-        raise ValueError(f'{path}: {exc}') from exc
+        raise ValueError(f'{source}: {exc}') from exc

@@ -85,6 +85,41 @@ body,
   font-size: 0.8125rem;
 }
 
+.config-target,
+.config-form,
+.config-group,
+.config-actions {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.config-target {
+  grid-template-columns: minmax(0, 280px) auto;
+  align-items: center;
+}
+
+.config-target-select {
+  min-width: 0;
+}
+
+.config-file-meta .console-mono {
+  overflow-wrap: anywhere;
+}
+
+.config-form {
+  gap: 16px;
+}
+
+.config-group h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.config-actions > button {
+  justify-self: end;
+}
+
 .field-label {
   font-size: 0.8125rem;
   font-weight: 500;
@@ -461,6 +496,47 @@ body,
   border-color: rgba(37, 99, 235, 0.6);
 }
 
+.screenshot-click-area:focus-visible {
+  outline: 2px solid var(--color-primary, #2563eb);
+  outline-offset: 2px;
+}
+
+.screenshot-preview-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.screenshot-preview-status {
+  min-width: 0;
+}
+
+.screenshot-preview-toolbar .screenshot-preview-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.screenshot-preview-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.screenshot-preview-actions button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.screenshot-error {
+  margin: 0 0 8px;
+  color: var(--color-danger, #b91c1c);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
 .screenshot-img {
   width: 100%;
   height: 100%;
@@ -773,6 +849,12 @@ body,
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.log-history-loading {
+  margin: 0;
+  padding: 8px 12px;
+  text-align: center;
 }
 
 .console-log-viewport {
@@ -1360,20 +1442,25 @@ body,
   display: block;
 }
 
+.screenshot-fullscreen-content {
+  height: 100%;
+  min-height: 0;
+}
+
 .screenshot-fullscreen-stage {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  position: relative;
   width: 100%;
-  min-height: 60vh;
+  height: 100%;
+  min-height: 0;
   background: #090d16;
-  border-radius: 10px;
   overflow: hidden;
 }
 
 .screenshot-fullscreen-img {
-  max-width: 100%;
-  max-height: calc(100vh - 180px);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   display: block;
 }
@@ -1383,6 +1470,13 @@ body,
   justify-content: flex-end;
   gap: 8px;
   width: 100%;
+}
+
+@media (max-width: 767px) {
+  .screenshot-fullscreen-footer > button {
+    flex: 1 1 0;
+    min-height: 44px;
+  }
 }
 
 /* Fullscreen dialog inner sticky search + scroll list */
@@ -1858,6 +1952,87 @@ body,
   .home-stack {
     max-width: 100%;
     overflow-x: clip;
+  }
+
+  .config-editor {
+    gap: 12px;
+  }
+
+  .settings-heading {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .config-editor .console-title {
+    font-size: 1.0625rem;
+  }
+
+  .config-target {
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  .config-sections {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+    padding: 3px;
+    border-radius: 10px;
+    background: rgba(128, 128, 128, 0.12);
+  }
+
+  .config-sections > button {
+    min-width: 0;
+    min-height: 44px;
+    padding: 4px 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+
+  .config-sections > button[aria-pressed='true'] {
+    border-color: rgba(128, 128, 128, 0.24);
+    background: var(--color-surface, #fff);
+    font-weight: 600;
+  }
+
+  .config-sections > button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+  }
+
+  .config-form {
+    gap: 12px;
+  }
+
+  .config-editor [role='combobox'],
+  .config-editor .barrier-card-order-row button {
+    min-height: 44px;
+  }
+
+  .config-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding: 8px 0;
+    background: var(--color-surface, #fff);
+  }
+
+  .config-actions > button {
+    width: 100%;
+  }
+
+  [data-theme='dark'] .config-actions,
+  [data-theme='dark'] .config-sections > button[aria-pressed='true'] {
+    background: var(--color-surface, #171717);
   }
 
   .quick-actions-grid {

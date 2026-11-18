@@ -4,6 +4,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { ChevronDown, Maximize2, Monitor, MonitorSmartphone, RefreshCw, ScrollText } from 'lucide-react';
 import { consoleApi } from '../api/client';
@@ -25,6 +26,7 @@ import type { LogFocus } from '../components/VirtualizedLogPane';
 import { ContextualTip } from '../guide/ContextualTip';
 import type { TipId } from '../guide/defaults';
 import { useBreakpoint } from '../hooks/useBreakpoint';
+import type { LogHistoryState } from '../hooks/useConsoleLogs';
 const LazyMultiDeviceOverview = lazy(() => import('../components/MultiDeviceOverview'));
 
 const LazyLogPane = lazy(() => import('../components/VirtualizedLogPane'));
@@ -40,12 +42,14 @@ export interface HomeViewProps {
   presets: QueuePreset[];
   queuesByDevice: Record<string, QueueItem[]>;
   logsByDevice: Record<string, LogEntry[]>;
+  logHistory?: LogHistoryState;
   uiConfig: UiConfig;
   dismissedTips: Set<TipId>;
   onDismissTip: (tipId: TipId) => void;
   logsOpen: boolean;
   onLogsOpenChange: (open: boolean) => void;
-  screenshotVersions: Record<string, number>;
+  screenshotVersions: Record<string, string>;
+  screenshotErrors?: Record<string, string>;
   capturingId: string | null;
   busyDeviceId: string | null;
   isPhone?: boolean;
@@ -93,12 +97,14 @@ export function HomeView({
   presets,
   queuesByDevice,
   logsByDevice,
+  logHistory,
   uiConfig,
   dismissedTips,
   onDismissTip,
   logsOpen,
   onLogsOpenChange,
   screenshotVersions,
+  screenshotErrors,
   capturingId,
   busyDeviceId,
   isPhone: isPhoneProp,
@@ -207,15 +213,15 @@ export function HomeView({
     if (!open) setLogFocus(undefined);
     onLogsOpenChange(open);
   };
-  const cacheKey =
-    screenshotVersions[activeDevice.id] ?? snapshot.last_screenshot_at ?? 'init';
+  const updatedAt = screenshotVersions[activeDevice.id] ?? snapshot.last_screenshot_at;
   const showScreenshotImg =
     snapshot.has_screenshot || Boolean(screenshotVersions[activeDevice.id]);
   const isBusy = busyDeviceId === activeDevice.id;
   const isCapturing = capturingId === activeDevice.id;
-  const screenshotUrl = consoleApi.screenshotUrl(activeDevice.id, cacheKey);
-  const lastUpdatedText = snapshot.last_screenshot_at
-    ? `最近更新：${formatShortTime(snapshot.last_screenshot_at)}`
+  const screenshotUrl = consoleApi.screenshotUrl(activeDevice.id, updatedAt || 'init');
+  const screenshotError = isCapturing ? '' : (screenshotErrors?.[activeDevice.id] ?? '');
+  const lastUpdatedText = updatedAt
+    ? `最近更新 ${formatShortTime(updatedAt)}`
     : '点击画面即可抓取最新截图';
 
   // Ensure at most one contextual tip renders at a time across every breakpoint.
@@ -260,7 +266,18 @@ export function HomeView({
       longPressTriggeredRef.current = false;
       return;
     }
-    void onCaptureScreenshot(activeDevice.id);
+    if (isPhone && showScreenshotImg) {
+      setFullscreenShotOpen(true);
+    } else {
+      void onCaptureScreenshot(activeDevice.id);
+    }
+  };
+
+  const togglePhonePreview = () => {
+    setPhonePreviewOpen(!phonePreviewOpen);
+    if (!phonePreviewOpen && !showScreenshotImg && !isCapturing) {
+      void onCaptureScreenshot(activeDevice.id);
+    }
   };
 
   const startTip = activeTipId === 'start_button' && (
@@ -323,14 +340,29 @@ export function HomeView({
 
   const screenshotCard = (
     <Card padding={isPhone ? 3 : 4} variant="default" data-testid="screenshot-card">
-      <div className="panel-header-row">
-        <div>
+      <div className={isPhone ? 'screenshot-preview-toolbar' : 'panel-header-row'}>
+        <div className="screenshot-preview-status">
           {!isPhone && <h3 className="panel-title">画面预览</h3>}
           {showScreenshotImg && <span className="console-muted">{lastUpdatedText}</span>}
+          {isPhone && autoRefreshScreen && <span className="console-muted">自动刷新中</span>}
         </div>
-        <div className="console-inline-gap">
-          {autoRefreshScreen && <Badge label="自动刷新中" variant="info" />}
-          {showScreenshotImg && (
+        <div className={isPhone ? 'screenshot-preview-actions' : 'console-inline-gap'}>
+          {!isPhone && autoRefreshScreen && <Badge label="自动刷新中" variant="info" />}
+          {isPhone && (
+            <IconButton
+              label={isCapturing ? '正在刷新画面' : '刷新画面'}
+              size="md"
+              variant="ghost"
+              icon={<RefreshCw size={18} />}
+              isDisabled={isCapturing}
+              onClick={() => void onCaptureScreenshot(activeDevice.id)}
+            />
+          )}
+          {isPhone && showScreenshotImg && (
+            <IconButton label="全屏查看" icon={<Maximize2 size={18} />} size="md" variant="ghost"
+              onClick={() => setFullscreenShotOpen(true)} />
+          )}
+          {!isPhone && showScreenshotImg && (
             <Button
               label="全屏查看"
               variant="ghost"
@@ -344,16 +376,15 @@ export function HomeView({
             variant="ghost"
             size="sm"
             items={[
-              {
+              ...(!isPhone ? [{
                 label: '立即刷新画面',
                 isDisabled: isCapturing,
                 onClick: () => void onCaptureScreenshot(activeDevice.id),
-              },
-              {
+              }, {
                 label: '全屏查看',
                 isDisabled: !showScreenshotImg,
                 onClick: () => setFullscreenShotOpen(true),
-              },
+              }] : []),
               {
                 label: autoRefreshScreen ? '关闭自动刷新' : '开启自动刷新（5 秒）',
                 onClick: () => setAutoRefreshScreen((v) => !v),
@@ -363,17 +394,18 @@ export function HomeView({
         </div>
       </div>
 
+      {screenshotError && !fullscreenShotOpen && <p className="screenshot-error" role="alert">{screenshotError}</p>}
       <button
         type="button"
         className={`screenshot-click-area${isPhone ? ' is-phone' : ''}`}
-        disabled={isCapturing}
+        disabled={isCapturing && (!isPhone || !showScreenshotImg)}
         onClick={handleScreenshotClick}
         onPointerDown={handleScreenshotPointerDown}
         onPointerMove={handleScreenshotPointerMove}
         onPointerUp={clearLongPress}
         onPointerLeave={clearLongPress}
         onPointerCancel={clearLongPress}
-        aria-label="点击刷新游戏画面"
+        aria-label={isPhone && showScreenshotImg ? '全屏查看游戏画面' : '点击刷新游戏画面'}
       >
         {showScreenshotImg ? (
           <img
@@ -412,7 +444,7 @@ export function HomeView({
               className="mobile-workspace-tool"
               aria-controls="phone-game-preview"
               aria-expanded={phonePreviewOpen}
-              onClick={() => setPhonePreviewOpen((open) => !open)}
+              onClick={togglePhonePreview}
             >
               <Monitor size={18} aria-hidden="true" />
               <span>画面预览</span>
@@ -425,7 +457,8 @@ export function HomeView({
             >
               <ScrollText size={18} aria-hidden="true" />
               <span>查看日志</span>
-              {logs.length > 0 && <span className="mobile-tool-count" aria-label={`${logs.length} 条`}>{logs.length}</span>}
+              {logHistory?.loaded !== false && logs.length > 0 &&
+                <span className="mobile-tool-count" aria-label={`${logs.length} 条`}>{logs.length}</span>}
             </button>
           </div>
           <div id="phone-game-preview" hidden={!phonePreviewOpen}>
@@ -435,13 +468,14 @@ export function HomeView({
           {queuePanelElement}
 
           {logsOpen && (
-            <Suspense fallback={null}>
+            <Suspense fallback={<p className="console-muted" role="status">正在打开日志…</p>}>
               <LazyMobileLogDrawer
                 isOpen={logsOpen}
                 onOpenChange={changeLogsOpen}
                 key={activeDevice.id}
                 deviceId={activeDevice.id}
                 entries={logs}
+                history={logHistory}
                 focus={activeLogFocus}
                 onClear={() => void onClearLogs(activeDevice.id)}
               />
@@ -461,7 +495,7 @@ export function HomeView({
                 trigger={
                   <div className="logs-collapsible-trigger">
                     <strong>查看日志</strong>
-                    {!logsOpen && <Badge label={`${logs.length} 条`} variant="neutral" />}
+                    {!logsOpen && logHistory?.loaded !== false && <Badge label={`${logs.length} 条`} variant="neutral" />}
                   </div>
                 }
                 isOpen={logsOpen}
@@ -488,6 +522,7 @@ export function HomeView({
                         key={activeDevice.id}
                         deviceId={activeDevice.id}
                         entries={logs}
+                        history={logHistory}
                         focus={activeLogFocus}
                         onClear={() => void onClearLogs(activeDevice.id)}
                       />
@@ -509,6 +544,7 @@ export function HomeView({
             imageUrl={screenshotUrl}
             deviceName={activeDevice.name}
             lastUpdatedText={lastUpdatedText}
+            error={screenshotError}
             isCapturing={isCapturing}
             onRefresh={() => void onCaptureScreenshot(activeDevice.id)}
           />

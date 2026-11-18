@@ -75,8 +75,10 @@ def read_card(tick, slot, card_type, *, running=False):
     elif name != card_type:
         return None
     hours = None if running else read_number(tick, CARDS, slot + '时长', r'([1-9]\d?)小时')
+    if not running and hours is None:
+        return None
     experience = read_number(tick, CARDS, slot + '经验', '式神经验' + RATE_SUFFIX)
-    if (not running and hours is None) or experience is None:
+    if experience is None:
         return None
     bonus = None
     if card_type in HOURLY_BONUSES:
@@ -180,10 +182,12 @@ class BarrierCardHandler(Handler):
             if not seen(tick, CARDS, filter_selected) or seen(tick, CARDS, '卡种菜单'):
                 return None
             quantity = read_number(tick, CARDS, '库存数量', r'(\d{1,5})/10000')
-            if quantity or read_card(tick, '首项', card_type):
+            if quantity:
                 return True
             if quantity == 0 and not seen(tick, CARDS, '首项时长'):
                 return False
+            if read_card(tick, '首项', card_type):
+                return True
             return None
 
         if not (yield from wait_stable(s, has_stock, f'{card_type}库存')):

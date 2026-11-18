@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -16,6 +17,7 @@ import {
   TASK_GROUP_LABELS,
   TASK_GROUP_ORDER,
   classifyTaskGroup,
+  formatActionableError,
   getTaskStartHint,
   type TaskGroupKey,
 } from '../utils/labels';
@@ -66,6 +68,7 @@ export function QueueDialogs({
   const [countOptions, setCountOptions] = useState<{ task: string; value: number; byConfig: boolean; invalid: boolean } | null>(null);
   const [showTaskSettings, setShowTaskSettings] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [addError, setAddError] = useState('');
   const [presetName, setPresetName] = useState('');
   const [presetRounds, setPresetRounds] = useState(1);
   const pickerContent = useRef<HTMLDivElement>(null);
@@ -85,6 +88,7 @@ export function QueueDialogs({
     setCardTypes(null);
     setCountOptions(null);
     setShowTaskSettings(false);
+    setAddError('');
     browseScroll.current = null;
   }, [addOpen]);
 
@@ -161,17 +165,21 @@ export function QueueDialogs({
   };
 
   const pickTask = (task: TaskCatalogEntry) => {
+    setAddError('');
     setSelectedKey(task.key);
     if (isPhone && hasTaskSettings(task)) openTaskSettings();
   };
 
   const handleConfirmAdd = async () => {
     if (!selectedTask || !validCount || submitting) return;
+    setAddError('');
     setSubmitting(true);
     try {
       const targetTimes = needsCount ? (count.byConfig ? null : count.value) : 1;
       await onEnqueue(selectedTask.key, targetTimes, barrierCardOptions(selectedTask.card_types, cardTypes));
       onAddOpenChange(false);
+    } catch (error) {
+      setAddError(formatActionableError(error, '请检查任务队列后重试。'));
     } finally {
       setSubmitting(false);
     }
@@ -210,16 +218,22 @@ export function QueueDialogs({
     </small>
   );
   const confirmAdd = (
-    <Button label={submitting ? '加入中…' : opensSettings ? '设置任务' : '加入队列'} variant="primary"
+    <Button label={submitting ? '加入中…' : opensSettings ? '设置任务' : addError ? '重试加入' : '加入队列'} variant="primary"
       isDisabled={submitting || !selectedTask || (!opensSettings && !validCount)}
       onClick={opensSettings ? openTaskSettings : () => void handleConfirmAdd()} />
   );
+  const errorNotice = addError && (
+    <Banner status="error" role="alert" title="无法确认入队" description={addError} />
+  );
+  const changeAddOpen = (open: boolean) => {
+    if (!submitting) onAddOpenChange(open);
+  };
 
   return (
     <>
       <Dialog
         isOpen={addOpen}
-        onOpenChange={onAddOpenChange}
+        onOpenChange={changeAddOpen}
         variant={isPhone ? 'fullscreen' : 'standard'}
         width={isPhone ? undefined : '640px'}
         maxHeight={isPhone ? undefined : '85vh'}
@@ -240,7 +254,7 @@ export function QueueDialogs({
                 onClick={() => setShowTaskSettings(false)}
               />
             )}
-            onOpenChange={onAddOpenChange}
+            onOpenChange={changeAddOpen}
             hasDivider
           />}
           content={
@@ -327,6 +341,7 @@ export function QueueDialogs({
             <LayoutFooter hasDivider>
               {isPhone ? (
                 <div className="task-picker-phone-footer">
+                  {errorNotice}
                   {!configuringTask && selectedTask && <div className="task-picker-selection" aria-live="polite">
                     <strong>{selectedTask.name}</strong>
                     {!opensSettings && !selectedTask.enabled_by_default && <small>{DISABLED_REASON}</small>}
@@ -334,6 +349,7 @@ export function QueueDialogs({
                   {confirmAdd}
                 </div>
               ) : <div className="task-picker-footer">
+                {errorNotice}
                 {countFields}
                 <div className="task-picker-footer-row">
                   <div className="task-picker-selection" aria-live="polite">

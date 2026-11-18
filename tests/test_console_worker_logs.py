@@ -83,9 +83,11 @@ def test_worker_pausing_paused_stop_skip_and_screenshot_sync(tmp_path, monkeypat
     entered_tick = threading.Event()
     release_tick = threading.Event()
     yys_logger = logging.getLogger('yys.test_worker')
+    runtimes = []
 
     def app_builder(*, device, settings, debug_images, trace):
         rt = _FakeRuntime(trace=trace)
+        runtimes.append(rt)
         return App.from_runtime(rt, trace=trace)
 
     handlers: dict[str, SimpleNamespace] = {}
@@ -144,6 +146,21 @@ def test_worker_pausing_paused_stop_skip_and_screenshot_sync(tmp_path, monkeypat
         assert busy_cap['skipped'] is True
         assert busy_cap['reason'] == 'tick_busy'
 
+        # The home preview sees the frame used by the blocked tick and encodes it once.
+        encode = worker_mod.encode_screenshot_png
+        encoded = []
+
+        def count_encoding(image):
+            encoded.append(image)
+            return encode(image)
+
+        monkeypatch.setattr(worker_mod, 'encode_screenshot_png', count_encoding)
+        reads = runtimes[0].screenshot_calls
+        preview = svc.capture_screenshot(dev['id'], use_task_frame=True)
+        assert preview['captured']
+        assert svc.capture_screenshot(dev['id'], use_task_frame=True) == preview
+        assert runtimes[0].screenshot_calls == reads and len(encoded) == 1
+
         # Calling pause mid-tick enters `pausing`, NOT `paused` yet
         snap_pausing = svc.pause_device(dev['id'])
         assert snap_pausing['state'] == 'pausing'
@@ -155,9 +172,19 @@ def test_worker_pausing_paused_stop_skip_and_screenshot_sync(tmp_path, monkeypat
         assert (current['completed'], current['progress_target'], current['times']) == (1, 2, 3)
 
         # Between ticks while paused: screenshot must capture cleanly via existing controller
-        cap = svc.capture_screenshot(dev['id'])
+        worker = svc.pool.get(dev['id'])
+
+        def encode_between_ticks(image):
+            assert worker._tick_lock.acquire(blocking=False)
+            worker._tick_lock.release()
+            return encode(image)
+
+        monkeypatch.setattr(worker_mod, 'encode_screenshot_png', encode_between_ticks)
+        reads = runtimes[0].screenshot_calls
+        cap = svc.capture_screenshot(dev['id'], use_task_frame=True)
         assert cap['captured'] is True
         assert cap['skipped'] is False
+        assert runtimes[0].screenshot_calls == reads + 1
         png, _ts = svc.get_screenshot_png(dev['id'])
         assert png is not None and png.startswith(b'\x89PNG')
 

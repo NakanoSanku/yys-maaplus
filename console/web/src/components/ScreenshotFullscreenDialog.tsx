@@ -9,6 +9,7 @@ export interface ScreenshotFullscreenDialogProps {
   imageUrl: string;
   deviceName: string;
   lastUpdatedText: string;
+  error?: string;
   isCapturing: boolean;
   onRefresh: () => void;
 }
@@ -19,6 +20,7 @@ export function ScreenshotFullscreenDialog({
   imageUrl,
   deviceName,
   lastUpdatedText,
+  error,
   isCapturing,
   onRefresh,
 }: ScreenshotFullscreenDialogProps) {
@@ -40,7 +42,7 @@ export function ScreenshotFullscreenDialog({
           />
         }
         content={
-          <LayoutContent>
+          <LayoutContent className="screenshot-fullscreen-content" padding={0} isScrollable={false}>
             <div className="screenshot-fullscreen-stage">
               <img src={imageUrl} alt={`${deviceName} 全屏游戏画面`} className="screenshot-fullscreen-img" />
             </div>
@@ -48,6 +50,7 @@ export function ScreenshotFullscreenDialog({
         }
         footer={
           <LayoutFooter hasDivider>
+            {error && <p className="screenshot-error" role="alert">{error}</p>}
             <div className="screenshot-fullscreen-footer">
               <Button
                 label={isCapturing ? '刷新中…' : '刷新画面'}

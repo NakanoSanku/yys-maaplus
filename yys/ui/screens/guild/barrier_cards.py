@@ -51,14 +51,15 @@ class BarrierCardsUI(UI):
     默认公开 = JTemplateMatch(template=['live/own_barrier_public_default.png'], roi=(655, 578, 323, 70), threshold=[0.92])
     自动邀请 = JTemplateMatch(template=['live/own_barrier_invite_settings.png'], roi=(1041, 489, 112, 48), threshold=[0.9])
     首项名称 = JOCR(roi=(302, 188, 136, 34), expected=[r'.+'], only_rec=True)
-    首项时长 = JOCR(roi=(435, 185, 81, 42), expected=[r'^[1-9][0-9]?小时$'])
-    首项经验 = JOCR(roi=(302, 222, 211, 33), expected=['式神经验'])
-    首项收益 = JOCR(roi=(302, 247, 207, 33), expected=[CARD_BONUS_TEXT])
+    # These fixed rectangles each contain a single text line.
+    首项时长 = JOCR(roi=(435, 185, 81, 42), expected=[r'^[1-9][0-9]?小时$'], only_rec=True)
+    首项经验 = JOCR(roi=(302, 222, 211, 33), expected=['式神经验'], only_rec=True)
+    首项收益 = JOCR(roi=(302, 247, 207, 33), expected=[CARD_BONUS_TEXT], only_rec=True)
     卡槽名称 = JOCR(roi=(802, 257, 130, 36), expected=[r'.+'], only_rec=True)
-    卡槽时长 = JOCR(roi=(925, 253, 83, 41), expected=[r'^[1-9][0-9]?小时$'])
-    卡槽经验 = JOCR(roi=(802, 296, 214, 33), expected=['式神经验'])
-    卡槽收益 = JOCR(roi=(802, 324, 214, 32), expected=[CARD_BONUS_TEXT])
-    库存数量 = JOCR(roi=(366, 637, 117, 30), expected=[r'^\d{1,5}\s*/\s*10000$'])
+    卡槽时长 = JOCR(roi=(925, 253, 83, 41), expected=[r'^[1-9][0-9]?小时$'], only_rec=True)
+    卡槽经验 = JOCR(roi=(802, 296, 214, 33), expected=['式神经验'], only_rec=True)
+    卡槽收益 = JOCR(roi=(802, 324, 214, 32), expected=[CARD_BONUS_TEXT], only_rec=True)
+    库存数量 = JOCR(roi=(366, 637, 117, 30), expected=[r'^\d{1,5}\s*/\s*10000$'], only_rec=True)
     # Once placed, the countdown replaces the duration in the card header.
     运行中 = JOCR(roi=(901, 247, 128, 57), expected=[
         r'[0-9]+小时\s*[0-9]+分|[0-9]+分(?:钟)?\s*[0-9]+秒|[0-9]{1,2}\s*[:：]\s*[0-5][0-9]\s*[:：]\s*[0-5][0-9]'])

@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConsoleSnapshot, ConsoleWsEvent, LogEntry } from '../api/types';
+import type { ConsoleSnapshot, ConsoleWsEvent, LogEntry, QueueItem } from '../api/types';
 import { mergeLogEntries } from '../api/logBuffer';
 import { DEFAULT_UI_CONFIG } from '../guide/defaults';
 import { resetMemoryStorageForTests } from '../guide/storage';
@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   logs: vi.fn(),
   schedules: vi.fn(),
   discover: vi.fn(),
+  enqueue: vi.fn(),
 }));
 
 vi.mock('../api/client', () => ({
@@ -25,6 +26,7 @@ vi.mock('../api/client', () => ({
     getLogs: mocks.logs,
     listSchedules: mocks.schedules,
     discoverDevices: mocks.discover,
+    enqueue: mocks.enqueue,
     screenshotUrl: () => '',
     logsDownloadUrl: () => '',
   },
@@ -78,6 +80,12 @@ const device = {
   },
 };
 
+const queuedMail: QueueItem = {
+  id: 'mail-1', task: 'mail', task_name: '领取邮箱', times: 1, options: {},
+  status: 'pending', completed: 0, result: null, error: '', report_path: '',
+  created_at: '', started_at: '', finished_at: '', schedule_id: '',
+};
+
 function entry(seq: number, message = `line-${seq}`): LogEntry {
   return {
     seq,
@@ -94,6 +102,7 @@ function entry(seq: number, message = `line-${seq}`): LogEntry {
 }
 
 let emit: (event: ConsoleWsEvent) => void;
+let setConnected: (connected: boolean) => void;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -105,8 +114,10 @@ beforeEach(() => {
   mocks.logs.mockResolvedValue({ entries: [] });
   mocks.schedules.mockResolvedValue(empty.schedules);
   mocks.discover.mockResolvedValue({ groups: [] });
-  mocks.connect.mockImplementation(({ onEvent }) => {
+  mocks.enqueue.mockReset();
+  mocks.connect.mockImplementation(({ onEvent, onStatusChange }) => {
     emit = onEvent;
+    setConnected = onStatusChange;
     return () => {};
   });
 });
@@ -142,6 +153,73 @@ describe('console protocol', () => {
     expect(screen.getByText('1 条')).toBeInTheDocument();
     expect(screen.getByText('new-server')).toBeInTheDocument();
     expect(screen.queryByText('line-3')).not.toBeInTheDocument();
+  });
+
+  it('keeps the picker open on a rejected add and uses the queue event on retry', async () => {
+    mocks.snapshot.mockResolvedValue({ ...empty, devices: [device], queues: { d1: [] },
+      tasks: [{ key: 'mail', name: '领取邮箱', scene: '庭院', start_hint: '庭院',
+        enabled_by_default: true, takes_times: false, category: 'routine' }],
+    });
+    mocks.enqueue.mockRejectedValueOnce(new Error('队列暂时不可用')).mockImplementationOnce(async () => {
+      emit({ type: 'queue_updated', device_id: 'd1', items: [queuedMail] });
+      return { item: queuedMail };
+    });
+    render(<App />);
+    await screen.findByText('连接地址：fake', { exact: false });
+    act(() => setConnected(true));
+    mocks.queue.mockClear();
+    mocks.logs.mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: '添加任务' }));
+    const picker = await screen.findByTestId('add-task-dialog');
+    fireEvent.click(within(picker).getByRole('button', { name: '加入队列' }));
+    expect(await within(picker).findByText('队列暂时不可用')).toBeInTheDocument();
+    fireEvent.click(within(picker).getByRole('button', { name: '重试加入' }));
+    await waitFor(() => expect(screen.queryByTestId('add-task-dialog')).not.toBeInTheDocument());
+    expect(within(screen.getByTestId('queue-panel')).getByText('领取邮箱')).toBeInTheDocument();
+    expect(mocks.enqueue).toHaveBeenCalledTimes(2);
+    expect(mocks.queue).not.toHaveBeenCalled();
+    expect(mocks.logs).not.toHaveBeenCalled();
+  });
+
+  it('loads only the open device history and ignores a delayed read after log replacement', async () => {
+    let finishLogs!: (response: { entries: LogEntry[] }) => void;
+    mocks.snapshot.mockResolvedValue({ ...empty, devices: [device], queues: { d1: [] } });
+    mocks.queue.mockResolvedValue({ items: [queuedMail] });
+    mocks.logs.mockReturnValue(new Promise((resolve) => { finishLogs = resolve; }));
+    render(<App />);
+    const queue = await screen.findByTestId('queue-panel');
+    expect(await within(queue).findByText('领取邮箱')).toBeInTheDocument();
+    expect(mocks.logs).not.toHaveBeenCalled();
+    expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ logBacklog: false }));
+    fireEvent.click(screen.getByRole('button', { name: /查看日志/ }));
+    expect(await screen.findByText('正在读取历史日志…')).toHaveAttribute('role', 'status');
+    expect(mocks.logs).toHaveBeenCalledWith('d1', { limit: 20000 }, expect.any(AbortSignal));
+    act(() => {
+      setConnected(true);
+      emit({ type: 'log_backlog', device_id: 'd1', entries: [entry(20, '实时日志')], replace: true });
+    });
+    await act(async () => finishLogs({ entries: [entry(2, '较早的 HTTP 日志')] }));
+    expect(screen.getByText('实时日志')).toBeInTheDocument();
+    expect(screen.queryByText('较早的 HTTP 日志')).not.toBeInTheDocument();
+  });
+
+  it('retries a history error in the pane and reloads the open device on a fresh snapshot', async () => {
+    const snapshot = { ...empty, devices: [device], queues: { d1: [] } };
+    mocks.snapshot.mockResolvedValue(snapshot);
+    mocks.logs.mockRejectedValueOnce(new Error('历史记录暂不可用'))
+      .mockResolvedValueOnce({ entries: [entry(1, '首次读取内容')] })
+      .mockResolvedValueOnce({ entries: [entry(1, '重连后内容')] });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /查看日志/ }));
+    expect(await screen.findByText('历史记录暂不可用')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }));
+    expect(await screen.findByText('首次读取内容')).toBeInTheDocument();
+
+    act(() => emit({ ...snapshot, type: 'snapshot' }));
+    expect(await screen.findByText('重连后内容')).toBeInTheDocument();
+    expect(screen.queryByText('首次读取内容')).not.toBeInTheDocument();
+    expect(mocks.logs.mock.calls.map(([id]) => id)).toEqual(['d1', 'd1', 'd1']);
   });
 
   it('shows initial loading and fetch failure, then supports retry', async () => {
@@ -186,5 +264,10 @@ describe('console protocol', () => {
     expect(merged[0].seq).toBe(3);
     expect(merged.at(-1)?.seq).toBe(20002);
     expect(new Set(merged.map((e) => e.seq)).size).toBe(20000);
+    const appended = mergeLogEntries(merged, [entry(20003), entry(20004)]);
+    expect(appended).toHaveLength(20000);
+    expect(appended[0].seq).toBe(5);
+    expect(appended.at(-1)?.seq).toBe(20004);
+    expect(mergeLogEntries(appended, [entry(20004), entry(10000)])).toBe(appended);
   });
 });

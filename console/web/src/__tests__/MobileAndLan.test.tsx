@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Theme } from '@astryxdesign/core/theme';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readThemePreference } from '../guide/storage';
@@ -463,6 +463,10 @@ describe('Mobile layout and LAN pairing flows', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '配置' }));
     expect(await screen.findByText(/运行参数配置为只读/)).toBeInTheDocument();
+    expect(await screen.findByRole('combobox', { name: '选卡策略' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '连接与保护' }));
+    expect(screen.getByRole('textbox', { name: '连接地址 (device.serial)' })).toHaveAttribute('readonly');
+    expect(screen.queryByRole('button', { name: '保存配置' })).toBeNull();
   });
 
   it('shows desktop LAN pairing QR + URLs and revokes all remote sessions on click', async () => {
@@ -565,7 +569,7 @@ describe('Mobile layout and LAN pairing flows', () => {
     installViewportMock(360);
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: '画面预览' }));
-    const shotArea = await screen.findByRole('button', { name: '点击刷新游戏画面' });
+    const shotArea = await screen.findByRole('button', { name: '全屏查看游戏画面' });
 
     fireEvent.pointerDown(shotArea, { button: 0 });
     await act(async () => {
@@ -574,6 +578,33 @@ describe('Mobile layout and LAN pairing flows', () => {
     fireEvent.pointerUp(shotArea);
 
     expect(await screen.findByTestId('screenshot-fullscreen-dialog')).toBeInTheDocument();
+  });
+
+  it('requests a missing preview on open and retains the image version when refreshing the same task frame', async () => {
+    installViewportMock(320);
+    const device = makeDevice('d1', '主机', false);
+    mocks.snapshot.mockResolvedValue({
+      tasks: SAMPLE_TASKS, presets: [], schedules: EMPTY_SCHEDULES, queues: { d1: [] },
+      devices: [{ ...device, worker: { ...device.worker, has_screenshot: false, last_screenshot_at: '' } }],
+    });
+    mocks.capture.mockResolvedValueOnce({ captured: false, skipped: true, reason: 'task_frame_pending', captured_at: '' });
+    render(<App />);
+    const preview = await screen.findByRole('button', { name: '画面预览' });
+    expect(mocks.capture).not.toHaveBeenCalled();
+    fireEvent.click(preview);
+    expect(await screen.findByText('任务正在获取第一帧，请稍后刷新。')).toHaveAttribute('role', 'alert');
+    expect(mocks.capture).toHaveBeenCalledWith('d1', true);
+
+    fireEvent.click(screen.getByRole('button', { name: '刷新画面' }));
+    const area = await screen.findByRole('button', { name: '全屏查看游戏画面' });
+    fireEvent.click(area);
+    const dialog = await screen.findByTestId('screenshot-fullscreen-dialog');
+    const firstUrl = dialog.querySelector('img')?.getAttribute('src');
+    expect(firstUrl).toContain('2026-11-14T12:05:00');
+    expect(mocks.capture).toHaveBeenCalledTimes(2);
+    fireEvent.click(within(dialog).getByRole('button', { name: '刷新画面' }));
+    await waitFor(() => expect(mocks.capture).toHaveBeenCalledTimes(3));
+    expect(dialog.querySelector('img')?.getAttribute('src')).toBe(firstUrl);
   });
 
   it('transitions back to PairingGate on WS 1008 unauthorized callback', async () => {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from contextlib import contextmanager, ExitStack
 from dataclasses import replace
+from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable
@@ -25,7 +26,7 @@ from .logs import (
     log_context,
     unbind_device_threads,
 )
-from .models import DeviceConfig, now_iso, QueueItem, queue_outcome
+from .models import DeviceConfig, now_dt, now_iso, QueueItem, queue_outcome
 from .paths import validate_adb_path
 from .pool import (
     encode_screenshot_png,
@@ -54,12 +55,13 @@ def update_progress(item, handler):
 
 class ConsoleScheduler(Scheduler):
     @classmethod
-    def wrap(cls, scheduler, *, tick_scope, on_started):
+    def wrap(cls, scheduler, *, tick_scope, on_started, on_frame):
         wrapped = cls.__new__(cls)
         for name in Scheduler.__slots__:
             setattr(wrapped, name, getattr(scheduler, name))
         wrapped._console_tick_scope = tick_scope
         wrapped._console_started = on_started
+        wrapped._console_frame = on_frame
         return wrapped
 
     def _tick(self, task, execution):
@@ -76,6 +78,10 @@ class ConsoleScheduler(Scheduler):
                     if not self._stop_requested:
                         raise
                 return TaskResult.CONTINUE
+
+    def _run_guards(self, task, tick, execution):
+        self._console_frame(tick.image)
+        return super()._run_guards(task, tick, execution)
 
     def run(self, *, on_started=None, **kwargs):
         def started():
@@ -157,11 +163,13 @@ class DeviceWorker:
         self._control_lock = threading.RLock()
         self._condition = threading.Condition(self._lock)
         self._tick_lock = threading.Lock()
+        self._screenshot_lock = threading.Lock()
         self._state = 'idle'
         self._last_error = ''
         self._current_item: QueueItem | None = None
         self._active_app: Any = None
         self._raw_screenshot_fn: Callable[[], Any] | None = None
+        self._task_frame: tuple[Any, datetime] | None = None
         self._progress_reader: Any = None
         # Cut-in runs (a due 寄养 inside the running task). Lock order: _interrupt_lock, then
         # the worker lock or the service lock, never the other way round.
@@ -441,52 +449,61 @@ class DeviceWorker:
             self._closed = True
         self.stop(wait=False)
 
-    def capture_screenshot(self) -> dict[str, Any]:
-        """Capture PNG screenshot from existing controller between ticks or skip cleanly."""
-        with self._lock:
-            app = self._active_app
-            device = self._device
-        if app is not None:
-            if not self._tick_lock.acquire(timeout=0.05):
-                return {'captured': False, 'skipped': True, 'reason': 'tick_busy', 'captured_at': now_iso()}
-            try:
-                with self._lock:
-                    if self._in_tick:
-                        return {'captured': False, 'skipped': True, 'reason': 'tick_busy', 'captured_at': now_iso()}
-                with self._lock:
-                    if self._active_app is not app or getattr(app, 'closed', False):
-                        return {'captured': False, 'skipped': True, 'reason': 'worker_idle', 'captured_at': now_iso()}
-                    shot_fn = self._raw_screenshot_fn
-                if shot_fn is None:
-                    runtime = getattr(app, 'runtime', None) or getattr(getattr(app, 'scheduler', None), 'runtime', None)
-                    shot_fn = getattr(runtime, 'screenshot', None)
-                if shot_fn is None:
-                    return {'captured': False, 'skipped': True, 'reason': 'no_runtime', 'captured_at': now_iso()}
-                png = encode_screenshot_png(shot_fn())
-            finally:
-                self._tick_lock.release()
-            captured_at = now_iso()
+    def capture_screenshot(self, *, use_task_frame: bool = False) -> dict[str, Any]:
+        """Use the latest scheduler frame for a live preview or capture directly."""
+        with self._screenshot_lock:
             with self._lock:
+                app = self._active_app
+                device = self._device
+                reuse = use_task_frame and app is not None and self._state != 'paused'
+                frame = self._task_frame
+                cached_png = self._last_screenshot_png
+                cached_at = self._last_screenshot_at
+            if reuse:
+                if frame is None:
+                    return {'captured': False, 'skipped': True, 'reason': 'task_frame_pending', 'captured_at': now_iso()}
+                image, observed_at = frame
+                captured_at = observed_at.isoformat(timespec='microseconds')
+                png = cached_png if cached_at == captured_at and cached_png is not None else encode_screenshot_png(image)
+            elif app is not None:
+                if not self._tick_lock.acquire(timeout=0.05):
+                    return {'captured': False, 'skipped': True, 'reason': 'tick_busy', 'captured_at': now_iso()}
+                try:
+                    with self._lock:
+                        if self._in_tick:
+                            return {'captured': False, 'skipped': True, 'reason': 'tick_busy', 'captured_at': now_iso()}
+                        if self._active_app is not app or getattr(app, 'closed', False):
+                            return {'captured': False, 'skipped': True, 'reason': 'worker_idle', 'captured_at': now_iso()}
+                        shot_fn = self._raw_screenshot_fn
+                    if shot_fn is None:
+                        runtime = getattr(app, 'runtime', None) or getattr(getattr(app, 'scheduler', None), 'runtime', None)
+                        shot_fn = getattr(runtime, 'screenshot', None)
+                    if shot_fn is None:
+                        return {'captured': False, 'skipped': True, 'reason': 'no_runtime', 'captured_at': now_iso()}
+                    image = shot_fn()
+                    captured_at = now_dt().isoformat(timespec='microseconds')
+                finally:
+                    self._tick_lock.release()
+                png = encode_screenshot_png(image)
+            else:
+                if self._idle_capture_fn is None:
+                    return {'captured': False, 'skipped': True, 'reason': 'worker_idle', 'captured_at': now_iso()}
+                identity = self._identity_resolver(device)
+                try:
+                    with device_lease(identity):
+                        png = self._idle_capture_fn(device, self._workspace_dir)
+                except RuntimeError as error:
+                    # A held lease means a CLI run or another alias owns the emulator.
+                    busy = '另一个 live' in str(error)
+                    return {'captured': False, 'skipped': True, 'reason': 'device_busy' if busy else 'capture_failed',
+                            'message': str(error), 'captured_at': now_iso()}
+                captured_at = now_dt().isoformat(timespec='microseconds')
+            with self._lock:
+                if reuse and self._active_app is not app:
+                    return {'captured': False, 'skipped': True, 'reason': 'worker_idle', 'captured_at': now_iso()}
                 self._last_screenshot_png = png
                 self._last_screenshot_at = captured_at
             return {'captured': True, 'skipped': False, 'captured_at': captured_at, 'size': len(png)}
-
-        if self._idle_capture_fn is None:
-            return {'captured': False, 'skipped': True, 'reason': 'worker_idle', 'captured_at': now_iso()}
-        identity = self._identity_resolver(device)
-        try:
-            with device_lease(identity):
-                png = self._idle_capture_fn(device, self._workspace_dir)
-        except RuntimeError as error:
-            # A held lease means a CLI run or another alias of this emulator owns the device.
-            busy = '另一个 live' in str(error)
-            return {'captured': False, 'skipped': True, 'reason': 'device_busy' if busy else 'capture_failed',
-                    'message': str(error), 'captured_at': now_iso()}
-        captured_at = now_iso()
-        with self._lock:
-            self._last_screenshot_png = png
-            self._last_screenshot_at = captured_at
-        return {'captured': True, 'skipped': False, 'captured_at': captured_at, 'size': len(png)}
 
     def _run_loop(self) -> None:
         final_state = 'idle'
@@ -517,6 +534,7 @@ class DeviceWorker:
                     self._active_app = None
                     self._current_item = None
                     self._raw_screenshot_fn = None
+                    self._task_frame = None
                     self._progress_reader = None
                     self._in_tick = False
                     self._pause_requested = False
@@ -596,7 +614,16 @@ class DeviceWorker:
                     if self._interrupt is not None:
                         self._settle_interrupt(observed_task=task_name)
 
-        app.scheduler = ConsoleScheduler.wrap(app.scheduler, tick_scope=tick_scope, on_started=started)
+        def on_frame(image):
+            captured_at = now_dt()
+            with self._lock:
+                if self._active_app is app:
+                    # MaaFW supplies an owned snapshot for each capture.
+                    self._task_frame = (image, captured_at)
+
+        app.scheduler = ConsoleScheduler.wrap(
+            app.scheduler, tick_scope=tick_scope, on_started=started, on_frame=on_frame,
+        )
         return app
 
     def _execute_item(
@@ -789,6 +816,7 @@ class DeviceWorker:
                         self._active_app = None
                         self._current_item = None
                         self._raw_screenshot_fn = None
+                        self._task_frame = None
                         self._progress_reader = None
                     if registered_fleet:
                         try:

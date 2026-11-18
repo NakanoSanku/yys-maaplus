@@ -41,9 +41,42 @@ const wrap = (children: React.ReactNode) => (
   <Theme theme={themes[defaultThemeSlug]} mode="light">{children}</Theme>
 );
 
-afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('view request races', () => {
+  it('keeps mobile edits across config categories and saves them together', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    mocks.getConfig.mockResolvedValue({
+      ...view('TOML'),
+      settings: { foster: { strategy: 'all_cards', max_pages: 8 }, guards: { auto_login: true } },
+    });
+    mocks.saveConfig.mockResolvedValue({ saved: true, requires_confirmation: false, warnings: [] });
+    render(wrap(<ConfigEditorView devices={[device]} onNotify={vi.fn()} />));
+
+    fireEvent.change(await screen.findByRole('combobox', { name: '选卡策略' }), {
+      target: { value: 'taiko_only' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '战斗与悬赏' }));
+    fireEvent.change(screen.getByRole('combobox', { name: '个人突破策略 (personal.strategy)' }), {
+      target: { value: 'off' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'TOML' }));
+    expect(screen.getByRole('textbox', { name: '原始 TOML' })).toHaveValue('TOML');
+    fireEvent.click(screen.getByRole('button', { name: '寄养与结界' }));
+    expect(screen.getByRole('combobox', { name: '选卡策略' })).toHaveValue('taiko_only');
+
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+    await waitFor(() => expect(mocks.saveConfig).toHaveBeenCalledWith({
+      config_file: 'config.toml',
+      patch: { foster: { strategy: 'taiko_only' }, personal: { strategy: 'off' } },
+      confirmed: false,
+    }));
+  });
+
   it.each([false, true])('ignores an old save response after changing config targets (confirmation=%s)', async (confirmation) => {
     let finish!: (value: unknown) => void;
     mocks.getConfig.mockImplementation(({ device_id }) => Promise.resolve(view(device_id ? 'NEW' : 'OLD')));

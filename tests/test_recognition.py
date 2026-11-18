@@ -138,6 +138,52 @@ def test_compact_runtime_color_matches_agree_with_the_native_callback(native_run
 
 
 @pytest.mark.native
+@pytest.mark.parametrize('scalar_threshold', [False, True])
+def test_compact_runtime_reuses_a_fixed_template_only_for_the_same_region(native_runtime, tmp_path, scalar_threshold):
+    from dataclasses import replace
+    from yys.failure_images import FailureFrames
+    from yys.narration import TaskTraceSession
+    from yys.task_runtime import TaskRuntime
+
+    photos = Path(__file__).parent / 'fixtures/live/foster'
+    records = json.loads((photos / 'expected.json').read_text(encoding='utf-8'))
+
+    def frame(name):
+        canvas = Image.new('RGB', (1280, 720))
+        with Image.open(photos / name) as crop:
+            canvas.paste(crop, tuple(records[name]['crop'][:2]))
+        return np.asarray(canvas)[..., ::-1].copy()
+
+    source = locator('foster_card', '斗鱼134')
+
+    class Card(UI):
+        reward = replace(source, threshold=source.threshold[0]) if scalar_threshold else source
+
+    marker = Card.reward
+    selected = frame('selected-douyu.png')
+    other_screen_change = selected.copy()
+    other_screen_change[0, 0] = 255
+    updated_card = frame('selected-taiko.png')
+
+    with TaskTraceSession(tmp_path, emit=lambda **_: None) as trace:
+        debug = FailureFrames(trace)
+        compact = TaskRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
+                              resource=native_runtime.resource, debug=debug, trace=trace)
+        first = Tick(compact, selected).match(marker)
+        repeated = Tick(compact, other_screen_change).match(marker)
+        updated = Tick(compact, updated_card).match(marker)
+        repeated_miss = Tick(compact, updated_card.copy()).match(marker)
+        assert first.hit and not updated.hit
+        assert repeated.detail is first.detail
+        assert repeated_miss.detail is updated.detail
+
+        for pixels, cached in ((other_screen_change, repeated), (updated_card, repeated_miss)):
+            expected = native_runtime.match(marker, pixels)
+            assert (cached.hit, cached.box, cached.detail.raw_detail) == (
+                expected.hit, expected.box, expected.detail.raw_detail)
+
+
+@pytest.mark.native
 def test_cached_native_bundle_rebinds_after_closing_a_task_app(tmp_path, monkeypatch):
     from yys import bootstrap
     from yys.narration import TaskTraceSession
