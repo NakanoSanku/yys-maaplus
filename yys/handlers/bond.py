@@ -69,10 +69,10 @@ class BondHandler(Handler):
         return self.finish(reason='吉闻祝福已提交', rewarded=rewarded)
 
     def popups(self, s):
-        for group, key in (('一键每日', '羁绊提升'), ('一键每日', '获得奖励'), ('一键每日', '截图分享')):
-            if click(s.tick, group, key):
-                return True
-        return False
+        for key in ('羁绊提升', '获得奖励', '截图分享'):
+            if click(s.tick, '一键每日', key):
+                return key
+        return None
 
     def wait_key(self, s, key, timeout):
         started = now(s.tick)
@@ -88,19 +88,22 @@ class BondHandler(Handler):
     def wait_reward(self, s):
         started = now(s.tick)
         rewarded = False
+        returned = False
+        jiwen = locator('jiwen', '吉闻界面')
+        dialog = locator('blessing_dialog', '祝福按钮')
         while now(s.tick) - started <= 12_000:
-            if step(s.tick, success=('通用达摩奖励',), failure=()) is not Outcome.NONE:
-                rewarded = True
-                yield CONTINUE
-                continue
-            if self.popups(s):
-                rewarded = True
-                yield CONTINUE
-                continue
-            if now(s.tick) - started >= 2_000 and s.tick.match(locator('jiwen', '吉闻界面')):
-                return rewarded
+            outcome = step(s.tick, success=('通用达摩奖励',), failure=(), intermediate=())
+            popup = self.popups(s) if outcome is Outcome.NONE else None
+            if outcome is not Outcome.NONE or popup:
+                rewarded = rewarded or outcome is Outcome.SUCCESS or popup == '获得奖励'
+                returned = False
+            else:
+                visible = bool(s.tick.match(jiwen)) and not s.tick.match(dialog)
+                if visible and returned and (rewarded or now(s.tick) - started >= 2_000):
+                    return rewarded
+                returned = visible
             yield CONTINUE
-        return rewarded
+        raise TimeoutError('提交祝福后未确认返回吉闻页')
 
     def leave(self, s):
         yield from navigate(s, self.navigator, Scene.COURTYARD)

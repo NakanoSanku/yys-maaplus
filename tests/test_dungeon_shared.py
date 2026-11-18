@@ -435,7 +435,7 @@ def test_qiling_summon_setting_and_no_purchase(fake_clock, enabled):
               Frame('stone', evidence(('契灵', '鸣契召唤')), 'purchase'),
               Frame('purchase', evidence(('契灵', '购买鸣契石')), 'close'),
               Frame('close', evidence(('契灵', '契灵红叉')), 'done'),
-              Frame('done', evidence(('契灵', '契灵之境')))]
+              Frame('done', evidence(('qiling_map', 'qiling_title')))]
     device = FakeDevice(frames, 'summon', fake_clock)
     results = []
     @script
@@ -448,7 +448,37 @@ def test_qiling_summon_setting_and_no_purchase(fake_clock, enabled):
     assert results == [False]
     assert device.actions[0][0] == 'summon'
     if enabled:
-        assert dict(device.actions)['purchase'] == (925,211,215,271)
+        assert dict(device.actions)['purchase'] == (925, 211, 215, 271)
+        _, _, dismissed_at, exited_at = sorted(device.acted)
+        assert exited_at == dismissed_at + 1
+
+
+@pytest.mark.parametrize('clears', [True, False], ids=['slow-dismissal', 'stuck-offer'])
+def test_qiling_stone_offer_never_clicks_through_the_overlay(fake_clock, clears):
+    config = replace(Settings().qiling, auto_summon=True, wait_timeout_ms=3000)
+    close = evidence(('qiling_challenge', '契灵红叉'))
+    offer = close | evidence(('qiling_stone_dialog', '购买鸣契石'))
+    device = FakeDevice([
+        Frame('summon', evidence(('qiling_summon', '鸣契召唤')), 'purchase'),
+        Frame('purchase', offer, 'dismissing'),
+        Frame('dismissing', offer, after_captures=(3, 'close') if clears else None),
+        Frame('close', close, 'map'),
+        Frame('map', evidence(('qiling_map', 'qiling_title'))),
+    ], 'summon', fake_clock)
+
+    @script
+    def run(s):
+        assert (yield from summon(s, config)) is False
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('契灵鸣契石提示', run, retries=0).submit()
+        if clears:
+            app.run(interval=0, raise_on_failure=True)
+        else:
+            with pytest.raises(TaskFailedError, match='未确认购买鸣契石弹窗已关闭'):
+                app.run(interval=0, raise_on_failure=True)
+    assert [name for name, _ in device.actions] == (['summon', 'purchase', 'close'] if clears else ['summon', 'purchase'])
 
 
 @pytest.mark.parametrize('destination', ['map', 'contract', None], ids=['map', 'contract', 'unresponsive'])

@@ -80,20 +80,30 @@ def hot_list(s, navigator, timeout):
         raise TimeoutError('等待地域鬼王热门列表超时')
 
 
-def scroll(s, lower):
+def page_marker(page):
+    return locator('digui_hot_list', ('热门列表上半', '热门列表下半')[page])
+
+
+def show_page(s, page):
+    hot = locator('digui_filter', '热门')
+    rank = page_marker(page)
+    if not s.tick.match(hot):
+        return False
+    if s.tick.match(rank):
+        return True
     points = [(1000, 648), (1000, 211)]
-    s.tick.swipe(points if lower else points[::-1], duration=600)
-    yield from s.sleep(1000)
+    s.tick.swipe(points if page else points[::-1], duration=600)
+    yield CONTINUE
+    confirmed = yield from stable(s, rank, 1000)
+    return confirmed is not None and bool(s.tick.match(hot))
 
 
 class Selection:
     def __init__(self, extreme):
-        self.extreme = extreme
         self.bounty_checked = not extreme
         self.selected = set()
         self.rejected = set()
         self.bounties = set()
-        self.lower = False
 
     def visible(self, tick, page, bounty_only):
         indices = [card['index'] for card in CARDS[page]]
@@ -106,29 +116,28 @@ class Selection:
         return choose_digui(cards, self.selected, self.rejected, self.bounties, bounty_only=bounty_only)
 
     def find(self, s):
-        if self.lower:
-            yield from scroll(s, False)
-            self.lower = False
+        if not (yield from show_page(s, 0)):
+            return None
         if not self.bounty_checked:
             for page in (0, 1):
-                if page:
-                    yield from scroll(s, True)
-                    self.lower = True
+                if page and not (yield from show_page(s, page)):
+                    return None
                 index = self.visible(s.tick, page, True)
                 if index is not None:
                     return page, index
-            yield from scroll(s, False)
-            self.lower = False
+            if not (yield from show_page(s, 0)):
+                return None
             self.bounty_checked = True
         index = self.visible(s.tick, 0, False)
         if index is not None:
             return 0, index
         pending = {0, 1, 2} - self.selected - self.rejected - self.bounties
         if pending:
-            yield from scroll(s, False)
+            # The list is already at the top. Leave time for unavailable card buttons to load.
+            yield from s.sleep(1000)
             return None
-        yield from scroll(s, True)
-        self.lower = True
+        if not (yield from show_page(s, 1)):
+            return None
         index = self.visible(s.tick, 1, False)
         return (1, index) if index is not None else None
 
@@ -278,6 +287,8 @@ class DiguiHandler(CountedHandler):
                 box = yield from stable(s, target, 3000)
                 if box is None:
                     continue
+                if not (s.tick.match(locator('digui_filter', '热门')) and s.tick.match(page_marker(page))):
+                    break
                 s.tick.state['digui_target'] = target
                 self.navigator.ensure(Scene.DIGUI_CHALLENGE, s.tick)
                 clicked_at = now(s.tick)
@@ -300,7 +311,6 @@ class DiguiHandler(CountedHandler):
                         selection.bounty_checked = True
                     return chosen
                 if outcome == 'outside':
-                    selection.lower = False
                     break
                 if outcome is None:
                     raise TimeoutError('选中地域鬼王后未确认挑战页或返回热门列表')

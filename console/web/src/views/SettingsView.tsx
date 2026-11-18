@@ -27,6 +27,9 @@ const SETTINGS_TABS: { value: SettingsTabKey; label: string }[] = [
 ];
 
 export interface SettingsViewProps {
+  active?: boolean;
+  hasConfigDraft?: boolean;
+  onConfigDraftChange?: (hasDraft: boolean) => void;
   initialTab?: SettingsTabKey;
   devices: Device[];
   selectedDeviceId?: string;
@@ -46,6 +49,9 @@ export interface SettingsViewProps {
 }
 
 export function SettingsView({
+  active = true,
+  hasConfigDraft = false,
+  onConfigDraftChange,
   initialTab = 'devices',
   devices,
   selectedDeviceId,
@@ -72,25 +78,34 @@ export function SettingsView({
     availableTabs.some(({ value }) => value === initialTab) ? initialTab : 'devices',
   );
   const [notificationHasDraft, setNotificationHasDraft] = useState(false);
-  const tab = availableTabs.some(({ value }) => value === selectedTab) ? selectedTab : 'devices';
+  const tab = active ? (availableTabs.some(({ value }) => value === selectedTab) ? selectedTab : 'devices') : undefined;
   const selectTab = (next: string) => setTab(next as SettingsTabKey);
 
   return (
-    <div className="console-page" data-testid="settings-view">
-      <div className="console-section-header settings-heading">
-        <div>
-          <h2 className="console-title">设置</h2>
-        </div>
-      </div>
+    <div className={active ? 'console-page' : undefined} data-testid="settings-view" hidden={!active}>
+      {tab && (
+        <>
+          <div className="console-section-header settings-heading">
+            <div>
+              <h2 className="console-title">设置</h2>
+            </div>
+          </div>
 
-      {isPhone ? (
-        <Selector label="设置分类" width="100%" presentation="bottom-sheet"
-          options={availableTabs} value={tab} onChange={selectTab}
-          renderOption={(option) => <span className="phone-selector-option-label settings-category-option">{option.label}</span>} />
-      ) : (
-        <TabList value={tab} onChange={selectTab} overflow="scroll" hasDivider>
-          {availableTabs.map(({ value, label }) => <Tab key={value} value={value} label={label} />)}
-        </TabList>
+          {isPhone ? (
+            <Selector label="设置分类" width="100%" presentation="bottom-sheet"
+              options={availableTabs} value={tab} onChange={selectTab}
+              renderOption={(option) => (
+                <span className="phone-selector-option-label settings-category-option">
+                  {option.label}
+                  {option.value === 'config' && hasConfigDraft && <small className="console-muted">未保存</small>}
+                </span>
+              )} />
+          ) : (
+            <TabList value={tab} onChange={selectTab} overflow="scroll" hasDivider>
+              {availableTabs.map(({ value, label }) => <Tab key={value} value={value} label={label} />)}
+            </TabList>
+          )}
+        </>
       )}
 
       {tab === 'devices' && (
@@ -103,8 +118,9 @@ export function SettingsView({
         />
       )}
 
-      {tab === 'config' && (
-        <ConfigEditorView devices={devices} selectedDeviceId={selectedDeviceId} canAdmin={canAdmin} onNotify={onNotify}
+      {(tab === 'config' || (canAdmin && hasConfigDraft)) && (
+        <ConfigEditorView key={canAdmin ? 'editable' : 'read-only'} active={tab === 'config'}
+          onDraftChange={onConfigDraftChange} devices={devices} selectedDeviceId={selectedDeviceId} canAdmin={canAdmin} onNotify={onNotify}
           barrierCardTypes={tasks.find((task) => task.key === 'barrier_card')?.card_types} />
       )}
 

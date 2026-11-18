@@ -61,11 +61,18 @@ def summon(s, config):
         yield CONTINUE
 
     s.tick.click_area((925, 211, 215, 271))  # Dismiss the stone offer via its backdrop.
-    yield from s.sleep(800)
-    click(s.tick, 'qiling_challenge', '契灵红叉')
     yield CONTINUE
-    yield from wait_for(s, lambda tick: operation(tick) or any_hit(tick, 'qiling_map', ('契灵之境',)))
-    return operation(s.tick)
+    timeout = min(config.wait_timeout_ms, 5000)
+    close = locator('qiling_challenge', '契灵红叉')
+    if not (yield from wait_for(s, lambda tick: not tick.match(stone_offer)
+                               and (tick.match(close) or summon_destination(tick)), timeout)):
+        raise TimeoutError('未确认购买鸣契石弹窗已关闭')
+    if click(s.tick, 'qiling_challenge', '契灵红叉'):
+        yield CONTINUE
+        if not (yield from wait_for(s, lambda tick: not tick.match(stone_offer) and summon_destination(tick),
+                                   timeout)):
+            raise TimeoutError('退出召唤后未确认返回地图或结契界面')
+    return summon_destination(s.tick) is Scene.CONTRACT
 
 
 COMPASS_PORTRAITS = ((640, 145), (847, 292), (768, 535), (510, 535), (432, 291))

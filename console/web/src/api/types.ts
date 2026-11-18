@@ -172,6 +172,10 @@ export interface SchedulesState {
   missed: MissedScheduleEvent[];
 }
 
+export type UpcomingSchedule = { at: string; name: string; deviceId: string } & (
+  { kind: 'rule'; ruleId: string } | { kind: 'foster' }
+);
+
 export interface LogEntry {
   seq: number;
   ts: string;

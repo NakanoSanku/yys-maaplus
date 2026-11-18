@@ -207,17 +207,19 @@ describe('QueuePanel', () => {
     expect(screen.getByRole('heading', { name: '放置结界卡' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '加入并继续' }));
 
-    expect(await screen.findByText('已加入队列 · 放置结界卡')).toBeInTheDocument();
-    expect(enqueue).toHaveBeenNthCalledWith(2, 'barrier_card', 1, { card_types: ['太鼓'] });
+    expect((await screen.findByText('已加入队列')).parentElement).toHaveTextContent('放置结界卡');
+    expect(enqueue).toHaveBeenNthCalledWith(2, 'barrier_card', 1, { card_types: ['太鼓'] }, true);
     const search = screen.getByRole('textbox', { name: '搜索任务' });
     expect(search).toHaveValue('太鼓');
     expect(screen.queryByRole('button', { name: '加入队列' })).not.toBeInTheDocument();
     fireEvent.change(search, { target: { value: '' } });
     expect(screen.getByRole('radio', { name: '战斗' })).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(screen.getByRole('button', { name: /^单人副本/ }));
-    fireEvent.click(screen.getByRole('button', { name: '加入队列' }));
-    await waitFor(() => expect(enqueue).toHaveBeenNthCalledWith(3, 'solo', 1, {}));
+    fireEvent.click(screen.getByRole('button', { name: '加入并继续' }));
+    await waitFor(() => expect(enqueue).toHaveBeenNthCalledWith(3, 'solo', 1, {}, true));
+    fireEvent.click(await screen.findByRole('button', { name: '查看队列' }));
     await waitFor(() => expect(screen.queryByTestId('add-task-dialog')).not.toBeInTheDocument());
+    expect(enqueue).toHaveBeenCalledTimes(3);
   });
 
   it('restores an existing card order and keeps the remaining subset on save', async () => {
@@ -623,9 +625,19 @@ describe('QueuePanel', () => {
     await waitFor(() => expect(screen.queryByText('修改队列任务')).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('radio', { name: '已结束 21' }));
+    expect(search).toHaveValue('');
+    expect(screen.queryByTestId('queue-item-older-card')).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: '斗鱼' } });
     expect(screen.getByTestId('queue-item-older-card')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('switch', { name: '仅失败' }));
     expect(screen.getByText('没有匹配的任务')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: '当前任务 29' }));
+    expect(search).toHaveValue('太鼓');
+    expect(screen.getByTestId('queue-item-hidden-card')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: '已结束 21' }));
+    expect(search).toHaveValue('斗鱼');
+    expect(screen.getByRole('switch', { name: '仅失败' })).toBeChecked();
   });
 
   it('shows what a plan contains, its round on each queue item, and saves a round count', async () => {

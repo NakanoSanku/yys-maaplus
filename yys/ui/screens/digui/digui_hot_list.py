@@ -12,9 +12,21 @@ SCENARIO_NAME = '地域鬼王'
 FIXTURES = ()
 
 
+_THIRD_RANK_COLORS = {
+    'first': '#23b6c3', 'tolerance': 20,
+    'points': [[5, -43, '#091019'], [0, -30, '#0d2c36'], [13, -28, '#123641'],
+               [14, -17, '#1a7784'], [-14, -9, '#ffcc1e'], [-5, -2, '#30b3be']],
+}
+
+
 class DiguiHotListUI(UI):
     悬赏 = JTemplateMatch(template=['副本/地域鬼王/悬赏.png'], roi=(853, 172, 332, 530), threshold=[0.7])
     地域鬼王挑战 = JCustomRecognition(roi=(842, 184, 340, 513), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['副本/地域鬼王/地域鬼王挑战.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 5, 'ratio': 0.4})
+    # Rank three appears on both pages, 266 pixels apart in the card layouts below.
+    热门列表上半 = JCustomRecognition(roi=(855, 545, 55, 22), custom_recognition='LegacyMultiColor',
+                                    custom_recognition_param=_THIRD_RANK_COLORS)
+    热门列表下半 = JCustomRecognition(roi=(855, 279, 55, 22), custom_recognition='LegacyMultiColor',
+                                    custom_recognition_param=_THIRD_RANK_COLORS)
 
 LOCATORS = DiguiHotListUI.locators()
 

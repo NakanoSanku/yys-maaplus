@@ -1,0 +1,10 @@
+{
+  "third-rank.png": {
+    "scene": null,
+    "review": "The third-place emblem in a settled upper half of the Digui hot list, captured in 144753_071094.png.",
+    "crop": [850, 501, 61, 65],
+    "locators": {
+      "digui_hot_list/热门列表上半": {"hit": true}
+    }
+  }
+}

@@ -233,6 +233,9 @@ def test_weekly_purchase_rejects_wrong_title_or_currency(fake_clock, tmp_path, t
             app.run(interval=0, raise_on_failure=True)
     assert [name for name, _ in device.actions] == ['page', 'product']
     assert journal.read() == {}
+    checked = {marker for _, marker in device.matches}
+    assert id(locator('shop_purchase_dialog', '全买')) not in checked
+    assert (id(locator('shop_purchase_dialog', '商品标题')) in checked) == (currency == '金币购买')
 
 
 def test_weekly_reward_without_a_purchase_submission_is_not_committed(fake_clock, tmp_path):
@@ -269,6 +272,7 @@ def test_weekly_product_must_belong_to_the_selected_category(fake_clock, tmp_pat
 @pytest.mark.parametrize('title,currency,total,expected', [
     ('功勋礼包', '功勋购买', 150, 'purchased'),
     ('风铃', '功勋购买', 150, '要购买「功勋礼包」'),
+    ('风铃', '勋章购买', 150, '要购买「功勋礼包」'),
     ('功勋礼包', '勋章购买', 150, 'Purchase dialog did not confirm'),
     ('功勋礼包', '功勋购买', 210, '总价'),
 ])
@@ -683,11 +687,54 @@ def test_bounty_claim_checks_stable_button_before_the_settle_deadline(opening, c
         assert handler.result.details['claimed'] == 1
     assert device.actions[0] == ('claim', target)
     assert [name for name, _ in device.actions] == ['claim', 'receipt', 'first', 'second']
-    receipt_capture = sorted(device.acted)[1]
+    _, receipt_capture, swiped, closed = sorted(device.acted)
+    assert closed - swiped == 4  # One 1.5-second settle window after the horizontal swipe.
     # Two empty viewports, each checked at opening and after settling.
     assert sum(capture > receipt_capture and locator_id == claim for capture, locator_id in device.matches) == 4
     progress = id(locator('bounty_list', '悬赏_自己进度已满'))
     assert all(locator_id != progress for _, locator_id in device.matches)
+
+
+@pytest.mark.parametrize('response', ['steady', 'moving', 'blocked'])
+def test_bounty_uses_fresh_location_evidence_after_swiping(fake_clock, response):
+    from maaplus import DONE, TaskFailedError, script
+    from yys.handlers.bounty import BountyHandler, BountyRun
+
+    title = evidence(('bounty_locations', '发现地点'))
+    forward = id(locator('bounty_locations', '前往'))
+    fragment = id(locator('bounty_locations', '式神碎片'))
+    target = (1050, 400, 94, 35)
+    settled = {**title, forward: target, fragment: (650, 405, 70, 26)}
+    device = FakeDevice([
+        Frame('first', title, {'moving': 'moving', 'blocked': 'blocked'}.get(response, 'settled')),
+        Frame('moving', {**title, forward: (1050, 335, 94, 35), fragment: (650, 340, 70, 26)},
+              after_captures=(1, 'settled')),
+        Frame('blocked', {**settled, **evidence(('bounty_locations', '现世'))}),
+        Frame('settled', settled, 'fragment'),
+        Frame('fragment', evidence(('悬赏封印', '式神碎片挑战'))),
+    ], 'first', fake_clock)
+    settings = Settings()
+    handler = BountyHandler(replace(settings.bounty, max_scrolls=1), create_navigator(settings))
+
+    @script
+    def run(s):
+        state = BountyRun()
+        assert (yield from handler.select_location(s, state)) == handler.battle
+        assert state.kind == 'fragment'
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('悬赏发现地点', run, retries=0).submit()
+        if response == 'blocked':
+            with pytest.raises(TaskFailedError, match='Present-world/locked-clue bounty'):
+                app.run(interval=0, raise_on_failure=True)
+        else:
+            app.run(interval=0, raise_on_failure=True)
+    if response == 'blocked':
+        assert [name for name, _ in device.actions] == ['first']
+    else:
+        assert device.actions[-1] == ('settled', target)
+        assert sorted(device.acted) == [1, 3 if response == 'steady' else 4]
 
 
 def test_bounty_one_battle_duplicate_rewards_count_once(fake_clock, monkeypatch):

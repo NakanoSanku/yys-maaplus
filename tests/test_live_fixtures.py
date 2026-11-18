@@ -177,6 +177,22 @@ def test_digui_counts_only_open_challenge_slots(runtime):
         assert daily_slots(tick) == expected, name
 
 
+def test_digui_rank_emblem_confirms_each_hot_list_layout(runtime):
+    from maaplus import Tick
+    from yys.handlers.digui import page_marker
+
+    folder = Path('tests/fixtures/live/digui_hot_list')
+    name = 'third-rank.png'
+    manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))[name]
+    x, y, _, _ = manifest['crop']
+    with Image.open(folder / name) as emblem:
+        for shift, expected in ((0, (True, False)), (130, (False, False)), (266, (False, True))):
+            frame = Image.new('RGB', (1280, 720))
+            frame.paste(emblem, (x, y - shift))
+            tick = Tick(runtime, np.asarray(frame)[..., ::-1].copy())
+            assert tuple(bool(tick.match(page_marker(page))) for page in (0, 1)) == expected
+
+
 def test_secret_matches_the_five_equipped_portraits_despite_different_order():
     from yys.handlers.secret import gray_portrait, prepared_team_matcher
 

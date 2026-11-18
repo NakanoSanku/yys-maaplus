@@ -147,8 +147,11 @@ describe('Home schedules section', () => {
       const otherRule = { ...morning, id: 'phone-other', name: '副设备早班', device_id: other.id, next_run_at: '2026-11-23T06:00:00+08:00' };
       const foster = { ...SCHEDULES.foster, auto_refoster: true, next_due_at: '2026-11-23T07:00:00+08:00',
         last_triggered_due: '2026-11-22T23:00:00Z' };
+      const others = Array.from({ length: 24 }, (_, index) => ({
+        ...later, id: `phone-regular-${index}`, name: `常规计划 ${index + 1}`, next_run_at: '2026-11-23T01:00:00Z',
+      }));
       mocks.getSnapshot.mockResolvedValue({ devices: [DEVICE, other], tasks: [], presets: [], queues: { d1: [], d2: [] },
-        schedules: { ...SCHEDULES, rules: [later, otherRule, morning], foster } });
+        schedules: { ...SCHEDULES, rules: [...others, later, otherRule, morning], foster } });
       mocks.setScheduleEnabled.mockResolvedValue({ ...morning, enabled: false, next_run_at: '' });
       render(<App />);
 
@@ -156,8 +159,17 @@ describe('Home schedules section', () => {
       expect(link).toHaveAttribute('href', '#home-schedules');
       expect(link.querySelector('time')).toHaveAttribute('datetime', morning.next_run_at);
       expect(link).toHaveTextContent('11-23 08:00');
+      expect(link).toHaveTextContent('早间邮箱');
+      const search = await screen.findByRole('textbox', { name: '搜索计划' });
+      fireEvent.change(search, { target: { value: '常规计划' } });
+      expect(screen.queryByRole('button', { name: '编辑 早间邮箱' })).not.toBeInTheDocument();
+      fireEvent.click(link);
+      const upcoming = await screen.findByRole('button', { name: '编辑 早间邮箱' });
+      expect(search).toHaveValue('');
+      expect(upcoming).toHaveFocus();
       fireEvent.click(await screen.findByRole('switch', { name: '启用 早间邮箱' }));
       await waitFor(() => expect(link.querySelector('time')).toHaveAttribute('datetime', later.next_run_at));
+      expect(link).toHaveTextContent(later.name);
 
       const controls = within(screen.getByTestId('controls-bar'));
       fireEvent.click(controls.getByRole('combobox', { name: '切换设备' }));

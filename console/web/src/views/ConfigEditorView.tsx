@@ -16,6 +16,8 @@ import { useBreakpoint } from '../hooks/useBreakpoint';
 import { formatActionableError } from '../utils/labels';
 
 export interface ConfigEditorViewProps {
+  active?: boolean;
+  onDraftChange?: (hasDraft: boolean) => void;
   devices: Device[];
   selectedDeviceId?: string;
   barrierCardTypes?: string[];
@@ -95,6 +97,8 @@ const BATTLE_SECTIONS = [
 ];
 
 export function ConfigEditorView({
+  active = true,
+  onDraftChange,
   devices,
   selectedDeviceId,
   barrierCardTypes,
@@ -127,6 +131,9 @@ export function ConfigEditorView({
   const show = (group: ConfigSection) => !isPhone || section === group;
   const readOnly = !canAdmin || loading || saving;
   const hasDraft = showRaw ? fileDraft?.raw !== undefined : fileDraft?.patch !== undefined;
+  const hasAnyDraft = canAdmin && drafts.size > 0;
+
+  useEffect(() => { onDraftChange?.(hasAnyDraft); }, [hasAnyDraft, onDraftChange]);
 
   const targetOptions = useMemo(() => {
     const base = [{ value: 'default', label: '默认配置 (config.toml)' }];
@@ -170,6 +177,8 @@ export function ConfigEditorView({
     void loadConfig(targetValue);
     return () => { loadRequest.current += 1; };
   }, [targetValue]);
+
+  if (!active) return null;
 
   const updateDraft = (path: string, change: (draft: ConfigDraft) => ConfigDraft) => {
     setDrafts((current) => {

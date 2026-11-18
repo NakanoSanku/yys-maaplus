@@ -2,9 +2,12 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
-from maaplus import App
+from maaplus import App, DONE, TaskFailedError, script
+import pytest
 
 from yys.console.safety import active_safety_warnings
+from yys.handlers.agency import AgencyHandler
+from yys.handlers.bond import BondHandler
 from yys.handlers.common import Status
 from yys.navigation import create_navigator
 from yys.settings import Settings
@@ -65,6 +68,31 @@ def test_agency_one_click_is_not_pressed_without_the_complete_marker(fake_clock)
     assert device.actions == [('agency', (10, 20, 30, 40))]          # only 返回
 
 
+@pytest.mark.parametrize('missed', [False, True])
+def test_agency_confirms_daily_tab_on_the_first_ready_frame(fake_clock, missed):
+    button = evidence(('agency', '一键完成'))
+    other = button | evidence(('agency', '日常未点击'))
+    daily = button | evidence(('agency', '日常已点击'))
+    device = FakeDevice([
+        Frame('other', other, 'ignored' if missed else 'daily'),
+        Frame('ignored', other, 'daily'),
+        Frame('daily', daily),
+    ], 'other', fake_clock)
+    handler = AgencyHandler(Settings().agency, None)
+
+    @script
+    def run(s):
+        assert (yield from handler.daily_tab(s))
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('庭院事务切换日常页签', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert device.captures == (4 if missed else 2)
+    assert [frame for frame, _ in device.actions] == (['other', 'ignored'] if missed else ['other'])
+    assert sorted(device.acted) == ([1, 3] if missed else [1])
+
+
 def test_bond_blessing_types_the_text_saves_and_submits(fake_clock):
     settings = Settings()
     settings = replace(settings, bond=replace(settings.bond, blessing=True, blessing_text='新年快乐'))
@@ -99,6 +127,41 @@ def test_bond_without_the_switch_sends_nothing(fake_clock):
     handler = run_task(device, Settings(), 'bond')
     assert handler.result.status is Status.SKIPPED and 'blessing = false' in handler.result.reason
     assert device.actions == []
+
+
+@pytest.mark.parametrize(('initial', 'rewarded', 'captures'), [
+    ('reward', True, 3), ('reward_before_flicker', True, 5), ('jiwen', False, 5), ('dialog', None, None),
+])
+def test_bond_settlement_requires_a_confirmed_return_to_jiwen(fake_clock, initial, rewarded, captures):
+    jiwen = evidence(('jiwen', '吉闻界面'))
+    reward = evidence(('一键每日', '获得奖励'))
+    dialog = jiwen | evidence(('blessing_dialog', '祝福按钮'))
+    frames = [
+        Frame('reward', reward, 'jiwen'),
+        Frame('reward_before_flicker', reward, 'flash'),
+        Frame('flash', jiwen, after_captures=(1, 'closing')),
+        Frame('closing', dialog, after_captures=(1, 'jiwen')),
+        Frame('jiwen', jiwen),
+        Frame('dialog', dialog),
+    ]
+    device = FakeDevice(frames, initial, fake_clock)
+    settings = Settings()
+    handler = BondHandler(settings.bond, create_navigator(settings))
+
+    @script
+    def settle(s):
+        assert (yield from handler.wait_reward(s)) is rewarded
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('吉闻祝福结算', settle).submit()
+        if captures is None:
+            with pytest.raises(TaskFailedError, match='提交祝福后未确认返回吉闻页'):
+                app.run(interval=0, raise_on_failure=True)
+        else:
+            app.run(interval=0, raise_on_failure=True)
+            assert device.captures == captures
+    assert [frame for frame, _ in device.actions] == ([initial] if rewarded else [])
 
 
 def test_the_new_switches_need_the_same_explicit_confirmation():

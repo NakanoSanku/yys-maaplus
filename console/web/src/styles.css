@@ -465,6 +465,46 @@ body,
   overflow-wrap: anywhere;
 }
 
+.queue-position-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.queue-position-shortcuts {
+  display: flex;
+  gap: 6px;
+}
+
+.queue-position-shortcuts > button {
+  min-height: 44px;
+}
+
+.queue-position-preview {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.24));
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.queue-position-preview > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+}
+
+.queue-position-preview dd {
+  margin: 0;
+}
+
+.queue-position-preview small {
+  display: block;
+}
+
 .queue-row-main {
   display: flex;
   flex-direction: column;
@@ -544,6 +584,10 @@ body,
   min-height: 44px;
 }
 
+.settings-category-option {
+  gap: 8px;
+}
+
 [role='listbox']:has(.settings-category-option) {
   max-height: min(420px, 75dvh);
 }
@@ -606,6 +650,13 @@ body,
   font-size: 0.8125rem;
 }
 
+.queue-result-layout {
+  /* Keep the header and actions in view below the bottom sheet's grab handle. */
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  max-block-size: calc(92dvh - 24px);
+}
+
 .queue-result-detail {
   display: grid;
   justify-items: start;
@@ -649,13 +700,17 @@ body,
 }
 
 .queue-result-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .queue-result-actions > button {
-  flex: 1;
   min-height: 44px;
+}
+
+.queue-result-actions > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .queue-failure-actions {
@@ -673,6 +728,10 @@ body,
   display: grid;
   gap: 6px;
   margin-block-end: 12px;
+}
+
+.queue-phone-search-control {
+  min-height: 44px;
 }
 
 .queue-phone-search-control input {
@@ -1019,6 +1078,14 @@ body,
   gap: 8px;
 }
 
+.task-picker-added {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
 .task-picker-phone-actions {
   display: grid;
   grid-auto-flow: column;
@@ -1040,6 +1107,7 @@ body,
 }
 
 .task-picker-phone-actions > button,
+.task-picker-added > button,
 .queue-dialog-phone .dialog-footer-actions > button,
 .queue-dialog-phone .astryx-dialog-header button,
 .queue-dialog-phone .barrier-card-order-row button,
@@ -1539,6 +1607,10 @@ body,
   font-weight: 600;
 }
 
+.schedule-phone-rule:focus-within {
+  border-top-color: var(--color-focus-ring, #507be1);
+}
+
 .schedule-phone-rule-actions {
   display: flex;
   align-items: center;
@@ -1582,7 +1654,14 @@ body,
 
 .schedule-phone-foster-title {
   display: grid;
+  flex: 1;
   gap: 4px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.schedule-phone-foster > summary > .astryx-badge {
+  flex: none;
 }
 
 .schedule-phone-foster[open] > summary > svg {
@@ -2186,6 +2265,23 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+.mobile-tool-next-name {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.75rem;
+}
+
+.mobile-tool-schedule-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mobile-tool-schedule-label {
+  display: contents;
+}
+
 .with-schedules .mobile-tool-chevron {
   display: none;
 }
@@ -2266,6 +2362,13 @@ body,
   gap: 6px;
 }
 
+.mobile-log-run-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
 .mobile-log-context .mobile-log-run-all {
   margin-inline-start: auto;
   padding-inline: 6px;
@@ -2327,6 +2430,21 @@ body,
 
 .console-log-mobile-list > .console-log-detail {
   margin: 6px;
+}
+
+.console-log-mobile-list .console-log-detail-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  border-bottom: 1px solid var(--color-border, rgba(128, 128, 128, 0.24));
+  background: var(--color-surface-elevated, var(--color-surface, #fff));
+}
+
+[data-theme='dark'] .console-log-mobile-list .console-log-detail-header {
+  background: var(--color-surface-elevated, var(--color-surface, #171717));
 }
 
 .console-log-mobile-list {
@@ -2391,6 +2509,9 @@ body,
 }
 
 .console-log-msg.is-phone {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   white-space: normal;
   word-break: break-word;
   overflow-wrap: anywhere;

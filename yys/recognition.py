@@ -5,7 +5,6 @@ import json
 import math
 from dataclasses import dataclass
 from functools import lru_cache
-from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +24,6 @@ _PROJECTION_MIN_AREA = {
     **{name: 200_000 for name in _PREPARATION_TEMPLATES},
 }
 _PROJECTION_WEIGHTS = 9, 10, 4
-_PROJECTION_CHANNELS = np.asarray(_PROJECTION_WEIGHTS, dtype=np.uint16)
 _PROJECTION_NORM_SQUARED = sum(weight * weight for weight in _PROJECTION_WEIGHTS)
 _NORMALIZED_CCOEFF = 5
 
@@ -270,7 +268,11 @@ def color_check(image, template, box, tolerance=30, samples=1, ratio=.7):
 
 
 def _project_bgr(image):
-    return np.matmul(image, _PROJECTION_CHANNELS, dtype=np.uint16, casting='unsafe')
+    blue, green, red = _PROJECTION_WEIGHTS
+    plane = np.multiply(image[..., 0], blue, dtype=np.uint16, casting='unsafe')
+    plane += np.multiply(image[..., 1], green, dtype=np.uint16, casting='unsafe')
+    plane += np.multiply(image[..., 2], red, dtype=np.uint16, casting='unsafe')
+    return plane
 
 
 def _integral_image(image):
@@ -404,8 +406,8 @@ class ColorTemplate(CustomRecognition):
 
     def _project_preparation_frame(self, image, fft_shape):
         # Both preparation variants read this exact crop in separate Maa callbacks.
-        # Compare bytes because Maa can republish an image buffer with new pixels.
-        key = image.shape, fft_shape, sha256(image).digest()
+        # Compare an immutable crop because Maa can reuse the original buffer.
+        key = image.shape, fft_shape, image.tobytes()
         cached = self._preparation_projection
         if cached and cached[0] == key:
             return cached[1]

@@ -65,6 +65,7 @@ export interface QueueDialogsProps {
     task: string,
     times: number | null,
     options?: Record<string, unknown>,
+    inlineFeedback?: boolean,
   ) => Promise<void> | void;
   onApplyPreset: (presetId: string) => Promise<void> | void;
   onSavePreset: (name: string, items: PresetItemSpec[], rounds?: number) => Promise<void> | void;
@@ -204,14 +205,16 @@ export function QueueDialogs({
     setSubmitting(true);
     try {
       const targetTimes = needsCount ? (count.byConfig ? null : count.value) : 1;
-      await onEnqueue(selectedTask.key, targetTimes, barrierCardOptions(selectedTask.card_types, cardPriority));
+      const options = barrierCardOptions(selectedTask.card_types, cardPriority);
       if (keepPicking) {
+        await onEnqueue(selectedTask.key, targetTimes, options, true);
         setAddedTaskName(selectedTask.name);
         setSelectedKey('');
         setShowTaskSettings(false);
         setCardPriority(readBarrierCardPriority());
         setCountOptions(null);
       } else {
+        await onEnqueue(selectedTask.key, targetTimes, options);
         onAddOpenChange(false);
       }
     } catch (error) {
@@ -391,7 +394,15 @@ export function QueueDialogs({
               {isPhone ? (
                 <div className="task-picker-phone-footer">
                   {errorNotice}
-                  {addedTaskName && <div className="task-picker-selection" role="status">已加入队列 · {addedTaskName}</div>}
+                  {addedTaskName && (
+                    <div className="task-picker-added">
+                      <div className="task-picker-selection" role="status">
+                        <small>已加入队列</small>
+                        <strong>{addedTaskName}</strong>
+                      </div>
+                      <Button label="查看队列" variant="primary" isDisabled={submitting} onClick={() => changeAddOpen(false)} />
+                    </div>
+                  )}
                   {!configuringTask && selectedTask && <div className="task-picker-selection" aria-live="polite">
                     <strong>{selectedTask.name}</strong>
                     {!opensSettings && !selectedTask.enabled_by_default && <small>{DISABLED_REASON}</small>}

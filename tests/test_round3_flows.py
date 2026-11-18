@@ -324,11 +324,18 @@ def test_agency_resumes_existing_reward_without_bulk_action(fake_clock):
     assert [name for name, _ in device.actions] == ['reward', 'agency']
 
 
-def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_path, monkeypatch):
+@pytest.mark.parametrize(('texts', 'offsets', 'minutes'), [
+    (['1:46:24', '1:46:23'], [0, 1], 107),
+    (['1:46:00', '1:45:59', '1:45:59'], [0, 1, 2], 106),
+    (['1:46:00', '1:46:00', '1:45:59'], [0, 1, 2], 106),
+    (['1:46:00', '1小时46分钟', '1:45:59'], [0, 1, 2], 106),
+    (['1:46:00', '正在加载', '1:45:59'], [0, 1, 2], 106),
+])
+def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_path, monkeypatch, texts, offsets, minutes):
     settings = Settings()
     from yys.handlers.foster import FosterHandler
     from yys.persistence import FosterDeadline
-    values = iter(['剩余时间1小时46分钟', '剩余时间1小时45分钟'])
+    values = iter(texts)
     read_at = []
     saved_at = []
 
@@ -357,8 +364,9 @@ def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_pat
         app.task('foster', handler).submit()
         app.run(interval=0, raise_on_failure=True)
         assert handler.result.status is Status.COMPLETED
-        assert FosterDeadline(tmp_path).due() == 1000 + 106 * 60
+        assert FosterDeadline(tmp_path).due() == 1000 + minutes * 60
+        assert deadline.read()['readings'] == [texts[0], texts[-1]]
     assert device.current == 'home'
-    assert read_at[1] - read_at[0] == 2
-    assert saved_at == [read_at[1]]
+    assert [capture - read_at[0] for capture in read_at] == offsets
+    assert saved_at == [read_at[-1]]
     assert [name for name, _ in device.actions] == ['foster', 'time', 'foster_return', 'barrier', 'guild']

@@ -46,19 +46,24 @@ def direct(card, strategy):
     return card.reward in rewards
 
 
-def parse_remaining(text):
+def _remaining_parts(text):
     text = re.sub(r'\s+', '', text).replace('：', ':')
     # Live 2026-11-14 OCR: '剩余时间:5小时54分钟28秒999999' — seconds, then the shikigami card's
-    # 999999 star label inside the OCR region. Take the first 小时/分 group and ignore the rest.
-    match = re.match(r'(?:剩余时间:?)?(\d{1,2})小时(\d{1,2})分(?:钟)?(?:\d{1,2}秒)?', text)
+    # 999999 star label inside the OCR region. Ignore characters after the countdown.
+    match = re.match(r'(?:剩余时间:?)?(\d{1,2})小时(\d{1,2})分(?:钟)?(?:(\d{1,2})秒)?', text)
     if match is None:
-        match = re.fullmatch(r'(?:剩余时间[:：]?)?(\d{1,2}):(\d{2})(?::[0-5]\d)?', text)
+        match = re.fullmatch(r'(?:剩余时间[:：]?)?(\d{1,2}):(\d{2})(?::([0-5]\d))?', text)
     if match is None:
         raise ValueError(f'Unreadable foster countdown: {text!r}')
-    hours, minutes = map(int, match.groups())
+    hours, minutes = map(int, match.group(1, 2))
     if hours > 6 or minutes > 59 or hours * 60 + minutes > 360:
         raise ValueError('Foster countdown outside 0..6 hours')
-    return hours * 60 + minutes
+    seconds = int(match[3]) if match[3] is not None else None
+    return hours * 60 + minutes, seconds if seconds is not None and seconds < 60 else None
+
+
+def parse_remaining(text):
+    return _remaining_parts(text)[0]
 
 
 def delay_seconds(readings):
@@ -67,6 +72,34 @@ def delay_seconds(readings):
     if abs(readings[0] - readings[1]) > 3:
         raise ValueError('Foster countdown readings disagree by more than three minutes')
     return min(360, min(readings) + 1) * 60
+
+
+def confirm_countdown(s, initial):
+    heading = locator('foster_countdown', '剩余时间')
+
+    def read(tick):
+        if not tick.match(heading):
+            raise ValueError('寄养倒计时已不可见')
+        text = remaining_text(tick)
+        minutes, seconds = _remaining_parts(text)
+        return text, minutes, seconds
+
+    ready_at = now(s.tick) + 600
+    yield CONTINUE
+    if now(s.tick) < ready_at:
+        try:
+            text, minutes, seconds = read(s.tick)
+        except ValueError:
+            pass  # The countdown may still be redrawing.
+        else:
+            # A nonzero seconds field keeps the minute stable through the ordinary 600ms window.
+            if minutes == initial and seconds:
+                return text, minutes
+        yield CONTINUE
+        while now(s.tick) < ready_at:
+            yield CONTINUE
+    text, minutes, _ = read(s.tick)
+    return text, minutes
 
 
 STRATEGY_TEXT = {'all_cards': '全部结界卡按收益排序', 'taiko_only': '优先太鼓', 'douyu_only': '优先斗鱼'}
@@ -152,9 +185,8 @@ class FosterHandler(Handler):
     def read_countdown(self, s, run):
         first = remaining_text(s.tick)
         initial = parse_remaining(first)
-        yield from s.sleep(600)
-        second = remaining_text(s.tick)
-        readings = [initial, parse_remaining(second)]
+        second, confirmed = yield from confirm_countdown(s, initial)
+        readings = [initial, confirmed]
         texts = [first, second]
         due = self.clock() + delay_seconds(readings)
         self.deadline.save(due, 'already fostering', readings=texts)

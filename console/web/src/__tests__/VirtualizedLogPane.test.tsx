@@ -211,11 +211,16 @@ describe('VirtualizedLogPane', () => {
     const search = () => screen.getByRole('textbox', { name: '搜索日志' });
     fireEvent.click(filters);
     fireEvent.change(search(), { target: { value: '结算' } });
-    fireEvent.click(screen.getByRole('button', { name: /本次结算超时/ }));
+    const origin = screen.getByRole('button', { name: /本次结算超时/ });
+    fireEvent.click(origin);
 
     expect(filters).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByText('“结算”')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '日志详情' })).toHaveTextContent('本次结算超时');
+    fireEvent.click(screen.getByRole('button', { name: '收起详情' }));
+    expect(origin).toHaveFocus();
+    expect(screen.getByText('“结算”')).toBeInTheDocument();
+    fireEvent.click(origin);
     fireEvent.click(filters);
     expect(search()).toHaveValue('结算');
     fireEvent.click(filters);
@@ -225,6 +230,32 @@ describe('VirtualizedLogPane', () => {
     expect(screen.getByText('本次领取奖励')).toBeInTheDocument();
     expect(screen.queryByText('上一次结算超时')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '仅看异常' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('jumps to the current run failure in an earlier phone log page', () => {
+    const base = { ...makeEntries(100)[99], run_id: 'current' };
+    const entries = [
+      { ...base, seq: 1, event: 'task.failed', message: '结算超时，保存故障报告' },
+      ...Array.from({ length: 202 }, (_, index) => ({
+        ...base, seq: index + 2, level: 'WARNING', message: `结束阶段提示 ${index + 1}`,
+      })),
+      { ...base, seq: 204, event: 'task.failed', fields: { retry_scheduled: true }, message: '重试提示' },
+      { ...base, seq: 205, run_id: 'another', event: 'task.failed', message: '另一运行的故障' },
+    ];
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light">
+      <VirtualizedLogPane deviceId="dev1" entries={entries} isPhone runId="current"
+        focus={{ task: 'solo', problemsOnly: true }} />
+    </Theme>);
+
+    expect(screen.queryByText('结算超时，保存故障报告')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '定位故障' }));
+    const detail = screen.getByRole('region', { name: '日志详情' });
+    expect(detail).toHaveTextContent('结算超时，保存故障报告');
+    expect(detail).toHaveFocus();
+    expect(screen.getAllByTestId('mobile-log-row')).toHaveLength(200);
+    expect(screen.queryByText('另一运行的故障')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '回到最新' }));
+    expect(screen.queryByRole('region', { name: '日志详情' })).not.toBeInTheDocument();
   });
 
   it('keeps phone history paged and leaves open details in place when live logs arrive', () => {

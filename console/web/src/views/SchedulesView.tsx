@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -23,6 +23,7 @@ import type {
   SchedulesState,
   TaskCatalogEntry,
   UiConfig,
+  UpcomingSchedule,
 } from '../api/types';
 import { ContextualTip } from '../guide/ContextualTip';
 import type { TipId } from '../guide/defaults';
@@ -35,6 +36,8 @@ export interface SchedulesViewProps {
   tasks: TaskCatalogEntry[];
   presets: QueuePreset[];
   schedules: SchedulesState;
+  locateSchedule?: UpcomingSchedule;
+  onScheduleLocated?: () => void;
   /** Rendered as a section of the home page instead of a page of its own. */
   embedded?: boolean;
   uiConfig?: UiConfig;
@@ -106,6 +109,8 @@ export function SchedulesView({
   tasks,
   presets,
   schedules,
+  locateSchedule,
+  onScheduleLocated,
   embedded = false,
   uiConfig,
   dismissedTips,
@@ -122,6 +127,8 @@ export function SchedulesView({
   const [ruleSearch, setRuleSearch] = useState('');
   const [rulePage, setRulePage] = useState<{ device: string | null; query: string; limit: number }>();
   const ruleFiltersRef = useRef<HTMLDivElement>(null);
+  const ruleLocationRef = useRef<HTMLButtonElement>(null);
+  const fosterDetailsRef = useRef<HTMLDetailsElement>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>('');
   const [name, setName] = useState('');
@@ -186,6 +193,36 @@ export function SchedulesView({
   const ruleLimit = rulePage?.device === ruleDevice && rulePage.query === ruleQuery ? rulePage.limit : PHONE_RULE_BATCH;
   const hasMoreRules = isPhone && matchingRules.length > ruleLimit;
   const visibleRules = hasMoreRules ? matchingRules.slice(0, ruleLimit) : matchingRules;
+
+  const locatingRuleId = locateSchedule?.kind === 'rule' ? locateSchedule.ruleId : undefined;
+  const locatingIndex = locatingRuleId === undefined ? -1 : matchingRules.findIndex((rule) => rule.id === locatingRuleId);
+  const filteredLocation = locatingRuleId !== undefined && locatingIndex < 0 && Boolean(ruleQuery)
+    && scopedRules.some((rule) => rule.id === locatingRuleId);
+  useLayoutEffect(() => {
+    if (!locateSchedule) return;
+    if (!isPhone || locateSchedule.deviceId !== defaultDeviceId) {
+      onScheduleLocated?.();
+      return;
+    }
+    if (filteredLocation) {
+      setRuleSearch('');
+      setRulePage(undefined);
+      return;
+    }
+    if (locatingIndex >= ruleLimit) {
+      setRulePage({ device: ruleDevice, query: ruleQuery, limit: locatingIndex + 1 });
+      return;
+    }
+    let target: HTMLElement | null | undefined = ruleLocationRef.current;
+    if (locateSchedule.kind === 'foster' && fosterDetailsRef.current) {
+      fosterDetailsRef.current.open = true;
+      target = fosterDetailsRef.current.querySelector('summary');
+    }
+    target ??= document.getElementById('home-schedules');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'center' });
+    onScheduleLocated?.();
+  }, [locateSchedule, onScheduleLocated, isPhone, defaultDeviceId, filteredLocation, locatingIndex, ruleDevice, ruleQuery, ruleLimit]);
 
   const deviceOptions = devices.map((d) => ({ value: d.id, label: d.name }));
   const taskOptions = tasks.map((t) => ({ value: t.key, label: t.name }));
@@ -495,7 +532,8 @@ export function SchedulesView({
               if (isPhone) {
                 return (
                   <div key={rule.id} className="schedule-phone-rule">
-                    <button type="button" className="schedule-phone-edit" aria-label={`编辑 ${rule.name}`}
+                    <button ref={rule.id === locatingRuleId ? ruleLocationRef : undefined}
+                      type="button" className="schedule-phone-edit" aria-label={`编辑 ${rule.name}`}
                       onClick={() => openEditModal(rule)}>
                       <span className="schedule-phone-rule-name">{rule.name}</span>
                       <span className="console-muted">{timing}</span>
@@ -577,7 +615,7 @@ export function SchedulesView({
 
       {isPhone && (
         <Card padding={4}>
-          <details className="schedule-phone-foster">
+          <details ref={fosterDetailsRef} className="schedule-phone-foster">
             <summary>
               <span className="schedule-phone-foster-title">
                 <span className="panel-title">寄养到期自动续签</span>

@@ -84,6 +84,8 @@ export function VirtualizedLogPane({
   const programmaticTargetRef = useRef<number | null>(null);
   const autoScrollRef = useRef(true);
   const detailRef = useRef<HTMLElement | null>(null);
+  const focusDetail = useRef(false);
+  const returnToLogRow = useRef<HTMLButtonElement | null>(null);
   const mobileScrollEdge = useRef<'top' | 'bottom' | null>(null);
   const [levelFilter, setLevelFilter] = useState(focus?.problemsOnly ? PROBLEMS : 'ALL');
   const [taskFilter, setTaskFilter] = useState(focus?.task || 'ALL');
@@ -159,6 +161,17 @@ export function VirtualizedLogPane({
     });
   }, [scopedEntries, levelFilter, taskFilter, searchText]);
 
+  const failureIndex = useMemo(() => {
+    if (!isPhone || !runFilter) return -1;
+    for (let i = filtered.length - 1; i >= 0; i -= 1) {
+      const { event, fields, level } = filtered[i];
+      if (fields.retry_scheduled) continue;
+      if (event === 'task.failed' || event === 'task.fail'
+          || ((level === 'ERROR' || level === 'CRITICAL') && fields.report_path)) return i;
+    }
+    return -1;
+  }, [filtered, isPhone, runFilter]);
+
   const [mobileStart, mobileEnd] = useMemo(() => {
     if (!isPhone) return [0, 0];
     const latest = [Math.max(0, filtered.length - MOBILE_PAGE_SIZE), filtered.length];
@@ -198,8 +211,45 @@ export function VirtualizedLogPane({
 
   const selectedLog = selectedSeq === null ? undefined
     : (isPhone ? mobileRows : filtered).find((entry) => entry.seq === selectedSeq);
+  const locateFailure = () => {
+    const entry = filtered[failureIndex];
+    if (failureIndex < mobileStart || failureIndex >= mobileEnd) {
+      const start = Math.max(0, Math.min(failureIndex - MOBILE_PAGE_SIZE / 2, filtered.length - MOBILE_PAGE_SIZE));
+      showMobilePage(start, Math.min(start + MOBILE_PAGE_SIZE, filtered.length));
+    } else if (!mobilePage) {
+      showMobilePage(mobileStart, mobileEnd);
+    }
+    setMobilePanel(null);
+    if (selectedSeq === entry.seq) {
+      detailRef.current?.scrollIntoView?.({ block: 'nearest' });
+      detailRef.current?.focus({ preventScroll: true });
+    } else {
+      focusDetail.current = true;
+      setSelectedSeq(entry.seq);
+    }
+  };
   useEffect(() => {
-    if (selectedSeq !== null) detailRef.current?.scrollIntoView?.({ block: 'nearest' });
+    if (selectedSeq === null) return;
+    detailRef.current?.scrollIntoView?.({ block: 'nearest' });
+    if (focusDetail.current) {
+      focusDetail.current = false;
+      detailRef.current?.focus({ preventScroll: true });
+    }
+  }, [selectedSeq]);
+
+  const closeDetail = () => {
+    const row = detailRef.current?.previousElementSibling;
+    if (isPhone && row instanceof HTMLButtonElement) returnToLogRow.current = row;
+    setSelectedSeq(null);
+  };
+
+  useLayoutEffect(() => {
+    if (selectedSeq !== null) return;
+    const row = returnToLogRow.current;
+    returnToLogRow.current = null;
+    if (!row?.isConnected) return;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView?.({ block: 'nearest' });
   }, [selectedSeq]);
 
   const filteredLengthRef = useRef(filtered.length);
@@ -342,10 +392,10 @@ export function VirtualizedLogPane({
   ].filter(Boolean).join(' · ') : '';
   const failureImage = failureScreenshotUrl(deviceId, selectedLog?.run_id, selectedLog?.fields.report_path);
   const logDetail = selectedLog && (
-    <section className="console-log-detail" ref={detailRef} aria-label="日志详情">
-      <div className="console-row-between">
+    <section className="console-log-detail" ref={detailRef} aria-label="日志详情" tabIndex={isPhone ? -1 : undefined}>
+      <div className="console-row-between console-log-detail-header">
         <span><strong>{selectedLog.task || selectedLog.logger}</strong> · <time dateTime={selectedLog.ts}>{formatTime(selectedLog.ts)}</time></span>
-        <Button label="收起详情" variant="ghost" size="sm" onClick={() => setSelectedSeq(null)} />
+        <Button label="收起详情" variant="ghost" size="sm" onClick={closeDetail} />
       </div>
       <p>{selectedLog.message}</p>
       {failureImage && (isPhone
@@ -391,8 +441,7 @@ export function VirtualizedLogPane({
       ? `${filtered.length} / ${scopedEntries.length} 条` : `${scopedEntries.length} 条`}
     variant="neutral"
   />;
-  const runControls = runFilter && <>
-    <Badge label={showingArchive ? '归档日志' : '本次运行'} variant="info" />
+  const showOtherRuns = (
     <Button label={showingArchive ? '查看实时日志' : '查看全部运行'} variant="ghost" size="sm" className={isPhone ? 'mobile-log-run-all' : undefined} onClick={() => {
       onShowAllRuns?.();
       setLocalRunFilter('');
@@ -400,6 +449,15 @@ export function VirtualizedLogPane({
       resetMobileFilter();
       setAutoScroll(true);
     }} />
+  );
+  const runControls = runFilter && <>
+    <Badge label={showingArchive ? '归档日志' : '本次运行'} variant="info" />
+    {failureIndex >= 0 ? (
+      <div className="mobile-log-run-actions">
+        <Button label="定位故障" variant="secondary" size="sm" className="touch-target-btn" onClick={locateFailure} />
+        {showOtherRuns}
+      </div>
+    ) : showOtherRuns}
   </>;
   const problemToggle = <Button
     label="仅看异常"

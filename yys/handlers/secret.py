@@ -9,7 +9,7 @@ from PIL import Image
 from ..logic import explain
 from ..routes import secret_story
 from ..steps import (
-    apply_preset_souls, find_preset_label, Marking, Outcome, preset_area, preset_row_marker,
+    apply_preset_souls, find_preset_label, Marking, now, Outcome, preset_area, preset_row_marker,
     select_preset_group, select_preset_team, step, switch_buffs, wait_for,
 )
 from ..ui import any_hit, click, locator
@@ -142,14 +142,27 @@ class SecretHook:
         self.formation = run
         self.preset = preset
         self.stop_reason = ''
+        self.story_retry_at = None
+        self.story_absent = False
 
     def run(self, s, phase):
         if step(s.tick, success=(), failure=(), intermediate=('秘闻对话',)) is not Outcome.NONE:
+            self.story_absent = False
             yield CONTINUE
             return Hook.HANDLED
-        if secret_story(s.tick):
-            yield from s.sleep(2000)
+        if s.tick.match(locator('secret_story', '秘闻剧情界面')):
+            self.story_absent = False
+            if (self.story_retry_at is None or now(s.tick) >= self.story_retry_at) and secret_story(s.tick):
+                self.story_retry_at = now(s.tick) + 2000
+            yield CONTINUE
             return Hook.HANDLED
+        if self.story_retry_at is not None:
+            if not self.story_absent:
+                self.story_absent = True
+                yield CONTINUE
+                return Hook.HANDLED
+            self.story_retry_at = None
+            self.story_absent = False
         run = self.formation
         if phase is Phase.START and run.gear_verified and not run.deployed:
             if s.tick.match(locator('preset', '备战预设灯笼')):

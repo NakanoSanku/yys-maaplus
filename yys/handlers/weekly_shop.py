@@ -337,34 +337,38 @@ class WeeklyShopHandler(Handler):
         submitted = False
         currency = CURRENCY_BY_PAGE[page]
         title = MERIT_TITLES[product] if merit else PRODUCT_TITLES.get(product, product)
+        currency_marker = locator('每周商店', currency)
+        if merit:
+            dialog_marker = locator('merit_shop', '弹窗后货架标题')
+            title_marker = locator('merit_shop', '购买标题')
+        else:
+            dialog_marker = currency_marker
+            title_marker = locator('shop_purchase_dialog', '商品标题')
         purchase_fields = {'page': page, 'product': product, 'currency': currency}
         while now(s.tick) - started <= self.settings.wait_timeout_ms:
             if submitted:
                 visible = {key for key in ('获得奖励', '购买成功') if s.tick.match(locator('每周商店', key))}
             else:
-                visible = {key for key in ('全买', currency) if s.tick.match(locator('每周商店', key))}
-                if merit:
-                    if not s.tick.match(locator('merit_shop', '弹窗后货架标题')):
-                        yield CONTINUE
-                        continue
-                    item = s.tick.match(locator('merit_shop', '购买标题'))
-                    actual = ''.join((item.text or '').split())
-                    if actual and actual != title:
-                        raise RuntimeError(f'要购买「{title}」，功勋弹窗显示「{actual}」')
-                else:
-                    item = s.tick.match(locator('shop_purchase_dialog', '商品标题'))
-                dialog = item and ''.join((item.text or '').split()) == title
-                if not dialog or currency not in visible:
+                if not s.tick.match(dialog_marker):
                     yield CONTINUE
                     continue
-                needs_quantity |= '全买' in visible or (limit is not None and limit > 1)
+                item = s.tick.match(title_marker)
+                actual = ''.join((item.text or '').split())
+                if merit and actual and actual != title:
+                    raise RuntimeError(f'要购买「{title}」，功勋弹窗显示「{actual}」')
+                if not item or actual != title or (merit and not s.tick.match(currency_marker)):
+                    yield CONTINUE
+                    continue
+                all_button = s.tick.match(locator('shop_purchase_dialog', '全买'))
+                visible = {currency, '全买'} if all_button else {currency}
+                needs_quantity |= bool(all_button) or (limit is not None and limit > 1)
                 if needs_quantity:
                     if limit is None:
                         raise RuntimeError(f'无法核对「{title}」的货架剩余购买次数')
-                    if '全买' not in visible:
+                    if not all_button:
                         yield CONTINUE
                         continue
-                    quantity = dialog_quantity(s.tick, s.tick.match(locator('shop_purchase_dialog', '全买')))
+                    quantity = dialog_quantity(s.tick, all_button)
                     selected_all = quantity == limit
                     if not selected_all and now(s.tick) < retry_all_at:
                         yield CONTINUE

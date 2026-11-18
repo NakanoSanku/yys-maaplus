@@ -641,9 +641,11 @@ describe('Mobile layout and LAN pairing flows', () => {
     });
     const locate = controls.getByRole('button', { name: '定位当前任务' });
     const panel = within(screen.getByTestId('queue-panel'));
-    fireEvent.click(panel.getByRole('radio', { name: '已结束 1' }));
     fireEvent.change(panel.getByRole('textbox', { name: '搜索队列' }), { target: { value: '日常' } });
     expect(panel.queryByTestId('queue-item-spirit-live')).not.toBeInTheDocument();
+    fireEvent.click(panel.getByRole('radio', { name: '已结束 1' }));
+    fireEvent.change(panel.getByRole('textbox', { name: '搜索队列' }), { target: { value: '已完成' } });
+    expect(panel.getByTestId('queue-item-finished')).toBeInTheDocument();
 
     fireEvent.click(locate);
     expect(panel.getByRole('radio', { name: '当前任务 26' })).toHaveAttribute('aria-checked', 'true');
@@ -653,10 +655,29 @@ describe('Mobile layout and LAN pairing flows', () => {
 
     fireEvent.change(panel.getByRole('textbox', { name: '搜索队列' }), { target: { value: '御灵' } });
     fireEvent.click(panel.getByRole('radio', { name: '已结束 1' }));
+    expect(panel.getByRole('textbox', { name: '搜索队列' })).toHaveValue('已完成');
     fireEvent.click(locate);
     expect(panel.getByRole('textbox', { name: '搜索队列' })).toHaveValue('御灵');
     expect(panel.getByTestId('queue-item-spirit-live')).toHaveFocus();
     expect(mocks.controlDevice).not.toHaveBeenCalled();
+  });
+
+  it('opens a first-time phone device at the top of its workspace', async () => {
+    installViewportMock(320);
+    const devices = [makeDevice('d1', '设备一'), makeDevice('d2', '设备二')];
+    mocks.snapshot.mockResolvedValue({ tasks: SAMPLE_TASKS, devices, presets: [], schedules: EMPTY_SCHEDULES,
+      queues: { d1: [], d2: [] } });
+    render(<App />);
+
+    const workspace = await screen.findByTestId('home-device-workspace');
+    const main = workspace.closest<HTMLElement>('#astryx-app-shell-main')!;
+    const selector = within(workspace).getByRole('combobox', { name: '切换设备' });
+    main.scrollTop = 780;
+    fireEvent.click(selector);
+    const list = within(await screen.findByRole('listbox', { name: '切换设备' }));
+    fireEvent.click(list.getByRole('option', { name: /设备二/ }));
+    expect(selector).toHaveTextContent('设备二');
+    expect(main.scrollTop).toBe(0);
   });
 
   it('keeps the selected device busy while another device finishes its start request', async () => {
@@ -743,7 +764,7 @@ describe('Mobile layout and LAN pairing flows', () => {
     const refreshToggle = screenshotCard.getByRole('switch', { name: '每 5 秒刷新' });
     fireEvent.click(refreshToggle);
     fireEvent.click(screen.getByRole('button', { name: '全屏查看' }));
-    const fullscreen = within(await screen.findByTestId('screenshot-fullscreen-dialog'));
+    const fullscreen = within(await screen.findByRole('dialog', { name: '大号 · 游戏画面' }));
     const fullImage = fullscreen.getByRole('img', { name: /全屏游戏画面/ });
     expect(fullImage.getAttribute('src')).not.toContain('preview=true');
     Object.defineProperties(fullImage, { naturalWidth: { value: 1280 }, naturalHeight: { value: 720 } });
@@ -850,6 +871,31 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(await screen.findByTestId('home-device-workspace')).toBeInTheDocument();
     expect(mocks.pair).toHaveBeenCalledExactlyOnceWith('phone-link_token');
     expect(window.location.search).toBe('');
+  });
+
+  it('resumes an unsaved phone config in the same section after visiting home', async () => {
+    installViewportMock(320);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '设置' }));
+    fireEvent.click(await screen.findByRole('combobox', { name: '设置分类' }));
+    const categories = within(await screen.findByRole('listbox', { name: '设置分类' }));
+    await act(async () => { fireEvent.click(categories.getByRole('option', { name: '配置' })); });
+    await screen.findByRole('combobox', { name: '选卡策略' });
+    fireEvent.click(screen.getByRole('button', { name: '连接与保护' }));
+    const address = () => screen.getByRole('textbox', { name: '连接地址 (device.serial)' });
+    fireEvent.change(address(), { target: { value: '127.0.0.1:16666' } });
+    expect(screen.getByText('未保存修改')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '首页' }));
+    expect(await screen.findByTestId('home-device-workspace')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '保存配置' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    expect(address()).toHaveValue('127.0.0.1:16666');
+    expect(mocks.getConfig).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }));
+    expect(address()).toHaveValue('127.0.0.1:16384');
+    expect(screen.queryByText('未保存修改')).not.toBeInTheDocument();
   });
 
   it('limits settings categories and admin controls for paired remote sessions', async () => {

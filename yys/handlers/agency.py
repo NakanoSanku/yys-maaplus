@@ -11,7 +11,7 @@ from ..navigation import Scene
 from ..routes import close_agency_reward
 from ..steps import now
 from ..steps import step, Outcome
-from ..ui import click, locator
+from ..ui import click, click_any, locator
 
 MAX_CANCELS = 2   # Auto.js config.取消弹窗最大次数
 
@@ -39,7 +39,7 @@ class AgencyHandler(Handler):
             yield from navigate(s, self.navigator, Scene.COURTYARD)
             return self.finish(Status.SKIPPED, '没有可完成的事务')
         if not s.tick.match(locator('reward_dialog', '领取成功界面')):
-            if not click(s.tick, 'agency', '一键完成'):
+            if not (s.tick.match(locator('agency', '日常已点击')) and click(s.tick, 'agency', '一键完成')):
                 raise RuntimeError('未能点击庭院事务的一键完成按钮')
             run.awaiting_reward = True
             yield CONTINUE
@@ -98,16 +98,18 @@ class AgencyHandler(Handler):
                            reward_seen=reward)
 
     def daily_tab(self, s):
-        """Auto.js selectDailyPage: click 日常未点击 until 一键完成 shows."""
         started = now(s.tick)
+        next_action = started
+        daily = locator('agency', '日常已点击')
+        complete = locator('agency', '一键完成')
+        reward = locator('reward_dialog', '领取成功界面')
+        actions = ('庭院事务欧皇红叉', '签到界面红叉', '签到界面红叉一', '日常未点击')
         while now(s.tick) - started <= self.settings.wait_timeout_ms:
-            if s.tick.match(locator('agency', '一键完成')) or s.tick.match(locator('reward_dialog', '领取成功界面')):
+            if s.tick.match(reward) or (s.tick.match(daily) and s.tick.match(complete)):
                 return True
-            for key in ('庭院事务欧皇红叉', '签到界面红叉', '签到界面红叉一', '日常未点击'):
-                if click(s.tick, '庭院事务', key):
-                    break
+            if now(s.tick) >= next_action and click_any(s.tick, '庭院事务', actions):
+                next_action = now(s.tick) + 800
             yield CONTINUE
-            yield from s.sleep(500)
         return False
 
     def wait_for(self, s, keys, timeout):

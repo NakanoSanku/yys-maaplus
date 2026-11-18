@@ -92,6 +92,26 @@ def destination(tick):
     return location(boxes(tick, '前往'), boxes(tick, '式神碎片'), boxes(tick, '秘闻挑战地点'))
 
 
+def visible_destination(tick):
+    if tick.match(locator('bounty_locations', '现世')) or tick.match(locator('bounty_list', '线索')):
+        raise RuntimeError('Present-world/locked-clue bounty: no verified exit; stopped')
+    return destination(tick) if tick.match(locator('bounty_locations', '发现地点')) else None
+
+
+def wait_for_scrolled_destination(s):
+    deadline = now(s.tick) + 1000
+    previous = None
+    while True:
+        selected = visible_destination(s.tick)
+        if now(s.tick) >= deadline:
+            return selected
+        if selected and previous and selected[0] == previous[0]:
+            if steady_box((previous[1],), (selected[1],)) is not None:
+                return selected
+        previous = selected
+        yield CONTINUE
+
+
 def fight(s, kind, settings, navigator):
     group, key = ('悬赏封印', '式神碎片挑战') if kind == 'fragment' else ('秘闻副本', '挑战')
     yield from press(s, group, key)
@@ -163,7 +183,7 @@ class BountyHandler(Handler):
         yield from navigate(s, self.navigator, Scene.BOUNTY)
         s.tick.swipe([(980, 280), (260, 280)], duration=900)
         yield CONTINUE
-        yield from s.sleep(1000)
+        # The next pass already waits for the claim panel to settle.
         run.viewport = 1
         return self.start
 
@@ -171,16 +191,13 @@ class BountyHandler(Handler):
         s.state['battle_phase'] = 'LOCATION'
         yield from s.wait_any(locator('bounty_locations', '发现地点'),
                               locator('bounty_locations', '现世'), locator('bounty_list', '线索'))
-        if s.tick.match(locator('bounty_locations', '现世')) or s.tick.match(locator('bounty_list', '线索')):
-            raise RuntimeError('Present-world/locked-clue bounty: no verified exit; stopped')
-        selected = destination(s.tick)
+        selected = visible_destination(s.tick)
         for _ in range(self.settings.max_scrolls):
             if selected:
                 break
             s.tick.swipe([(730, 505), (730, 250)], duration=1200)
             yield CONTINUE
-            yield from s.sleep(1000)
-            selected = destination(s.tick)
+            selected = yield from wait_for_scrolled_destination(s)
         if selected is None:
             run.skipped.add((run.viewport, run.card.identity))
             yield from navigate(s, self.navigator, Scene.BOUNTY)

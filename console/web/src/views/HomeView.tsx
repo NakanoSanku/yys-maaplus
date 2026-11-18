@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -18,6 +18,7 @@ import type {
   QueuePreset,
   TaskCatalogEntry,
   UiConfig,
+  UpcomingSchedule,
   WorkerSnapshot,
 } from '../api/types';
 import { ControlsBar } from '../components/ControlsBar';
@@ -72,6 +73,7 @@ export interface HomeViewProps {
     task: string,
     times: number | null,
     options?: Record<string, unknown>,
+    inlineFeedback?: boolean,
   ) => Promise<QueueItem | void> | void;
   onReorderQueue: (deviceId: string, orderedIds: string[]) => Promise<void> | void;
   onMoveQueueItem?: (deviceId: string, itemId: string, position: number) => Promise<void> | void;
@@ -87,8 +89,8 @@ export interface HomeViewProps {
   onDeletePreset: (presetId: string) => Promise<void> | void;
   onCaptureScreenshot: (deviceId: string) => Promise<void> | void;
   onClearLogs: (deviceId: string) => Promise<void> | void;
-  nextScheduleAt?: string;
-  /** 定时计划 (timeline + rules), shown under the queue. */
+  nextSchedule?: UpcomingSchedule;
+  onLocateSchedule?: (schedule: UpcomingSchedule) => void;
   schedulesSection?: ReactNode;
 }
 
@@ -141,7 +143,8 @@ export function HomeView({
   onDeletePreset,
   onCaptureScreenshot,
   onClearLogs,
-  nextScheduleAt,
+  nextSchedule,
+  onLocateSchedule,
   schedulesSection,
 }: HomeViewProps) {
   const breakpoint = useBreakpoint();
@@ -153,6 +156,9 @@ export function HomeView({
   const [fullscreenShotOpen, setFullscreenShotOpen] = useState(false);
   const [taskPickerDeviceId, setTaskPickerDeviceId] = useState<string | null>(null);
   const [phoneQueueFilters, setPhoneQueueFilters] = useState(() => new Map<string, PhoneQueueFilters>());
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const phoneScrollByDevice = useRef(new Map<string, number>());
+  const phoneScrollTarget = useRef<string | null>(null);
   const logsRef = useRef<HTMLDivElement>(null);
   const queueRef = useRef<QueuePanelHandle>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -163,6 +169,23 @@ export function HomeView({
   const previewVisible = !isPhone || phonePreviewOpen || fullscreenShotOpen;
 
   useEffect(() => setTaskPickerDeviceId(null), [activeDeviceId]);
+
+  const selectPhoneDevice = (deviceId: string) => {
+    if (deviceId === activeDeviceId) return;
+    const scroller = workspaceRef.current?.closest<HTMLElement>('#astryx-app-shell-main');
+    if (scroller) {
+      phoneScrollByDevice.current.set(activeDeviceId, scroller.scrollTop);
+      phoneScrollTarget.current = deviceId;
+    }
+    onSelectDevice(deviceId);
+  };
+
+  useLayoutEffect(() => {
+    if (!isPhone || phoneScrollTarget.current !== activeDeviceId) return;
+    phoneScrollTarget.current = null;
+    const scroller = workspaceRef.current?.closest<HTMLElement>('#astryx-app-shell-main');
+    if (scroller) scroller.scrollTop = phoneScrollByDevice.current.get(activeDeviceId) ?? 0;
+  }, [activeDeviceId, isPhone]);
 
   useEffect(() => {
     if (!autoRefreshScreen || !activeDeviceId || !previewVisible) return;
@@ -334,7 +357,7 @@ export function HomeView({
         <MobileDeviceSelector
           devices={devices}
           value={activeDevice.id}
-          onChange={onSelectDevice}
+          onChange={selectPhoneDevice}
         />
       ) : undefined}
       busy={isBusy}
@@ -370,7 +393,7 @@ export function HomeView({
         )),
       }}
       taskPicker={{ open: taskPickerDeviceId === activeDevice.id, onOpenChange: changeTaskPickerOpen, inControls: addTaskInControls }}
-      onEnqueue={(task, times, options) => onEnqueue(activeDevice.id, task, times, options)}
+      onEnqueue={(...args) => onEnqueue(activeDevice.id, ...args)}
       onReorder={(orderedIds) => onReorderQueue(activeDevice.id, orderedIds)}
       onMove={onMoveQueueItem ? (itemId, position) => onMoveQueueItem(activeDevice.id, itemId, position) : undefined}
       onPrioritize={onPrioritizeQueueItem ? (itemId) => onPrioritizeQueueItem(activeDevice.id, itemId) : undefined}
@@ -479,7 +502,7 @@ export function HomeView({
   );
 
   return (
-    <div className={`home-stack${isPhone ? ' is-phone' : ''}`} data-testid="home-device-workspace">
+    <div ref={workspaceRef} className={`home-stack${isPhone ? ' is-phone' : ''}`} data-testid="home-device-workspace">
       {!isPhone && devices.length > 1 && (
         <Suspense fallback={null}>
           <LazyMultiDeviceOverview devices={devices} selectedDevice={activeDevice}
@@ -516,12 +539,23 @@ export function HomeView({
             </button>
             {schedulesSection && (
               <a className="mobile-workspace-tool" href="#home-schedules"
-                aria-label={nextScheduleAt ? `定时计划，下次执行 ${nextScheduleAt.slice(0, 16).replace('T', ' ')}` : undefined}>
-                <CalendarClock size={18} aria-hidden="true" />
-                <span>定时计划</span>
-                {nextScheduleAt && <time className="mobile-tool-next console-muted" dateTime={nextScheduleAt}>
-                  {nextScheduleAt.slice(5, 16).replace('T', ' ')}
-                </time>}
+                title={nextSchedule?.name}
+                onClick={(event) => {
+                  if (!nextSchedule || !onLocateSchedule || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                  event.preventDefault();
+                  onLocateSchedule(nextSchedule);
+                }}
+                aria-label={nextSchedule ? `定时计划，下次执行 ${nextSchedule.name} ${nextSchedule.at.slice(0, 16).replace('T', ' ')}` : undefined}>
+                <span className={nextSchedule ? 'mobile-tool-schedule-heading' : 'mobile-tool-schedule-label'}>
+                  <CalendarClock size={nextSchedule ? 15 : 18} aria-hidden="true" />
+                  <span>定时计划</span>
+                </span>
+                {nextSchedule && <>
+                  <span className="mobile-tool-next-name">{nextSchedule.name}</span>
+                  <time className="mobile-tool-next console-muted" dateTime={nextSchedule.at}>
+                    {nextSchedule.at.slice(5, 16).replace('T', ' ')}
+                  </time>
+                </>}
               </a>
             )}
           </div>

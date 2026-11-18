@@ -24,6 +24,7 @@ import type {
   SchedulesState,
   TaskCatalogEntry,
   UiConfig,
+  UpcomingSchedule,
 } from './api/types';
 import { FailureScreenshotDialog, failureScreenshotUrl } from './components/FailureScreenshotButton';
 import type { LogFocus } from './components/VirtualizedLogPane';
@@ -96,23 +97,25 @@ const EMPTY_SCHEDULES: SchedulesState = {
   missed: [],
 };
 
-function nextScheduleAt(schedules: SchedulesState, deviceId: string): string {
-  let next = '';
+function nextScheduleFor(schedules: SchedulesState, deviceId: string): UpcomingSchedule | undefined {
+  let next: UpcomingSchedule | undefined;
   let nextTime = Infinity;
-  const consider = (stamp: string) => {
-    const time = Date.parse(stamp);
+  const consider = (schedule: UpcomingSchedule) => {
+    const time = Date.parse(schedule.at);
     if (time < nextTime) {
-      next = stamp;
+      next = schedule;
       nextTime = time;
     }
   };
   for (const rule of schedules.rules) {
-    if (rule.enabled && rule.device_id === deviceId) consider(rule.next_run_at);
+    if (rule.enabled && rule.device_id === deviceId) {
+      consider({ kind: 'rule', ruleId: rule.id, name: rule.name, at: rule.next_run_at, deviceId });
+    }
   }
   const { foster } = schedules;
   if (foster.auto_refoster && foster.device_id === deviceId
       && Date.parse(foster.next_due_at) !== Date.parse(foster.last_triggered_due)) {
-    consider(foster.next_due_at);
+    consider({ kind: 'foster', name: '寄养到期自动续签', at: foster.next_due_at, deviceId });
   }
   return next;
 }
@@ -128,6 +131,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const [sideNavCollapsed, setSideNavCollapsed] = useState(() => tier === 'tablet');
   const [page, setPage] = useState<PageKey>('home');
   const [developerOpened, setDeveloperOpened] = useState(false);
+  const [hasConfigDraft, setHasConfigDraft] = useState(false);
   useEffect(() => { if (page === 'developer') setDeveloperOpened(true); }, [page]);
   const [authState, setAuthState] = useState<AuthStatus | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -159,6 +163,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   latestDevices.current = devices;
   const [presets, setPresets] = useState<QueuePreset[]>([]);
   const [schedules, setSchedules] = useState<SchedulesState>(EMPTY_SCHEDULES);
+  const [scheduleLocation, setScheduleLocation] = useState<UpcomingSchedule>();
   const scheduleRevision = useRef(0);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [queuesByDevice, setQueuesByDevice] = useState<Record<string, QueueItem[]>>({});
@@ -348,6 +353,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const isPaired = authState ? authState.paired : false;
   useEffect(() => { if (!isPaired) setFailureImage(''); }, [isPaired]);
   const canAdmin = authState ? authState.can_admin : true;
+  useEffect(() => { if (!isPaired || !canAdmin) setHasConfigDraft(false); }, [canAdmin, isPaired]);
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? devices[0] ?? null;
   const logDeviceId = selectedDevice?.id ?? '';
   const activeLogSelection = logSelection?.deviceId === logDeviceId ? logSelection : undefined;
@@ -702,7 +708,9 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     });
   };
 
-  const finishQueueAddition = async (deviceId: string, item: QueueItem | undefined, subject: '任务' | '方案') => {
+  const finishQueueAddition = async (
+    deviceId: string, item: QueueItem | undefined, subject: '任务' | '方案', inlineFeedback = false,
+  ) => {
     // The response identifies added tasks. The queue event or refresh gives the full list.
     if (!currentQueues.current[deviceId]?.some((row) => row.id === item?.id)) {
       try {
@@ -712,7 +720,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
         return item;
       }
     }
-    notify(`${subject}已加入队列`);
+    if (!inlineFeedback) notify(`${subject}已加入队列`);
     return item;
   };
 
@@ -721,9 +729,10 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     task: string,
     times: number | null,
     options?: Record<string, unknown>,
+    inlineFeedback = false,
   ) => withBusyDevice(deviceId, async () => {
     const { item } = await consoleApi.enqueue(deviceId, { task, times, options });
-    return finishQueueAddition(deviceId, item, '任务');
+    return finishQueueAddition(deviceId, item, '任务', inlineFeedback);
   });
 
   const sendQueueUpdate = async (deviceId: string, request: () => Promise<{ items: QueueItem[] }>) => {
@@ -1084,7 +1093,8 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 onDeletePreset={handleDeletePreset}
                 onCaptureScreenshot={handleCaptureScreenshot}
                 onClearLogs={handleClearLogs}
-                nextScheduleAt={isPhone && selectedDevice ? nextScheduleAt(schedules, selectedDevice.id) : undefined}
+                nextSchedule={isPhone && selectedDevice ? nextScheduleFor(schedules, selectedDevice.id) : undefined}
+                onLocateSchedule={setScheduleLocation}
                 schedulesSection={
                   <Suspense fallback={<div className="console-muted">正在加载定时计划…</div>}>
                     <LazySchedulesView
@@ -1094,6 +1104,8 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                       tasks={tasks}
                       presets={presets}
                       schedules={schedules}
+                      locateSchedule={scheduleLocation}
+                      onScheduleLocated={() => setScheduleLocation(undefined)}
                       onRuleEnabled={applyScheduleEnabled}
                       onRefresh={refreshSnapshot}
                       onNotify={notify}
@@ -1111,15 +1123,18 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 </Suspense>
               </div>
             )}
-            {page === 'settings' && (
+            {(page === 'settings' || (canAdmin && hasConfigDraft)) && (
               <Suspense
-                fallback={
+                fallback={page === 'settings' && (
                   <div className="console-muted" style={{ padding: 24 }}>
                     正在加载设置页面…
                   </div>
-                }
+                )}
               >
                 <LazySettingsView
+                  active={page === 'settings'}
+                  hasConfigDraft={hasConfigDraft}
+                  onConfigDraftChange={setHasConfigDraft}
                   devices={devices}
                   selectedDeviceId={selectedDevice?.id}
                   tasks={tasks}

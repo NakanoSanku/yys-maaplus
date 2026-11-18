@@ -120,13 +120,12 @@ function QueueResultDialog({ deviceId, item, counted, onClose, onOpenLogs, onRet
   return (
     <LazyQueueSheet isOpen onOpenChange={handleOpenChange}
       height="hug" label={`${item.task_name}运行结果`}>
-      <Layout
+      <Layout className="queue-result-layout"
         header={<DialogHeader title={item.task_name} hasDivider onOpenChange={handleOpenChange} />}
-        content={<LayoutContent isScrollable={false}>
+        content={<LayoutContent label="运行详情">
           <div className="queue-result-detail">
             <Badge label={meta.label} variant={meta.badgeVariant} />
             {message && <p className="queue-result-message">{message}</p>}
-            {screenshot && <FailureScreenshotButton src={screenshot} closeLabel="返回结果" isDisabled={retrying} />}
             {(dates.length > 0 || duration || counted || item.group_name || cardTypes?.length) && (
               <dl className="queue-result-facts">
                 {counted && <div><dt>完成进度</dt><dd>{progress}</dd></div>}
@@ -142,9 +141,10 @@ function QueueResultDialog({ deviceId, item, counted, onClose, onOpenLogs, onRet
             )}
           </div>
         </LayoutContent>}
-        footer={(showLogs || onRetry) && <LayoutFooter hasDivider>
+        footer={(screenshot || showLogs || onRetry) && <LayoutFooter hasDivider>
           {retryError && <p className="queue-row-error" role="alert">{retryError}</p>}
           <div className="queue-result-actions">
+            {screenshot && <FailureScreenshotButton src={screenshot} closeLabel="返回结果" isDisabled={retrying} />}
             {showLogs && <Button label={item.run_id ? '查看本次日志' : '查看任务日志'}
               variant="secondary" isDisabled={retrying}
               onClick={() => {
@@ -168,7 +168,8 @@ export interface PhoneQueueFilters {
   phoneView: 'current' | 'finished' | null;
   failuresOnly: boolean;
   resultSort: 'recent' | 'duration';
-  search: string;
+  currentSearch: string;
+  resultSearch: string;
   currentLimit: number;
   resultLimit: number;
 }
@@ -177,7 +178,8 @@ export const DEFAULT_PHONE_QUEUE_FILTERS: PhoneQueueFilters = {
   phoneView: null,
   failuresOnly: false,
   resultSort: 'recent',
-  search: '',
+  currentSearch: '',
+  resultSearch: '',
   currentLimit: PHONE_QUEUE_BATCH,
   resultLimit: PHONE_QUEUE_BATCH,
 };
@@ -205,6 +207,7 @@ export interface QueuePanelProps {
     task: string,
     times: number | null,
     options?: Record<string, unknown>,
+    inlineFeedback?: boolean,
   ) => Promise<QueueItem | void> | void;
   onReorder: (orderedIds: string[]) => Promise<void> | void;
   onMove?: (itemId: string, position: number) => Promise<void> | void;
@@ -259,7 +262,7 @@ export function QueuePanel({
   const setAddOpen = taskPicker?.onOpenChange ?? setLocalAddOpen;
   const [presetModal, setPresetModal] = useState<'apply' | 'save' | null>(null);
   const [localFilters, setLocalFilters] = useState(DEFAULT_PHONE_QUEUE_FILTERS);
-  const { phoneView, failuresOnly, resultSort, search, currentLimit, resultLimit } = phoneFilters?.value ?? localFilters;
+  const { phoneView, failuresOnly, resultSort, currentSearch, resultSearch, currentLimit, resultLimit } = phoneFilters?.value ?? localFilters;
   const updatePhoneFilters = phoneFilters?.update ?? setLocalFilters;
   const phoneToolsRef = useRef<HTMLDivElement>(null);
   const currentRowRef = useRef<HTMLDivElement>(null);
@@ -268,7 +271,6 @@ export function QueuePanel({
   const [revealedId, setRevealedId] = useState<string | null>(null);
   const pendingLocation = useRef<QueueItem | null>(null);
   const moveFeedback = useRef<(() => void) | null>(null);
-  const term = isPhone ? search.trim().toLowerCase() : '';
   const selectedQueueItem = selectedResult && items.find((item) => item.id === selectedResult.id);
   const canRetryResult = !busy && selectedQueueItem?.status === 'failed'
     && selectedResult?.attempt_id === selectedQueueItem.attempt_id && selectedResult?.run_id === selectedQueueItem.run_id
@@ -294,6 +296,10 @@ export function QueuePanel({
   const activeCount = currentItems.length - pendingCount;
   const showPhoneViews = isPhone && finishedCount > 0;
   const showResults = showPhoneViews && (phoneView ?? (currentItems.length ? 'current' : 'finished')) === 'finished';
+  const search = showResults ? resultSearch : currentSearch;
+  const term = isPhone ? search.trim().toLowerCase() : '';
+  const currentTerm = showResults ? '' : term;
+  const resultTerm = showResults ? term : '';
   const orderedResults = useMemo(() => {
     if (!showResults) return [];
     return finishedItems
@@ -307,14 +313,14 @@ export function QueuePanel({
         || (right.finishedAt || 0) - (left.finishedAt || 0));
   }, [showResults, finishedItems, resultSort]);
   const results = useMemo(
-    () => failuresOnly || term ? orderedResults.filter(({ item, labels }) => (
-      (!failuresOnly || item.status === 'failed') && (!term || labels.some((label) => label.includes(term)))
+    () => failuresOnly || resultTerm ? orderedResults.filter(({ item, labels }) => (
+      (!failuresOnly || item.status === 'failed') && (!resultTerm || labels.some((label) => label.includes(resultTerm)))
     )) : orderedResults,
-    [orderedResults, failuresOnly, term],
+    [orderedResults, failuresOnly, resultTerm],
   );
   const matchingCurrent = useMemo(
-    () => term ? currentItems.filter((item) => queueSearchLabels(item).some((label) => label.includes(term))) : currentItems,
-    [currentItems, term],
+    () => currentTerm ? currentItems.filter((item) => queueSearchLabels(item).some((label) => label.includes(currentTerm))) : currentItems,
+    [currentItems, currentTerm],
   );
   const clearRevealedTask = () => {
     revealFocusPending.current = false;
@@ -322,14 +328,14 @@ export function QueuePanel({
   };
   const changeSearch = (value: string) => {
     clearRevealedTask();
-    updatePhoneFilters((filters) => ({
-      ...filters, search: value, currentLimit: PHONE_QUEUE_BATCH, resultLimit: PHONE_QUEUE_BATCH,
-    }));
+    updatePhoneFilters((filters) => showResults
+      ? { ...filters, resultSearch: value, resultLimit: PHONE_QUEUE_BATCH }
+      : { ...filters, currentSearch: value, currentLimit: PHONE_QUEUE_BATCH });
   };
   const revealCurrent = (item: QueueItem) => updatePhoneFilters((filters) => {
-    const query = filters.search.trim().toLowerCase();
+    const query = filters.currentSearch.trim().toLowerCase();
     if (query && !queueSearchLabels(item).some((label) => label.includes(query))) {
-      return { ...filters, phoneView: 'current', search: '', currentLimit: PHONE_QUEUE_BATCH, resultLimit: PHONE_QUEUE_BATCH };
+      return { ...filters, phoneView: 'current', currentSearch: '', currentLimit: PHONE_QUEUE_BATCH };
     }
     return { ...filters, phoneView: 'current' };
   });
@@ -743,7 +749,7 @@ export function QueuePanel({
         <Suspense fallback={null}>
           <QueuePositionDialog item={items.find((item) => item.id === management.item.id) ?? management.item}
             pendingIndex={pendingPositions.get(management.item.id)}
-            pendingCount={pendingCount} busy={busy} onClose={() => setManagement(null)}
+            pendingItems={currentItems.filter((item) => item.status === 'pending')} busy={busy} onClose={() => setManagement(null)}
             onMove={async (id, position) => {
               await onMove(id, position);
               moveFeedback.current = toast({ body: `已移到待执行第 ${position} 位`, autoHideDuration: 3000 });
@@ -772,8 +778,8 @@ export function QueuePanel({
             presets={presets}
             savablePresetItems={savablePresetItems}
             isPhone={isPhone}
-            onEnqueue={async (task, times, options) => {
-              revealAddition(await onEnqueue(task, times, options));
+            onEnqueue={async (...args) => {
+              revealAddition(await onEnqueue(...args));
             }}
             onApplyPreset={async (presetId) => {
               revealAddition(await onApplyPreset(presetId));
@@ -790,22 +796,34 @@ export function QueuePanel({
 type QueueEditOrRepeat = { kind: 'edit'; item: QueueItem } | { kind: 'repeat'; rounds: number };
 export type QueueManagement = QueueEditOrRepeat | { kind: 'move'; item: QueueItem };
 
-function QueuePositionDialog({ item, pendingIndex, pendingCount, busy, onMove, onClose }: {
+function QueuePositionDialog({ item, pendingIndex, pendingItems, busy, onMove, onClose }: {
   item: QueueItem;
   pendingIndex: number | undefined;
-  pendingCount: number;
+  pendingItems: QueueItem[];
   busy: boolean;
   onMove: (itemId: string, position: number) => Promise<void> | void;
   onClose: () => void;
 }) {
   const [position, setPosition] = useState((pendingIndex ?? 0) + 1);
   const [invalid, setInvalid] = useState(false);
+  const [inputRevision, setInputRevision] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const stale = pendingIndex === undefined;
   const currentPosition = (pendingIndex ?? 0) + 1;
-  const valid = !stale && !invalid && Number.isSafeInteger(position)
-    && position >= 1 && position <= pendingCount && position !== currentPosition;
+  const pendingCount = pendingItems.length;
+  const inRange = !stale && !invalid && Number.isSafeInteger(position) && position >= 1 && position <= pendingCount;
+  const valid = inRange && position !== currentPosition;
+  const remainingItems = useMemo(() => pendingItems.filter((row) => row.id !== item.id), [pendingItems, item.id]);
+  const neighbors = [
+    { label: '前一项', item: remainingItems[position - 2] },
+    { label: '后一项', item: remainingItems[position - 1] },
+  ];
+  const choosePosition = (next: number) => {
+    setPosition(next);
+    setInvalid(false);
+    setInputRevision((revision) => revision + 1);
+  };
   const close = () => { if (!submitting) onClose(); };
   const handleOpenChange = (open: boolean) => { if (!open) close(); };
   const title = '移到指定位置';
@@ -834,10 +852,30 @@ function QueuePositionDialog({ item, pendingIndex, pendingCount, busy, onMove, o
           {stale ? <span role="status">此任务已离开待执行队列</span>
             : <span className="console-muted">当前第 {currentPosition} 位，共 {pendingCount} 项待执行</span>}
         </div>
-        {!stale && <NumberInput size="lg" width="100%" controlClassName="queue-phone-number-control"
-          label="移动到第几位" min={1} max={pendingCount} isIntegerOnly hasNumberSteppers={false}
-          value={position} onChange={setPosition} onEntryErrorChange={(value) => setInvalid(value != null)}
-          isDisabled={busy || submitting} />}
+        {!stale && (
+          <div className="queue-position-controls">
+            <NumberInput key={inputRevision} size="lg" width="100%" controlClassName="queue-phone-number-control"
+              label="移动到第几位" min={1} max={pendingCount} isIntegerOnly hasNumberSteppers={false}
+              value={position} onChange={setPosition} onEntryErrorChange={(value) => setInvalid(value != null)}
+              isDisabled={busy || submitting} />
+            <div className="queue-position-shortcuts" role="group" aria-label="快捷位置">
+              <Button label="队首" size="sm" variant="secondary" isDisabled={busy || submitting}
+                onClick={() => choosePosition(1)} />
+              <Button label="队尾" size="sm" variant="secondary" isDisabled={busy || submitting}
+                onClick={() => choosePosition(pendingCount)} />
+            </div>
+          </div>
+        )}
+        {inRange && pendingCount > 1 && (
+          <dl className="queue-position-preview" aria-label="移动后相邻任务">
+            {neighbors.map(({ label, item }) => item && (
+              <div key={label}>
+                <dt className="console-muted">{label}</dt>
+                <dd>{item.task_name}{item.group_name && <small className="console-muted">{item.group_name}</small>}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
       </div></LayoutContent>}
       footer={<LayoutFooter hasDivider><div className="dialog-footer-actions">
         <Button label="取消" variant="secondary" isDisabled={submitting} onClick={close} />

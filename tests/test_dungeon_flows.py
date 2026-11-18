@@ -77,6 +77,52 @@ def test_secret_first_clear_victory_screen_then_page_counts_once(fake_clock):
     assert handler.result.details['attacks'] == 1
 
 
+def test_secret_observes_a_one_frame_settlement_after_the_story_click(fake_clock):
+    page = evidence(('秘闻副本', '秘闻挑战'), ('秘闻副本', '秘闻上锁'))
+    frames = [
+        Frame('page', page, 'battle'),
+        Frame('battle', evidence(('副本组队', '检测在战斗场景')), after_captures=(2, 'story')),
+        Frame('story', evidence(('secret_story', '秘闻剧情界面')), 'settlement'),
+        Frame('settlement', evidence(('结算', 'settlements/竞速结算')), 'return', after_captures=(1, 'return')),
+        Frame('return', page | evidence(('秘闻副本', '秘闻界面关闭')), 'selection'),
+        Frame('selection', evidence(('秘闻副本', '进入秘闻'), ('秘闻副本', '返回二')), 'explore'),
+        explore(),
+    ]
+    device, handler = run_task('secret', frames, fake_clock)
+    assert [name for name, _ in device.actions][:3] == ['page', 'story', 'settlement']
+    assert handler.result.details['attacks'] == handler.completed == 1
+
+
+@pytest.mark.parametrize('flickers', [False, True])
+def test_secret_story_resumes_on_clear_frames_and_does_not_press_again_on_a_flicker(fake_clock, flickers):
+    from maaplus import DONE, script
+    from yys.handlers.dungeon import Hook, Phase
+    from yys.handlers.secret import SecretHook, SecretRun
+    from yys.steps import Marking
+
+    story = evidence(('secret_story', '秘闻剧情界面'))
+    device = FakeDevice([
+        Frame('story', story, 'flash' if flickers else 'ready'),
+        Frame('flash', after_captures=(1, 'still')),
+        Frame('still', story, 'ready'),
+        Frame('ready'),
+    ], 'story', fake_clock)
+    hook = SecretHook(Marking(False, 1), SecretRun(), '')
+
+    @script
+    def run(s):
+        while (yield from hook.run(s, Phase.START)) is Hook.HANDLED:
+            pass
+        assert s.tick.image['frame'] == 'ready'
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('秘闻剧情确认', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert sorted(device.acted) == ([1, 5] if flickers else [1])
+    assert device.captures == (7 if flickers else 3)
+
+
 @pytest.mark.parametrize(('key', 'button_moves'), [
     ('secret', False), ('secret', True), ('hero_experience', False), ('hero_skill', False),
 ])
@@ -177,7 +223,8 @@ def test_digui_select_one_daily_slot_and_settle(fake_clock, monkeypatch):
     monkeypatch.setattr('yys.handlers.digui.challenge_hour', lambda: True)
     from yys.ui.digui import marker
     home = evidence(('地域鬼王', '筛选'), ('地域鬼王', '今日挑战'))
-    hot = {**home, **evidence(('地域鬼王', '热门'), ('地域鬼王', '未选择'), ('digui_filter', '今日挑战栏已展开')),
+    hot = {**home, **evidence(('地域鬼王', '热门'), ('地域鬼王', '未选择'), ('digui_filter', '今日挑战栏已展开'),
+                            ('digui_hot_list', '热门列表上半')),
            id(marker('challenge', 0, 0)): (900, 240, 50, 40)}
     page = evidence(('地域鬼王', '地鬼挑战按钮'), ('地域鬼王', '地鬼上锁'), ('地域鬼王', '极'), ('地域鬼王', '一级'))
     frames = [Frame('home', home, 'hot'), Frame('hot', hot, 'page'), Frame('page', page, 'battle'),
@@ -209,6 +256,38 @@ def test_digui_lazy_selection_remembers_later_bounties():
     selection.selected.add(0)
     assert selection.visible(Tick(device, device.screenshot()), 0, False) == 1
     assert all((2, id(marker('bounty', 0, index))) not in device.matches for index in range(3))
+
+
+@pytest.mark.parametrize('response', ['settled', 'missed', 'flicker'])
+def test_digui_checks_which_half_is_visible_before_reading_card_coordinates(fake_clock, response):
+    from maaplus import script
+    from yys.handlers.digui import Selection
+    from yys.ui.digui import marker
+
+    panel = evidence(('digui_filter', '热门'))
+    target = id(marker('challenge', 1, 3))
+    upper = {**panel, **evidence(('digui_hot_list', '热门列表上半')), target: (1060, 420, 90, 44)}
+    lower = {**panel, **evidence(('digui_hot_list', '热门列表下半')), target: (1060, 438, 90, 44)}
+    device = FakeDevice([
+        Frame('upper', upper, {'settled': 'lower', 'flicker': 'flash'}.get(response)),
+        Frame('lower', lower),
+        Frame('flash', lower, after_captures=(1, 'upper')),
+    ], 'upper', fake_clock)
+    selection = Selection(extreme=False)
+    selection.selected.update({0, 1, 2})
+
+    @script
+    def run(s):
+        assert (yield from selection.find(s)) == ((1, 3) if response == 'settled' else None)
+
+    with App.from_runtime(device) as app:
+        app.task('地域鬼王热门翻页', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert len(device.actions) == 1
+    if response == 'settled':
+        assert device.captures == 3 and (3, target) in device.matches
+    else:
+        assert all(marker_id != target for _, marker_id in device.matches)
 
 
 def test_digui_without_a_mode_switch_can_prepare_immediately(fake_clock):
@@ -308,7 +387,7 @@ def test_digui_recovers_before_attack_without_losing_the_selected_card(
                        guards=replace(settings.guards, maintenance_check=False))
     home = evidence(('地域鬼王', '筛选'), ('地域鬼王', '今日挑战'))
     slots = home | evidence(('地域鬼王', '未选择'), ('digui_filter', '今日挑战栏已展开'))
-    hot = slots | evidence(('地域鬼王', '热门'))
+    hot = slots | evidence(('地域鬼王', '热门'), ('digui_hot_list', '热门列表上半'))
     hot[id(marker('challenge', 0, 0))] = (900, 240, 50, 40)
     page = evidence(('地域鬼王', '地鬼挑战按钮'), ('地域鬼王', '地鬼上锁'), ('地域鬼王', '一级'))
     frames = [
@@ -344,7 +423,8 @@ def test_digui_verifies_its_named_soul_preset_and_challenge_page_before_fighting
     settings = Settings()
     settings = replace(settings, digui=replace(settings.digui, preset_enabled=True, preset='日常/【地鬼】/【悬赏】'))
     home = evidence(('地域鬼王', '筛选'), ('地域鬼王', '今日挑战'))
-    hot = home | evidence(('地域鬼王', '热门'), ('地域鬼王', '未选择'), ('digui_filter', '今日挑战栏已展开'))
+    hot = home | evidence(('地域鬼王', '热门'), ('地域鬼王', '未选择'), ('digui_filter', '今日挑战栏已展开'),
+                          ('digui_hot_list', '热门列表上半'))
     hot[id(marker('challenge', 0, 0))] = (900, 240, 50, 40)
     page = evidence(('地域鬼王', '地鬼挑战按钮'), ('地域鬼王', '地鬼上锁'), ('地域鬼王', '一级'))
     ready = page | evidence(('digui_challenge', '地鬼预设'))
