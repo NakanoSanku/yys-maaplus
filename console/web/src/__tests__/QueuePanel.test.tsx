@@ -173,8 +173,9 @@ describe('QueuePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '设置任务' }));
     expect(screen.getByRole('heading', { name: '放置结界卡' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('switch', { name: '使用设备默认优先级' }));
-    fireEvent.click(screen.getByRole('combobox', { name: '添加卡种' }));
-    fireEvent.click(await screen.findByRole('option', { name: '斗鱼' }));
+    const candidates = screen.getByRole('group', { name: '添加卡种' });
+    fireEvent.click(within(candidates).getByRole('button', { name: '添加 斗鱼' }));
+    expect(within(candidates).queryByRole('button', { name: '添加 斗鱼' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '上移 斗鱼' }));
 
     fireEvent.click(screen.getByRole('button', { name: '返回任务列表' }));
@@ -440,6 +441,38 @@ describe('QueuePanel', () => {
     expect(detail.queryByText('结束时间')).not.toBeInTheDocument();
     fireEvent.click(detail.getByRole('button', { name: '查看本次日志' }));
     expect(openLogs).toHaveBeenCalledWith('单人副本', true, 'isolated-run');
+  });
+
+  it('retries from the phone result, keeping the detail open when queueing fails', async () => {
+    const failed: QueueItem = {
+      ...SAMPLE_ITEMS[0], status: 'failed', run_id: 'failed-run', error: '未确认结算', group_name: '练级方案',
+    };
+    const done = Array.from({ length: 20 }, (_, index): QueueItem => ({
+      ...SAMPLE_ITEMS[1], status: 'done', id: `finished-${index}`,
+    }));
+    const retry = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const panel = (item: QueueItem) => (
+      <Theme theme={themes[defaultThemeSlug]} mode="light">
+        <QueuePanel deviceId="dev1" isPhone items={[item, ...done]} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
+          onReorder={vi.fn()} onRemove={vi.fn()} onRetry={retry} onClearFinished={vi.fn()}
+          onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
+      </Theme>
+    );
+    const { rerender } = render(panel(failed));
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索队列' }), { target: { value: '练级方案' } });
+    fireEvent.click(screen.getByRole('button', { name: `查看 ${failed.task_name} 运行结果，失败` }));
+    const sheet = await screen.findByRole('dialog', { name: `${failed.task_name}运行结果` });
+    const submit = within(sheet).getByRole('button', { name: '重试并运行' });
+    fireEvent.click(submit);
+    expect(await within(sheet).findByRole('alert')).toHaveTextContent('未能重新排队');
+    expect(retry).toHaveBeenCalledExactlyOnceWith(failed.id);
+    fireEvent.click(submit);
+    rerender(panel({ ...failed, status: 'pending', error: '', run_id: '', group_name: '' }));
+    await waitFor(() => expect(sheet).not.toBeInTheDocument());
+    expect(retry).toHaveBeenNthCalledWith(2, failed.id);
+    expect(screen.getByRole('radio', { name: '当前任务 1' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('textbox', { name: '搜索队列' })).toHaveValue('');
+    expect(screen.getByTestId(`queue-item-${failed.id}`)).toHaveAttribute('data-status', 'pending');
   });
 
   it('shows elapsed time on phone results with a valid start and finish', () => {

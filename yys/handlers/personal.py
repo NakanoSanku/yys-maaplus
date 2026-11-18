@@ -157,12 +157,21 @@ class PersonalHandler(RaidHandler):
         if self.settings.strategy != 'auto':
             return Strategy(self.settings.strategy)
         counts = {}
-        for level, _ in LEVEL_PRIORITY:
-            counts[level] = len(tick.match(locator('个人突破', f'jb{level}')).boxes)
-            if counts[level] >= LEVEL_MIN_COUNT:
-                break
+
+        def has_level(strategy):
+            for level, preference in LEVEL_PRIORITY:
+                if preference is strategy:
+                    counts[level] = len(tick.match(locator('个人突破', f'jb{level}')).boxes)
+                    if counts[level] >= LEVEL_MIN_COUNT:
+                        return True
+            return False
+
+        # Normal-level badges affect the decision only when they take precedence over a drop.
+        if not has_level(Strategy.KEEP) and has_level(Strategy.DROP):
+            has_level(Strategy.OFF)
+        counts = {level: counts[level] for level, _ in LEVEL_PRIORITY if level in counts}
         strategy = level_strategy(counts)
-        seen = '、'.join(f'{level}级 {n} 个' for level, n in counts.items() if n) or '未认出等级'
+        seen = '、'.join(f'{level}级 {n} 个' for level, n in counts.items() if n) or '未识别到保级或降级等级'
         board = tick.state.get('personal_strategy_board', 0) + 1
         tick.state['personal_strategy_board'] = board
         explain(tick, f'第 {board} 盘对手等级 {seen}，策略 {strategy.value}',

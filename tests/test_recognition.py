@@ -378,15 +378,18 @@ def test_victory_projection_skips_native_misses_and_still_checks_relocated_victo
     recognize(combat, .01)
     assert len(native_calls) == 1  # The projected bound does not reject a low threshold.
 
-    victory = combat.copy()
-    x, y = 1024, 285
-    banner = callback.template(params['templates'][0]).astype(np.uint8)
+    banner = np.clip(callback.template(params['templates'][0]) + 10, 0, 255).astype(np.uint8)
     height, width = banner.shape[:2]
-    victory[y:y + height, x:x + width] = banner
-    result = recognize(victory, .8)
-    assert len(native_calls) == 2
-    assert result is not None and result.box == (x, y, width, height)
-    assert native_runtime.match(marker, victory).box == result.box
+    left, top, area_width, area_height = marker.roi
+    # The smaller transform still includes both extreme placement windows.
+    positions = ((left, top), (1024, 285), (left + area_width - width, top + area_height - height))
+    for calls, (x, y) in enumerate(positions, start=2):
+        victory = combat.copy()
+        victory[y:y + height, x:x + width] = banner
+        result = recognize(victory, .8)
+        assert len(native_calls) == calls
+        assert result is not None and result.box == (x, y, width, height)
+        assert native_runtime.match(marker, victory).box == result.box
 
 
 @pytest.mark.native

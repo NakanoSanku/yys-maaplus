@@ -637,8 +637,13 @@ body,
   overflow-wrap: anywhere;
 }
 
-.queue-result-log-button {
-  width: 100%;
+.queue-result-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.queue-result-actions > button {
+  flex: 1;
   min-height: 44px;
 }
 
@@ -788,6 +793,11 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.barrier-card-add {
+  display: grid;
+  gap: 6px;
 }
 
 .task-picker-groups {
@@ -1250,10 +1260,6 @@ body,
 
 .log-failure-actions {
   margin-top: 8px;
-}
-
-.mobile-log-pane .log-failure-actions > a {
-  min-height: 44px;
 }
 
 .log-failure-image {
@@ -2016,6 +2022,16 @@ body,
   display: block;
 }
 
+.screenshot-fullscreen-status {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  margin: 0;
+  padding: 16px;
+  color: #e2e8f0;
+  text-align: center;
+}
+
 .screenshot-fullscreen-stage.is-zoomed {
   overflow: auto;
   overscroll-behavior: contain;
@@ -2415,7 +2431,8 @@ body,
 }
 
 .schedule-day-choices {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 

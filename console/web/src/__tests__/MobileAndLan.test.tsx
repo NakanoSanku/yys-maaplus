@@ -71,6 +71,8 @@ vi.mock('../api/client', () => ({
     screenshotUrl: (id: string, v?: string | number, preview = false) =>
       `/api/devices/${id}/screenshot?v=${v ?? ''}${preview ? '&preview=true' : ''}`,
     logsDownloadUrl: (id: string) => `/api/devices/${id}/logs/download`,
+    failureImageUrl: (id: string, runId: string, reportId: string) =>
+      `/api/devices/${id}/logs/failure-image?run_id=${runId}&report_id=${reportId}`,
   },
   connectConsoleWs: (...args: unknown[]) => mocks.connect(...args),
 }));
@@ -293,6 +295,64 @@ describe('Mobile layout and LAN pairing flows', () => {
     await screen.findByText('查看日志');
     expect(screen.queryByText('实时日志')).not.toBeInTheDocument();
     expect(localStorage.getItem('yys-console-logs-open')).toBe('true');
+  });
+
+  it('retains the failure screenshot and selected log when a phone rotates across the breakpoint', async () => {
+    installViewportMock(390);
+    mocks.getLogs.mockResolvedValue({ entries: [{
+      seq: 1, ts: '2026-11-19T10:00:00+08:00', device_id: 'd1', level: 'ERROR',
+      task: '探索', logger: 'yys.test', message: '探索结算超时', kind: 'log', run_id: 'run1',
+      fields: { report_path: 'runs/run1/failures/failure1/summary.md' },
+    }] });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /^查看日志/ }));
+    const drawer = await screen.findByTestId('mobile-log-drawer');
+    fireEvent.click(await within(drawer).findByRole('button', { name: /探索结算超时/ }));
+    const detail = within(drawer).getByRole('region', { name: '日志详情' });
+    fireEvent.click(within(detail).getByRole('button', { name: '查看故障截图' }));
+    const viewer = await screen.findByRole('dialog', { name: '故障截图' });
+    const screenshot = within(viewer).getByRole('img', { name: '故障截图' });
+
+    act(() => setViewportAndNotify(844));
+    expect(screen.queryByTestId('mobile-bottom-nav')).not.toBeInTheDocument();
+    expect(within(viewer).getByRole('img', { name: '故障截图' })).toBe(screenshot);
+    expect(screen.getByTestId('mobile-log-drawer')).toBe(drawer);
+
+    fireEvent.click(within(viewer).getByRole('button', { name: '返回日志' }));
+    expect(within(drawer).getByRole('region', { name: '日志详情' })).toBe(detail);
+    act(() => setViewportAndNotify(390));
+    expect(within(drawer).getByRole('button', { name: /探索结算超时/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('shows the requeued task when the subsequent device start fails', async () => {
+    installViewportMock(390);
+    const failed: QueueItem = {
+      id: 'retry', task: 'daily', task_name: '一键日常', times: 1, options: {}, status: 'failed', completed: 0,
+      error: '等待结算超时', report_path: '', result: null, created_at: '', started_at: '', finished_at: '', schedule_id: '',
+    };
+    const pending: QueueItem = { ...failed, status: 'pending', error: '' };
+    mocks.snapshot.mockResolvedValue({
+      tasks: SAMPLE_TASKS, devices: [makeDevice('d1', '主机', false)], presets: [],
+      schedules: EMPTY_SCHEDULES, queues: { d1: [failed] },
+    });
+    mocks.getQueue.mockResolvedValue({ items: [failed] });
+    mocks.retryQueueItem.mockImplementation(async () => {
+      mocks.getQueue.mockResolvedValue({ items: [pending] });
+      return { items: [pending] };
+    });
+    mocks.controlDevice.mockRejectedValue(new Error('设备暂未连接'));
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /查看 一键日常 运行结果/ }));
+    const sheet = await screen.findByRole('dialog', { name: '一键日常运行结果' });
+    fireEvent.click(within(sheet).getByRole('button', { name: '重试并运行' }));
+
+    await waitFor(() => expect(sheet).not.toBeInTheDocument());
+    expect(mocks.retryQueueItem).toHaveBeenCalledExactlyOnceWith('d1', 'retry');
+    expect(mocks.controlDevice).toHaveBeenCalledExactlyOnceWith('d1', 'start');
+    expect(screen.getByTestId('queue-item-retry')).toHaveAttribute('data-status', 'pending');
+    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'error', body: '任务已重新排队。启动失败，设备暂未连接',
+    }));
   });
 
   it('adds a first task from the phone controls and then offers Start', async () => {

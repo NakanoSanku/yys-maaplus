@@ -46,7 +46,11 @@ export interface SchedulesViewProps {
 
 const WEEKDAY_NAMES = ['一', '二', '三', '四', '五', '六', '日'];
 const EVERY_DAY = WEEKDAY_NAMES.map((_, index) => index);
-const WORK_DAYS = EVERY_DAY.slice(0, 5);
+const WEEKDAY_SHORTCUTS = [
+  { label: '每天', days: EVERY_DAY },
+  { label: '工作日', days: EVERY_DAY.slice(0, 5) },
+  { label: '周末', days: EVERY_DAY.slice(5) },
+];
 const DEFAULT_DAILY_TIME = '08:00';
 const DEFAULT_INTERVAL = 120;
 
@@ -593,8 +597,8 @@ export function SchedulesView({
                     <>
                       {isPhone ? (
                         <label className="schedule-phone-time">
-                          <span className="field-label">每天执行时间</span>
-                          <input type="time" aria-label="每天执行时间" aria-describedby={timeZoneNote}
+                          <span className="field-label">执行时间</span>
+                          <input type="time" aria-label="执行时间" aria-describedby={timeZoneNote}
                             value={dailyTime} onChange={(event) => setTimeHhmm(event.target.value)} />
                           <small id={timeZoneNote} className="console-muted">按控制台本地时间</small>
                         </label>
@@ -608,10 +612,11 @@ export function SchedulesView({
                       )}
                       {isPhone && (
                         <div className="schedule-day-choices" role="group" aria-label="执行日期快捷选择">
-                          <Button label="每天" size="sm" variant={weekdays.length === 7 ? 'secondary' : 'ghost'}
-                            aria-pressed={weekdays.length === 7} onClick={() => setWeekdays(EVERY_DAY)} />
-                          <Button label="工作日" size="sm" variant={weekdays.join(',') === WORK_DAYS.join(',') ? 'secondary' : 'ghost'}
-                            aria-pressed={weekdays.join(',') === WORK_DAYS.join(',')} onClick={() => setWeekdays(WORK_DAYS)} />
+                          {WEEKDAY_SHORTCUTS.map(({ label, days }) => {
+                            const selected = weekdays.length === days.length && days.every((day) => weekdays.includes(day));
+                            return <Button key={label} label={label} size="sm" variant={selected ? 'secondary' : 'ghost'}
+                              aria-pressed={selected} onClick={() => setWeekdays(days)} />;
+                          })}
                         </div>
                       )}
                       <div className="weekday-pill-group" role="group" aria-label="每周执行日期">
@@ -708,7 +713,7 @@ export function SchedulesView({
                   />
                   {targetType === 'task' && (
                     <>
-                      <BarrierCardPriorityField types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />
+                      <BarrierCardPriorityField isPhone={isPhone} types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />
                       {selectedTask?.takes_times && (
                         <NumberInput
                           label="执行次数"

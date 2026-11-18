@@ -1,5 +1,5 @@
 import { copyText } from '../utils/clipboard';
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -18,6 +18,7 @@ const FALLBACK_VIEWPORT_HEIGHT = 440;
 const MOBILE_PAGE_SIZE = 200;
 const PROBLEM_LEVELS = ['WARNING', 'ERROR', 'CRITICAL'];
 const PROBLEMS = PROBLEM_LEVELS.join(',');
+const LazyScreenshotFullscreenDialog = lazy(() => import('./ScreenshotFullscreenDialog'));
 
 export interface LogFocus {
   task: string;
@@ -66,6 +67,22 @@ function FailureImagePreview({ src }: { src: string }) {
     {state === 'visible' && <img className="log-failure-image" src={src} alt="故障截图"
       onError={() => setState('unavailable')} />}
     {state === 'unavailable' && <p role="status">故障截图暂不可用</p>}
+  </>;
+}
+
+function MobileFailureImage({ src }: { src: string }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <div className="console-row log-failure-actions">
+      <Button label="查看故障截图" variant="secondary" size="md" className="touch-target-btn"
+        aria-haspopup="dialog" onClick={() => setOpen(true)} />
+    </div>
+    {open && (
+      <Suspense fallback={null}>
+        <LazyScreenshotFullscreenDialog isOpen onOpenChange={setOpen} isPhone imageUrl={src}
+          title="故障截图" imageAlt="故障截图" closeLabel="返回日志" imageErrorMessage="故障截图暂不可用" />
+      </Suspense>
+    )}
   </>;
 }
 
@@ -341,7 +358,9 @@ export function VirtualizedLogPane({
         <Button label="收起详情" variant="ghost" size="sm" onClick={() => setSelectedSeq(null)} />
       </div>
       <p>{selectedLog.message}</p>
-      {failureImage && <FailureImagePreview key={failureImage} src={failureImage} />}
+      {failureImage && (isPhone
+        ? <MobileFailureImage key={failureImage} src={failureImage} />
+        : <FailureImagePreview key={failureImage} src={failureImage} />)}
       {typeof selectedLog.fields.traceback === 'string' && (
         <details><summary>异常堆栈</summary><pre>{selectedLog.fields.traceback}</pre></details>
       )}

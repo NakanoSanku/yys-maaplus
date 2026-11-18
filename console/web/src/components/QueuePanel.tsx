@@ -77,12 +77,16 @@ function queueResultStatus(item: QueueItem) {
   return item.status === 'skipped' && item.error === 'skipped by user' ? { ...meta, label: '手动跳过' } : meta;
 }
 
-function QueueResultDialog({ item, counted, onClose, onOpenLogs }: {
+function QueueResultDialog({ item, counted, onClose, onOpenLogs, onRetry, retryDisabled }: {
   item: QueueItem;
   counted: boolean;
   onClose: () => void;
   onOpenLogs?: QueuePanelProps['onOpenLogs'];
+  onRetry?: () => Promise<boolean>;
+  retryDisabled: boolean;
 }) {
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState('');
   const meta = queueResultStatus(item);
   const message = queueResultMessage(item);
   const started = Date.parse(item.started_at);
@@ -95,7 +99,20 @@ function QueueResultDialog({ item, counted, onClose, onOpenLogs }: {
   const progress = target != null && target > 0 ? `${item.completed} / ${target} 次` : `${item.completed} 次`;
   const showLogs = onOpenLogs && Boolean(item.started_at);
   const handleOpenChange = (open: boolean) => {
-    if (!open) onClose();
+    if (!open && !retrying) onClose();
+  };
+  const retry = async () => {
+    if (!onRetry || retrying || retryDisabled) return;
+    setRetrying(true);
+    setRetryError('');
+    try {
+      if (await onRetry()) onClose();
+      else setRetryError('未能重新排队，请再试一次。');
+    } catch (err) {
+      setRetryError(formatActionableError(err));
+    } finally {
+      setRetrying(false);
+    }
   };
   return (
     <LazyQueueSheet isOpen onOpenChange={handleOpenChange}
@@ -121,13 +138,18 @@ function QueueResultDialog({ item, counted, onClose, onOpenLogs }: {
             )}
           </div>
         </LayoutContent>}
-        footer={showLogs && <LayoutFooter hasDivider>
-          <Button className="queue-result-log-button" label={item.run_id ? '查看本次日志' : '查看任务日志'}
-            icon={<ListFilter size={16} />}
-            onClick={() => {
-              onClose();
-              onOpenLogs(item.task_name, item.status === 'failed', item.run_id);
-            }} />
+        footer={(showLogs || onRetry) && <LayoutFooter hasDivider>
+          {retryError && <p className="queue-row-error" role="alert">{retryError}</p>}
+          <div className="queue-result-actions">
+            {showLogs && <Button label={item.run_id ? '查看本次日志' : '查看任务日志'}
+              variant="secondary" isDisabled={retrying}
+              onClick={() => {
+                onClose();
+                onOpenLogs(item.task_name, item.status === 'failed', item.run_id);
+              }} />}
+            {onRetry && <Button label="重试并运行" variant="primary" icon={<RotateCcw size={16} />}
+              isDisabled={retryDisabled || retrying} isLoading={retrying} onClick={() => void retry()} />}
+          </div>
         </LayoutFooter>}
       />
     </LazyQueueSheet>
@@ -162,7 +184,7 @@ export interface QueuePanelProps {
   onMove?: (itemId: string, position: number) => Promise<void> | void;
   onPrioritize?: (itemId: string) => Promise<void> | void;
   onRemove: (itemId: string) => Promise<void> | void;
-  onRetry: (itemId: string) => Promise<void> | void;
+  onRetry: (itemId: string) => Promise<boolean | void> | void;
   onOpenLogs?: (task: string, problemsOnly: boolean, runId?: string) => void;
   onUpdate?: (itemId: string, patch: QueueEdit) => Promise<void> | void;
   onRepeat?: (itemIds: string[], rounds: number) => Promise<void> | void;
@@ -219,6 +241,10 @@ export function QueuePanel({
   const pendingLocation = useRef<QueueItem | null>(null);
   const moveFeedback = useRef<(() => void) | null>(null);
   const term = isPhone ? search.trim().toLowerCase() : '';
+  const selectedQueueItem = selectedResult && items.find((item) => item.id === selectedResult.id);
+  const canRetryResult = !busy && selectedQueueItem?.status === 'failed'
+    && selectedResult?.attempt_id === selectedQueueItem.attempt_id && selectedResult?.run_id === selectedQueueItem.run_id
+    && selectedResult?.finished_at === selectedQueueItem.finished_at;
 
   const { currentItems, finishedItems, pendingPositions } = useMemo(() => {
     const currentItems: QueueItem[] = [];
@@ -655,7 +681,14 @@ export function QueuePanel({
         <Suspense fallback={null}>
           <QueueResultDialog item={selectedResult} onClose={() => setSelectedResult(null)}
             counted={!oneTimeTasks.has(selectedResult.task) || (selectedResult.progress_target ?? 0) > 1}
-            onOpenLogs={onOpenLogs} />
+            onOpenLogs={onOpenLogs} retryDisabled={!canRetryResult}
+            onRetry={selectedResult.status === 'failed' ? async () => {
+              if (await onRetry(selectedResult.id) === false) return false;
+              setPhoneView('current');
+              const queuedItem = { ...selectedResult, status: 'pending', group_name: '' } as const;
+              if (term && !queueSearchLabels(queuedItem).some((label) => label.includes(term))) changeSearch('');
+              return true;
+            } : undefined} />
         </Suspense>
       )}
       {(addOpen || presetModal !== null) && (
@@ -811,7 +844,7 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
         {editing ? <>
           <Selector label="任务类型" value={task} onChange={setTask}
             options={tasks.filter((entry) => !entry.plan_id).map((entry) => ({ label: entry.name, value: entry.key }))} />
-          <BarrierCardPriorityField types={spec?.card_types} value={cardTypes} onChange={setCardTypes} />
+          <BarrierCardPriorityField isPhone={isPhone} types={spec?.card_types} value={cardTypes} onChange={setCardTypes} />
           {spec?.takes_times ? <>
             <Switch label="使用配置中的默认次数" value={useDefault} onChange={setUseDefault} />
             {!useDefault && <NumberInput {...numberInputLayout} label="执行次数" min={1} isIntegerOnly value={times} onChange={setTimes} onEntryErrorChange={(value) => setInvalidTimes(value != null)} />}

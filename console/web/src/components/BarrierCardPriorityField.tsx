@@ -2,8 +2,8 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
-import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
-import { useBreakpoint } from '../hooks/useBreakpoint';
+import { Button } from '@astryxdesign/core/Button';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 
 export function cardTypesFromOptions(options?: Record<string, unknown>): string[] | null {
   const types = options?.card_types;
@@ -14,14 +14,14 @@ export function barrierCardOptions(types: string[] | undefined, priorities: stri
   return types?.length && priorities ? { card_types: priorities } : {};
 }
 
-export function BarrierCardPriorityField({ types, value, onChange, allowDefault = true, disabled }: {
+export function BarrierCardPriorityField({ types, value, onChange, isPhone, allowDefault = true, disabled }: {
   types?: string[];
   value: string[] | null;
   onChange: (value: string[] | null) => void;
+  isPhone: boolean;
   allowDefault?: boolean;
   disabled?: boolean;
 }) {
-  const { isPhone } = useBreakpoint();
   if (!types?.length) return null;
 
   const useDefault = allowDefault && value === null;
@@ -72,12 +72,21 @@ export function BarrierCardPriorityField({ types, value, onChange, allowDefault 
               </li>
             ))}
           </ol>
-          {available.length > 0 && (
+          {available.length > 0 && (isPhone ? (
+            <div className="barrier-card-add">
+              <span className="console-muted">添加卡种</span>
+              <div className="console-row" role="group" aria-label="添加卡种">
+                {available.map((type) => (
+                  <Button key={type} label={type} aria-label={`添加 ${type}`} icon={<Plus size={15} />}
+                    variant="secondary" size="sm" className="touch-target-btn" isDisabled={disabled}
+                    onClick={() => onChange([...selected, type])} />
+                ))}
+              </div>
+            </div>
+          ) : (
             <Selector label="添加卡种" options={available} value="" placeholder="选择卡种"
-              size="sm" isDisabled={disabled} onChange={(type) => onChange([...selected, type])}
-              width={isPhone ? '100%' : undefined} presentation={isPhone ? 'bottom-sheet' : undefined}
-              renderOption={isPhone ? (option) => <span className="phone-selector-option-label">{option.label ?? option.value}</span> : undefined} />
-          )}
+              size="sm" isDisabled={disabled} onChange={(type) => onChange([...selected, type])} />
+          ))}
         </>
       )}
     </div>

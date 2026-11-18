@@ -125,6 +125,31 @@ def test_exploration_counts_the_locked_map_toward_the_search_wait(
     assert len(device.actions) == 1
 
 
+def test_missed_small_enemy_tap_reuses_map_stability_and_confirms_new_target(fake_clock):
+    settings = Settings()
+    handler = ExplorationHandler(find_task('exploration'), replace(settings.exploration, preset_enabled=False),
+                                 create_navigator(settings))
+    hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '小怪'))
+    device = FakeDevice([Frame('map', hits)], 'map')
+    start = fake_clock[0]
+    context = ExecutionContext('探索', started_monotonic=start)
+    run = context.state['battle'] = ExploreRun(phase=Phase.BATTLE, attacks=1, stable_since=0)
+
+    def observe(ms):
+        fake_clock[0] = start + ms / 1000
+        handler(Tick(device, device.screenshot(), context))
+
+    observe(1900)
+    assert run.phase is Phase.BATTLE
+    observe(2100)
+    assert run.phase is Phase.SEARCH and run.attacks == 0
+    observe(2400)
+    assert not device.actions
+    observe(2700)
+    assert device.actions == [('map', hits[id(locator('探索', '小怪'))])]
+    assert run.phase is Phase.BATTLE and run.attacks == 1
+
+
 @pytest.mark.parametrize('outcome', ['ready', 'ignored_once', 'still_covered', 'map_missing', 'souls_unknown'])
 def test_exploration_requires_verified_souls_and_uncovered_map_before_attacking(outcome, fake_clock):
     settings = Settings()

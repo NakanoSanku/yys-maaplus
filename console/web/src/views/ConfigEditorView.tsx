@@ -394,7 +394,7 @@ export function ConfigEditorView({
                 <Card padding={4}>
                   <div className="config-group">
                     <h3>放置结界卡</h3>
-                    <BarrierCardPriorityField types={barrierCardTypes} allowDefault={false} disabled={readOnly}
+                    <BarrierCardPriorityField isPhone={isPhone} types={barrierCardTypes} allowDefault={false} disabled={readOnly}
                       value={cardTypesFromOptions(draft.barrier_card)}
                       onChange={(value) => setField('barrier_card', 'card_types', value)} />
                   </div>

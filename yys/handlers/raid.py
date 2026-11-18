@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from yys.ui.screens.raid.personal_board import PersonalCells
-from yys.ui.screens.raid.guild_board import GuildCardUI, GuildCells
+from yys.ui.screens.raid.guild_board import GuildCardUI, GuildCells, GuildStampUI
 from yys.steps import boxes
 from yys.steps import RAID_PRESET_ENTRY, StableButton, now, lock_team_step, optional_step, panel, resumed, round_boundary
 from yys.steps import Withdrawal, fight, withdraw
@@ -57,7 +57,7 @@ def read_guild_board(tick):
                     cards.append((top, x, is_dark))
     if not cards:
         return (), ()
-    stamps = boxes(tick.match(locator('寮突', '寮突_已突破')))
+    stamps = boxes(tick.match(GuildStampUI.已突破印章))
     failures = None
     cells, areas = [], []
     while cards:
@@ -73,7 +73,7 @@ def read_guild_board(tick):
                     cell = Cell.DEFEATED
                 elif not is_dark:
                     if failures is None:
-                        failures = boxes(tick.match(locator('寮突', '寮突失败')))
+                        failures = boxes(tick.match(GuildStampUI.失败印章))
                     cell = Cell.FAILED if _guild_stamp_on_card(failures, x, card_top) else Cell.AVAILABLE
             cells.append(cell)
             areas.append((anchor + 96, top + 25, 190, 64))

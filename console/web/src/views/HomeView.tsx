@@ -51,6 +51,7 @@ export interface HomeViewProps {
   dismissedTips: Set<TipId>;
   onDismissTip: (tipId: TipId) => void;
   logsOpen: boolean;
+  logsInDrawer?: boolean;
   onLogsOpenChange: (open: boolean, focus?: LogFocus) => void;
   screenshotVersions: Record<string, string>;
   screenshotErrors?: Record<string, string>;
@@ -76,7 +77,7 @@ export interface HomeViewProps {
   onMoveQueueItem?: (deviceId: string, itemId: string, position: number) => Promise<void> | void;
   onPrioritizeQueueItem?: (deviceId: string, itemId: string) => Promise<void> | void;
   onRemoveQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
-  onRetryQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
+  onRetryQueueItem: (deviceId: string, itemId: string) => Promise<boolean | void> | void;
   onUpdateQueueItem?: (deviceId: string, itemId: string, patch: QueueEdit) => Promise<void> | void;
   onRepeatQueue?: (deviceId: string, itemIds: string[], rounds: number) => Promise<void> | void;
   onEndQueueLoops?: (deviceId: string) => Promise<void> | void;
@@ -111,6 +112,7 @@ export function HomeView({
   dismissedTips,
   onDismissTip,
   logsOpen,
+  logsInDrawer,
   onLogsOpenChange,
   screenshotVersions,
   screenshotErrors,
@@ -142,6 +144,8 @@ export function HomeView({
 }: HomeViewProps) {
   const breakpoint = useBreakpoint();
   const isPhone = isPhoneProp ?? breakpoint.isPhone;
+  const logDrawerOpen = logsOpen && (logsInDrawer ?? isPhone);
+  const inlineLogsOpen = logsOpen && !logDrawerOpen;
   const [autoRefreshScreen, setAutoRefreshScreen] = useState(false);
   const [phonePreviewOpen, setPhonePreviewOpen] = useState(false);
   const [fullscreenShotOpen, setFullscreenShotOpen] = useState(false);
@@ -178,10 +182,10 @@ export function HomeView({
   }, [autoRefreshScreen, activeDeviceId, previewVisible, onCaptureScreenshot]);
 
   useEffect(() => {
-    if (isPhone || !logsOpen || !logFocus) return;
+    if (!inlineLogsOpen || !logFocus) return;
     logsRef.current?.focus({ preventScroll: true });
     logsRef.current?.scrollIntoView?.({ block: 'start' });
-  }, [isPhone, logsOpen, logFocus]);
+  }, [inlineLogsOpen, logFocus]);
 
   useEffect(() => {
     return () => {
@@ -257,7 +261,7 @@ export function HomeView({
   // Ensure at most one contextual tip renders at a time across every breakpoint.
   const eligibleTips: TipId[] = [
     'start_button',
-    ...(logsOpen && !isPhone ? (['logs'] as TipId[]) : []),
+    ...(inlineLogsOpen ? (['logs'] as TipId[]) : []),
   ];
   const activeTipId = eligibleTips.find((tipId) => !dismissedTips.has(tipId)) ?? null;
 
@@ -514,22 +518,6 @@ export function HomeView({
 
           {queuePanelElement}
 
-          {logsOpen && (
-            <Suspense fallback={<p className="console-muted" role="status">正在打开日志…</p>}>
-              <LazyMobileLogDrawer
-                isOpen={logsOpen}
-                onOpenChange={onLogsOpenChange}
-                key={activeDevice.id}
-                deviceId={activeDevice.id}
-                entries={logs}
-                history={logHistory}
-                focus={logFocus}
-                runId={logRunId}
-                onShowAllRuns={onShowAllLogRuns}
-                onClear={() => void onClearLogs(activeDevice.id)}
-              />
-            </Suspense>
-          )}
         </div>
       ) : (
         <>
@@ -546,10 +534,10 @@ export function HomeView({
                 trigger={
                   <div className="logs-collapsible-trigger">
                     <strong>查看日志</strong>
-                    {!logsOpen && logHistory?.loaded !== false && <Badge label={`${logs.length} 条`} variant="neutral" />}
+                    {!inlineLogsOpen && logHistory?.loaded !== false && <Badge label={`${logs.length} 条`} variant="neutral" />}
                   </div>
                 }
-                isOpen={logsOpen}
+                isOpen={inlineLogsOpen}
                 onOpenChange={onLogsOpenChange}
               >
                 <div className="logs-collapsible-body">
@@ -561,7 +549,7 @@ export function HomeView({
                       onDismiss={onDismissTip}
                     />
                   )}
-                  {logsOpen && (
+                  {inlineLogsOpen && (
                     <Suspense
                       fallback={
                         <div className="console-muted" style={{ padding: '16px 0' }}>
@@ -587,6 +575,22 @@ export function HomeView({
           </div>
         </>
       )}
+      {logDrawerOpen && (
+        <Suspense fallback={<p className="console-muted" role="status">正在打开日志…</p>}>
+          <LazyMobileLogDrawer
+            isOpen
+            onOpenChange={onLogsOpenChange}
+            key={activeDevice.id}
+            deviceId={activeDevice.id}
+            entries={logs}
+            history={logHistory}
+            focus={logFocus}
+            runId={logRunId}
+            onShowAllRuns={onShowAllLogRuns}
+            onClear={() => void onClearLogs(activeDevice.id)}
+          />
+        </Suspense>
+      )}
       {schedulesSection}
 
       {fullscreenShotOpen && showScreenshotImg && (
@@ -595,14 +599,17 @@ export function HomeView({
             isOpen={fullscreenShotOpen}
             onOpenChange={setFullscreenShotOpen}
             imageUrl={screenshotUrl}
-            deviceName={activeDevice.name}
-            lastUpdatedText={lastUpdatedText}
-            error={screenshotError}
-            isCapturing={isCapturing}
+            title={`${activeDevice.name} · 游戏画面`}
+            imageAlt={`${activeDevice.name} 全屏游戏画面`}
+            subtitle={lastUpdatedText}
             isPhone={isPhone}
-            autoRefresh={autoRefreshScreen}
-            onAutoRefreshChange={setAutoRefreshScreen}
-            onRefresh={() => void onCaptureScreenshot(activeDevice.id)}
+            capture={{
+              error: screenshotError,
+              isCapturing,
+              autoRefresh: autoRefreshScreen,
+              onAutoRefreshChange: setAutoRefreshScreen,
+              onRefresh: () => void onCaptureScreenshot(activeDevice.id),
+            }}
           />
         </Suspense>
       )}

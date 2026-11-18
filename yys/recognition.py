@@ -236,10 +236,14 @@ def _project_bgr(image):
 
 
 def _integral_image(image):
-    integral = np.zeros((image.shape[0] + 1, image.shape[1] + 1), dtype=np.int64)
-    values = integral[1:, 1:]
-    image.cumsum(axis=0, out=values)
-    values.cumsum(axis=1, out=values)
+    integral = np.empty((image.shape[0] + 1, image.shape[1] + 1), dtype=np.int64)
+    integral[0, :] = 0
+    integral[:, 0] = 0
+    # Accumulate both directions over contiguous rows to avoid a strided column pass.
+    for y, row in enumerate(image, 1):
+        totals = integral[y, 1:]
+        np.cumsum(row, dtype=np.int64, out=totals)
+        totals += integral[y - 1, 1:]
     return integral
 
 
@@ -262,8 +266,21 @@ def _project_frame(image, fft_shape):
     return _ProjectedFrame(
         np.fft.rfft2(pixels, s=fft_shape, axes=(0, 1)),
         _integral_image(pixels),
-        _integral_image(np.square(pixels, dtype=np.int64)),
+        _integral_image(np.square(pixels, dtype=np.int32)),
     )
+
+
+def _fft_length(length):
+    # Prefer small radices without padding the transform to a fixed grid.
+    power_of_two = 1 << (length - 1).bit_length()
+    for size in range(length, power_of_two):
+        rest = size
+        for factor in (2, 3, 5):
+            while rest % factor == 0:
+                rest //= factor
+        if rest == 1:
+            return size
+    return power_of_two
 
 
 @dataclass(frozen=True)
@@ -272,7 +289,6 @@ class _ProjectedTemplate:
     fft_shape: tuple[int, int]
     height: int
     width: int
-    pixel_sum: int
     energy: int
     energy_fraction: float
 
@@ -296,12 +312,10 @@ class _ProjectedTemplate:
         covariance = np.fft.irfft2(spectrum, s=self.fft_shape, axes=(0, 1))
         # Each retained window lies fully inside the image, so it cannot wrap.
         covariance = covariance[:image.shape[0] - height + 1, :image.shape[1] - width + 1]
-        covariance += 1  # Allow transform round-off before testing the upper bound.
-        covariance *= count
-        sums = _window_sums(frame.pixel_sums, height, width)
-        covariance -= sums * self.pixel_sum
+        covariance += count  # Allow transform round-off in the scaled covariance.
         np.maximum(covariance, 0, out=covariance)
         np.square(covariance, out=covariance)
+        sums = _window_sums(frame.pixel_sums, height, width)
         energy = _window_sums(frame.squared_sums, height, width)
         energy *= count
         energy -= np.square(sums, out=sums)
@@ -342,9 +356,12 @@ class ColorTemplate(CustomRecognition):
         projected_energy = count * int(np.square(plane, dtype=np.int64).sum()) - pixel_sum ** 2
         if energy <= 0 or projected_energy <= 0:
             return None
-        shape = ((rows + 63) // 64 * 64, (columns + 127) // 128 * 128)
-        spectrum = np.fft.rfft2(plane, s=shape, axes=(0, 1)).conj()
-        return _ProjectedTemplate(spectrum, shape, height, width, pixel_sum, projected_energy,
+        shape = (_fft_length(rows), _fft_length(columns))
+        # Center and scale the template once so the inverse transform directly
+        # gives count * sum(image * template) - sum(image) * sum(template).
+        centered = count * plane.astype(np.int64) - pixel_sum
+        spectrum = np.fft.rfft2(centered, s=shape, axes=(0, 1)).conj()
+        return _ProjectedTemplate(spectrum, shape, height, width, projected_energy,
                                   projected_energy / (_PROJECTION_NORM_SQUARED * energy))
 
     def _project_preparation_frame(self, image, fft_shape):

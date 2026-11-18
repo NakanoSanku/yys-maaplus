@@ -162,6 +162,44 @@ def test_hero_skill_logs_a_confirmed_upgrade_once_across_repeated_frames(fake_cl
     assert not device.actions
 
 
+def test_hero_skill_retries_a_missed_reward_tap_and_confirms_only_after_selection(fake_clock):
+    from yys.handlers.dungeon import Hook
+    from yys.handlers.hero_skill import SkillHook
+
+    confirm = evidence(('英杰技能本', '技能确定'))
+    before = {**confirm, **evidence(('hero_skill_upgrade', '首张奖励未选'))}
+    selected = {**confirm, **evidence(('hero_skill_upgrade', '首张奖励已选'))}
+
+    class MissedSelection(FakeDevice):
+        def click_area(self, area, **kwargs):
+            scene = self.current
+            sent = super().click_area(area, **kwargs)
+            if scene == 'choice' and len(self.actions) == 1:
+                self.current = scene
+            return sent
+
+    device = MissedSelection([
+        Frame('choice', before, 'selected'), Frame('selected', selected, 'applying'),
+        Frame('applying', selected, after_captures=(2, 'finished')), Frame('finished'),
+    ], 'choice', fake_clock)
+    hook = SkillHook('英杰技能本', Settings().hero_skill)
+    outcomes = []
+
+    @script
+    def run(s):
+        outcomes.append((yield from hook.dialog(s, Phase.RESULT)))
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('英杰技能本', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert outcomes == [Hook.HANDLED]
+    assert device.current == 'finished'
+    assert device.actions == [
+        ('choice', (88, 426, 190, 150)), ('choice', (88, 426, 190, 150)), ('selected', (10, 20, 30, 40)),
+    ]
+
+
 @pytest.mark.parametrize('deployed', [True, False])
 def test_secret_preparation_verifies_the_deployed_row_before_releasing_the_drum(fake_clock, deployed):
     from yys.handlers.secret import deploy_ready_preset

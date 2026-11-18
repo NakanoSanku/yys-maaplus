@@ -68,10 +68,23 @@ it.each(['desktop', 'phone'])('edits a paused rule on %s and preserves the selec
     expect(screen.getByText('寄养到期自动续签').closest('details')).not.toHaveAttribute('open');
   }
   fireEvent.click(screen.getByRole('button', { name: layout === 'phone' ? '编辑 周末邮箱' : '编辑' }));
+  if (layout === 'phone') {
+    const shortcuts = within(screen.getByRole('group', { name: '执行日期快捷选择' }));
+    const weekend = shortcuts.getByRole('button', { name: '周末' });
+    expect(weekend).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(shortcuts.getByRole('button', { name: '每天' }));
+    expect(screen.getByRole('checkbox', { name: '周五' })).toBeChecked();
+    fireEvent.click(weekend);
+    expect(weekend).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('checkbox', { name: '周五' })).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText('执行时间'), { target: { value: '19:35' } });
+  }
   expect(screen.getByRole('checkbox', { name: '周六' })).toBeChecked();
   fireEvent.click(screen.getByRole('checkbox', { name: '周六' }));
   fireEvent.click(screen.getByRole('button', { name: '保存计划' }));
-  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ weekdays: [6], enabled: false })));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({
+    weekdays: [6], enabled: false, time_hhmm: layout === 'phone' ? '19:35' : '08:00',
+  })));
 });
 
 it('shows schedules for the current phone device and preselects it for new rules', async () => {

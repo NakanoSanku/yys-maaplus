@@ -125,7 +125,7 @@ describe('VirtualizedLogPane', () => {
     expect(detail).not.toBeInTheDocument();
   });
 
-  it('scopes phone diagnostics and downloads to the selected run', () => {
+  it('opens the selected run screenshot on the phone and returns to its log detail', async () => {
     const base = makeEntries(100)[99];
     const entries = [
       { ...base, seq: 1, run_id: 'old', message: '同任务上次的错误' },
@@ -140,17 +140,29 @@ describe('VirtualizedLogPane', () => {
     expect(screen.getByText('1 / 2 条')).toBeInTheDocument();
     expect(screen.queryByText('同任务上次的错误')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /本次结算超时/ }));
-    const detail = within(within(screen.getByTestId('log-viewport')).getByRole('region', { name: '日志详情' }));
-    expect(detail.queryByRole('img')).not.toBeInTheDocument();
-    fireEvent.click(detail.getByRole('button', { name: '查看故障截图' }));
-    const screenshot = detail.getByRole('img', { name: '故障截图' });
+    const detail = within(screen.getByTestId('log-viewport')).getByRole('region', { name: '日志详情' });
+    const openScreenshot = within(detail).getByRole('button', { name: '查看故障截图' });
+    expect(screen.queryByRole('img', { name: '故障截图' })).not.toBeInTheDocument();
+    fireEvent.click(openScreenshot);
+    const viewer = within(await screen.findByRole('dialog', { name: '故障截图' }));
+    const screenshot = viewer.getByRole('img', { name: '故障截图' });
     const image = new URL(screenshot.getAttribute('src')!, 'http://localhost');
     expect(image.pathname).toBe('/api/devices/dev1/logs/failure-image');
     expect(image.searchParams.get('run_id')).toBe('chosen');
     expect(image.searchParams.get('report_id')).toBe('本次故障');
-    expect(detail.getByRole('link', { name: '查看原图' })).toHaveAttribute('href', screenshot.getAttribute('src'));
-    fireEvent.error(screenshot);
-    expect(detail.getByText('故障截图暂不可用')).toHaveAttribute('role', 'status');
+    Object.defineProperties(screenshot, { naturalWidth: { value: 1280 }, naturalHeight: { value: 720 } });
+    fireEvent.load(screenshot);
+    fireEvent.click(viewer.getByRole('button', { name: '原始尺寸' }));
+    expect(screenshot).toHaveStyle({ width: '1280px', height: '720px' });
+    fireEvent.click(viewer.getByRole('button', { name: '返回日志' }));
+    expect(screen.queryByRole('dialog', { name: '故障截图' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '日志详情' })).toBe(detail);
+    expect(screen.getByRole('button', { name: /本次结算超时/ })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(openScreenshot);
+    const reopened = within(await screen.findByRole('dialog', { name: '故障截图' }));
+    fireEvent.error(reopened.getByRole('img', { name: '故障截图' }));
+    expect(reopened.getByText('故障截图暂不可用')).toHaveAttribute('role', 'status');
+    fireEvent.click(reopened.getByRole('button', { name: '返回日志' }));
     fireEvent.click(screen.getByRole('button', { name: '日志操作' }));
     const download = new URL(screen.getByRole('link', { name: '下载' }).getAttribute('href')!, 'http://localhost');
     expect(download.searchParams.get('run_id')).toBe('chosen');

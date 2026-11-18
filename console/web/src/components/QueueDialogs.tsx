@@ -247,7 +247,7 @@ export function QueueDialogs({
         onEntryErrorChange={(error) => setCountOptions((prev) => ({ ...(prev?.task === count.task ? prev : count), invalid: error != null }))} />}
     </div>
   );
-  const cardFields = <BarrierCardPriorityField types={selectedTask?.card_types} value={cardTypes}
+  const cardFields = <BarrierCardPriorityField isPhone={isPhone} types={selectedTask?.card_types} value={cardTypes}
     onChange={setCardTypes} disabled={submitting} />;
   const planHint = selectedPlan && (
     <small data-testid="plan-expansion-hint">

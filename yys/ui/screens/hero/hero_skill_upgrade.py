@@ -40,3 +40,24 @@ SETTLEMENTS = {}
 DATA = {('英杰技能本', '技能选择区域'): [88, 426, 278, 576]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+class HeroSkillUpgradeUI(HeroSkillUpgradeUI):
+    # The four-card reward sheet uses a gold outline to acknowledge the first card tap.
+    首张奖励未选 = JCustomRecognition(
+        roi=(45, 256, 7, 9), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={
+            'first': '#8c6f55', 'tolerance': 18,
+            'points': [[0, 110, '#8c6e54'], [0, 262, '#8c6f55'], [54, 343, '#9f6b3a'],
+                       [125, 343, '#b37c41'], [194, -135, '#3e2614']],
+        },
+    )
+    首张奖励已选 = JCustomRecognition(
+        roi=(46, 256, 7, 9), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={
+            'first': '#ffffe7', 'tolerance': 18,
+            'points': [[0, 110, '#ffffe7'], [0, 262, '#ffffe7'], [53, 343, '#fefbe1'],
+                       [124, 343, '#fefbe1'], [193, -135, '#feffe8']],
+        },
+    )
+
+LOCATORS = HeroSkillUpgradeUI.locators()

@@ -591,8 +591,11 @@ class ExplorationHandler:
             run.stable_since = None
             return CONTINUE
         # No battle started, so the click does not count as a battle.
+        map_since = run.stable_since
         run.attacks -= 1
         run.enter(Phase.SEARCH, tick)
+        # The miss was confirmed by the map staying visible through the start timeout.
+        run.stable_since = map_since
         return CONTINUE
 
     def _result(self, tick, run):

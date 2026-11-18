@@ -10,34 +10,41 @@ export interface ScreenshotFullscreenDialogProps {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   imageUrl: string;
-  deviceName: string;
-  lastUpdatedText: string;
-  error?: string;
-  isCapturing: boolean;
+  title: string;
+  imageAlt: string;
+  subtitle?: string;
   isPhone: boolean;
-  autoRefresh: boolean;
-  onAutoRefreshChange: (enabled: boolean) => void;
-  onRefresh: () => void;
+  closeLabel?: string;
+  imageErrorMessage?: string;
+  capture?: {
+    error?: string;
+    isCapturing: boolean;
+    autoRefresh: boolean;
+    onAutoRefreshChange: (enabled: boolean) => void;
+    onRefresh: () => void;
+  };
 }
 
 export function ScreenshotFullscreenDialog({
   isOpen,
   onOpenChange,
   imageUrl,
-  deviceName,
-  lastUpdatedText,
-  error,
-  isCapturing,
+  title,
+  imageAlt,
+  subtitle,
   isPhone,
-  autoRefresh,
-  onAutoRefreshChange,
-  onRefresh,
+  closeLabel = '关闭',
+  imageErrorMessage,
+  capture,
 }: ScreenshotFullscreenDialogProps) {
-  const refreshLabel = isCapturing ? '刷新中…' : '刷新画面';
+  const refreshLabel = capture?.isCapturing ? '刷新中…' : '刷新画面';
   const stageRef = useRef<HTMLDivElement>(null);
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
   const [zoomed, setZoomed] = useState(false);
-  const originalSize = isPhone && zoomed ? imageSize : null;
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const unavailable = Boolean(imageErrorMessage && failedUrl === imageUrl);
+  const originalSize = isPhone && zoomed && !unavailable ? imageSize : null;
+  const ZoomButton = capture ? IconButton : Button;
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
@@ -52,13 +59,14 @@ export function ScreenshotFullscreenDialog({
       onOpenChange={onOpenChange}
       variant="fullscreen"
       purpose="info"
+      aria-label={title}
       data-testid="screenshot-fullscreen-dialog"
     >
       <Layout
         header={
           <DialogHeader
-            title={`${deviceName} · 游戏画面`}
-            subtitle={lastUpdatedText}
+            title={title}
+            subtitle={subtitle}
             onOpenChange={onOpenChange}
             hasDivider
           />
@@ -68,36 +76,39 @@ export function ScreenshotFullscreenDialog({
             <div ref={stageRef} className={`screenshot-fullscreen-stage${originalSize ? ' is-zoomed' : ''}`}
               role={originalSize ? 'region' : undefined} aria-label={originalSize ? '可滚动的原尺寸画面' : undefined}
               tabIndex={originalSize ? 0 : undefined}>
-              <img src={imageUrl} alt={`${deviceName} 全屏游戏画面`} className="screenshot-fullscreen-img"
+              {unavailable ? (
+                <p className="screenshot-fullscreen-status" role="status">{imageErrorMessage}</p>
+              ) : <img src={imageUrl} alt={imageAlt} className="screenshot-fullscreen-img"
                 style={originalSize ?? undefined} draggable={originalSize ? false : undefined}
+                onError={imageErrorMessage ? () => setFailedUrl(imageUrl) : undefined}
                 onLoad={(event) => {
                   const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
                   if (width && height) {
                     setImageSize((previous) => previous?.width === width && previous.height === height
                       ? previous : { width, height });
                   }
-                }} />
+                }} />}
             </div>
           </LayoutContent>
         }
         footer={
           <LayoutFooter hasDivider>
-            {error && <p className="screenshot-error" role="alert">{error}</p>}
+            {capture?.error && <p className="screenshot-error" role="alert">{capture.error}</p>}
             <div className="screenshot-fullscreen-footer">
-              <Switch label="每 5 秒刷新" size="sm" className="screenshot-auto-refresh"
-                value={autoRefresh} onChange={onAutoRefreshChange} />
-              {isPhone && <IconButton label={originalSize ? '适应屏幕' : '原始尺寸'} variant="secondary" size="md"
+              {capture && <Switch label="每 5 秒刷新" size="sm" className="screenshot-auto-refresh"
+                value={capture.autoRefresh} onChange={capture.onAutoRefreshChange} />}
+              {isPhone && <ZoomButton label={originalSize ? '适应屏幕' : '原始尺寸'} variant="secondary" size="md"
                 icon={originalSize ? <ZoomOut size={16} /> : <ZoomIn size={16} />}
-                isDisabled={!imageSize} onClick={() => setZoomed((value) => !value)} />}
-              {isPhone ? (
+                isDisabled={!imageSize || unavailable} onClick={() => setZoomed((value) => !value)} />}
+              {capture && (isPhone ? (
                 <IconButton label={refreshLabel} variant="secondary" size="md"
-                  icon={<RefreshCw size={16} />} isDisabled={isCapturing} onClick={onRefresh} />
+                  icon={<RefreshCw size={16} />} isDisabled={capture.isCapturing} onClick={capture.onRefresh} />
               ) : (
                 <Button label={refreshLabel} variant="secondary" size="md"
-                  icon={<RefreshCw size={16} />} isDisabled={isCapturing} onClick={onRefresh} />
-              )}
+                  icon={<RefreshCw size={16} />} isDisabled={capture.isCapturing} onClick={capture.onRefresh} />
+              ))}
               <Button
-                label="关闭"
+                label={closeLabel}
                 variant="primary"
                 size="md"
                 onClick={() => onOpenChange(false)}

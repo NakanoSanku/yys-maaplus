@@ -449,6 +449,7 @@ def test_scrolled_guild_boards_bind_stamps_and_clicks_to_full_cards(runtime):
     from yys.handlers.guild import guild
     from yys.handlers.raid import Action, Cell, read_guild_board
     from yys.ui import locator
+    from yys.ui.screens.raid.guild_board import GuildStampUI
 
     folder = Path('tests/fixtures/live/guild')
     manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
@@ -479,6 +480,15 @@ def test_scrolled_guild_boards_bind_stamps_and_clicks_to_full_cards(runtime):
     marker = locator('寮突', '寮突_已突破')
     assert tick.match(replace(marker, roi=(0, 0, 1280, 720))).box == (220, 320, w, h)
     assert not tick.match(marker)
+
+    # Keep the leftmost valid stamp placement for either status.
+    for marker in (GuildStampUI.已突破印章, GuildStampUI.失败印章):
+        frame = Image.new('RGB', (1280, 720))
+        with Image.open(Path('resource/image') / marker.template[0]) as stamp:
+            frame.paste(stamp, (660, 185))
+            expected = (660, 185, *stamp.size)
+        tick = Tick(runtime, np.asarray(frame)[:, :, ::-1].copy())
+        assert tick.match(marker).box == expected
 
 
 def test_personal_board_levels_select_keep_strategy(runtime):

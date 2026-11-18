@@ -81,6 +81,7 @@ DATA = {('寮突', '寮突失败矩阵'): [[663, 128, 755, 236],
 
 
 from copy import deepcopy
+from dataclasses import replace
 
 GUILD_AREAS = tuple((x, y, r-x, b-y) for x, y, r, b in DATA['寮突', '寮突挑战矩阵'])
 GUILD_STATUS_AREAS = tuple((x, y, r-x, b-y) for x, y, r, b in DATA['寮突', '寮突失败矩阵'])
@@ -118,3 +119,21 @@ WORKBENCH_CONFIG = {'寮突_已突破': {'click_area': None,
 from yys.ui.configuration import apply_configuration as _apply_workbench_configuration
 _apply_workbench_configuration(globals(), WORKBENCH_CONFIG)
 # END WORKBENCH CONFIGURATION
+
+
+def _board_stamp(marker, template, left):
+    if (type(marker) is not JTemplateMatch or marker.template != [template]
+            or marker.roi_offset not in ((0, 0, 0, 0), [0, 0, 0, 0])
+            or not isinstance(marker.roi, (tuple, list)) or len(marker.roi) != 4):
+        return marker
+    x, y, width, height = marker.roi
+    if not x < left < x + width:
+        return marker
+    return replace(marker, roi=(left, y, x + width - left, height))
+
+
+class GuildStampUI(UI):
+    # The board accepts stamp positions from x=660 in the left column.
+    # Keep one full template width before that boundary for nearby peaks.
+    已突破印章 = _board_stamp(LOCATORS['寮突_已突破'], '突破/已突破.png', 604)
+    失败印章 = _board_stamp(LOCATORS['寮突失败'], '突破/寮突/寮突失败.png', 646)

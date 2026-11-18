@@ -14,6 +14,7 @@ from yys.settings import Settings, load
 from yys.persistence import RefreshCooldown
 from yys.tasks import register_tasks, find_task
 from yys.ui import locator
+from yys.ui.screens.raid.guild_board import GuildStampUI
 from yys.ui.screens.raid.personal_board import PersonalCells
 from .fakes import FakeDevice, Frame, evidence, guild_card_row
 
@@ -110,7 +111,7 @@ def test_scrolled_guild_requires_visible_stationary_card_corners(fake_clock):
     advance()
     assert run.phase is Phase.BOARD and not device.actions
     checked = {marker for capture, marker in device.matches if capture == 1}
-    assert checked.isdisjoint(id(locator('寮突', name)) for name in ('寮突_已突破', '寮突失败'))
+    assert checked.isdisjoint((id(GuildStampUI.已突破印章), id(GuildStampUI.失败印章)))
     for y in (135, 150, 174):
         board[id(locator('guild_board', '左列亮卡'))] = (418, y, 20, 13)
         board[id(locator('guild_board', '右列亮卡'))] = (755, y, 20, 13)
@@ -169,7 +170,7 @@ def test_raid_finishes_preset_above_board_and_reselects_current_opponent(key, ne
         id(locator('preset', '突破选中队伍边框')): (760, 176, 17, 26),
         id(locator('preset', '突破御魂快捷更换')): (1098, 185, 29, 29),
     })
-    first_gone = ({id(locator('寮突', '寮突失败')): (705, 142, 14, 28)} if key == 'guild' else
+    first_gone = ({id(GuildStampUI.失败印章): (705, 142, 14, 28)} if key == 'guild' else
                   {id(PersonalCells.defeated_0): (70, 180, 53, 34)})
     after_preset = {**board, **evidence(('preset', '预设出战成功')), **first_gone}
     device = FakeDevice([
@@ -426,17 +427,32 @@ def test_refresh_write_ahead_and_automatic_reset(tmp_path, fake_clock):
 
 
 def test_level_strategy_follows_legacy_priority_and_threshold():
+    from types import SimpleNamespace
     from yys.handlers.personal import level_strategy
     assert Settings().personal.strategy == 'auto'
     assert Settings().guild.strategy == 'off'
     order = [57, 58, 56, 55, 59, 60]
     meaning = {57: Strategy.KEEP, 58: Strategy.KEEP, 56: Strategy.OFF,
                55: Strategy.OFF, 59: Strategy.DROP, 60: Strategy.DROP}
+    markers = {id(locator('个人突破', f'jb{level}')): level for level in order}
+    checked = []
+
+    def match(marker):
+        level = markers[id(marker)]
+        checked.append(level)
+        return SimpleNamespace(boxes=(None,) * counts[level])
+
+    tick = SimpleNamespace(match=match, state={})
+    handler = PersonalHandler(find_task('personal'), Settings().personal)
     for values in product((0, 3, 4, 9), repeat=6):
         counts = dict(zip(order, values))
+        checked.clear()
         qualified = [level for level in order if counts[level] >= 4]
         expected = meaning[qualified[0]] if qualified else Strategy.OFF
         assert level_strategy(counts) is expected, counts
+        assert handler._board_strategy(tick) is expected, counts
+        if all(counts[level] < 4 for level in (57, 58, 59, 60)):
+            assert checked == [57, 58, 59, 60]
     assert level_strategy({}) is Strategy.OFF
 
 

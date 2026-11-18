@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
@@ -150,7 +150,15 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
   const [dismissedTips, setDismissedTips] = useState<Set<TipId>>(() => readDismissedTips());
   // On a phone the log is a full-screen sheet; restoring it open would hide 首页 on every visit.
-  const [logsOpen, setLogsOpen] = useState<boolean>(() => !isPhone && readLogsOpenPreference());
+  const [logPanel, setLogPanel] = useState<'inline' | 'drawer' | null>(
+    () => !isPhone && readLogsOpenPreference() ? 'inline' : null,
+  );
+  const logsOpen = logPanel !== null;
+  const logsInDrawer = logsOpen && (isPhone || logPanel === 'drawer');
+  useLayoutEffect(() => {
+    // Keep a mounted drawer and its selected log across viewport changes.
+    if (isPhone && logPanel === 'inline') setLogPanel('drawer');
+  }, [isPhone, logPanel]);
   const [logSelection, setLogSelection] = useState<{ deviceId: string; focus: LogFocus; allRuns?: boolean }>();
   const [screenshotVersions, setScreenshotVersions] = useState<Record<string, string>>({});
   const [screenshotErrors, setScreenshotErrors] = useState<Record<string, string>>({});
@@ -469,7 +477,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                     setPage('home');
                     setSelectedDeviceId(deviceId);
                     setLogSelection({ deviceId, focus: { task: item.task_name, problemsOnly: true, runId: item.run_id } });
-                    setLogsOpen(true);
+                    setLogPanel((current) => current ?? 'inline');
                   }} />
                 ),
                 renderContent: ({ dismiss: closeToast, endContent }) => (
@@ -569,9 +577,10 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   };
 
   const handleLogsOpenChange = (open: boolean, focus?: LogFocus) => {
+    const asDrawer = isPhone || logsInDrawer;
     setLogSelection(open && focus ? { deviceId: logDeviceId, focus } : undefined);
-    setLogsOpen(open);
-    if (!isPhone) writeLogsOpenPreference(open);
+    setLogPanel(open ? (asDrawer ? 'drawer' : 'inline') : null);
+    if (!asDrawer) writeLogsOpenPreference(open);
   };
 
   const handleShowAllLogRuns = () => {
@@ -680,11 +689,18 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     runDeviceOp(deviceId, () => sendQueueUpdate(deviceId, () => consoleApi.removeQueueItem(deviceId, itemId)));
 
   const handleRetryQueueItem = async (deviceId: string, itemId: string) => {
+    let queued = false;
     await runDeviceOp(deviceId, async () => {
       await sendQueueUpdate(deviceId, () => consoleApi.retryQueueItem(deviceId, itemId));
-      await sendDeviceControl(deviceId, 'start');
-      notify('任务已重新排队运行');
+      queued = true;
+      try {
+        await sendDeviceControl(deviceId, 'start');
+        notify('任务已重新排队运行');
+      } catch (err) {
+        notify(`任务已重新排队。启动失败，${formatActionableError(err)}`, true);
+      }
     });
+    return queued;
   };
 
   const handleUpdateQueueItem = (deviceId: string, itemId: string, patch: QueueEdit) =>
@@ -976,6 +992,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 dismissedTips={dismissedTips}
                 onDismissTip={handleDismissTip}
                 logsOpen={logsOpen}
+                logsInDrawer={logsInDrawer}
                 onLogsOpenChange={handleLogsOpenChange}
                 screenshotVersions={screenshotVersions}
                 screenshotErrors={screenshotErrors}
