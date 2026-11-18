@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
+import pytest
+
 from yys.console.models import ScheduleRule, write_json
 from yys.console.scheduler import compute_next_run
 from yys.console.service import ConsoleService
@@ -123,6 +125,31 @@ def test_restart_recovery_marks_running_and_paused_as_failed_interrupted(tmp_pat
         # Pending item remains untouched and never auto-starts
         assert items['q-pend']['status'] == 'pending'
         assert svc.pool.get('dev1').status_snapshot()['state'] == 'idle'
+    finally:
+        svc.close()
+
+
+def test_schedule_toggle_keeps_latest_fields_and_rolls_back_a_failed_save(tmp_path, monkeypatch):
+    svc = _make_service(tmp_path, clock=lambda: datetime(2026, 11, 19, 8, tzinfo=_SHANGHAI))
+    try:
+        svc.add_device({'id': 'd1', 'name': '主机', 'serial': 'fixture-d1'})
+        svc.upsert_schedule({'id': 'morning', 'name': '原邮件计划', 'device_id': 'd1', 'target_key': 'mail'})
+        latest = svc.upsert_schedule({'id': 'morning', 'name': '更新后邮件计划', 'device_id': 'd1',
+                                      'target_key': 'mail', 'time_hhmm': '09:30', 'weekdays': [3, 4]})
+        with monkeypatch.context() as patch:
+            def fail(*args, **kwargs):
+                raise OSError('disk unavailable')
+
+            patch.setattr('yys.console.scheduler.write_json', fail)
+            with pytest.raises(OSError, match='disk unavailable'):
+                svc.set_schedule_enabled('morning', False)
+            assert svc.list_schedules()['rules'] == [latest]
+
+        paused = svc.set_schedule_enabled('morning', False)
+        assert paused == {**latest, 'enabled': False, 'next_run_at': ''}
+        assert svc.set_schedule_enabled('morning', False) == paused
+        assert svc.set_schedule_enabled('morning', True) == latest
+        assert svc.list_schedules()['rules'] == [latest]
     finally:
         svc.close()
 

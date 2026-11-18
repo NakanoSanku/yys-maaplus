@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Device, SchedulesState } from '../api/types';
 
@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   connect: vi.fn(),
   getQueue: vi.fn(),
   getLogs: vi.fn(),
+  setScheduleEnabled: vi.fn(),
 }));
 
 vi.mock('../api/client', () => ({
@@ -25,6 +26,7 @@ vi.mock('../api/client', () => ({
     getUiConfig: mocks.getUiConfig,
     getQueue: mocks.getQueue,
     getLogs: mocks.getLogs,
+    setScheduleEnabled: mocks.setScheduleEnabled,
     screenshotUrl: (deviceId: string) => `/api/devices/${deviceId}/screenshot`,
   },
   connectConsoleWs: (...args: unknown[]) => mocks.connect(...args),
@@ -99,5 +101,31 @@ describe('Home schedules section', () => {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
     expect(screen.queryByTestId('next-up-card')).not.toBeInTheDocument();
+  });
+
+  it('keeps the saved toggle when a snapshot started earlier finishes late', async () => {
+    const rule: SchedulesState['rules'][number] = {
+      id: 'morning', name: '早间邮箱', device_id: 'd1', enabled: true,
+      kind: 'daily', time_hhmm: '08:00', weekdays: [0], interval_minutes: 1, run_at: '',
+      target_type: 'task', target_key: 'mail', times: 1, options: {}, auto_start: true,
+      next_run_at: '2026-11-23T08:00:00+08:00', last_run_at: '', missed_at: '', missed_reason: '', last_error: '',
+    };
+    const oldSnapshot = { devices: [DEVICE], tasks: [], presets: [], schedules: { ...SCHEDULES, rules: [rule] }, queues: { d1: [] } };
+    mocks.getSnapshot.mockResolvedValue(oldSnapshot);
+    mocks.setScheduleEnabled.mockResolvedValue({ ...rule, enabled: false, next_run_at: '' });
+    render(<App />);
+    const toggle = await screen.findByRole('switch', { name: '启用 早间邮箱' });
+    expect(toggle).toBeChecked();
+
+    let finishSnapshot!: (snapshot: typeof oldSnapshot) => void;
+    mocks.getSnapshot.mockImplementationOnce(() => new Promise((resolve) => { finishSnapshot = resolve; }));
+    act(() => mocks.connect.mock.calls.at(-1)?.[0].onEvent({ type: 'devices_updated' }));
+    expect(finishSnapshot).toBeTypeOf('function');
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.getByText('已暂停')).toBeInTheDocument());
+    expect(mocks.setScheduleEnabled).toHaveBeenCalledExactlyOnceWith('morning', false);
+    await act(async () => finishSnapshot(oldSnapshot));
+    expect(toggle).not.toBeChecked();
   });
 });

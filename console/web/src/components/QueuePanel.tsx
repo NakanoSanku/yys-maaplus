@@ -160,6 +160,24 @@ export interface QueuePanelHandle {
   locateCurrent(item: QueueItem): void;
 }
 
+export interface PhoneQueueFilters {
+  phoneView: 'current' | 'finished' | null;
+  failuresOnly: boolean;
+  resultSort: 'recent' | 'duration';
+  search: string;
+  currentLimit: number;
+  resultLimit: number;
+}
+
+export const DEFAULT_PHONE_QUEUE_FILTERS: PhoneQueueFilters = {
+  phoneView: null,
+  failuresOnly: false,
+  resultSort: 'recent',
+  search: '',
+  currentLimit: PHONE_QUEUE_BATCH,
+  resultLimit: PHONE_QUEUE_BATCH,
+};
+
 function focusQueueTarget(node: HTMLElement | null) {
   node?.focus({ preventScroll: true });
   node?.scrollIntoView?.({ block: 'center' });
@@ -174,6 +192,10 @@ export interface QueuePanelProps {
   presets: QueuePreset[];
   busy?: boolean;
   isPhone?: boolean;
+  phoneFilters?: {
+    value: PhoneQueueFilters;
+    update: (change: (current: PhoneQueueFilters) => PhoneQueueFilters) => void;
+  };
   taskPicker?: { open: boolean; onOpenChange: (open: boolean) => void; inControls: boolean };
   onEnqueue: (
     task: string,
@@ -204,6 +226,7 @@ export function QueuePanel({
   presets,
   busy = false,
   isPhone = false,
+  phoneFilters,
   taskPicker,
   onEnqueue,
   onReorder,
@@ -230,12 +253,9 @@ export function QueuePanel({
   const addOpen = taskPicker?.open ?? localAddOpen;
   const setAddOpen = taskPicker?.onOpenChange ?? setLocalAddOpen;
   const [presetModal, setPresetModal] = useState<'apply' | 'save' | null>(null);
-  const [phoneView, setPhoneView] = useState<'current' | 'finished' | null>(null);
-  const [failuresOnly, setFailuresOnly] = useState(false);
-  const [resultSort, setResultSort] = useState<'recent' | 'duration'>('recent');
-  const [search, setSearch] = useState('');
-  const [currentLimit, setCurrentLimit] = useState(PHONE_QUEUE_BATCH);
-  const [resultLimit, setResultLimit] = useState(PHONE_QUEUE_BATCH);
+  const [localFilters, setLocalFilters] = useState(DEFAULT_PHONE_QUEUE_FILTERS);
+  const { phoneView, failuresOnly, resultSort, search, currentLimit, resultLimit } = phoneFilters?.value ?? localFilters;
+  const updatePhoneFilters = phoneFilters?.update ?? setLocalFilters;
   const phoneToolsRef = useRef<HTMLDivElement>(null);
   const currentRowRef = useRef<HTMLDivElement>(null);
   const pendingLocation = useRef<QueueItem | null>(null);
@@ -288,11 +308,16 @@ export function QueuePanel({
     () => term ? currentItems.filter((item) => queueSearchLabels(item).some((label) => label.includes(term))) : currentItems,
     [currentItems, term],
   );
-  const changeSearch = (value: string) => {
-    setSearch(value);
-    setCurrentLimit(PHONE_QUEUE_BATCH);
-    setResultLimit(PHONE_QUEUE_BATCH);
-  };
+  const changeSearch = (value: string) => updatePhoneFilters((filters) => ({
+    ...filters, search: value, currentLimit: PHONE_QUEUE_BATCH, resultLimit: PHONE_QUEUE_BATCH,
+  }));
+  const revealCurrent = (item: QueueItem) => updatePhoneFilters((filters) => {
+    const query = filters.search.trim().toLowerCase();
+    if (query && !queueSearchLabels(item).some((label) => label.includes(query))) {
+      return { ...filters, phoneView: 'current', search: '', currentLimit: PHONE_QUEUE_BATCH, resultLimit: PHONE_QUEUE_BATCH };
+    }
+    return { ...filters, phoneView: 'current' };
+  });
   useImperativeHandle(ref, () => ({
     locateCurrent(item) {
       if (currentRowRef.current) {
@@ -300,8 +325,7 @@ export function QueuePanel({
         return;
       }
       pendingLocation.current = item;
-      setPhoneView('current');
-      if (term && !matchingCurrent.includes(item)) changeSearch('');
+      revealCurrent(item);
     },
   }));
   useLayoutEffect(() => {
@@ -414,22 +438,22 @@ export function QueuePanel({
           {showPhoneViews && (
             <div className="queue-phone-views">
               <SegmentedControl label="队列视图" value={showResults ? 'finished' : 'current'}
-                onChange={(value) => setPhoneView(value === 'finished' ? 'finished' : 'current')}>
+                onChange={(value) => updatePhoneFilters((filters) => ({
+                  ...filters, phoneView: value === 'finished' ? 'finished' : 'current',
+                }))}>
                 <SegmentedControlItem value="current" label={`当前任务 ${currentItems.length}`} />
                 <SegmentedControlItem value="finished" label={`已结束 ${finishedCount}`} />
               </SegmentedControl>
               {showResults && (
                 <div className="queue-result-controls">
-                  <Switch label="仅失败" value={failuresOnly} onChange={(value) => {
-                    setFailuresOnly(value);
-                    setResultLimit(PHONE_QUEUE_BATCH);
-                  }} />
+                  <Switch label="仅失败" value={failuresOnly} onChange={(value) => updatePhoneFilters((filters) => ({
+                    ...filters, failuresOnly: value, resultLimit: PHONE_QUEUE_BATCH,
+                  }))} />
                   <Selector label="结果排序" isLabelHidden size="sm" presentation="bottom-sheet"
                     renderOption={(option) => <span className="phone-selector-option-label">{option.label}</span>}
-                    options={resultSortOptions} value={resultSort} onChange={(value) => {
-                      setResultSort(value === 'duration' ? 'duration' : 'recent');
-                      setResultLimit(PHONE_QUEUE_BATCH);
-                    }} />
+                    options={resultSortOptions} value={resultSort} onChange={(value) => updatePhoneFilters((filters) => ({
+                      ...filters, resultSort: value === 'duration' ? 'duration' : 'recent', resultLimit: PHONE_QUEUE_BATCH,
+                    }))} />
                 </div>
               )}
             </div>
@@ -652,10 +676,9 @@ export function QueuePanel({
           {hasMore && (
             <Button label={showResults ? (resultSort === 'recent' ? '查看更早结果' : '查看更多结果') : '显示更多任务'}
               variant="secondary"
-              onClick={() => {
-                if (showResults) setResultLimit((limit) => limit + PHONE_QUEUE_BATCH);
-                else setCurrentLimit((limit) => limit + PHONE_QUEUE_BATCH);
-              }} />
+              onClick={() => updatePhoneFilters((filters) => showResults
+                ? { ...filters, resultLimit: filters.resultLimit + PHONE_QUEUE_BATCH }
+                : { ...filters, currentLimit: filters.currentLimit + PHONE_QUEUE_BATCH })} />
           )}
           {showReturnToFilters && (
             <Button label="返回筛选" variant="ghost" icon={<ArrowUp size={15} />}
@@ -684,9 +707,7 @@ export function QueuePanel({
             onOpenLogs={onOpenLogs} retryDisabled={!canRetryResult}
             onRetry={selectedResult.status === 'failed' ? async () => {
               if (await onRetry(selectedResult.id) === false) return false;
-              setPhoneView('current');
-              const queuedItem = { ...selectedResult, status: 'pending', group_name: '' } as const;
-              if (term && !queueSearchLabels(queuedItem).some((label) => label.includes(term))) changeSearch('');
+              revealCurrent({ ...selectedResult, status: 'pending', group_name: '' });
               return true;
             } : undefined} />
         </Suspense>
@@ -705,11 +726,11 @@ export function QueuePanel({
             isPhone={isPhone}
             onEnqueue={async (task, times, options) => {
               await onEnqueue(task, times, options);
-              if (isPhone) setPhoneView(null);
+              if (isPhone) updatePhoneFilters((filters) => ({ ...filters, phoneView: null }));
             }}
             onApplyPreset={async (presetId) => {
               await onApplyPreset(presetId);
-              if (isPhone) setPhoneView(null);
+              if (isPhone) updatePhoneFilters((filters) => ({ ...filters, phoneView: null }));
             }}
             onSavePreset={onSavePreset}
             onDeletePreset={onDeletePreset}

@@ -668,13 +668,15 @@ body,
   font-size: 16px;
 }
 
-.queue-phone-footer {
+.queue-phone-footer,
+.schedule-phone-footer {
   display: flex;
   gap: 8px;
   margin-block-start: 12px;
 }
 
-.queue-phone-footer > button {
+.queue-phone-footer > button,
+.schedule-phone-footer > button {
   flex: 1 1 0;
   min-height: 44px;
 }
@@ -1479,6 +1481,10 @@ body,
   margin-block: 4px 8px;
 }
 
+.schedule-phone-filters {
+  scroll-margin-block-start: 12px;
+}
+
 .schedule-phone-search {
   display: grid;
   gap: 4px;
@@ -1702,6 +1708,10 @@ body,
 
 .console-shell-phone > .astryx-app-shell { height: 100%; min-height: 0; }
 
+.console-shell-phone #astryx-app-shell-main {
+  scroll-padding-block-start: var(--console-phone-dock-height, 0px);
+}
+
 .phone-header-actions {
   display: flex;
   align-items: center;
@@ -1836,10 +1846,32 @@ body,
 }
 
 /* Sticky phone controls bar */
-.controls-bar-card.is-phone {
+.mobile-control-dock {
   position: sticky;
-  top: 0;
+  inset-block-start: 0;
   z-index: 20;
+  margin-block-start: -8px;
+  margin-inline: -12px;
+  padding: 8px 12px;
+  background: var(--color-surface, #fff);
+}
+
+[data-theme='dark'] .mobile-control-dock {
+  background: var(--color-surface, #171717);
+}
+
+.mobile-control-dock::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 100%;
+  height: 12px;
+  background: inherit;
+  pointer-events: none;
+}
+
+.controls-bar-card.is-phone {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;

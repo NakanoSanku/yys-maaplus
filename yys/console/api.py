@@ -48,6 +48,7 @@ OPERATOR_WRITES = frozenset({
     ('DELETE', '/api/devices/{device_id}/logs'),
     ('POST', '/api/devices/{device_id}/feedback'),
     ('POST', '/api/schedules'), ('DELETE', '/api/schedules/{rule_id}'),
+    ('PATCH', '/api/schedules/{rule_id}/enabled'),
     ('POST', '/api/schedules/foster'), ('POST', '/api/schedules/missed/clear'),
 })
 
@@ -498,6 +499,10 @@ def create_app(
     @app.post('/api/schedules')
     def upsert_schedule(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         return _call(resolved_service.upsert_schedule, payload)
+
+    @app.patch('/api/schedules/{rule_id}/enabled')
+    def set_schedule_enabled(rule_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _call(resolved_service.set_schedule_enabled, rule_id, payload.get('enabled'))
 
     @app.delete('/api/schedules/{rule_id}')
     def delete_schedule(rule_id: str) -> dict[str, Any]:

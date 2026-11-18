@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -118,6 +118,23 @@ export function ControlsBar({
   onOpenLogs,
   onLocateCurrent,
 }: ControlsBarProps) {
+  const phoneDockRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!isPhone) return;
+    const dock = phoneDockRef.current;
+    const scroller = dock?.closest<HTMLElement>('#astryx-app-shell-main');
+    if (!dock || !scroller) return;
+
+    const updateInset = () => scroller.style.setProperty('--console-phone-dock-height', `${dock.offsetHeight}px`);
+    updateInset();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(updateInset);
+    observer?.observe(dock);
+    return () => {
+      observer?.disconnect();
+      scroller.style.removeProperty('--console-phone-dock-height');
+    };
+  }, [isPhone]);
+
   const state = snapshot.state ?? device.worker?.state ?? 'idle';
   const meta = STATE_META[state] ?? STATE_META.idle;
   const isIdle = state === 'idle' || state === 'error';
@@ -209,38 +226,40 @@ export function ControlsBar({
   if (isPhone) {
     return (
       <>
-        <Card padding={2} variant="default" elevation="low"
-          className="controls-bar-card is-phone" data-testid="controls-bar">
-          <div className="controls-mobile-device">
-            {deviceSelector ?? <h2 className="controls-device-name" title={device.name}>{device.name}</h2>}
-          </div>
-          {actions}
-          {currentItem && (
-            <div className="controls-dock-task">
-              <div className="controls-dock-summary">
-                <strong className="controls-dock-task-name" title={currentTask}>{currentTask}</strong>
-                <div className="controls-phone-status">
-                  {statusBadges}
-                  {(hasTarget || currentItem.completed > 0) && (
-                    <span className="console-muted controls-dock-count">
-                      {hasTarget ? `${currentItem.completed} / ${target} 次` : `已完成 ${currentItem.completed} 次`}
-                    </span>
-                  )}
-                </div>
-              </div>
-              {(onLocateCurrent || openTaskLogs) && (
-                <div className="controls-dock-actions">
-                  {onLocateCurrent && <Button label="定位" aria-label="定位当前任务" variant="ghost"
-                    size="sm" className="touch-target-btn" onClick={onLocateCurrent} />}
-                  {openTaskLogs && <Button label="日志" aria-label="任务日志" icon={<ScrollText size={16} />}
-                    variant="secondary" size="sm" className="touch-target-btn" onClick={openTaskLogs} />}
-                </div>
-              )}
-              {hasTarget && <progress className="controls-dock-progress" aria-label="当前运行进度"
-                aria-valuetext={`${currentItem.completed} / ${target} 次`} value={currentItem.completed} max={target} />}
+        <div className="mobile-control-dock" ref={phoneDockRef}>
+          <Card padding={2} variant="default" elevation="low"
+            className="controls-bar-card is-phone" data-testid="controls-bar">
+            <div className="controls-mobile-device">
+              {deviceSelector ?? <h2 className="controls-device-name" title={device.name}>{device.name}</h2>}
             </div>
-          )}
-        </Card>
+            {actions}
+            {currentItem && (
+              <div className="controls-dock-task">
+                <div className="controls-dock-summary">
+                  <strong className="controls-dock-task-name" title={currentTask}>{currentTask}</strong>
+                  <div className="controls-phone-status">
+                    {statusBadges}
+                    {(hasTarget || currentItem.completed > 0) && (
+                      <span className="console-muted controls-dock-count">
+                        {hasTarget ? `${currentItem.completed} / ${target} 次` : `已完成 ${currentItem.completed} 次`}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {(onLocateCurrent || openTaskLogs) && (
+                  <div className="controls-dock-actions">
+                    {onLocateCurrent && <Button label="定位" aria-label="定位当前任务" variant="ghost"
+                      size="sm" className="touch-target-btn" onClick={onLocateCurrent} />}
+                    {openTaskLogs && <Button label="日志" aria-label="任务日志" icon={<ScrollText size={16} />}
+                      variant="secondary" size="sm" className="touch-target-btn" onClick={openTaskLogs} />}
+                  </div>
+                )}
+                {hasTarget && <progress className="controls-dock-progress" aria-label="当前运行进度"
+                  aria-valuetext={`${currentItem.completed} / ${target} 次`} value={currentItem.completed} max={target} />}
+              </div>
+            )}
+          </Card>
+        </div>
         {(!currentItem || errorText) && (
           <Card padding={3} variant="default" className="controls-phone-progress" data-testid="current-task-card">
             {!currentItem && <><div className="controls-phone-status">{statusBadges}</div>{progress}</>}

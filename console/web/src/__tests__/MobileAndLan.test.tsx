@@ -655,7 +655,7 @@ describe('Mobile layout and LAN pairing flows', () => {
     const selector = await screen.findByRole('combobox', { name: '切换设备' });
     const controls = screen.getByTestId('controls-bar');
     expect(controls).toContainElement(selector);
-    expect(controls.nextElementSibling).toBe(screen.getByTestId('current-task-card'));
+    expect(controls.closest('.mobile-control-dock')?.nextElementSibling).toBe(screen.getByTestId('current-task-card'));
 
     // The queue has room on screen until the user opens the preview.
     const workspace = screen.getByTestId('home-device-workspace');

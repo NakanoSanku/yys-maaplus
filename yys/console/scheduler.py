@@ -1,6 +1,7 @@
 """Scheduling engine: daily/interval/once rules, DST-safe computation, and foster.json."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
 import logging
@@ -334,24 +335,46 @@ class ScheduleManager:
             self._foster.missed_due_at = ''
             self._save_locked()
 
-    def upsert_rule(self, rule: ScheduleRule) -> ScheduleRule:
-        now = self._now()
-        if rule.kind not in ('daily', 'interval', 'once') or rule.target_type not in ('task', 'preset'):
-            raise ValueError('Invalid schedule kind or target type')
-        if rule.interval_minutes < 1 or not rule.weekdays or any(day not in range(7) for day in rule.weekdays):
-            raise ValueError('Invalid interval or weekday mask')
-        _parse_hhmm(rule.time_hhmm)
+    def _set_next_rule_run(self, rule: ScheduleRule) -> None:
         if rule.enabled:
+            now = self._now()
             nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
             if rule.kind == 'once' and nxt is None:
                 raise ValueError('单次计划时间必须晚于当前时间')
             rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
         else:
             rule.next_run_at = ''
+
+    def upsert_rule(self, rule: ScheduleRule) -> ScheduleRule:
+        if rule.kind not in ('daily', 'interval', 'once') or rule.target_type not in ('task', 'preset'):
+            raise ValueError('Invalid schedule kind or target type')
+        if rule.interval_minutes < 1 or not rule.weekdays or any(day not in range(7) for day in rule.weekdays):
+            raise ValueError('Invalid interval or weekday mask')
+        _parse_hhmm(rule.time_hhmm)
+        self._set_next_rule_run(rule)
         with self._lock:
             self._rules[rule.id] = rule
             self._save_locked()
         return rule
+
+    def set_rule_enabled(self, rule_id: str, enabled: bool) -> dict[str, Any]:
+        if type(enabled) is not bool:
+            raise ValueError('enabled must be boolean')
+        with self._lock:
+            previous = self._rules.get(rule_id)
+            if previous is None:
+                raise KeyError(f'Unknown schedule: {rule_id}')
+            if previous.enabled == enabled:
+                return previous.to_dict()
+            updated = replace(previous, enabled=enabled)
+            self._set_next_rule_run(updated)
+            self._rules[rule_id] = updated
+            try:
+                self._save_locked()
+            except BaseException:
+                self._rules[rule_id] = previous
+                raise
+            return updated.to_dict()
 
     def delete_rule(self, rule_id: str) -> None:
         with self._lock:

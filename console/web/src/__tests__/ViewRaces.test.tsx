@@ -1,11 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Theme } from '@astryxdesign/core/theme';
 import { defaultThemeSlug, themes } from '../../astryx-themes.js';
-import type { ConfigView, Device } from '../api/types';
+import type { ConfigView, Device, QueueItem } from '../api/types';
 import { DEFAULT_UI_CONFIG } from '../guide/defaults';
 import { ConfigEditorView } from '../views/ConfigEditorView';
-import { HomeView } from '../views/HomeView';
+import { HomeView, type HomeViewProps } from '../views/HomeView';
 
 const mocks = vi.hoisted(() => ({ capture: vi.fn(), getConfig: vi.fn(), saveConfig: vi.fn(), createConfig: vi.fn() }));
 vi.mock('../api/client', () => ({
@@ -40,6 +40,38 @@ const view = (raw: string): ConfigView => ({
 const wrap = (children: React.ReactNode) => (
   <Theme theme={themes[defaultThemeSlug]} mode="light">{children}</Theme>
 );
+
+const homeViewProps = (): HomeViewProps => ({
+  devices: [device],
+  selectedDevice: device,
+  tasks: [],
+  presets: [],
+  queuesByDevice: { d1: [] },
+  logsByDevice: { d1: [] },
+  uiConfig: DEFAULT_UI_CONFIG,
+  dismissedTips: new Set(),
+  onDismissTip: vi.fn(),
+  logsOpen: false,
+  onLogsOpenChange: vi.fn(),
+  screenshotVersions: {},
+  capturingId: null,
+  busyDeviceId: null,
+  onSelectDevice: vi.fn(),
+  onOpenGuideDeviceStep: vi.fn(),
+  onGlobalControl: vi.fn(),
+  onDeviceControl: vi.fn(),
+  onToggleSafeMode: vi.fn(),
+  onEnqueue: vi.fn(),
+  onReorderQueue: vi.fn(),
+  onRemoveQueueItem: vi.fn(),
+  onRetryQueueItem: vi.fn(),
+  onClearQueue: vi.fn(),
+  onApplyPreset: vi.fn(),
+  onSavePreset: vi.fn(),
+  onDeletePreset: vi.fn(),
+  onCaptureScreenshot: vi.fn(),
+  onClearLogs: vi.fn(),
+});
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
@@ -125,38 +157,7 @@ describe('view request races', () => {
     vi.useFakeTimers();
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     const capture = vi.fn().mockResolvedValue(undefined);
-    const props = {
-      devices: [device],
-      selectedDevice: device,
-      tasks: [],
-      presets: [],
-      queuesByDevice: { d1: [] },
-      logsByDevice: { d1: [] },
-      uiConfig: DEFAULT_UI_CONFIG,
-      dismissedTips: new Set<'quick_actions'>(),
-      onDismissTip: vi.fn(),
-      logsOpen: false,
-      onLogsOpenChange: vi.fn(),
-      screenshotVersions: {},
-      capturingId: null,
-      busyDeviceId: null,
-      onSelectDevice: vi.fn(),
-      onOpenGuideDeviceStep: vi.fn(),
-      onGlobalControl: vi.fn(),
-      onDeviceControl: vi.fn(),
-      onToggleSafeMode: vi.fn(),
-      onQuickRun: vi.fn(),
-      onEnqueue: vi.fn(),
-      onReorderQueue: vi.fn(),
-      onRemoveQueueItem: vi.fn(),
-      onRetryQueueItem: vi.fn(),
-      onClearQueue: vi.fn(),
-      onApplyPreset: vi.fn(),
-      onSavePreset: vi.fn(),
-      onDeletePreset: vi.fn(),
-      onCaptureScreenshot: capture,
-      onClearLogs: vi.fn(),
-    };
+    const props = { ...homeViewProps(), onCaptureScreenshot: capture };
     const { rerender } = render(wrap(<HomeView {...props} />));
     fireEvent.click(screen.getByRole('button', { name: '画面选项' }));
     const autoItem = screen.getByText('开启自动刷新（5 秒）');
@@ -179,6 +180,86 @@ describe('view request races', () => {
     expect(capture).toHaveBeenCalledTimes(3);
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(capture).toHaveBeenCalledTimes(4);
+  });
+
+  it('restores each device’s mobile queue view, filters, and expanded list', () => {
+    const backup = { ...device, id: 'd2', name: '备用设备', worker: { ...device.worker, device_id: 'd2' } };
+    const waiting: QueueItem = {
+      id: 'waiting', task: 'daily', task_name: '一键日常', status: 'pending', completed: 0,
+      times: 1, options: {}, result: null, error: '', report_path: '', created_at: '',
+      started_at: '', finished_at: '', schedule_id: '',
+    };
+    const failed: QueueItem = { ...waiting, id: 'failed-spirit', task: 'spirit', task_name: '御灵', status: 'failed' };
+    const props = {
+      ...homeViewProps(), isPhone: true, devices: [device, backup],
+      queuesByDevice: {
+        d1: [...Array.from({ length: 22 }, (_, i) => ({ ...waiting, id: `daily-${i}` })),
+          failed, { ...failed, id: 'done-spirit', status: 'done' as const }],
+        d2: Array.from({ length: 23 }, (_, i) => ({ ...waiting, id: `foster-${i}`, task: 'foster', task_name: '结界寄养' })),
+      },
+    };
+    const { rerender } = render(wrap(<HomeView {...props} />));
+    const selectDevice = (selectedDevice: Device) => rerender(wrap(<HomeView {...props} selectedDevice={selectedDevice} />));
+    const queue = () => within(screen.getByTestId('queue-panel'));
+    const search = () => queue().getByRole('textbox', { name: '搜索队列' });
+
+    fireEvent.click(queue().getByRole('radio', { name: '已结束 2' }));
+    fireEvent.click(queue().getByRole('switch', { name: '仅失败' }));
+    fireEvent.change(search(), { target: { value: '御灵' } });
+    fireEvent.change(queue().getByRole('combobox', { name: '结果排序' }), { target: { value: 'duration' } });
+
+    selectDevice(backup);
+    expect(search()).toHaveValue('');
+    fireEvent.change(search(), { target: { value: '寄养' } });
+    expect(queue().queryByTestId('queue-item-foster-22')).not.toBeInTheDocument();
+    fireEvent.click(queue().getByRole('button', { name: '显示更多任务' }));
+    expect(queue().getByTestId('queue-item-foster-22')).toBeInTheDocument();
+
+    selectDevice(device);
+    expect(search()).toHaveValue('御灵');
+    expect(queue().getByRole('radio', { name: '已结束 2' })).toBeChecked();
+    expect(queue().getByRole('switch', { name: '仅失败' })).toBeChecked();
+    expect(queue().getByRole('combobox', { name: '结果排序' })).toHaveValue('duration');
+    expect(queue().getByTestId('queue-item-failed-spirit')).toBeInTheDocument();
+    expect(queue().queryByTestId('queue-item-done-spirit')).not.toBeInTheDocument();
+
+    selectDevice(backup);
+    expect(search()).toHaveValue('寄养');
+    expect(queue().getByTestId('queue-item-foster-22')).toBeInTheDocument();
+  });
+
+  it('updates the mobile scroll inset as pinned controls resize and clears it on desktop', () => {
+    let dockHeight = 148;
+    let resizeDock: (() => void) | undefined;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('mobile-control-dock') ? dockHeight : 0;
+    });
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(readonly onResize: () => void) {}
+      observe(node: Element) {
+        if (node.classList.contains('mobile-control-dock')) resizeDock = this.onResize;
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+
+    const props = homeViewProps();
+    const workspace = (isPhone: boolean) => wrap(
+      <div id="astryx-app-shell-main" data-testid="home-scroll-area">
+        <HomeView {...props} isPhone={isPhone} />
+      </div>,
+    );
+    const { rerender } = render(workspace(true));
+    const inset = () => screen.getByTestId('home-scroll-area').style.getPropertyValue('--console-phone-dock-height');
+    expect(inset()).toBe('148px');
+    act(() => {
+      dockHeight = 83;
+      resizeDock?.();
+    });
+    expect(inset()).toBe('83px');
+
+    rerender(workspace(false));
+    expect(inset()).toBe('');
   });
 
   it('ignores a stale config load after switching devices', async () => {

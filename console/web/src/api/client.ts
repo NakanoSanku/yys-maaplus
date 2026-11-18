@@ -276,6 +276,12 @@ export const consoleApi = {
       body: JSON.stringify(payload),
     }),
 
+  setScheduleEnabled: (ruleId: string, enabled: boolean) =>
+    requestJson<ScheduleRule>(`/api/schedules/${encodeURIComponent(ruleId)}/enabled`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
+
   deleteSchedule: (ruleId: string) =>
     requestJson<{ ok: boolean }>(`/api/schedules/${encodeURIComponent(ruleId)}`, {
       method: 'DELETE',

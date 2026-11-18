@@ -111,7 +111,33 @@ def test_highest_card_public_placement_is_single_and_observed(tmp_path, fake_clo
         assert journal.read()['state'] == 'pending'
     assert device.actions.count(('ready', ACTIVATE)) == (0 if invites else 1)
     ticks = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
+    assert ticks['open'] - ticks['menu'] == 2
     assert ticks['inventory'] - ticks['ascending'] == 2
+
+
+@pytest.mark.parametrize('moving', [False, True], ids=['steady', 'moving'])
+def test_ascending_sort_uses_stock_frames_only_if_control_is_steady(tmp_path, fake_clock, moving):
+    settings = Settings()
+    navigator = create_navigator(settings)
+    frames = placement_frames(TAIKO, 0, True)
+    menu = next(frame for frame in frames if frame.name == 'menu')
+    ascending = next(frame for frame in frames if frame.name == 'ascending')
+    menu.next_click = 'ascending'
+    if moving:
+        displaced = {**ascending.hits, id(locator(CARDS, '星级升序')): (60, 20, 30, 40)}
+        frames.append(Frame('sort_moving', displaced, after_captures=(1, 'ascending')))
+        menu.next_click = 'sort_moving'
+    device = FakeDevice(frames, 'unfiltered', fake_clock)
+    handler = BarrierCardHandler(replace(settings.barrier_card, card_types=('太鼓',)), navigator,
+                                 Journal('barrier_card', tmp_path))
+    with App.from_runtime(device, navigator=navigator) as app:
+        app.task('放置结界卡', handler, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert handler.result.status is Status.COMPLETED
+    ticks = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
+    assert 'sort_moving' not in ticks and 'open' not in ticks
+    assert ticks['ascending'] - ticks['menu'] == (3 if moving else 2)
 
 
 def test_card_selection_waits_for_the_first_row_to_stop_moving(tmp_path, fake_clock):

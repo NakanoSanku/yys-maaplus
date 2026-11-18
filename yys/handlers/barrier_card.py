@@ -181,26 +181,41 @@ class BarrierCardHandler(Handler):
             yield from require_transition(s, CARDS, '选' + card_type, lambda tick: (
                 not seen(tick, CARDS, '卡种菜单') and seen(tick, CARDS, filter_selected)), timeout=4_000)
 
-        def has_stock(tick):
+        def inventory(tick):
             if not seen(tick, CARDS, filter_selected) or seen(tick, CARDS, '卡种菜单'):
                 return None
             quantity = read_number(tick, CARDS, '库存数量', r'(\d{1,5})/10000')
-            if quantity:
-                return True
-            if quantity == 0 and not seen(tick, CARDS, '首项时长'):
-                return False
-            if read_card(tick, '首项', card_type):
-                return True
-            return None
+            if not quantity:
+                if quantity == 0 and not seen(tick, CARDS, '首项时长'):
+                    return False, None, ()
+                if not read_card(tick, '首项', card_type):
+                    return None
+            descending = tick.match(locator(CARDS, '星级降序'))
+            if descending:
+                return True, '星级降序', boxes(descending)
+            return True, '星级升序', boxes(tick.match(locator(CARDS, '星级升序')))
 
-        if not (yield from wait_stable(s, has_stock, f'{card_type}库存')):
+        sort_stable = False
+
+        def stock_agrees(previous, current):
+            nonlocal sort_stable
+            was_available, previous_order, previous_boxes = previous
+            available, order, positions = current
+            if was_available != available:
+                return False
+            # Verify the sort control on the two frames that already confirm stock.
+            sort_stable = order == previous_order and steady_box(previous_boxes, positions) is not None
+            return True
+
+        available, order, _ = yield from wait_stable(s, inventory, f'{card_type}库存', agrees=stock_agrees)
+        if not available:
             return None
-        if seen(s.tick, CARDS, '星级降序'):
+        if order == '星级降序':
             # Reset a list that might already be scrolled before selecting its first entry.
             yield from require_transition(s, CARDS, '星级降序', lambda tick: seen(tick, CARDS, '星级升序'),
-                                          timeout=4_000)
+                                          timeout=4_000, first_target_stable=sort_stable)
         yield from require_transition(s, CARDS, '星级升序', lambda tick: seen(tick, CARDS, '星级降序'),
-                                      timeout=4_000)
+                                      timeout=4_000, first_target_stable=order == '星级升序' and sort_stable)
 
         def first(tick):
             if not (seen(tick, CARDS, '星级降序') and seen(tick, CARDS, filter_selected)):

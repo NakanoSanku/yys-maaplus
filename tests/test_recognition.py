@@ -124,6 +124,20 @@ def test_color_template_grid_ratio_and_single_first_color_search():
     assert not color_check(image,template,(6,5,12,12),0,9,.7)
 
 
+def test_color_template_checks_a_partial_grid_at_the_exact_ratio():
+    template = np.full((11, 11, 3), [6, 110, 254], dtype=np.int16)
+    image = np.zeros((20, 25, 3), dtype=np.uint8)
+    left, top = 7, 4
+    # The first five samples use all three columns of row one and two of row two.
+    for dx, dy in ((3, 3), (8, 3), (5, 5)):
+        image[top + dy, left + dx] = (12, 104, 248)
+    image[top + 5, left + 8] = template[0, 0]  # This sixth point is outside the requested sample count.
+    box = (left, top, 11, 11)
+    assert color_check(image, template, box, tolerance=6, samples=5, ratio=.6)
+    assert not color_check(image, template, box, tolerance=6, samples=5, ratio=.61)
+    assert not color_check(image, template, box, tolerance=5, samples=5, ratio=.6)
+
+
 class MemoryController(CustomController):
     """Native ABI test controller; no OS/device APIs, input forbidden."""
     def connect(self): return True

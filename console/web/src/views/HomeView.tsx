@@ -22,7 +22,7 @@ import type {
 } from '../api/types';
 import { ControlsBar } from '../components/ControlsBar';
 import { MobileDeviceSelector } from '../components/MobileDeviceSelector';
-import { QueuePanel, type QueuePanelHandle } from '../components/QueuePanel';
+import { DEFAULT_PHONE_QUEUE_FILTERS, QueuePanel, type PhoneQueueFilters, type QueuePanelHandle } from '../components/QueuePanel';
 import type { LogFocus } from '../components/VirtualizedLogPane';
 import { ContextualTip } from '../guide/ContextualTip';
 import type { TipId } from '../guide/defaults';
@@ -150,6 +150,7 @@ export function HomeView({
   const [phonePreviewOpen, setPhonePreviewOpen] = useState(false);
   const [fullscreenShotOpen, setFullscreenShotOpen] = useState(false);
   const [taskPickerDeviceId, setTaskPickerDeviceId] = useState<string | null>(null);
+  const [phoneQueueFilters, setPhoneQueueFilters] = useState(() => new Map<string, PhoneQueueFilters>());
   const logsRef = useRef<HTMLDivElement>(null);
   const queueRef = useRef<QueuePanelHandle>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -360,6 +361,12 @@ export function HomeView({
       presets={presets}
       busy={isBusy}
       isPhone={isPhone}
+      phoneFilters={{
+        value: phoneQueueFilters.get(activeDevice.id) ?? DEFAULT_PHONE_QUEUE_FILTERS,
+        update: (change) => setPhoneQueueFilters((current) => new Map(current).set(
+          activeDevice.id, change(current.get(activeDevice.id) ?? DEFAULT_PHONE_QUEUE_FILTERS),
+        )),
+      }}
       taskPicker={{ open: taskPickerDeviceId === activeDevice.id, onOpenChange: changeTaskPickerOpen, inControls: addTaskInControls }}
       onEnqueue={(task, times, options) => onEnqueue(activeDevice.id, task, times, options)}
       onReorder={(orderedIds) => onReorderQueue(activeDevice.id, orderedIds)}
@@ -479,7 +486,7 @@ export function HomeView({
       )}
 
       {isPhone ? (
-        <div className="home-stack is-phone">
+        <>
           {controlsElement}
           {startTip}
           <div className={`mobile-workspace-tools${schedulesSection ? ' with-schedules' : ''}`}
@@ -517,8 +524,7 @@ export function HomeView({
           </div>
 
           {queuePanelElement}
-
-        </div>
+        </>
       ) : (
         <>
           {startTip}

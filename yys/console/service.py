@@ -1353,6 +1353,9 @@ class ConsoleService:
         saved = self.scheduler.upsert_rule(rule)
         return saved.to_dict()
 
+    def set_schedule_enabled(self, rule_id: str, enabled: bool) -> dict[str, Any]:
+        return self.scheduler.set_rule_enabled(rule_id, enabled)
+
     def delete_schedule(self, rule_id: str) -> None:
         self.scheduler.delete_rule(rule_id)
 

@@ -20,6 +20,7 @@ import type {
   QueueEdit,
   QueueItem,
   QueuePreset,
+  ScheduleRule,
   SchedulesState,
   TaskCatalogEntry,
   UiConfig,
@@ -136,6 +137,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   latestDevices.current = devices;
   const [presets, setPresets] = useState<QueuePreset[]>([]);
   const [schedules, setSchedules] = useState<SchedulesState>(EMPTY_SCHEDULES);
+  const scheduleRevision = useRef(0);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [queuesByDevice, setQueuesByDevice] = useState<Record<string, QueueItem[]>>({});
   const currentQueues = useRef(queuesByDevice);
@@ -187,8 +189,24 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     setDevices((prev) => prev.map((device) => device.id === deviceId ? withQueueCount(device, items) : device));
   }, [replaceQueues]);
 
+  const replaceSchedules = useCallback((next: SchedulesState) => {
+    scheduleRevision.current += 1;
+    setSchedules(next);
+  }, []);
+
+  const applyScheduleEnabled = useCallback((saved: ScheduleRule) => {
+    scheduleRevision.current += 1;
+    setSchedules((current) => ({
+      ...current,
+      rules: current.rules.map((rule) => rule.id === saved.id
+        ? { ...rule, enabled: saved.enabled, next_run_at: saved.next_run_at }
+        : rule),
+    }));
+  }, []);
+
   const refreshSnapshot = useCallback(async (signal?: AbortSignal) => {
     const previousQueues = currentQueues.current;
+    const startedScheduleRevision = scheduleRevision.current;
     try {
       const snap = await consoleApi.getSnapshot(signal);
       if (signal?.aborted) return;
@@ -203,7 +221,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
       setTasks(snap.tasks);
       setDevices(nextDevices);
       setPresets(snap.presets);
-      setSchedules(snap.schedules);
+      if (scheduleRevision.current === startedScheduleRevision) replaceSchedules(snap.schedules);
       replaceQueues(queues);
       setSelectedDeviceId((prev) =>
         snap.devices.some((d) => d.id === prev) ? prev : (snap.devices[0]?.id ?? ''),
@@ -223,7 +241,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [replaceQueues]);
+  }, [replaceQueues, replaceSchedules]);
 
   const loadUiConfig = useCallback(async () => {
     try {
@@ -405,7 +423,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             setTasks(event.tasks);
             setDevices(event.devices);
             setPresets(event.presets);
-            setSchedules(event.schedules);
+            replaceSchedules(event.schedules);
             replaceQueues(event.queues ?? {});
             setSelectedDeviceId((prev) =>
               event.devices.some((d) => d.id === prev) ? prev : (event.devices[0]?.id ?? ''),
@@ -497,15 +515,17 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             void refreshSnapshot();
             break;
 
-          case 'schedule_missed':
+          case 'schedule_missed': {
             notify(event.reason ? `计划没有执行：${event.name}。${event.reason}` : `错过的计划：${event.name}（${event.missed_at}）`, true);
+            const startedScheduleRevision = scheduleRevision.current;
             void consoleApi
               .listSchedules()
               .then((next) => {
-                setSchedules(next);
+                if (!disposed && scheduleRevision.current === startedScheduleRevision) replaceSchedules(next);
               })
               .catch(() => {});
             break;
+          }
 
           case 'cleanup_finished':
             if (event.result.freed_bytes > 0) {
@@ -524,7 +544,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
       cancelInitialHttp();
       disconnect();
     };
-  }, [appendLog, applyBacklog, authChecked, isPaired, notify, refreshSnapshot, replaceQueues, resetLogs, toast, updateQueue]);
+  }, [appendLog, applyBacklog, authChecked, isPaired, notify, refreshSnapshot, replaceQueues, replaceSchedules, resetLogs, toast, updateQueue]);
 
   const updateProgress = (next: GuideProgress) => {
     setGuideProgress(next);
@@ -1029,6 +1049,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                       tasks={tasks}
                       presets={presets}
                       schedules={schedules}
+                      onRuleEnabled={applyScheduleEnabled}
                       onRefresh={refreshSnapshot}
                       onNotify={notify}
                     />

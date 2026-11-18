@@ -209,6 +209,15 @@ def match_fixed_multi_color(image, locator, name, *, roi=None):
     )
 
 
+@lru_cache(maxsize=256)
+def _sample_offsets(width, height, samples):
+    size = math.ceil(math.sqrt(samples))
+    points = [(math.floor((c + 1) * (width - 1) / (size + 1) + .5),
+               math.floor((r + 1) * (height - 1) / (size + 1) + .5))
+              for r in range(size) for c in range(size)][:samples]
+    return np.asarray(points, dtype=np.intp).T
+
+
 def color_check(image, template, box, tolerance=30, samples=1, ratio=.7):
     """Port game.js isTemplateColorMatch, including its unusual 10x10 first-color search."""
     x, y, _, _ = box
@@ -218,12 +227,10 @@ def color_check(image, template, box, tolerance=30, samples=1, ratio=.7):
     if samples <= 1:
         patch = image[y:y + SINGLE_COLOR_SAMPLE_SIZE, x:x + SINGLE_COLOR_SAMPLE_SIZE, :3].astype(np.int16)
         return bool(np.any(np.max(np.abs(patch - template[0, 0, :3]), axis=2) <= tolerance))
-    size = math.ceil(math.sqrt(samples))
-    offsets = [(math.floor((c + 1) * (width - 1) / (size + 1) + .5),
-                math.floor((r + 1) * (height - 1) / (size + 1) + .5))
-               for r in range(size) for c in range(size)][:samples]
-    matches = sum(bool(np.all(np.abs(image[y + dy, x + dx, :3].astype(np.int16) - template[dy, dx, :3]) <= tolerance))
-                  for dx, dy in offsets)
+    dx, dy = _sample_offsets(width, height, samples)
+    actual = image[y + dy, x + dx, :3].astype(np.int16)
+    expected = template[dy, dx, :3]
+    matches = np.count_nonzero(np.all(np.abs(actual - expected) <= tolerance, axis=1))
     return matches / samples >= max(.1, min(ratio, 1))
 
 

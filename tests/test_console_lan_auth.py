@@ -242,6 +242,12 @@ def test_pairing_rate_limit_permissions_revoke_and_no_secret_logs(tmp_path: Path
                 },
             )
             assert sched_resp.status_code == 200
+            rule = sched_resp.json()
+            toggle = f"/api/schedules/{rule['id']}/enabled"
+            assert phone.patch(toggle, json={'enabled': 'false'}).status_code == 400
+            paused = phone.patch(toggle, json={'enabled': False})
+            assert paused.status_code == 200
+            assert paused.json() == {**rule, 'enabled': False, 'next_run_at': ''}
             with phone.websocket_connect(
                 'ws://192.168.1.10:8765/api/ws',
                 headers={**cookie_headers, 'Origin': 'http://192.168.1.10:8765'},

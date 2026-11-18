@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -12,7 +12,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { ArrowUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } from '../components/BarrierCardPriorityField';
 import type {
@@ -40,6 +40,7 @@ export interface SchedulesViewProps {
   uiConfig?: UiConfig;
   dismissedTips?: Set<TipId>;
   onDismissTip?: (id: TipId) => void;
+  onRuleEnabled: (rule: ScheduleRule) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
 }
@@ -53,6 +54,7 @@ const WEEKDAY_SHORTCUTS = [
 ];
 const DEFAULT_DAILY_TIME = '08:00';
 const DEFAULT_INTERVAL = 120;
+const PHONE_RULE_BATCH = 20;
 
 const KIND_LABELS: Record<ScheduleKind, string> = {
   daily: '每天几点',
@@ -108,6 +110,7 @@ export function SchedulesView({
   uiConfig,
   dismissedTips,
   onDismissTip,
+  onRuleEnabled,
   onRefresh,
   onNotify,
 }: SchedulesViewProps) {
@@ -117,6 +120,8 @@ export function SchedulesView({
   const timeZoneNote = useId();
   const [ruleScope, setRuleScope] = useState<'device' | 'all'>('device');
   const [ruleSearch, setRuleSearch] = useState('');
+  const [rulePage, setRulePage] = useState<{ device: string | null; query: string; limit: number }>();
+  const ruleFiltersRef = useRef<HTMLDivElement>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>('');
   const [name, setName] = useState('');
@@ -136,6 +141,8 @@ export function SchedulesView({
   const [cutIn, setCutIn] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [ruleToggles, setRuleToggles] = useState(() => new Map<string, { enabled?: boolean; error?: string }>());
+  const togglesInFlight = useRef(new Set<string>());
 
 
   const [fosterEnabled, setFosterEnabled] = useState(schedules.foster.auto_refoster);
@@ -162,16 +169,20 @@ export function SchedulesView({
     [showRuleScope, schedules.rules, defaultDeviceId],
   );
   const showDeviceRules = showRuleScope && ruleScope === 'device';
+  const ruleDevice = showDeviceRules ? defaultDeviceId : null;
   const scopedRules = showDeviceRules ? deviceRules : schedules.rules;
   const ruleQuery = isPhone ? ruleSearch.trim().toLowerCase() : '';
   const ruleTargetName = (rule: ScheduleRule) => (
     (rule.target_type === 'task' ? taskByKey.get(rule.target_key) : presetById.get(rule.target_key))?.name
     ?? rule.target_key
   );
-  const visibleRules = ruleQuery ? scopedRules.filter((rule) => [
+  const matchingRules = ruleQuery ? scopedRules.filter((rule) => [
     rule.name, ruleTargetName(rule), deviceNameById.get(rule.device_id) ?? '默认设备',
     ...(cardTypesFromOptions(rule.options) ?? []),
   ].some((text) => text.toLowerCase().includes(ruleQuery))) : scopedRules;
+  const ruleLimit = rulePage?.device === ruleDevice && rulePage.query === ruleQuery ? rulePage.limit : PHONE_RULE_BATCH;
+  const hasMoreRules = isPhone && matchingRules.length > ruleLimit;
+  const visibleRules = hasMoreRules ? matchingRules.slice(0, ruleLimit) : matchingRules;
 
   const deviceOptions = devices.map((d) => ({ value: d.id, label: d.name }));
   const taskOptions = tasks.map((t) => ({ value: t.key, label: t.name }));
@@ -271,11 +282,22 @@ export function SchedulesView({
   };
 
   const handleToggleRule = async (rule: ScheduleRule, enabled: boolean) => {
+    if (togglesInFlight.current.has(rule.id)) return;
+    togglesInFlight.current.add(rule.id);
+    setRuleToggles((current) => new Map(current).set(rule.id, { enabled }));
     try {
-      await consoleApi.upsertSchedule({ ...rule, enabled });
-      await onRefresh();
+      const saved = await consoleApi.setScheduleEnabled(rule.id, enabled);
+      onRuleEnabled(saved);
+      setRuleToggles((current) => {
+        const next = new Map(current);
+        next.delete(rule.id);
+        return next;
+      });
     } catch (err) {
-      onNotify(formatActionableError(err, '切换状态失败'), true);
+      const error = formatActionableError(err, enabled ? '启用计划失败，请重试。' : '暂停计划失败，请重试。');
+      setRuleToggles((current) => new Map(current).set(rule.id, { error }));
+    } finally {
+      togglesInFlight.current.delete(rule.id);
     }
   };
 
@@ -411,21 +433,31 @@ export function SchedulesView({
           <h3 className="panel-title">我的计划</h3>
           {!showRuleScope && <span className="console-muted">{schedules.rules.length} 条规则</span>}
         </div>
-        {showRuleScope && (
-          <div className="schedule-phone-scope">
-            <SegmentedControl label="计划设备范围" value={ruleScope} size="sm"
-              onChange={(value) => setRuleScope(value === 'all' ? 'all' : 'device')}>
-              <SegmentedControlItem value="device" label={`当前设备 ${deviceRules.length}`} />
-              <SegmentedControlItem value="all" label={`全部设备 ${schedules.rules.length}`} />
-            </SegmentedControl>
-          </div>
-        )}
-        {isPhone && (scopedRules.length > 1 || ruleSearch !== '') && (
-          <div className="schedule-phone-search">
-            <TextInput label="搜索计划" isLabelHidden placeholder="计划名、任务、设备或卡种"
-              value={ruleSearch} onChange={setRuleSearch} hasClear size="lg" enterKeyHint="search"
-              controlClassName="schedule-phone-input" />
-            {ruleQuery && visibleRules.length > 0 && <span className="console-muted" role="status">找到 {visibleRules.length} 条</span>}
+        {isPhone && (showRuleScope || scopedRules.length > 1 || ruleSearch !== '') && (
+          <div ref={ruleFiltersRef} tabIndex={-1} className="schedule-phone-filters" role="region" aria-label="计划筛选">
+            {showRuleScope && (
+              <div className="schedule-phone-scope">
+                <SegmentedControl label="计划设备范围" value={ruleScope} size="sm" onChange={(value) => {
+                  setRuleScope(value === 'all' ? 'all' : 'device');
+                  setRulePage(undefined);
+                }}>
+                  <SegmentedControlItem value="device" label={`当前设备 ${deviceRules.length}`} />
+                  <SegmentedControlItem value="all" label={`全部设备 ${schedules.rules.length}`} />
+                </SegmentedControl>
+              </div>
+            )}
+            {(scopedRules.length > 1 || ruleSearch !== '') && (
+              <div className="schedule-phone-search">
+                <TextInput label="搜索计划" isLabelHidden placeholder="计划名、任务、设备或卡种"
+                  value={ruleSearch} onChange={(value) => { setRuleSearch(value); setRulePage(undefined); }}
+                  hasClear size="lg" enterKeyHint="search" controlClassName="schedule-phone-input" />
+                {(hasMoreRules || (ruleQuery && matchingRules.length > 0)) && (
+                  <span className="console-muted" role="status">
+                    {hasMoreRules ? `已显示 ${visibleRules.length} / ${matchingRules.length} 条` : `找到 ${matchingRules.length} 条`}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -447,9 +479,17 @@ export function SchedulesView({
               const timing = describeScheduleTiming(rule);
               const deviceName = deviceNameById.get(rule.device_id) ?? '默认设备';
               const nextRun = rule.next_run_at?.replace('T', ' ').slice(0, 16);
+              const toggleState = ruleToggles.get(rule.id);
+              const toggling = toggleState?.enabled !== undefined;
+              const toggleStatus = toggling && <span className="console-muted" role="status">
+                {toggleState.enabled ? '正在启用' : '正在暂停'}
+              </span>;
+              const toggleError = toggleState?.error && <span className="queue-row-error" role="alert">{toggleState.error}</span>;
               const toggle = (
-                <Switch label={`启用 ${rule.name}`} isLabelHidden size="sm" value={rule.enabled}
-                  onChange={(next) => void handleToggleRule(rule, next)} />
+                <div className="schedule-rule-toggle" aria-busy={toggling || undefined}>
+                  <Switch label={`启用 ${rule.name}`} isLabelHidden size="sm" value={toggleState?.enabled ?? rule.enabled}
+                    isDisabled={toggling} onChange={(next) => void handleToggleRule(rule, next)} />
+                </div>
               );
 
               if (isPhone) {
@@ -474,8 +514,10 @@ export function SchedulesView({
                         {nextRun && !(rule.kind === 'once' && timing === `单次 ${nextRun}`) &&
                           <span className="schedule-phone-next">下次 {nextRun}</span>}
                         {rule.cut_in && <Badge label="到点插队" variant="warning" />}
-                        {!rule.enabled && <Badge label="已暂停" variant="neutral" />}
+                        {toggleStatus}
+                        {!toggling && !rule.enabled && <Badge label="已暂停" variant="neutral" />}
                       </div>
+                      {toggleError}
                     </div>
                   </div>
                 );
@@ -488,16 +530,17 @@ export function SchedulesView({
                       <span className="queue-row-name">{rule.name}</span>
                       <Badge label={KIND_LABELS[rule.kind]} variant="info" />
                       {rule.cut_in && <Badge label="到点插队" variant="warning" />}
-                      <Badge
+                      {toggling ? toggleStatus : <Badge
                         label={rule.enabled ? '已启用' : '已暂停'}
                         variant={rule.enabled ? 'success' : 'neutral'}
-                      />
+                      />}
                     </div>
                     <div className="console-muted">
                       {timing} · {deviceName} ·{' '}
                       {targetLabel}
                       {nextRun ? ` · 下次：${nextRun}` : ''}
                     </div>
+                    {toggleError}
                   </div>
                   <div className="queue-row-actions">
                     {toggle}
@@ -518,6 +561,16 @@ export function SchedulesView({
                 </div>
               );
             })}
+          </div>
+        )}
+        {isPhone && visibleRules.length >= PHONE_RULE_BATCH && (
+          <div className="schedule-phone-footer">
+            {hasMoreRules && <Button label="显示更多计划" variant="secondary"
+              onClick={() => setRulePage({ device: ruleDevice, query: ruleQuery, limit: ruleLimit + PHONE_RULE_BATCH })} />}
+            <Button label="返回筛选" variant="ghost" icon={<ArrowUp size={15} />} onClick={() => {
+              ruleFiltersRef.current?.focus({ preventScroll: true });
+              ruleFiltersRef.current?.scrollIntoView?.({ block: 'start' });
+            }} />
           </div>
         )}
       </Card>

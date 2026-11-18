@@ -38,17 +38,27 @@ def normalize_portraits(chips):
 
 def same_prepared_team(preview, actual):
     """Compare five portraits. The gear screen shows them in a different order and scale."""
-    windows = [normalize_portraits(sliding_window_view(portrait_crop(actual, 1191, y, 42), (24, 24)))
-               for y in (315, 396, 479, 560, 643)]
-    matches = []
+    if len(preview) != 5:
+        return False
+
+    sizes = (40, 44, 48, 52, 56, 60)
+    cores = []
     for portrait in preview:
-        cores = []
-        for size in (40, 44, 48, 52, 56, 60):
+        for size in sizes:
             center = portrait_crop(portrait, 30, 30, size)
             scaled = Image.fromarray(center).resize((52, 52), Image.Resampling.BILINEAR)
             cores.append(normalize_portraits(portrait_crop(np.asarray(scaled), 26, 26, 24)))
-        matches.append([any((window * core).sum(axis=(-2, -1)).max() >= 0.80 for core in cores)
-                        for window in windows])
+    references = np.stack(cores).reshape(len(cores), -1)
+
+    matches = []
+    for y in (315, 396, 479, 560, 643):
+        windows = sliding_window_view(portrait_crop(actual, 1191, y, 42), (24, 24))
+        normalized = normalize_portraits(windows)
+        scores = (normalized.reshape(-1, references.shape[1]) @ references.T).max(axis=0)
+        # Keep the original sum at the cutoff where floating point accumulation order can matter.
+        for index in np.flatnonzero(np.abs(scores - 0.80) <= 1e-4):
+            scores[index] = (normalized * cores[index]).sum(axis=(-2, -1)).max()
+        matches.append((scores.reshape(len(preview), len(sizes)) >= 0.80).any(axis=1))
     assigned = np.asarray(matches)
     return bool((assigned.sum(axis=0) == 1).all() and (assigned.sum(axis=1) == 1).all())
 

@@ -1,6 +1,6 @@
 """Compact task tracing and recognition on the current frame."""
 from collections import OrderedDict
-from dataclasses import asdict, replace
+from dataclasses import asdict, fields, replace
 from hashlib import sha256
 from json import dumps
 from time import perf_counter
@@ -15,6 +15,7 @@ from .recognition import SINGLE_COLOR_SAMPLE_SIZE, fixed_multi_color_roi, match_
 
 _RECOGNITION_CACHE_LIMIT = 128
 _MULTI_COLOR_CACHE_MIN_AREA = 32_768
+_OCR_FIELDS = tuple(field.name for field in fields(JOCR))
 
 
 def _fixed_recognition_region(locator, image):
@@ -53,7 +54,11 @@ def _recognition_key(locator, image, region):
         config = templates, thresholds, locator.order_by, locator.index, locator.method, locator.green_mask
     elif type(locator) is JOCR:
         # The text filters, replacements, and model are part of the observation.
-        config = dumps(asdict(locator))
+        # Encode the live field values directly without first deep-copying their lists.
+        try:
+            config = dumps(tuple(getattr(locator, name) for name in _OCR_FIELDS))
+        except TypeError:
+            config = dumps(asdict(locator))
     elif type(locator) is JCustomRecognition and locator.custom_recognition == 'LegacyColorTemplate':
         config = locator.custom_recognition, dumps(locator.custom_recognition_param)
     else:
