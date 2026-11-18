@@ -269,6 +269,15 @@ def test_compact_color_template_preserves_the_first_color_window_outside_the_sea
                 result = compact.match(Color.marker, frame)
                 assert result.hit == reference.hit == expected_hit
                 assert (result.box, result.detail.raw_detail) == (reference.box, reference.detail.raw_detail)
+                outside = frame.copy()
+                outside[0, 0] = 255
+                assert compact.match(Color.marker, outside).detail is result.detail
+
+            Color.marker.custom_recognition_param['tolerance'] = 40
+            reference = native.match(Color.marker, absent)
+            updated = compact.match(Color.marker, absent)
+            assert updated.hit == reference.hit is True
+            assert (updated.box, updated.detail.raw_detail) == (reference.box, reference.detail.raw_detail)
     finally:
         native.stop()
 

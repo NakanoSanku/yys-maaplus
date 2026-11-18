@@ -20,7 +20,7 @@ from typing import Any
 from uuid import uuid4
 import zipfile
 
-from .history import _run_roots, trace_rows
+from .history import resolve_run_directory, trace_steps
 
 FEEDBACK_EMAIL = os.environ.get('YYS_FEEDBACK_EMAIL', 'KateTseng.dev@gmail.com')
 MAX_BYTES = 20 * 1024 * 1024          # most mail providers refuse attachments over 25 MB
@@ -93,19 +93,8 @@ def _versions(project_root: Path) -> list[str]:
     return lines
 
 
-def _run_dir(workspace_dir: Path, run_id: str) -> Path | None:
-    if not re.fullmatch(r'[0-9a-fA-F]{8,64}', run_id or ''):
-        return None
-    for root in _run_roots(workspace_dir):
-        candidate = (root / run_id).resolve()
-        if candidate.is_dir() and candidate.is_relative_to(root):
-            return candidate
-    return None
-
-
 def steps_from_trace(trace: Path, *, max_bytes: int = MAX_STEPS_BYTES) -> str:
     """Stream key records or project legacy raw events, retaining a bounded UTF-8 tail."""
-    from ..narration import StepNarrator
     omitted = '（部分步骤已省略）\n'.encode()
     limit = max_bytes - len(omitted)
     if limit < 4:
@@ -114,12 +103,10 @@ def steps_from_trace(trace: Path, *, max_bytes: int = MAX_STEPS_BYTES) -> str:
     size = 0
     truncated = False
     key_log = False
-    now = 0.0
-    stamp = ''
 
-    def append(*, level, task, message, **_):
+    def append(*, ts, level, task, message, **_):
         nonlocal size, truncated
-        line = f'{stamp} {level:<7} [{task}] {message}\n'.encode('utf-8', errors='replace')
+        line = f'{ts} {level:<7} [{task}] {message}\n'.encode('utf-8', errors='replace')
         if len(line) > limit:
             line = line[:limit - 4].decode('utf-8', errors='ignore').encode() + b'...\n'
             truncated = True
@@ -129,21 +116,11 @@ def steps_from_trace(trace: Path, *, max_bytes: int = MAX_STEPS_BYTES) -> str:
         lines.append(line)
         size += len(line)
 
-    narrator = StepNarrator(append, clock=lambda: now)
-    for row in trace_rows(trace, skip_notifications=True):
-        event = row.pop('event')
-        stamp = str(row.get('timestamp') or row.get('ts') or '')
-        if row.get('key_log') and isinstance(row.get('message'), str):
-            if not key_log:
-                lines.clear()  # verbose traces carry both the raw events and their key projection
-                size, truncated, key_log = 0, False, True
-            append(level=str(row.get('level') or 'INFO'), task=row.get('task', ''), message=row['message'])
-        elif not key_log:
-            try:
-                now = datetime.fromisoformat(stamp).timestamp()
-            except (ValueError, OverflowError, OSError):
-                continue
-            narrator.feed(event, row)
+    for recorded, entry in trace_steps(trace):
+        if recorded and not key_log:
+            lines.clear()  # verbose traces carry both the raw events and their key projection
+            size, truncated, key_log = 0, False, True
+        append(**entry)
     return ((omitted if truncated else b'') + b''.join(lines)).decode('utf-8')
 
 
@@ -188,7 +165,7 @@ def build_feedback(service, device_id: str, description: str = '', *, now: datet
             if path.is_file():
                 add(path, f'console/{name}')
         for run_id in wanted:
-            run_dir = _run_dir(workspace, run_id)
+            run_dir = resolve_run_directory(workspace, run_id)
             if run_dir is None:
                 continue
             trace = run_dir / 'run.jsonl'

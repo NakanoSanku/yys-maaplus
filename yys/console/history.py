@@ -1,11 +1,12 @@
 """Run history aggregation from `.maaplus/runs/` and persisted queue results."""
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from contextlib import suppress
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 from typing import Any
 import threading
 
@@ -16,6 +17,8 @@ from .models import queue_outcome, read_json, write_json
 ALLOWED_ASSET_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp', '.txt', '.md', '.json'}
 _HISTORY_LOCK = threading.Lock()
 MAX_EVENT_BYTES = 1024 * 1024        # raw Maa notifications can contain much larger payloads
+MAX_ARCHIVED_LOGS = 2000
+_TRACE_FIELDS = frozenset(('schema', 'run_id', 'sequence', 'timestamp', 'ts', 'event', 'task', 'level', 'message', 'key_log'))
 
 
 def _duration_seconds(started_at: str, finished_at: str) -> int | None:
@@ -43,6 +46,16 @@ def _run_roots(workspace_dir: Path) -> list[Path]:
     if not primary.is_relative_to(workspace_dir.resolve()):
         raise ValueError('Run directory escapes project')
     return [primary]
+
+
+def resolve_run_directory(workspace_dir: Path, run_id: str) -> Path | None:
+    if not re.fullmatch(r'[0-9a-fA-F]{8,64}', run_id or ''):
+        return None
+    for root in _run_roots(workspace_dir):
+        candidate = (root / run_id).resolve()
+        if candidate.parent == root and candidate.name == run_id and candidate.is_dir():
+            return candidate
+    return None
 
 
 _PARSE_CACHE_LOCK = threading.Lock()
@@ -85,6 +98,59 @@ def trace_rows(path: Path, *, skip_notifications: bool = False):
                 continue
             if isinstance(row, dict) and isinstance(row.get('event'), str):
                 yield row
+
+
+def trace_steps(path: Path):
+    """Yield recorded key steps or project legacy traces through the live narrator."""
+    from ..narration import StepNarrator
+
+    stamp = ''
+    now = 0.0
+    emitted = []
+    recorded = False
+
+    def emit(**step):
+        emitted.append({'ts': stamp, **step})
+
+    narrator = StepNarrator(emit, clock=lambda: now)
+    for row in trace_rows(path, skip_notifications=True):
+        event = row.pop('event')
+        stamp = str(row.get('timestamp') or row.get('ts') or '')
+        if row.get('key_log') and isinstance(row.get('message'), str):
+            recorded = True
+            yield True, {
+                'ts': stamp, 'event': event, 'task': str(row.get('task') or ''),
+                'level': str(row.get('level') or 'INFO'), 'message': row['message'],
+                'fields': {key: value for key, value in row.items() if key not in _TRACE_FIELDS},
+            }
+        elif not recorded:
+            try:
+                now = datetime.fromisoformat(stamp).timestamp()
+            except (ValueError, OverflowError, OSError):
+                continue
+            narrator.feed(event, row)
+            for entry in emitted:
+                yield False, entry
+            emitted.clear()
+
+
+def load_archived_run_logs(workspace_dir: Path, device_id: str, run_id: str) -> list[dict[str, Any]]:
+    directory = resolve_run_directory(workspace_dir, run_id)
+    if directory is None:
+        return []
+    trace = directory / 'run.jsonl'
+    if trace.resolve() != trace or not trace.is_file():
+        return []
+    entries = deque(maxlen=MAX_ARCHIVED_LOGS)
+    recorded = False
+    with suppress(FileNotFoundError):  # maintenance may remove the run between lookup and open
+        for sequence, (official, step) in enumerate(trace_steps(trace), 1):
+            if official and not recorded:
+                entries.clear()
+                recorded = True
+            entries.append({**step, 'seq': sequence, 'device_id': device_id, 'run_id': run_id,
+                            'logger': 'yys.step', 'kind': 'step', 'level': step['level'].upper()})
+    return list(entries)
 
 
 def _parse_run_jsonl_uncached(path: Path) -> dict[str, Any]:
@@ -185,6 +251,8 @@ def append_queue_history(workspace_dir: Path, entry: dict[str, Any], *, max_item
         items = load_queue_history(workspace_dir)
         for index, item in enumerate(items):
             if item.get('id') == entry.get('id'):
+                if item == entry and len(items) <= max_items:
+                    return
                 items[index] = entry
                 break
         else:

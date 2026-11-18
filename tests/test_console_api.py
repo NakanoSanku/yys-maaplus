@@ -81,12 +81,18 @@ def test_compact_progress_clients_keep_structure_updates_and_skip_redundant_queu
     svc = ConsoleService(tmp_path, start_scheduler=False, discovery_runner=lambda *args, **kwargs: None)
     svc.add_device({'id': 'd1', 'serial': 'fake'})
     svc.enqueue('d1', task='solo', times=5)
-    item = svc._pop_next_pending('d1')
     url = '/api/ws?device_id=d1&log_backlog=false'
 
     with TestClient(create_app(svc, owns_service=True)) as client:
         with client.websocket_connect(url) as legacy, client.websocket_connect(f'{url}&compact_progress=true') as compact:
             assert legacy.receive_json()['type'] == compact.receive_json()['type'] == 'snapshot'
+
+            item = svc._pop_next_pending('d1')
+            claim = legacy.receive_json()
+            assert claim == compact.receive_json()
+            assert claim['type'] == 'queue_updated' and claim['items'] == [item.to_dict()]
+            svc._handle_item_updated('d1', item)
+            svc._handle_item_updated('d1', item)
 
             item.completed, item.progress_target = 1, 5
             svc._handle_item_updated('d1', item, progress_in_state=True)

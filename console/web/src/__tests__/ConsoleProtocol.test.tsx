@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   schedules: vi.fn(),
   discover: vi.fn(),
   enqueue: vi.fn(),
+  reorder: vi.fn(),
   retry: vi.fn(),
   control: vi.fn(),
 }));
@@ -29,6 +30,7 @@ vi.mock('../api/client', () => ({
     listSchedules: mocks.schedules,
     discoverDevices: mocks.discover,
     enqueue: mocks.enqueue,
+    reorderQueue: mocks.reorder,
     retryQueueItem: mocks.retry,
     controlDevice: mocks.control,
     screenshotUrl: () => '',
@@ -130,6 +132,7 @@ describe('console protocol', () => {
   it('opens the queue from the initial socket snapshot with no HTTP snapshot', async () => {
     render(<App />);
     await screen.findByText('正在读取设备和队列…');
+    await waitFor(() => expect(mocks.connect).toHaveBeenCalled());
     act(() => {
       setConnected(true);
       emit({ type: 'snapshot', ...empty, devices: [device], queues: { d1: [queuedMail] } });
@@ -143,6 +146,7 @@ describe('console protocol', () => {
     mocks.snapshot.mockImplementationOnce(() => new Promise((resolve) => { finishHttp = resolve; }));
     render(<App />);
     await screen.findByText('正在读取设备和队列…');
+    await waitFor(() => expect(mocks.connect).toHaveBeenCalled());
     act(() => setConnected(false));
     const [[signal]] = mocks.snapshot.mock.calls;
     expect(signal.aborted).toBe(false);
@@ -154,6 +158,26 @@ describe('console protocol', () => {
     await act(async () => finishHttp({ ...empty, devices: [{ ...device, name: '过期设备' }] }));
     expect(await screen.findByTestId(`queue-item-${queuedMail.id}`)).toBeInTheDocument();
     expect(screen.queryByText('过期设备')).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])('uses the scoped start acknowledgement without a full refresh (live event %s)', async (liveEvent) => {
+    const starting = { ...device.worker, state: 'starting' as const };
+    let acknowledge!: (reply: typeof starting) => void;
+    mocks.control.mockImplementationOnce(() => new Promise((resolve) => { acknowledge = resolve; }));
+    render(<App />);
+    await screen.findByText('正在读取设备和队列…');
+    await waitFor(() => expect(mocks.connect).toHaveBeenCalled());
+    act(() => {
+      setConnected(true);
+      emit({ type: 'snapshot', ...empty, devices: [device], queues: { d1: [queuedMail] } });
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: '开始' }));
+    expect(mocks.control).toHaveBeenCalledExactlyOnceWith('d1', 'start');
+    if (liveEvent) act(() => emit({ type: 'device_state', ...device.worker, state: 'running' }));
+    await act(async () => acknowledge(starting));
+    expect(screen.getByRole('button', { name: liveEvent ? '暂停' : '启动中…' })).toBeInTheDocument();
+    expect(mocks.snapshot).not.toHaveBeenCalled();
   });
 
   it('starts a retry from the live queue without fetching a global snapshot or reverting newer rows', async () => {
@@ -175,6 +199,25 @@ describe('console protocol', () => {
     expect(mocks.control).toHaveBeenCalledWith('d1', 'start');
     expect(screen.getByText(concurrent.task_name)).toBeInTheDocument();
     expect(mocks.snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a live claim ahead of an earlier queue edit response', async () => {
+    const other = { ...queuedMail, id: 'second-mail' };
+    const before = [queuedMail, other];
+    const running = { ...queuedMail, status: 'running' as const, attempt_id: 'new-attempt' };
+    let finishEdit!: (response: { items: QueueItem[] }) => void;
+    mocks.reorder.mockImplementationOnce(() => new Promise((resolve) => { finishEdit = resolve; }));
+    mocks.snapshot.mockResolvedValue({ ...empty, devices: [device], queues: { d1: before } });
+    mocks.queue.mockResolvedValue({ items: before });
+    render(<App />);
+
+    const row = await screen.findByTestId(`queue-item-${queuedMail.id}`);
+    act(() => setConnected(true));
+    fireEvent.click(within(row).getByRole('button', { name: /下移/ }));
+    expect(mocks.reorder).toHaveBeenCalledExactlyOnceWith('d1', [other.id, queuedMail.id]);
+    act(() => emit({ type: 'queue_updated', device_id: 'd1', items: [other, running] }));
+    await act(async () => finishEdit({ items: [other, queuedMail] }));
+    expect(row).toHaveAttribute('data-status', 'running');
   });
 
   it('syncs active queue progress from device state for the matching attempt only', async () => {
@@ -323,6 +366,29 @@ describe('console protocol', () => {
     expect(mocks.logs).toHaveBeenCalledTimes(2);
   });
 
+  it('opens an archived run after an empty live read and keeps it outside the live history', async () => {
+    const runId = 'archived-mail';
+    const finished = { ...queuedMail, status: 'done' as const, started_at: '2026-11-18T08:00:00Z', run_id: runId };
+    const archived = { ...entry(1, '已经保存在磁盘的运行步骤'), task: finished.task_name, run_id: runId };
+    mocks.snapshot.mockResolvedValue({ ...empty, devices: [device], queues: { d1: [finished] } });
+    mocks.queue.mockResolvedValue({ items: [finished] });
+    mocks.logs.mockImplementation(async (_id, params) => ({ entries: params.archive ? [archived] : [] }));
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '查看 领取邮箱 日志' }));
+    expect(await screen.findByText(archived.message)).toBeInTheDocument();
+    expect(screen.getByText('归档日志')).toBeInTheDocument();
+    expect(mocks.logs).toHaveBeenNthCalledWith(2, 'd1', { limit: 20000, run_id: runId, archive: true }, expect.any(AbortSignal));
+    expect(screen.queryByRole('button', { name: '清空设备日志' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '查看实时日志' }));
+    expect(await screen.findByText('暂无任务日志')).toBeInTheDocument();
+    expect(screen.queryByText(archived.message)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看 领取邮箱 日志' }));
+    expect(await screen.findByText(archived.message)).toBeInTheDocument();
+    expect(mocks.logs).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps the exception filter and discards a pending run response when widening the log scope', async () => {
     let finishRun!: (response: { entries: LogEntry[] }) => void;
     const failed = { ...queuedMail, status: 'failed' as const, started_at: '2026-11-18T08:00:00Z', run_id: 'failed-run' };
@@ -343,6 +409,30 @@ describe('console protocol', () => {
     expect(screen.queryByText(info.message)).not.toBeInTheDocument();
     await act(async () => finishRun({ entries: [{ ...warning, seq: 3, message: '超时返回的运行日志', run_id: failed.run_id }] }));
     expect(screen.queryByText('超时返回的运行日志')).not.toBeInTheDocument();
+  });
+
+  it('opens the failing device and exact run from the failure notification', async () => {
+    const other = { ...device, id: 'd2', name: '副设备', worker: { ...device.worker, device_id: 'd2' } };
+    const failed: QueueItem = { ...queuedMail, status: 'failed', error: '等待收件完成超时', run_id: 'mail-failed' };
+    const warning = { ...entry(2, '本次收件失败'), device_id: 'd2', task: failed.task_name, level: 'WARNING', run_id: failed.run_id };
+    const old = { ...warning, seq: 1, run_id: 'previous-run', message: '其他运行的失败' };
+    mocks.snapshot.mockResolvedValue({ ...empty, devices: [device, other] });
+    mocks.logs.mockResolvedValue({ entries: [old, warning] });
+    render(<App />);
+    await screen.findByTestId('queue-panel');
+
+    const dismiss = vi.fn();
+    mocks.toast.mockReturnValueOnce(dismiss);
+    act(() => emit({ type: 'task_finished', device_id: 'd2', device_name: other.name, item: failed }));
+    const options = mocks.toast.mock.lastCall?.[0];
+    expect(options).toMatchObject({ type: 'error', body: expect.stringContaining('副设备') });
+    expect(options.endContent.props.label).toBe('查看日志');
+    act(() => options.endContent.props.onClick());
+
+    expect(await screen.findByText(warning.message)).toBeInTheDocument();
+    expect(screen.queryByText(old.message)).not.toBeInTheDocument();
+    expect(mocks.logs).toHaveBeenCalledWith('d2', { limit: 20000, run_id: failed.run_id }, expect.any(AbortSignal));
+    expect(dismiss).toHaveBeenCalledOnce();
   });
 
   it('shows initial loading and fetch failure, then supports retry', async () => {

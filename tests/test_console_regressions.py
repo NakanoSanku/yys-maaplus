@@ -23,16 +23,24 @@ def service_at(tmp_path, **kwargs):
     return ConsoleService(tmp_path, start_scheduler=False, discovery_runner=lambda *a, **kw: None, **kwargs)
 
 
-def test_claim_is_durable_atomic_and_not_shared_with_worker(tmp_path):
+def test_claim_is_durable_atomic_and_not_shared_with_worker(tmp_path, monkeypatch):
     svc = service_at(tmp_path)
     try:
         svc.add_device({'id': 'd1', 'serial': 'fake'})
-        entry = svc.enqueue('d1', task='solo', times=1)
+        entry = svc.enqueue('d1', task='barrier_card', options={'card_types': ['太鼓', '斗鱼']})
+        events = []
+        monkeypatch.setattr(svc.broadcaster, 'publish', events.append)
         claimed = svc._pop_next_pending('d1')
         assert claimed.id == entry['id']
         assert svc._pop_next_pending('d1') is None
+        claim, = events
+        assert claim['type'] == 'queue_updated'
         claimed.completed = 99
-        assert svc.get_queue('d1')[0]['completed'] == 0
+        claimed.options['card_types'].reverse()
+        saved, = svc.get_queue('d1')
+        assert saved['completed'] == 0
+        assert saved['options']['card_types'] == ['太鼓', '斗鱼']
+        assert claim['items'] == [saved]
         with pytest.raises(ValueError):
             svc.remove_queue_item('d1', entry['id'])
         svc.clear_queue('d1')
@@ -45,6 +53,30 @@ def test_claim_is_durable_atomic_and_not_shared_with_worker(tmp_path):
         assert restarted._pop_next_pending('d1') is None
     finally:
         restarted.close()
+
+
+def test_queue_snapshot_keeps_nested_payloads_independent():
+    from dataclasses import asdict, dataclass
+    from yys.console.models import QueueItem
+
+    @dataclass
+    class RunCounts:
+        victories: list[int]
+
+    item = QueueItem('q1', 'barrier_card', options={'card_types': ['太鼓', '斗鱼']},
+                     result={'details': RunCounts([4])})
+    snapshot = item.to_dict()
+    assert snapshot == asdict(item)
+    snapshot['options']['card_types'].reverse()
+    snapshot['result']['details']['victories'].append(5)
+    assert item.options == {'card_types': ['太鼓', '斗鱼']}
+    assert item.result['details'] == RunCounts([4])
+    item.runtime_note = 'transient'
+    assert item.to_dict() == asdict(item)
+
+    pending = QueueItem('q2', 'mail')
+    pending.to_dict()['options']['transient'] = True
+    assert pending.options == {}
 
 
 @pytest.mark.parametrize('replace_snapshot', [False, True])
@@ -90,6 +122,45 @@ def test_simultaneous_history_results_are_not_lost(tmp_path):
     assert {entry['id'] for entry in load_queue_history(tmp_path)} == {str(i) for i in range(40)}
 
 
+def test_finished_task_without_push_writes_the_queue_once_and_replays_history(tmp_path, monkeypatch):
+    from yys.console import history, service
+
+    writes = []
+
+    def track_write(path, payload, **kwargs):
+        writes.append(path.name)
+        write_json(path, payload, **kwargs)
+
+    monkeypatch.setattr(service, 'write_json', track_write)
+    monkeypatch.setattr(history, 'write_json', track_write)
+    svc = service_at(tmp_path)
+    try:
+        svc.add_device({'id': 'd1', 'serial': 'fake'})
+        svc.enqueue('d1', task='mail')
+        item = svc._pop_next_pending('d1')
+        item.status = 'done'
+        writes.clear()
+
+        svc._handle_item_finished('d1', item)
+
+        assert writes == ['queues.json', 'history.json']
+        saved, = load_queue_history(tmp_path)
+        assert saved['id'] == f'{item.id}-{item.attempt_id}'
+    finally:
+        svc.close()
+
+    checkpoint = json.loads(svc._queues_path.read_text(encoding='utf-8'))
+    assert checkpoint['completions'][saved['id']]['history_pending']
+    writes.clear()
+    reopened = service_at(tmp_path)
+    try:
+        assert load_queue_history(tmp_path) == [saved]
+        assert reopened.get_queue('d1')[0]['status'] == 'done'
+        assert writes == []
+    finally:
+        reopened.close()
+
+
 def test_completed_history_recovers_after_write_failure_and_queue_clear(tmp_path, monkeypatch):
     from yys.console import service
 
@@ -122,6 +193,52 @@ def test_completed_history_recovers_after_write_failure_and_queue_clear(tmp_path
         assert saved['status'] == 'done'
     finally:
         restarted.close()
+
+
+@pytest.mark.parametrize('key_steps', [True, False])
+def test_archived_run_logs_are_readable_after_restart_and_scoped_to_the_owner(tmp_path, key_steps):
+    run_id = 'a' * 32
+    svc = service_at(tmp_path)
+    try:
+        svc.add_device({'id': 'own', 'serial': 'fixture-own'})
+        svc.add_device({'id': 'other', 'serial': 'fixture-other'})
+        svc.enqueue('own', task='mail')
+        item = svc._pop_next_pending('own')
+        item.run_id, item.status = run_id, 'failed'
+        svc._handle_item_finished('own', item)
+        svc.clear_queue('own', only_finished=True)
+    finally:
+        svc.close()
+
+    trace = tmp_path / '.maaplus/runs' / run_id / 'run.jsonl'
+    trace.parent.mkdir(parents=True)
+    fields = {'timestamp': '2026-11-18T08:00:00Z', 'task': '领取邮箱'}
+    raw_start = {**fields, 'event': 'task.started'}
+    raw_end = {**fields, 'event': 'task.failed', 'reason': '收件完成画面未出现'}
+    records = [raw_start, raw_end]
+    if key_steps:
+        records += [
+            {**raw_start, 'key_log': True, 'message': '开始任务', 'level': 'INFO'},
+            {**raw_end, 'key_log': True, 'message': '失败 · 收件完成画面未出现', 'level': 'ERROR'},
+        ]
+    trace.write_text('\n'.join(json.dumps(record, ensure_ascii=False) for record in records), encoding='utf-8')
+
+    reopened = service_at(tmp_path)
+    try:
+        with TestClient(create_app(reopened), client=('127.0.0.1', 1234)) as client:
+            path = '/api/devices/own/logs'
+            assert client.get(path, params={'run_id': run_id}).json() == {'entries': []}
+            scope = {'run_id': run_id, 'archive': 'true'}
+            start, failure = client.get(path, params=scope).json()['entries']
+            assert [start['event'], failure['event']] == ['task.started', 'task.failed']
+            assert failure['run_id'] == run_id and failure['device_id'] == 'own'
+            assert failure['level'] == 'ERROR' and '收件完成画面未出现' in failure['message']
+            filters = {**scope, 'level': 'error', 'task': '领取邮箱', 'search': '收件完成'}
+            assert client.get(path, params={**filters, 'after_seq': start['seq']}).json()['entries'] == [failure]
+            assert failure['message'] in client.get(f'{path}/download', params=filters).text
+            assert client.get('/api/devices/other/logs', params=scope).json() == {'entries': []}
+    finally:
+        reopened.close()
 
 
 def test_legacy_queue_and_verbose_history_resolve_skips_from_handler_results(tmp_path):

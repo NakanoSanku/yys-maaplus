@@ -262,12 +262,12 @@ describe('QueuePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '加入队列' }));
     expect(onEnqueue).toHaveBeenCalledWith('daily', 1, {});
   });
-  it.each([['下移', 0], ['上移', 1], ['删除', -1]] as const)(
+  it.each([['下移', 0], ['上移', 1], ['移到队首', 1], ['删除', -1]] as const)(
     'phone overflow %s dispatches the correct row operation', async (label, pendingIndex) => {
-      const reorder = vi.fn(), remove = vi.fn();
+      const reorder = vi.fn(), prioritize = vi.fn(), remove = vi.fn();
       render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
         items={SAMPLE_ITEMS} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
-        onReorder={reorder} onRemove={remove} onRetry={vi.fn()} onClearFinished={vi.fn()}
+        onReorder={reorder} onPrioritize={prioritize} onRemove={remove} onRetry={vi.fn()} onClearFinished={vi.fn()}
         onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} /></Theme>);
       if (pendingIndex < 0) fireEvent.click(screen.getByRole('radio', { name: '已结束 1' }));
       fireEvent.click(pendingIndex < 0 ? screen.getByRole('button', { name: '操作 一键日常' })
@@ -275,7 +275,12 @@ describe('QueuePanel', () => {
       const actions = await screen.findAllByText(label);
       // Astryx keeps closed popovers mounted; select the matching row's action.
       fireEvent.click(actions[pendingIndex < 0 ? 0 : pendingIndex]);
-      if (pendingIndex >= 0) expect(reorder).toHaveBeenCalledWith(['q1', 'q3', 'q2']);
+      if (label === '移到队首') {
+        expect(prioritize).toHaveBeenCalledExactlyOnceWith('q3');
+        expect(reorder).not.toHaveBeenCalled();
+      } else if (pendingIndex >= 0) {
+        expect(reorder).toHaveBeenCalledWith(['q1', 'q3', 'q2']);
+      }
       if (label === '删除') expect(remove).toHaveBeenCalledWith('q1');
     });
 
@@ -291,6 +296,25 @@ describe('QueuePanel', () => {
     expect(openLogs).toHaveBeenCalledWith(failed.task_name, true, 'failed-run');
     fireEvent.click(row.getByRole('button', { name: '重试' }));
     expect(retry).toHaveBeenCalledWith(failed.id);
+  });
+
+  it('shows elapsed time on phone results with a valid start and finish', () => {
+    const result = { ...SAMPLE_ITEMS[0], started_at: '2026-11-19T08:00:00+08:00' };
+    const items: QueueItem[] = [
+      { ...result, id: 'timed', finished_at: '2026-11-19T09:02:03+08:00' },
+      { ...result, id: 'quick', finished_at: '2026-11-19T08:00:00.500+08:00' },
+      { ...result, id: 'no-start', started_at: '', status: 'skipped', finished_at: '2026-11-19T10:00:00+08:00' },
+      { ...result, id: 'inverted', finished_at: '2026-11-19T07:59:00+08:00' },
+    ];
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+      items={items} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
+      onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()} onClearFinished={vi.fn()}
+      onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} /></Theme>);
+
+    expect(within(screen.getByTestId('queue-item-timed')).getByText('耗时 1 小时 2 分 3 秒')).toBeInTheDocument();
+    expect(within(screen.getByTestId('queue-item-quick')).getByText('耗时 < 1 秒')).toBeInTheDocument();
+    expect(within(screen.getByTestId('queue-item-no-start')).queryByText(/^耗时/)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('queue-item-inverted')).queryByText(/^耗时/)).not.toBeInTheDocument();
   });
 
   it('shows current phone tasks ahead of a long result history and can find earlier failures', () => {

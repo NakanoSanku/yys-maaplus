@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { consoleApi } from '../api/client';
 import { MAX_LOG_BUFFER, mergeLogEntries } from '../api/logBuffer';
 import type { LogEntry } from '../api/types';
@@ -8,12 +8,21 @@ export interface LogHistoryState {
   loaded: boolean;
   error: string;
   onRetry: () => void;
+  archive?: LogEntry[];
+}
+
+interface ArchiveRead {
+  deviceId: string;
+  runId: string;
+  entries?: LogEntry[];
+  error?: string;
 }
 
 export function useConsoleLogs(deviceId: string, open: boolean, runId = '') {
   const [logsByDevice, setLogsByDevice] = useState<Record<string, LogEntry[]>>({});
   const [loaded, setLoaded] = useState(() => new Map<string, string>());
   const [failure, setFailure] = useState<{ deviceId: string; runId: string; message: string } | null>(null);
+  const [archive, setArchive] = useState<ArchiveRead>();
   const [readVersion, setReadVersion] = useState(0);
   const pending = useRef<Record<string, LogEntry[]>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -22,6 +31,12 @@ export function useConsoleLogs(deviceId: string, open: boolean, runId = '') {
   // A device-wide response covers every run in its retained history.
   const loadedRunId = loaded.get(deviceId);
   const historyLoaded = loadedRunId === '' || loadedRunId === runId;
+  const deviceLogs = logsByDevice[deviceId];
+  const needsArchive = useMemo(
+    () => Boolean(runId && historyLoaded && !deviceLogs?.some((entry) => entry.run_id === runId)),
+    [deviceLogs, historyLoaded, runId],
+  );
+  const archiveRead = needsArchive && archive?.deviceId === deviceId && archive.runId === runId ? archive : undefined;
 
   const markLoaded = useCallback((id: string, scope = '') => {
     setLoaded((previous) => {
@@ -32,6 +47,7 @@ export function useConsoleLogs(deviceId: string, open: boolean, runId = '') {
 
   const retry = useCallback(() => {
     setFailure(null);
+    setArchive(undefined);
     setReadVersion((version) => version + 1);
   }, []);
 
@@ -63,6 +79,22 @@ export function useConsoleLogs(deviceId: string, open: boolean, runId = '') {
       if (activeRead.current === read) activeRead.current = null;
     };
   }, [deviceId, historyLoaded, markLoaded, open, readVersion, runId]);
+
+  useEffect(() => {
+    if (!open || !deviceId || !needsArchive || archiveRead) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const { entries } = await consoleApi.getLogs(deviceId, { limit: MAX_LOG_BUFFER, run_id: runId, archive: true }, controller.signal);
+        if (!controller.signal.aborted) setArchive({ deviceId, runId, entries });
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setArchive({ deviceId, runId, error: formatActionableError(error, '归档日志读取失败') });
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [archiveRead, deviceId, needsArchive, open, readVersion, runId]);
 
   const append = useCallback((id: string, entry: LogEntry) => {
     const batch = pending.current[id] ?? [];
@@ -124,9 +156,10 @@ export function useConsoleLogs(deviceId: string, open: boolean, runId = '') {
   }, [applyBacklog]);
 
   const history: LogHistoryState = {
-    loaded: historyLoaded,
-    error: failure?.deviceId === deviceId && failure.runId === runId ? failure.message : '',
+    loaded: historyLoaded && (!needsArchive || Boolean(archiveRead?.entries)),
+    error: failure?.deviceId === deviceId && failure.runId === runId ? failure.message : (archiveRead?.error ?? ''),
     onRetry: retry,
+    archive: archiveRead?.entries?.length ? archiveRead.entries : undefined,
   };
 
   return { logsByDevice, history, append, applyBacklog, reset, clear };

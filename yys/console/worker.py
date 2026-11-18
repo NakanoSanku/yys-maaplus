@@ -211,7 +211,7 @@ class DeviceWorker:
         self._closed = False
         self._last_screenshot: _CapturedScreenshot | None = None
 
-    def interrupt(self, key: str, claim: Callable[[], QueueItem | None], *, times: int | None = None) -> bool:
+    def interrupt(self, key: str, claim: Callable[[str], QueueItem | None], *, times: int | None = None) -> bool:
         """Run task `key` inside the task that is running now, instead of after the whole queue item.
 
         The task is submitted to the live scheduler with its (higher) priority. The running task
@@ -239,10 +239,9 @@ class DeviceWorker:
                 handler.settings = replace(task_settings, times=times)
             elif times not in (None, 1):
                 return False
-            item = claim()
+            item = claim(run_id)
             if item is None:
                 return False
-            item.run_id = run_id
             # Scheduler tasks are immutable and tracked by object: a copy with the cut-in priority
             # keeps the name (guards key on it) and the handler, and outranks the running task.
             if handle.task.priority < INTERRUPT_PRIORITY:
@@ -684,7 +683,8 @@ class DeviceWorker:
 
         task_name = item.task_name or item.task
         runs_root = self._workspace_dir / '.maaplus/runs'
-        trace = ConsoleTraceSession(runs_root, device_id=device.id, log_store=self._log_store, task_name=task_name)
+        trace = ConsoleTraceSession(runs_root, device_id=device.id, log_store=self._log_store, task_name=task_name,
+                                    run_id=item.run_id or None)
         with self._lock:
             item.run_id = trace.run_id
         registered_fleet = False

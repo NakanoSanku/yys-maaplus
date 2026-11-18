@@ -4,11 +4,12 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { LayerProvider } from '@astryxdesign/core/Layer';
 import { Spinner } from '@astryxdesign/core/Spinner';
-import { ToastViewport, useToast } from '@astryxdesign/core/Toast';
+import { useToast } from '@astryxdesign/core/Toast';
 import { TopNav } from '@astryxdesign/core/TopNav';
 import { Theme, type ThemeMode } from '@astryxdesign/core/theme';
-import { Code2, HelpCircle, Home, Moon, Settings, Sun } from 'lucide-react';
+import { Code2, HelpCircle, Home, Moon, Settings, Sun, X } from 'lucide-react';
 import { defaultThemeSlug, themes } from '../astryx-themes.js';
 import { connectConsoleWs, consoleApi } from './api/client';
 import type {
@@ -155,7 +156,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const [screenshotErrors, setScreenshotErrors] = useState<Record<string, string>>({});
   const capturesInFlight = useRef(new Set<string>());
   const [capturingDevices, setCapturingDevices] = useState(() => new Set<string>());
-  const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
+  const [busyDevices, setBusyDevices] = useState(() => new Map<string, number>());
 
   const notify = useCallback(
     (msg: string, isError = false) => {
@@ -453,10 +454,31 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             if (event.item.status === 'done') {
               notify(`${event.device_name}：「${event.item.task_name}」已完成`);
             } else if (event.item.status === 'failed') {
-              notify(
-                `${event.device_name}：「${event.item.task_name}」失败：${formatActionableError(event.item.error, '请查看任务日志')}`,
-                true,
-              );
+              const { device_id: deviceId, item } = event;
+              const title = `「${item.task_name}」在${event.device_name}执行失败`;
+              const reason = item.error ? formatActionableError(item.error) : '';
+              const dismiss = toast({
+                body: reason ? `${title}。${reason}` : title,
+                type: 'error',
+                endContent: (
+                  <Button label="查看日志" size="sm" variant="ghost" className="task-toast-action" onClick={() => {
+                    dismiss();
+                    if (!latestDevices.current.some((device) => device.id === deviceId)) return;
+                    setPage('home');
+                    setSelectedDeviceId(deviceId);
+                    setLogSelection({ deviceId, focus: { task: item.task_name, problemsOnly: true, runId: item.run_id } });
+                    setLogsOpen(true);
+                  }} />
+                ),
+                renderContent: ({ dismiss: closeToast, endContent }) => (
+                  <div className="task-failure-toast">
+                    <strong>{title}</strong>
+                    <IconButton label="关闭通知" variant="ghost" size="sm" icon={<X size={16} />} onClick={closeToast} />
+                    {reason && <p>{reason}</p>}
+                    {endContent}
+                  </div>
+                ),
+              });
             }
             break;
 
@@ -492,7 +514,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
       cancelInitialHttp();
       disconnect();
     };
-  }, [appendLog, applyBacklog, authChecked, isPaired, notify, refreshSnapshot, replaceQueues, resetLogs, updateQueue]);
+  }, [appendLog, applyBacklog, authChecked, isPaired, notify, refreshSnapshot, replaceQueues, resetLogs, toast, updateQueue]);
 
   const updateProgress = (next: GuideProgress) => {
     setGuideProgress(next);
@@ -554,14 +576,27 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     setLogSelection((current) => current?.deviceId === logDeviceId ? { ...current, allRuns: true } : current);
   };
 
-  const runDeviceOp = async (deviceId: string, fn: () => Promise<void>) => {
-    setBusyDeviceId(deviceId);
+  const withBusyDevice = async (deviceId: string, fn: () => Promise<void>) => {
+    const adjust = (delta: number) => setBusyDevices((previous) => {
+      const next = new Map(previous);
+      const count = (next.get(deviceId) ?? 0) + delta;
+      if (count > 0) next.set(deviceId, count);
+      else next.delete(deviceId);
+      return next;
+    });
+    adjust(1);
     try {
       await fn();
+    } finally {
+      adjust(-1);
+    }
+  };
+
+  const runDeviceOp = async (deviceId: string, fn: () => Promise<void>) => {
+    try {
+      await withBusyDevice(deviceId, fn);
     } catch (err) {
       notify(formatActionableError(err), true);
-    } finally {
-      setBusyDeviceId(null);
     }
   };
 
@@ -576,15 +611,22 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     }
   };
 
-  const handleDeviceControl = async (
+  const sendDeviceControl = async (
     deviceId: string,
     action: 'start' | 'pause' | 'resume' | 'stop' | 'skip',
   ) => {
-    await runDeviceOp(deviceId, async () => {
-      await consoleApi.controlDevice(deviceId, action);
-      await refreshSnapshot();
-    });
+    const before = latestDevices.current.find((device) => device.id === deviceId)?.worker;
+    const reply = await consoleApi.controlDevice(deviceId, action);
+    if (reply && 'state' in reply && reply.device_id === deviceId) {
+      // An intervening live state is newer than this request's starting point.
+      setDevices((previous) => previous.map((device) => device.id === deviceId && device.worker === before
+        ? { ...device, worker: reply } : device));
+    }
+    if (!connectedRef.current) await refreshSnapshot();
   };
+
+  const handleDeviceControl = (deviceId: string, action: Parameters<typeof sendDeviceControl>[1]) =>
+    runDeviceOp(deviceId, () => sendDeviceControl(deviceId, action));
 
   const handleToggleSafeMode = async (device: Device, next: boolean) => {
     await runDeviceOp(device.id, async () => {
@@ -594,102 +636,82 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     });
   };
 
-  const handleEnqueue = async (
+  const handleEnqueue = (
     deviceId: string,
     task: string,
     times: number | null,
     options?: Record<string, unknown>,
-  ) => {
-    setBusyDeviceId(deviceId);
-    try {
-      const { item } = await consoleApi.enqueue(deviceId, { task, times, options });
-      // The queue event also covers plans that expand into several items.
-      if (!currentQueues.current[deviceId]?.some((row) => row.id === item?.id)) {
-        try {
-          await refreshQueue(deviceId);
-        } catch (error) {
-          reportDeviceReadFailure(error, '任务已加入，队列暂未刷新');
-          return;
-        }
+  ) => withBusyDevice(deviceId, async () => {
+    const { item } = await consoleApi.enqueue(deviceId, { task, times, options });
+    // The queue event also covers plans that expand into several items.
+    if (!currentQueues.current[deviceId]?.some((row) => row.id === item?.id)) {
+      try {
+        await refreshQueue(deviceId);
+      } catch (error) {
+        reportDeviceReadFailure(error, '任务已加入，队列暂未刷新');
+        return;
       }
-      notify('已加入任务队列');
-    } finally {
-      setBusyDeviceId(null);
     }
+    notify('已加入任务队列');
+  });
+
+  const sendQueueUpdate = async (deviceId: string, request: () => Promise<{ items: QueueItem[] }>) => {
+    const before = currentQueues.current[deviceId];
+    const { items } = await request();
+    if (!connectedRef.current || currentQueues.current[deviceId] === before) updateQueue(deviceId, items);
   };
 
-  const handleReorderQueue = async (deviceId: string, orderedIds: string[]) => {
+  const handleReorderQueue = (deviceId: string, orderedIds: string[]) =>
+    runDeviceOp(deviceId, () => sendQueueUpdate(deviceId, () => consoleApi.reorderQueue(deviceId, orderedIds)));
+
+  const handlePrioritizeQueueItem = async (deviceId: string, itemId: string) => {
     await runDeviceOp(deviceId, async () => {
-      const res = await consoleApi.reorderQueue(deviceId, orderedIds);
-      updateQueue(deviceId, res.items);
+      await sendQueueUpdate(deviceId, () => consoleApi.prioritizeQueueItem(deviceId, itemId));
+      notify('已移到队首');
     });
   };
 
-  const handleRemoveQueueItem = async (deviceId: string, itemId: string) => {
-    await runDeviceOp(deviceId, async () => {
-      const res = await consoleApi.removeQueueItem(deviceId, itemId);
-      updateQueue(deviceId, res.items);
-    });
-  };
+  const handleRemoveQueueItem = (deviceId: string, itemId: string) =>
+    runDeviceOp(deviceId, () => sendQueueUpdate(deviceId, () => consoleApi.removeQueueItem(deviceId, itemId)));
 
   const handleRetryQueueItem = async (deviceId: string, itemId: string) => {
     await runDeviceOp(deviceId, async () => {
-      const before = currentQueues.current[deviceId];
-      const res = await consoleApi.retryQueueItem(deviceId, itemId);
-      if (!connectedRef.current || currentQueues.current[deviceId] === before) updateQueue(deviceId, res.items);
-      await consoleApi.controlDevice(deviceId, 'start');
-      if (!connectedRef.current) await refreshSnapshot();
+      await sendQueueUpdate(deviceId, () => consoleApi.retryQueueItem(deviceId, itemId));
+      await sendDeviceControl(deviceId, 'start');
       notify('任务已重新排队运行');
     });
   };
 
-  const handleUpdateQueueItem = async (deviceId: string, itemId: string, patch: QueueEdit) => {
-    setBusyDeviceId(deviceId);
-    try {
-      const res = await consoleApi.updateQueueItem(deviceId, itemId, patch);
-      updateQueue(deviceId, res.items);
+  const handleUpdateQueueItem = (deviceId: string, itemId: string, patch: QueueEdit) =>
+    withBusyDevice(deviceId, async () => {
+      await sendQueueUpdate(deviceId, () => consoleApi.updateQueueItem(deviceId, itemId, patch));
       notify('队列任务已修改');
-    } finally { setBusyDeviceId(null); }
-  };
+    });
 
-  const handleRepeatQueue = async (deviceId: string, itemIds: string[], rounds: number) => {
-    setBusyDeviceId(deviceId);
-    try {
-      const res = await consoleApi.repeatQueue(deviceId, itemIds, rounds);
-      updateQueue(deviceId, res.items);
+  const handleRepeatQueue = (deviceId: string, itemIds: string[], rounds: number) =>
+    withBusyDevice(deviceId, async () => {
+      await sendQueueUpdate(deviceId, () => consoleApi.repeatQueue(deviceId, itemIds, rounds));
       try {
-        await consoleApi.controlDevice(deviceId, 'start');
-        await refreshSnapshot();
+        await sendDeviceControl(deviceId, 'start');
         notify(rounds === 0 ? '队列已开始持续循环' : `队列已开始运行，共 ${rounds} 轮`);
       } catch (err) { notify(`队列已准备好，启动失败：${formatActionableError(err)}`, true); }
-    } finally { setBusyDeviceId(null); }
-  };
+    });
 
   const handleEndQueueLoops = async (deviceId: string) => {
     await runDeviceOp(deviceId, async () => {
-      const res = await consoleApi.endQueueLoops(deviceId);
-      updateQueue(deviceId, res.items);
+      await sendQueueUpdate(deviceId, () => consoleApi.endQueueLoops(deviceId));
       notify('当前轮结束后不再循环');
     });
   };
 
-  const handleClearQueue = async (deviceId: string, onlyFinished: boolean) => {
-    await runDeviceOp(deviceId, async () => {
-      const res = await consoleApi.clearQueue(deviceId, onlyFinished);
-      updateQueue(deviceId, res.items);
-    });
-  };
+  const handleClearQueue = (deviceId: string, onlyFinished: boolean) =>
+    runDeviceOp(deviceId, () => sendQueueUpdate(deviceId, () => consoleApi.clearQueue(deviceId, onlyFinished)));
 
-  const handleApplyPreset = async (deviceId: string, presetId: string) => {
-    setBusyDeviceId(deviceId);
-    try {
-      const res = await consoleApi.applyPreset(deviceId, presetId);
-      updateQueue(deviceId, res.items);
+  const handleApplyPreset = (deviceId: string, presetId: string) =>
+    withBusyDevice(deviceId, async () => {
+      await sendQueueUpdate(deviceId, () => consoleApi.applyPreset(deviceId, presetId));
       notify('方案已加入队列');
-    } finally {
-      setBusyDeviceId(null);
-    }
-  };
+    });
 
   const handleSavePreset = async (name: string, items: PresetItemSpec[], rounds = 1) => {
     try {
@@ -832,10 +854,6 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   }
 
   const currentNavMeta = NAV_ITEMS.find((item) => item.key === page) ?? NAV_ITEMS[0];
-  const deviceSelectOptions = devices.map((dev) => ({
-    value: dev.id,
-    label: dev.name,
-  }));
   const workspaceLoading = (
     <div role="status" className="console-startup-status">
       <span aria-hidden="true"><Spinner size="sm" /></span>
@@ -864,7 +882,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                     <div className="phone-header-device-select">
                       <Suspense fallback={null}>
                         <LazyMobileDeviceSelector
-                          options={deviceSelectOptions}
+                          devices={devices}
                           value={selectedDevice?.id ?? ''}
                           onChange={setSelectedDeviceId}
                         />
@@ -957,7 +975,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 screenshotVersions={screenshotVersions}
                 screenshotErrors={screenshotErrors}
                 capturingId={selectedDevice && capturingDevices.has(selectedDevice.id) ? selectedDevice.id : null}
-                busyDeviceId={busyDeviceId}
+                busyDeviceId={selectedDevice && busyDevices.has(selectedDevice.id) ? selectedDevice.id : null}
                 isPhone={isPhone}
                 canAdmin={canAdmin}
                 onSelectDevice={setSelectedDeviceId}
@@ -967,6 +985,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 onToggleSafeMode={handleToggleSafeMode}
                 onEnqueue={handleEnqueue}
                 onReorderQueue={handleReorderQueue}
+                onPrioritizeQueueItem={handlePrioritizeQueueItem}
                 onRemoveQueueItem={handleRemoveQueueItem}
                 onRetryQueueItem={handleRetryQueueItem}
                 onUpdateQueueItem={handleUpdateQueueItem}
@@ -1101,8 +1120,9 @@ export function App() {
 
   return (
     <Theme theme={themes[defaultThemeSlug]} mode={themeMode}>
-      <ToastViewport position="bottomEnd" maxVisible={4} />
-      <ConsoleShell themeMode={themeMode} onToggleTheme={handleToggleTheme} />
+      <LayerProvider toast={{ position: 'bottomEnd', maxVisible: 4 }} inset={{ blockEnd: 'var(--console-toast-inset, 0px)' }}>
+        <ConsoleShell themeMode={themeMode} onToggleTheme={handleToggleTheme} />
+      </LayerProvider>
     </Theme>
   );
 }

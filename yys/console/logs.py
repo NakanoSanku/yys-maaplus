@@ -34,6 +34,40 @@ def _safe_json_value(value: Any) -> Any:
     return str(value)
 
 
+def filter_log_entries(entries: list[dict[str, Any]], *, after_seq: int = 0, limit: int = 500, level: str = '',
+                       task: str = '', search: str = '', run_id: str = '') -> list[dict[str, Any]]:
+    levels = {value for part in level.split(',') if (value := part.strip().upper())}
+    task_filter = task.strip()
+    needle = search.strip().lower()
+    run_filter = run_id.strip()
+    filtered: list[dict[str, Any]] = []
+    for entry in entries:
+        if entry['seq'] <= after_seq:
+            continue
+        if levels and entry['level'] not in levels:
+            continue
+        if task_filter and entry['task'] != task_filter:
+            continue
+        if run_filter and entry.get('run_id') != run_filter:
+            continue
+        if needle:
+            haystack = f"{entry['message']} {entry['logger']} {entry['task']} {entry['event']}".lower()
+            if needle not in haystack:
+                continue
+        filtered.append(entry)
+    if limit > 0 and len(filtered) > limit:
+        return filtered[-limit:]
+    return filtered
+
+
+def format_log_text(entries: list[dict[str, Any]]) -> str:
+    lines = []
+    for entry in entries:
+        task_tag = f"[{entry['task']}] " if entry['task'] else ''
+        lines.append(f"{entry['ts']} {entry['level']:<7} {entry['logger']} {task_tag}{entry['message']}")
+    return '\n'.join(lines) + ('\n' if lines else '')
+
+
 class EventBroadcaster:
     """Non-blocking asyncio queue broadcaster safe to call from synchronous worker threads."""
 
@@ -180,38 +214,13 @@ class DeviceLogStore:
         search: str = '',
         run_id: str = '',
     ) -> list[dict[str, Any]]:
-        levels = {value for part in level.split(',') if (value := part.strip().upper())}
-        task_filter = task.strip()
-        needle = search.strip().lower()
-        run_filter = run_id.strip()
         with self._lock:
             buf = list(self._buffers.get(device_id, ()))
-        filtered: list[dict[str, Any]] = []
-        for entry in buf:
-            if entry['seq'] <= after_seq:
-                continue
-            if levels and entry['level'] not in levels:
-                continue
-            if task_filter and entry['task'] != task_filter:
-                continue
-            if run_filter and entry.get('run_id') != run_filter:
-                continue
-            if needle:
-                haystack = f"{entry['message']} {entry['logger']} {entry['task']} {entry['event']}".lower()
-                if needle not in haystack:
-                    continue
-            filtered.append(entry)
-        if limit > 0 and len(filtered) > limit:
-            return filtered[-limit:]
-        return filtered
+        return filter_log_entries(buf, after_seq=after_seq, limit=limit, level=level,
+                                  task=task, search=search, run_id=run_id)
 
     def export_text(self, device_id: str, **filters: Any) -> str:
-        entries = self.query(device_id, limit=0, **filters)
-        lines = []
-        for entry in entries:
-            task_tag = f"[{entry['task']}] " if entry['task'] else ''
-            lines.append(f"{entry['ts']} {entry['level']:<7} {entry['logger']} {task_tag}{entry['message']}")
-        return '\n'.join(lines) + ('\n' if lines else '')
+        return format_log_text(self.query(device_id, limit=0, **filters))
 
     def clear(self, device_id: str) -> None:
         with self._lock:
@@ -339,11 +348,12 @@ class ConsoleTraceSession(TaskTraceSession):
         device_id: str,
         log_store: DeviceLogStore,
         task_name: str = '',
+        run_id: str | None = None,
     ) -> None:
         self._device_id = device_id
         self._log_store = log_store
         self.reports = FailureReports(self._step)
-        super().__init__(root, emit=self.reports, task_name=task_name)
+        super().__init__(root, emit=self.reports, task_name=task_name, run_id=run_id)
 
     def _step(self, *, level: str, task: str, message: str, event: str, fields: dict[str, Any]) -> None:
         self._log_store.append(

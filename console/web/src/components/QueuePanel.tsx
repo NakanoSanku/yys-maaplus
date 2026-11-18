@@ -26,6 +26,18 @@ const resultTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
+function formatQueueDuration(startedAt: string, finishedAt: number): string {
+  const elapsed = finishedAt - Date.parse(startedAt);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return '';
+  const seconds = Math.floor(elapsed / 1000);
+  if (seconds === 0) return '< 1 秒';
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const remainder = seconds % 60;
+  return [hours && `${hours} 小时`, minutes && `${minutes} 分`, remainder && `${remainder} 秒`]
+    .filter(Boolean).join(' ');
+}
+
 function matchesQueueSearch(item: QueueItem, term: string): boolean {
   if (!term) return true;
   const cardTypes = cardTypesFromOptions(item.options) ?? [];
@@ -47,6 +59,7 @@ export interface QueuePanelProps {
     options?: Record<string, unknown>,
   ) => Promise<void> | void;
   onReorder: (orderedIds: string[]) => Promise<void> | void;
+  onPrioritize?: (itemId: string) => Promise<void> | void;
   onRemove: (itemId: string) => Promise<void> | void;
   onRetry: (itemId: string) => Promise<void> | void;
   onOpenLogs?: (task: string, problemsOnly: boolean, runId?: string) => void;
@@ -69,6 +82,7 @@ export function QueuePanel({
   isPhone = false,
   onEnqueue,
   onReorder,
+  onPrioritize,
   onRemove,
   onRetry,
   onOpenLogs,
@@ -280,6 +294,7 @@ export function QueuePanel({
             const showFailureActions = isPhone && item.status === 'failed';
             const cardOrder = cardTypesFromOptions(item.options)?.join(' → ');
             const finishedAt = showResults ? results[idx].finishedAt : 0;
+            const duration = finishedAt ? formatQueueDuration(item.started_at, finishedAt) : '';
 
             return (
               <div key={item.id} className="queue-row" data-status={item.status} data-testid={`queue-item-${item.id}`}>
@@ -303,7 +318,10 @@ export function QueuePanel({
                     </div>
                   )}
                   {finishedAt !== 0 && (
-                    <time className="console-muted" dateTime={item.finished_at}>{resultTimeFormat.format(finishedAt)}</time>
+                    <div className="console-muted queue-result-meta">
+                      <time dateTime={item.finished_at}>{resultTimeFormat.format(finishedAt)}</time>
+                      {duration && <span>耗时 {duration}</span>}
+                    </div>
                   )}
                   {detail && (
                     <div className={skipped ? 'console-muted' : 'queue-row-error'}>
@@ -324,6 +342,11 @@ export function QueuePanel({
                         ...(onUpdate && !['running', 'paused'].includes(item.status) ? [{ label: '修改设置', isDisabled: busy, onClick: () => setManagement({ kind: 'edit', item }) }] : []),
                         ...(item.status === 'pending'
                           ? [
+                              ...(onPrioritize ? [{
+                                label: '移到队首',
+                                isDisabled: !canMoveUp,
+                                onClick: () => void onPrioritize(item.id),
+                              }] : []),
                               {
                                 label: '上移',
                                 isDisabled: !canMoveUp,

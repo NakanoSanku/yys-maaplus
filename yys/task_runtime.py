@@ -2,6 +2,7 @@
 from collections import OrderedDict
 from dataclasses import replace
 from hashlib import sha256
+from json import dumps
 from time import perf_counter
 
 import numpy as np
@@ -41,17 +42,19 @@ def _fixed_recognition_region(locator, image):
     return x, y, width, height, padding
 
 
-def _template_snapshot(locator, image, region):
-    if type(locator) is not JTemplateMatch:
+def _template_snapshot(locator, image, region, name):
+    if type(locator) is JTemplateMatch:
+        templates = tuple(locator.template) if isinstance(locator.template, list) else locator.template
+        thresholds = tuple(locator.threshold) if isinstance(locator.threshold, list) else locator.threshold
+        config = templates, thresholds, locator.order_by, locator.index, locator.method, locator.green_mask
+    elif type(locator) is JCustomRecognition and locator.custom_recognition == 'LegacyColorTemplate':
+        config = locator.custom_recognition, dumps(locator.custom_recognition_param)
+    else:
         return None
-    x, y, width, height, _ = region
-    # Fingerprint every pixel the template can inspect, including large regions.
-    templates = tuple(locator.template) if isinstance(locator.template, list) else locator.template
-    thresholds = tuple(locator.threshold) if isinstance(locator.threshold, list) else locator.threshold
-    pixels = np.ascontiguousarray(image[y:y + height, x:x + width])
-    return (image.shape, region, templates, thresholds,
-            locator.order_by, locator.index, locator.method, locator.green_mask,
-            sha256(pixels).digest())
+    x, y, width, height, padding = region
+    # The first-color check may also read pixels beyond the template search region.
+    pixels = np.ascontiguousarray(image[y:y + height + padding, x:x + width + padding])
+    return name, image.shape, region, config, sha256(pixels).digest()
 
 
 def _absolute_recognition_detail(detail, x, y):
@@ -119,7 +122,7 @@ class TaskRuntime(Runtime):
         name = locator_name(locator)
         detail = match_fixed_multi_color(image, locator, name)
         region = _fixed_recognition_region(locator, image) if name is not None and detail is None else None
-        snapshot = _template_snapshot(locator, image, region) if region is not None else None
+        snapshot = _template_snapshot(locator, image, region, name) if region is not None else None
         if snapshot is not None:
             remembered = self._template_matches.pop(id(locator), None)
             if remembered is not None and remembered[0] == snapshot:

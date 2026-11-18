@@ -162,6 +162,7 @@ export function ControlsBar({
         size="md"
         icon={primary.icon}
         isDisabled={primary.disabled}
+        isLoading={isPhone && busy}
         onClick={primary.onClick}
         className={isPhone ? 'controls-primary-btn' : undefined}
       />

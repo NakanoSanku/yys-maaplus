@@ -102,6 +102,47 @@ def test_every_api_route_requires_auth_and_writes_are_classified(console):
             assert local.request(method, path, json={}).status_code not in (401, 403), (method, path)
 
 
+def test_paired_phone_moves_only_pending_slots_when_prioritizing(console, monkeypatch):
+    app, auth, service = console
+    service.add_device({'id': 'd1', 'serial': 'fake'})
+    service.enqueue('d1', task='mail')
+    finished = service._pop_next_pending('d1')
+    finished.status = 'done'
+    service._handle_item_finished('d1', finished)
+    service.enqueue('d1', task='solo', times=5)
+    active = service._pop_next_pending('d1')
+    first = service.enqueue('d1', task='spirit', times=2)
+    other = service.enqueue('d1', task='mail')
+    card = service.enqueue('d1', task='barrier_card', options={'card_types': ['太鼓', '斗鱼']})
+    original = service.reorder_queue('d1', [first['id'], finished.id, other['id'], card['id']])
+    expected = [original[index] for index in (0, 4, 2, 1, 3)]
+    path = '/api/devices/d1/queue'
+
+    def fail_save():
+        raise OSError('queues locked')
+
+    with TestClient(app, client=('192.168.1.50', 1234)) as phone:
+        assert phone.post('/api/auth/pair', json={'token': auth.pairing_token}).status_code == 200
+        prioritize = f'{path}/{card["id"]}/prioritize'
+        with monkeypatch.context() as io:
+            io.setattr(service, '_save_queues_locked', fail_save)
+            assert phone.post(prioritize).status_code == 400
+        assert phone.get(path).json()['items'] == original
+
+        assert phone.post(prioritize).json()['items'] == expected
+        assert phone.get(path).json()['items'] == expected
+        assert phone.post(f'{path}/{active.id}/prioritize').status_code == 400
+        assert phone.post(f'{path}/missing/prioritize').status_code == 404
+
+        saved = service._queues_path.read_bytes()
+        assert phone.post(prioritize).json()['items'] == expected
+        assert service._queues_path.read_bytes() == saved
+
+    active.status = 'done'
+    service._handle_item_finished('d1', active)
+    assert service._pop_next_pending('d1').id == card['id']
+
+
 def test_future_write_defaults_to_admin_and_loopback_can_use_it(console):
     app, auth, _ = console
     calls = []

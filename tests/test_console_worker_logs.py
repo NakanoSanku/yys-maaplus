@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from yys import bootstrap
+from yys.console import service as service_mod
 from yys.console import worker as worker_mod
 from yys.console.logs import ConsoleTraceSession, DeviceLogStore, EventBroadcaster, log_context
 from yys.console.models import QueueItem, write_json
@@ -202,10 +203,21 @@ def test_worker_pausing_paused_stop_skip_and_screenshot_sync(tmp_path, monkeypat
         svc.enqueue(dev['id'], task='solo', times=3)
         svc.enqueue(dev['id'], task='awakening', times=2)
 
+        queue_writes = []
+
+        def track_write(path, value, **kwargs):
+            write_json(path, value, **kwargs)
+            if path == svc._queues_path:
+                queue_writes.append(value['queues'][dev['id']])
+
+        monkeypatch.setattr(service_mod, 'write_json', track_write)
         svc.start_device(dev['id'])
         assert entered_tick.wait(timeout=3.0), (
             f"queue={svc.get_queue(dev['id'])}, snap={svc.pool.get(dev['id']).status_snapshot()}"
         )
+        initial_save, = queue_writes
+        assert initial_save[0]['run_id'] == runtimes[0].trace.run_id
+        assert runtimes[0].trace.path.is_file()
 
         # While blocked in tick: screenshot must cleanly skip due to busy tick
         busy_cap = svc.capture_screenshot(dev['id'])

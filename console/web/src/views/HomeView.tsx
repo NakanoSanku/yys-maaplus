@@ -73,6 +73,7 @@ export interface HomeViewProps {
     options?: Record<string, unknown>,
   ) => Promise<void> | void;
   onReorderQueue: (deviceId: string, orderedIds: string[]) => Promise<void> | void;
+  onPrioritizeQueueItem?: (deviceId: string, itemId: string) => Promise<void> | void;
   onRemoveQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
   onRetryQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
   onUpdateQueueItem?: (deviceId: string, itemId: string, patch: QueueEdit) => Promise<void> | void;
@@ -123,6 +124,7 @@ export function HomeView({
   onToggleSafeMode,
   onEnqueue,
   onReorderQueue,
+  onPrioritizeQueueItem,
   onRemoveQueueItem,
   onRetryQueueItem,
   onUpdateQueueItem,
@@ -221,7 +223,7 @@ export function HomeView({
     last_screenshot_at: '',
   };
   const queue = queuesByDevice[activeDevice.id] ?? [];
-  const logs = logsByDevice[activeDevice.id] ?? [];
+  const logs = logHistory?.archive ?? logsByDevice[activeDevice.id] ?? [];
   const nextItem = queue.find((entry) => entry.status === 'pending') ?? null;
   const openLogs = (task: string, problemsOnly: boolean, runId?: string) => {
     onLogsOpenChange(true, { task, problemsOnly, runId });
@@ -309,7 +311,7 @@ export function HomeView({
       nextItem={nextItem}
       deviceSelector={isPhone && devices.length > 1 ? (
         <MobileDeviceSelector
-          options={devices.map(({ id, name }) => ({ value: id, label: name }))}
+          devices={devices}
           value={activeDevice.id}
           onChange={onSelectDevice}
         />
@@ -339,6 +341,7 @@ export function HomeView({
       isPhone={isPhone}
       onEnqueue={(task, times, options) => onEnqueue(activeDevice.id, task, times, options)}
       onReorder={(orderedIds) => onReorderQueue(activeDevice.id, orderedIds)}
+      onPrioritize={onPrioritizeQueueItem ? (itemId) => onPrioritizeQueueItem(activeDevice.id, itemId) : undefined}
       onRemove={(itemId) => onRemoveQueueItem(activeDevice.id, itemId)}
       onRetry={(itemId) => onRetryQueueItem(activeDevice.id, itemId)}
       onOpenLogs={openLogs}

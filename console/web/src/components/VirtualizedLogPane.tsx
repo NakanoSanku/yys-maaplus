@@ -81,6 +81,7 @@ export function VirtualizedLogPane({
   const [copied, setCopied] = useState(false);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const filtersExpanded = mobilePanel === 'filters';
+  const showingArchive = Boolean(history?.archive);
 
   autoScrollRef.current = autoScroll;
 
@@ -95,6 +96,8 @@ export function VirtualizedLogPane({
     setMobileLimit(MOBILE_PAGE_SIZE);
     setAutoScroll(true);
   }, [focus]);
+
+  useEffect(() => setSelectedSeq(null), [showingArchive]);
 
   const scopedEntries = useMemo(
     () => runFilter ? entries.filter((entry) => entry.run_id === runFilter) : entries,
@@ -258,6 +261,7 @@ export function VirtualizedLogPane({
     task: taskFilter === 'ALL' ? '' : taskFilter,
     search: searchText,
     ...(runFilter ? { run_id: runFilter } : {}),
+    ...(showingArchive ? { archive: true } : {}),
   });
 
   const hasActiveFilter =
@@ -308,8 +312,8 @@ export function VirtualizedLogPane({
     variant="neutral"
   />;
   const runControls = runFilter && <>
-    <Badge label="本次运行" variant="info" />
-    <Button label="查看全部运行" variant="ghost" size="sm" className={isPhone ? 'mobile-log-run-all' : undefined} onClick={() => {
+    <Badge label={showingArchive ? '归档日志' : '本次运行'} variant="info" />
+    <Button label={showingArchive ? '查看实时日志' : '查看全部运行'} variant="ghost" size="sm" className={isPhone ? 'mobile-log-run-all' : undefined} onClick={() => {
       onShowAllRuns?.();
       setLocalRunFilter('');
       setSelectedSeq(null);
@@ -336,7 +340,7 @@ export function VirtualizedLogPane({
       <Download size={14} aria-hidden="true" /> 下载
     </a>
     {isPhone && <FeedbackButton deviceId={deviceId} isPhone />}
-    {onClear && (
+    {onClear && !showingArchive && (
       <Button
         label={isPhone || runFilter ? '清空设备日志' : '清空'}
         variant="ghost"
@@ -462,7 +466,7 @@ export function VirtualizedLogPane({
       >
         {filtered.length === 0 ? (
           !awaitingHistory && <div style={{ padding: 24, textAlign: 'center', opacity: 0.65 }}>
-            {scopedEntries.length === 0 ? (runFilter ? '暂无本次运行的实时日志' : '暂无任务日志') : '暂无匹配日志'}
+            {scopedEntries.length === 0 ? (runFilter ? '暂无本次运行的日志' : '暂无任务日志') : '暂无匹配日志'}
           </div>
         ) : isPhone ? (
           <div className="console-log-mobile-list">

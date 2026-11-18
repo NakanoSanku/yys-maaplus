@@ -34,6 +34,7 @@ OPERATOR_WRITES = frozenset({
     ('PATCH', '/api/devices/{device_id}/queue/{item_id}'),
     ('POST', '/api/devices/{device_id}/queue/repeat'),
     ('POST', '/api/devices/{device_id}/queue/end-loops'),
+    ('POST', '/api/devices/{device_id}/queue/{item_id}/prioritize'),
     ('POST', '/api/devices/{device_id}/queue/{item_id}/retry'),
     ('DELETE', '/api/devices/{device_id}/queue/{item_id}'),
     ('POST', '/api/presets'), ('DELETE', '/api/presets/{preset_id}'),
@@ -303,6 +304,10 @@ def create_app(
         only_finished = bool(payload.get('only_finished', False))
         return {'items': _call(resolved_service.clear_queue, device_id, only_finished=only_finished)}
 
+    @app.post('/api/devices/{device_id}/queue/{item_id}/prioritize')
+    def prioritize_queue_item(device_id: str, item_id: str) -> dict[str, Any]:
+        return {'items': _call(resolved_service.prioritize_queue_item, device_id, item_id)}
+
     @app.post('/api/devices/{device_id}/queue/{item_id}/retry')
     def retry_queue_item(device_id: str, item_id: str) -> dict[str, Any]:
         return {'items': _call(resolved_service.retry_queue_item, device_id, item_id)}
@@ -419,6 +424,7 @@ def create_app(
         task: str = Query(''),
         search: str = Query(''),
         run_id: str = Query(''),
+        archive: bool = Query(False),
     ) -> dict[str, Any]:
         entries = _call(
             resolved_service.query_logs,
@@ -429,6 +435,7 @@ def create_app(
             task=task,
             search=search,
             run_id=run_id,
+            archive=archive,
         )
         return {'entries': entries}
 
@@ -439,8 +446,10 @@ def create_app(
         task: str = Query(''),
         search: str = Query(''),
         run_id: str = Query(''),
+        archive: bool = Query(False),
     ) -> PlainTextResponse:
-        text = _call(resolved_service.export_logs, device_id, level=level, task=task, search=search, run_id=run_id)
+        text = _call(resolved_service.export_logs, device_id, level=level, task=task, search=search, run_id=run_id,
+                     archive=archive)
         headers = {'Content-Disposition': f'attachment; filename="yys-logs-{device_id}.txt"'}
         return PlainTextResponse(content=text, headers=headers)
 

@@ -148,6 +148,12 @@ export const consoleApi = {
       },
     ),
 
+  prioritizeQueueItem: (deviceId: string, itemId: string) =>
+    requestJson<{ items: QueueItem[] }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/queue/${encodeURIComponent(itemId)}/prioritize`,
+      { method: 'POST' },
+    ),
+
   retryQueueItem: (deviceId: string, itemId: string) =>
     requestJson<{ items: QueueItem[] }>(
       `/api/devices/${encodeURIComponent(deviceId)}/queue/${encodeURIComponent(itemId)}/retry`,
@@ -208,7 +214,7 @@ export const consoleApi = {
 
   getLogs: (
     deviceId: string,
-    params?: { after_seq?: number; limit?: number; level?: string; task?: string; search?: string; run_id?: string },
+    params?: { after_seq?: number; limit?: number; level?: string; task?: string; search?: string; run_id?: string; archive?: boolean },
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
@@ -218,6 +224,7 @@ export const consoleApi = {
     if (params?.task) qs.set('task', params.task);
     if (params?.search) qs.set('search', params.search);
     if (params?.run_id) qs.set('run_id', params.run_id);
+    if (params?.archive) qs.set('archive', 'true');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return requestJson<{ entries: LogEntry[] }>(
       `/api/devices/${encodeURIComponent(deviceId)}/logs${suffix}`,
@@ -227,13 +234,14 @@ export const consoleApi = {
 
   logsDownloadUrl: (
     deviceId: string,
-    params?: { level?: string; task?: string; search?: string; run_id?: string },
+    params?: { level?: string; task?: string; search?: string; run_id?: string; archive?: boolean },
   ) => {
     const qs = new URLSearchParams();
     if (params?.level) qs.set('level', params.level);
     if (params?.task) qs.set('task', params.task);
     if (params?.search) qs.set('search', params.search);
     if (params?.run_id) qs.set('run_id', params.run_id);
+    if (params?.archive) qs.set('archive', 'true');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return `/api/devices/${encodeURIComponent(deviceId)}/logs/download${suffix}`;
   },

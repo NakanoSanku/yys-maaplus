@@ -81,7 +81,9 @@ vi.mock('@astryxdesign/core/Toast', async () => {
 });
 
 import App from '../App';
+import type { QueueItem, WorkerSnapshot } from '../api/types';
 import { ControlsBar } from '../components/ControlsBar';
+import { MobileDeviceSelector } from '../components/MobileDeviceSelector';
 import { QueuePanel } from '../components/QueuePanel';
 import { DEFAULT_UI_CONFIG } from '../guide/defaults';
 import { useBreakpoint } from '../hooks/useBreakpoint';
@@ -314,6 +316,65 @@ describe('Mobile layout and LAN pairing flows', () => {
 
     act(() => setViewportAndNotify(1200));
     expect(screen.getByTestId('bp-probe')).toHaveTextContent('desktop|false|false|true');
+  });
+
+  it('describes each mobile device status before selecting a different device', async () => {
+    installViewportMock(320);
+    const active = makeDevice('d1', '当前设备');
+    const review = makeDevice('d2', '待检查设备');
+    const choose = vi.fn();
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light">
+      <MobileDeviceSelector value="d1" onChange={choose} devices={[
+        { ...active, pending_count: 7, worker: { ...active.worker, state: 'running' } },
+        { ...review, last_error: '连接超时' },
+        { ...makeDevice('d3', '已配置设备'), enabled: false },
+      ]} />
+    </Theme>);
+    const trigger = screen.getByRole('combobox', { name: '切换设备' });
+    expect(trigger).toHaveTextContent('当前设备');
+    expect(trigger).not.toHaveTextContent('待执行');
+    fireEvent.click(trigger);
+    const sheet = within(await screen.findByRole('listbox', { name: '切换设备' }));
+    const running = sheet.getByRole('option', { name: /当前设备/ });
+    expect(running).toHaveTextContent('运行中');
+    expect(running).toHaveTextContent('待执行 7 项');
+    const needsReview = sheet.getByRole('option', { name: /待检查设备/ });
+    expect(needsReview).toHaveTextContent('上次失败');
+    expect(sheet.getByRole('option', { name: /已配置设备/ })).toHaveTextContent('已停用');
+    fireEvent.click(needsReview);
+    expect(choose).toHaveBeenCalledExactlyOnceWith('d2');
+  });
+
+  it('keeps the selected device busy while another device finishes its start request', async () => {
+    installViewportMock(320);
+    const first = makeDevice('d1', '设备一');
+    const second = makeDevice('d2', '设备二');
+    const pending: QueueItem = {
+      id: 'mail-1', task: 'mail', task_name: '领取邮箱', times: 1, options: {}, status: 'pending', completed: 0,
+      result: null, error: '', report_path: '', created_at: '', started_at: '', finished_at: '', schedule_id: '',
+    };
+    const queues: Record<string, QueueItem[]> = { d1: [pending], d2: [{ ...pending, id: 'mail-2' }] };
+    const replies = new Map<string, (snapshot: WorkerSnapshot) => void>();
+    mocks.snapshot.mockResolvedValue({ tasks: SAMPLE_TASKS, devices: [first, second], presets: [], schedules: EMPTY_SCHEDULES, queues });
+    mocks.getQueue.mockImplementation(async (deviceId: string) => ({ items: queues[deviceId] }));
+    mocks.controlDevice.mockImplementation((deviceId: string) => new Promise((resolve) => replies.set(deviceId, resolve)));
+    render(<App />);
+
+    const controls = await screen.findByTestId('controls-bar');
+    act(() => mocks.connect.mock.calls.at(-1)?.[0].onStatusChange(true));
+    fireEvent.click(within(controls).getByRole('button', { name: '开始' }));
+    expect(controls.querySelector('button[aria-busy="true"]')).toBeInTheDocument();
+    fireEvent.click(within(controls).getByRole('combobox', { name: '切换设备' }));
+    const picker = await screen.findByRole('listbox', { name: '切换设备' });
+    fireEvent.click(within(picker).getByRole('option', { name: /设备二/ }));
+    fireEvent.click(within(controls).getByRole('button', { name: '开始' }));
+    expect(replies.has('d2')).toBe(true);
+
+    await act(async () => replies.get('d1')?.({ ...first.worker, state: 'starting' }));
+    expect(controls.querySelector('button[aria-busy="true"]')).toBeInTheDocument();
+    await act(async () => replies.get('d2')?.({ ...second.worker, state: 'starting' }));
+    expect(within(controls).getByRole('button', { name: '启动中…' })).toBeInTheDocument();
+    expect(controls.querySelector('button[aria-busy="true"]')).not.toBeInTheDocument();
   });
 
   it('renders phone bottom tab nav, compact header device selector (>1), card order, fullscreen screenshot viewer, and log drawer', async () => {

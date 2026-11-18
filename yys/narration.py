@@ -463,8 +463,8 @@ class _TaskEvidence:
 class TaskTraceSession(TraceSession):
     """Persist key diagnostics and retain a bounded window of raw failure evidence."""
 
-    def __init__(self, root, *, emit, task_name='', verbose=False):
-        super().__init__(root)
+    def __init__(self, root, *, emit, task_name='', verbose=False, run_id=None):
+        super().__init__(root, run_id=run_id)
         self._emit = emit
         self._verbose = verbose
         self._evidence = {}

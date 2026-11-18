@@ -1,7 +1,7 @@
 """Shared console dataclasses, state constants, and atomic JSON helpers."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 import json
 import os
@@ -111,6 +111,12 @@ class DeviceConfig:
         )
 
 
+@dataclass(slots=True)
+class _QueueItemPayload:
+    options: dict[str, Any]
+    result: dict[str, Any] | None
+
+
 @dataclass
 class QueueItem:
     id: str
@@ -139,7 +145,13 @@ class QueueItem:
     progress_target: int | None = None  # confirmed count denominator, independent of requested times
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        state = vars(self)
+        if type(self) is not QueueItem or state.keys() != _QUEUE_ITEM_FIELDS:
+            return asdict(self)
+        # The remaining fields are immutable scalars. Recursively copy the payloads for callers.
+        if type(self.options) is dict and not self.options and self.result is None:
+            return {**state, 'options': {}}
+        return {**state, **asdict(_QueueItemPayload(self.options, self.result))}
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> QueueItem:
@@ -172,6 +184,9 @@ class QueueItem:
             rounds=int(raw.get('rounds') or 0),
             plan_index=int(raw.get('plan_index', -1)),
         )
+
+
+_QUEUE_ITEM_FIELDS = frozenset(member.name for member in fields(QueueItem))
 
 
 @dataclass
