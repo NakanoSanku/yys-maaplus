@@ -1,11 +1,12 @@
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from maaplus import CONTINUE, NavigationState
+from maaplus import CONTINUE
 from ..decisions import choose_digui, daily_target
 from ..navigation import Scene
 from ..steps import apply, boxes, Outcome, share, stable, wait_for
 from ..ui import any_hit, click, locator
 from ..ui.digui import CARDS, marker
-from .common import Flow, navigate, Status
+from .common import CountedHandler, HandlerRun, navigate, Status
 from .dungeon import challenge, fight, lock
 
 
@@ -108,69 +109,89 @@ def difficulty(s, extreme):
         yield from s.sleep(800)
 
 
-# ── 任务脚本 ────────────────────────────────────────────────────
+# ── 任务处理器 ─────────────────────────────────────────────────
 
 def challenge_hour():
     return datetime.now(timezone(timedelta(hours=8))).hour >= 6
 
 
-class DiguiFlow(Flow):
-    @property
-    def completed(self):
-        return self.result.details.get('completed', 0) if self.result else 0
+@dataclass
+class DiguiRun(HandlerRun):
+    remaining: int = 0
+    target: int = 0
+    selection: Selection | None = None
+    card_index: int | None = None
+    completed: int = 0
+    attacks: int = 0
+    retries: int = 0
+    preset_done: bool = False
+    shared: bool = False
+    failure: str = ''
 
-    def run(self, s):
-        self.result = None
+
+class DiguiHandler(CountedHandler):
+    run_type = DiguiRun
+
+    def start(self, s, run):
         if not challenge_hour():
             return self.finish(Status.SKIPPED, '地域鬼王 06:00–24:00 only', completed=0)
         config = self.settings
-        remaining = yield from available(s)
-        target = daily_target(config.times, remaining)
-        selection = Selection(config.extreme)
-        count = 0
-        attacks = 0
-        preset_done = not config.preset_enabled
-        shared = False
-        reason = ''
-        failed = False
-        while count < target and remaining > 0:
-            chosen = yield from self.select(s, selection)
-            if chosen is None:
-                reason = 'No challenge card after five selection passes'
-                failed = True
-                break
-            page, index = chosen
-            yield from difficulty(s, config.extreme)
-            if not preset_done:
-                yield from apply(s, config.preset)
-                preset_done = True
-            yield from lock(s, '地域鬼王', ('地鬼解锁',), ('地鬼上锁',), config.wait_timeout_ms)
-            for retry in range(config.failure_retries + 1):
-                s.tick.state['battle_attacks'] = attacks
-                result = yield from fight(s, config,
-                    page=lambda tick: any_hit(tick, 'digui_challenge', ('地鬼挑战按钮', '地鬼上锁')),
-                    start=lambda session: challenge(session, '地域鬼王', ('地鬼挑战按钮',)),
-                    success=('通用达摩奖励',), max_misses=3)
-                attacks += int(result.entered)
-                if result.outcome is Outcome.SUCCESS:
-                    count += 1
-                    if config.share_reward and not shared:
-                        shared = yield from share(s, '地域鬼王', '分享战绩', config.wait_timeout_ms)
-                    break
-                if result.outcome is not Outcome.FAILURE or retry == config.failure_retries:
-                    reason = result.reason or 'failure retry limit reached'
-                    failed = True
-                    break
-            yield from navigate(s, self.navigator, Scene.DIGUI, config.wait_timeout_ms)
-            if failed or count >= target:
-                break
-            old_remaining = remaining
-            remaining = yield from available(s)
-            if remaining >= old_remaining:
-                selection.rejected.add(index)
-        yield from navigate(s, self.navigator, Scene.COURTYARD, config.wait_timeout_ms)
-        return self.finish(Status.FAILED if failed else Status.COMPLETED, reason,
-                           completed=count, attacks=attacks, remaining=remaining, target=target)
+        run.remaining = yield from available(s)
+        run.target = daily_target(config.times, run.remaining)
+        run.selection = Selection(config.extreme)
+        return self.prepare_challenge
+
+    def prepare_challenge(self, s, run):
+        if run.completed >= run.target or run.remaining <= 0:
+            return self.cleanup
+        config = self.settings
+        chosen = yield from self.select(s, run.selection)
+        if chosen is None:
+            run.failure = 'No challenge card after five selection passes'
+            return self.cleanup
+        _, run.card_index = chosen
+        yield from difficulty(s, config.extreme)
+        if config.preset_enabled and not run.preset_done:
+            yield from apply(s, config.preset)
+            run.preset_done = True
+        yield from lock(s, '地域鬼王', ('地鬼解锁',), ('地鬼上锁',), config.wait_timeout_ms)
+        run.retries = 0
+        return self.battle
+
+    def battle(self, s, run):
+        config = self.settings
+        s.tick.state['battle_attacks'] = run.attacks
+        result = yield from fight(s, config,
+            page=lambda tick: any_hit(tick, 'digui_challenge', ('地鬼挑战按钮', '地鬼上锁')),
+            start=lambda session: challenge(session, '地域鬼王', ('地鬼挑战按钮',)),
+            success=('通用达摩奖励',), max_misses=3)
+        run.attacks += int(result.entered)
+        if result.outcome is Outcome.SUCCESS:
+            run.completed += 1
+            if config.share_reward and not run.shared:
+                run.shared = yield from share(s, '地域鬼王', '分享战绩', config.wait_timeout_ms)
+        elif result.outcome is Outcome.FAILURE and run.retries < config.failure_retries:
+            run.retries += 1
+            return self.battle
+        else:
+            run.failure = result.reason or 'failure retry limit reached'
+        return self.refresh_cards
+
+    def refresh_cards(self, s, run):
+        yield from navigate(s, self.navigator, Scene.DIGUI, self.settings.wait_timeout_ms)
+        if run.failure or run.completed >= run.target:
+            return self.cleanup
+        old_remaining = run.remaining
+        run.remaining = yield from available(s)
+        if run.remaining >= old_remaining:
+            run.selection.rejected.add(run.card_index)
+        return self.prepare_challenge
+
+    def cleanup(self, s, run):
+        yield from navigate(s, self.navigator, Scene.COURTYARD, self.settings.wait_timeout_ms)
+        return self.finish(Status.FAILED if run.failure else Status.COMPLETED, run.failure,
+                           completed=run.completed, attacks=run.attacks,
+                           remaining=run.remaining, target=run.target)
 
     def select(self, s, selection):
         for _ in range(5):

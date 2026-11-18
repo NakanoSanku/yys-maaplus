@@ -1,8 +1,9 @@
 """Task-local policies, state and execution for shop."""
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from datetime import datetime, timezone, timedelta
 from maaplus import CONTINUE
-from yys.flows.common import Flow, Status, navigate, press
+from yys.handlers.common import Handler, HandlerRun, navigate, press
 from yys.navigation import Scene
 from yys.persistence import Journal
 from yys.steps import now
@@ -38,51 +39,70 @@ def choose(visible, *, selected_all=False, submitted=False):
     return PurchaseAction.WAIT
 
 
-class GiftFlow(Flow):
-    def run(self, s):
+class GiftHandler(Handler):
+    def start(self, s, run):
         if s.tick.match(locator('shop_gifts', '商店日常')):
             yield from press(s, 'shop_gifts', '商店日常')
         yield from s.sleep(1500)
+        return self.claim
+
+    def claim(self, s, run):
         available = bool(s.tick.match(locator('shop_gifts', '免费礼包')))
         if available:
             yield from press(s, 'shop_gifts', '免费礼包')
             yield from press(s, 'reward_dialog', '商店购买_获得奖励')
             yield from press(s, 'shop_gifts', '每日礼包')
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        self.finish(Status.COMPLETED,
-                    'login gift processed', available=available)
+        return self.finish(reason='login gift processed', available=available)
 
 
-class WeeklyShopFlow(Flow):
+@dataclass
+class WeeklyShopRun(HandlerRun):
+    page_index: int = 0
+    product_index: int = 0
+    products: list[dict] = field(default_factory=list)
+
+
+class WeeklyShopHandler(Handler):
+    run_type = WeeklyShopRun
+
     def __init__(self, settings, navigator, journal=None):
         super().__init__(settings, navigator)
         self.journal = journal or Journal('purchases')
 
-    def run(self, s):
-        results = []
-        for page in self.settings.pages:
-            target = Scene.MERIT_SHOP if page == '功勋商店' else Scene.WEEKLY_SHOP
-            yield from navigate(s, self.navigator, target)
-            if page != '功勋商店':
-                yield from press(s, '每周商店', page)
-                yield from s.sleep(1200)
-            for product in PRODUCTS[page]:
-                found = bool(s.tick.match(locator('每周商店', product)))
-                scroll_limit = 3 if page == '特殊' else 4 if page == '功勋商店' else 0
-                for _ in range(scroll_limit):
-                    if found:
-                        break
-                    s.tick.swipe([(600, 560), (600, 180)], duration=650)
-                    yield CONTINUE
-                    yield from s.sleep(1000)
-                    found = bool(s.tick.match(locator('每周商店', product)))
-                if not found:
-                    results.append({'page': page, 'product': product, 'status': 'missing'})
-                    continue
-                result = yield from self.purchase(s, page, product)
-                results.append({'page': page, 'product': product, 'status': result})
-        yield from navigate(s, self.navigator, Scene.COURTYARD)
-        self.finish(reason='weekly products processed', products=results)
+    def start(self, s, run):
+        if run.page_index == len(self.settings.pages):
+            yield from navigate(s, self.navigator, Scene.COURTYARD)
+            return self.finish(reason='weekly products processed', products=run.products)
+        page = self.settings.pages[run.page_index]
+        target = Scene.MERIT_SHOP if page == '功勋商店' else Scene.WEEKLY_SHOP
+        yield from navigate(s, self.navigator, target)
+        if page != '功勋商店':
+            yield from press(s, '每周商店', page)
+            yield from s.sleep(1200)
+        run.product_index = 0
+        return self.process_product
+
+    def process_product(self, s, run):
+        page = self.settings.pages[run.page_index]
+        products = PRODUCTS[page]
+        product = products[run.product_index]
+        found = bool(s.tick.match(locator('每周商店', product)))
+        scroll_limit = 3 if page == '特殊' else 4 if page == '功勋商店' else 0
+        for _ in range(scroll_limit):
+            if found:
+                break
+            s.tick.swipe([(600, 560), (600, 180)], duration=650)
+            yield CONTINUE
+            yield from s.sleep(1000)
+            found = bool(s.tick.match(locator('每周商店', product)))
+        result = (yield from self.purchase(s, page, product)) if found else 'missing'
+        run.products.append({'page': page, 'product': product, 'status': result})
+        run.product_index += 1
+        if run.product_index == len(products):
+            run.page_index += 1
+            return self.start
+        return self.process_product
 
     def purchase(self, s, page, product):
         day = datetime.now(timezone(timedelta(hours=8))).date().isoformat()

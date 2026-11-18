@@ -1,4 +1,4 @@
-"""Plain-language per-task metadata derived strictly from handlers, flows, and docs/LIVE_TEST.md."""
+"""Plain-language per-task metadata derived from handlers and docs/LIVE_TEST.md."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass

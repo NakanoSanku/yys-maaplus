@@ -67,8 +67,8 @@ def test_raid_keeps_attacking_past_old_caps_until_target_wins(key, fake_clock):
 
 @pytest.mark.parametrize('kind', ['fragment', 'secret'])
 def test_bounty_repeats_same_target_past_old_per_target_and_session_caps(kind, fake_clock, monkeypatch):
-    from yys.flows.bounty import BountyCard
-    from yys.flows.bounty import BountyFlow
+    from yys.handlers.bounty import BountyCard
+    from yys.handlers.bounty import BountyHandler
     from yys.steps import Outcome
 
     def navigate(*args, **kwargs):
@@ -78,13 +78,13 @@ def test_bounty_repeats_same_target_past_old_per_target_and_session_caps(kind, f
         yield CONTINUE
         return Outcome.SUCCESS
 
-    monkeypatch.setattr('yys.flows.bounty.navigate', navigate)
-    monkeypatch.setattr('yys.flows.bounty.fight', fight)
-    monkeypatch.setattr('yys.flows.bounty.cards', lambda tick: [BountyCard(300, (200, 200, 80, 120))])
-    monkeypatch.setattr('yys.flows.bounty.destination', lambda tick: (kind, (10, 20, 30, 40)))
+    monkeypatch.setattr('yys.handlers.bounty.navigate', navigate)
+    monkeypatch.setattr('yys.handlers.bounty.fight', fight)
+    monkeypatch.setattr('yys.handlers.bounty.cards', lambda tick: [BountyCard(300, (200, 200, 80, 120))])
+    monkeypatch.setattr('yys.handlers.bounty.destination', lambda tick: (kind, (10, 20, 30, 40)))
     device = FakeDevice([Frame('panel', evidence(('悬赏封印', '发现地点')))], 'panel', fake_clock)
     with App.from_runtime(device) as app:
-        handler = BountyFlow(replace(Settings().bounty, times=8), None)
+        handler = BountyHandler(replace(Settings().bounty, times=8), None)
         app.task('bounty', handler).submit()
         app.run(interval=0, raise_on_failure=True)
     assert handler.last_run.completed == handler.last_run.attacks == 8
@@ -92,7 +92,7 @@ def test_bounty_repeats_same_target_past_old_per_target_and_session_caps(kind, f
 
 def test_old_daily_read_only_result_does_not_skip_actual_gift_claim(fake_clock, tmp_path):
     from yys.daily import DailyQueue
-    from yys.flows.shop import GiftFlow
+    from yys.handlers.shop import GiftHandler
     from yys.navigation import create_navigator
     from yys.persistence import Journal
 
@@ -108,7 +108,7 @@ def test_old_daily_read_only_result_does_not_skip_actual_gift_claim(fake_clock, 
               Frame('home', evidence(('庭院灯笼', '加成')))]
     device = FakeDevice(frames, 'gift', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handler = GiftFlow(settings.shop, app.navigator)
+        handler = GiftHandler(settings.shop, app.navigator)
         task = app.task('shop', handler)
         state = DailyQueue(config, journal).run(app, {'shop': (task, handler)}, interval=0, day='2026-11-16')
         assert state['results']['shop']['status'] == 'completed'

@@ -4,7 +4,7 @@ Off (the default), only an already shown reward summary is dismissed: 一键完�
 每日首抽免费 (summon), 宠物喂养 (gold/sushi) and 寮集体任务 (materials).
 """
 from maaplus import CONTINUE
-from .common import Flow, Status, navigate
+from .common import Handler, Status, navigate
 from ..navigation import Scene
 from ..steps import now
 from ..steps import step, Outcome
@@ -13,33 +13,35 @@ from ..ui import click, locator
 MAX_CANCELS = 2   # Auto.js config.取消弹窗最大次数
 
 
-class AgencyFlow(Flow):
-    def run(self, s):
+class AgencyHandler(Handler):
+    def start(self, s, run):
         pending = bool(s.tick.match(locator('reward_dialog', '领取成功界面')))
         if not pending and not self.settings.one_click:
             self.explain(s, '一键完成未开启（配置 [agency] one_click = false）：一键完成会一起做每日首抽免费、'
                             '宠物喂养、寮集体任务，默认不点；直接返回庭院')
             yield from navigate(s, self.navigator, Scene.COURTYARD)
-            self.finish(Status.SKIPPED, '一键完成未开启（[agency] one_click = false）')
-            return
-        if not pending:
-            self.explain(s, '旧版做法：进入「日常」页签，看到「完成」标记就点「一键完成」；之后确认框点取消'
-                            f'（最多 {MAX_CANCELS} 次），关掉签到卡片、欧皇、领取成功界面，再回庭院')
-            if not (yield from self.daily_tab(s)):
-                self.explain(s, '一直没认出「日常」页签或「一键完成」按钮，不点，返回庭院')
-                yield from navigate(s, self.navigator, Scene.COURTYARD)
-                self.finish(Status.SKIPPED, '未识别到日常页签')
-                return
-            if not (yield from self.wait_for(s, ('庭院事务完成', '领取成功界面'), 5_000)):
-                self.explain(s, '日常页签里没看到「完成」标记（今天的事务可能都做完了），不点一键完成')
-                yield from navigate(s, self.navigator, Scene.COURTYARD)
-                self.finish(Status.SKIPPED, '没有可完成的事务')
-                return
-            if not s.tick.match(locator('reward_dialog', '领取成功界面')):
-                self.explain(s, '看到「完成」标记，点「一键完成」')
-                click(s.tick, 'agency', '一键完成')
-                yield CONTINUE
-                yield from s.sleep(5000)   # Auto.js waits 5 s for the claim result
+            return self.finish(Status.SKIPPED, '一键完成未开启（[agency] one_click = false）')
+        return self.settlement if pending else self.claim
+
+    def claim(self, s, run):
+        self.explain(s, '旧版做法：进入「日常」页签，看到「完成」标记就点「一键完成」；之后确认框点取消'
+                        f'（最多 {MAX_CANCELS} 次），关掉签到卡片、欧皇、领取成功界面，再回庭院')
+        if not (yield from self.daily_tab(s)):
+            self.explain(s, '一直没认出「日常」页签或「一键完成」按钮，不点，返回庭院')
+            yield from navigate(s, self.navigator, Scene.COURTYARD)
+            return self.finish(Status.SKIPPED, '未识别到日常页签')
+        if not (yield from self.wait_for(s, ('庭院事务完成', '领取成功界面'), 5_000)):
+            self.explain(s, '日常页签里没看到「完成」标记（今天的事务可能都做完了），不点一键完成')
+            yield from navigate(s, self.navigator, Scene.COURTYARD)
+            return self.finish(Status.SKIPPED, '没有可完成的事务')
+        if not s.tick.match(locator('reward_dialog', '领取成功界面')):
+            self.explain(s, '看到「完成」标记，点「一键完成」')
+            click(s.tick, 'agency', '一键完成')
+            yield CONTINUE
+            yield from s.sleep(5000)   # Auto.js waits 5 s for the claim result
+        return self.settlement
+
+    def settlement(self, s, run):
         started = now(s.tick)
         cancels = 0
         reward = False
@@ -76,12 +78,11 @@ class AgencyFlow(Flow):
             raise TimeoutError('Agency result unknown')
         yield from navigate(s, self.navigator, Scene.COURTYARD)
         if self.settings.one_click:
-            self.finish(Status.COMPLETED, '一键完成已执行' + (f'，确认框取消 {cancels} 次' if cancels else ''),
-                        reward_seen=reward, cancels=cancels)
-        else:
-            self.finish(Status.SKIPPED if cancels else Status.COMPLETED,
-                        'experience extraction cancelled' if cancels else 'existing reward summary dismissed',
-                        reward_seen=reward)
+            return self.finish(Status.COMPLETED, '一键完成已执行' + (f'，确认框取消 {cancels} 次' if cancels else ''),
+                               reward_seen=reward, cancels=cancels)
+        return self.finish(Status.SKIPPED if cancels else Status.COMPLETED,
+                           'experience extraction cancelled' if cancels else 'existing reward summary dismissed',
+                           reward_seen=reward)
 
     def daily_tab(self, s):
         """Auto.js selectDailyPage: click 日常未点击 until 一键完成 shows."""

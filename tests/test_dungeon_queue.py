@@ -59,7 +59,7 @@ def test_scroll_random_rest_runs_as_guarded_app_script(fake_clock):
 
 
 def test_daily_digui_no_slots_is_real_flow_and_journal_resume(fake_clock, monkeypatch, tmp_path):
-    monkeypatch.setattr('yys.flows.digui.challenge_hour',lambda: True)
+    monkeypatch.setattr('yys.handlers.digui.challenge_hour',lambda: True)
     home = evidence(('地域鬼王','筛选'), ('地域鬼王','今日挑战'))
     frames = [Frame('home',home,'empty'), Frame('empty',home,after_captures=(12,'exit')),
               Frame('exit',evidence(('地域鬼王','筛选'), ('地域鬼王','返回庭院')),'courtyard'),

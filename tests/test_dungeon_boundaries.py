@@ -2,8 +2,8 @@ from dataclasses import replace
 from maaplus import App, DONE, script
 from yys.settings import Settings
 from yys.steps import transition
-from yys.flows.dungeon import fight
-from yys.flows.dungeon import challenge
+from yys.handlers.dungeon import fight
+from yys.handlers.dungeon import challenge
 from yys.steps import Outcome
 from yys.ui import locator, any_hit
 from yys.guards import register_guards

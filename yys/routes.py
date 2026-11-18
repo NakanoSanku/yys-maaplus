@@ -1,7 +1,7 @@
 """导航路线：每日（庭院、商店、寄养、结界）、副本（秘闻、英杰、契灵）和组队房间的场景与连线。"""
 
 from .decisions import qiling_map, steady_box
-from .flows.shop import PRODUCTS
+from .handlers.shop import PRODUCTS
 from .navigation import Scene
 from .steps import boxes, now, region_box
 from .ui import any_hit, click, click_any, GROUPS, locator
@@ -204,7 +204,7 @@ def contract_entry(tick, target):
 
     Searching (探查) spends 体力 and belongs to the qiling flow, never to navigation.
     """
-    from .flows.qiling import TARGET_REGIONS, target_count
+    from .handlers.qiling import TARGET_REGIONS, target_count
     in_heian, index = qiling_map(target)
     state = tick.state.setdefault('contract_entry', {})
     if not in_heian or now(tick) < state.get('next', 0):

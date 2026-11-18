@@ -2,12 +2,12 @@ from dataclasses import replace
 import pytest
 from maaplus import App, DONE, script
 from yys.settings import Settings
-from yys.flows.team import invite_recent
-from yys.flows.qiling import create
-from yys.flows.qiling import Invite
+from yys.handlers.team import invite_recent
+from yys.handlers.qiling import create
+from yys.handlers.qiling import Invite
 from yys.navigation import create_navigator, Scene
 from yys.guards import register_guards
-from yys.flows.common import navigate
+from yys.handlers.common import navigate
 from .fakes import Frame, FakeDevice, evidence
 
 

@@ -239,11 +239,11 @@ class DeviceWorker:
                 item.completed = int(getattr(handler, 'completed', 0) or 0)
                 if result is not None and hasattr(result, 'json'):
                     item.result = result.json()
-                flow_failed = getattr(getattr(result, 'status', None), 'name', '') == 'FAILED'
+                task_failed = getattr(getattr(result, 'status', None), 'name', '') == 'FAILED'
                 if failure is not None:
                     item.status, item.error = 'failed', str(failure.error)
-                elif flow_failed:
-                    item.status, item.error = 'failed', getattr(result, 'reason', '') or 'flow failed'
+                elif task_failed:
+                    item.status, item.error = 'failed', getattr(result, 'reason', '') or 'task failed'
                 elif status is TaskStatus.CANCELLED:
                     item.status, item.error = 'cancelled', 'stopped by user'
                 else:
@@ -698,10 +698,10 @@ class DeviceWorker:
                     if result_obj is not None and hasattr(result_obj, 'json'):
                         with self._lock:
                             item.result = result_obj.json()
-                        from ..flows.common import Status
+                        from ..handlers.common import Status
 
                         if getattr(result_obj, 'status', None) is Status.FAILED:
-                            raise RuntimeError(getattr(result_obj, 'reason', '') or 'flow failed')
+                            raise RuntimeError(getattr(result_obj, 'reason', '') or 'task failed')
 
                 with self._lock:
                     if self._skip_requested:

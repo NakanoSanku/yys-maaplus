@@ -140,7 +140,7 @@ def main(argv=None):
         if args.command == 'schedule' and args.max_duration is not None and args.max_duration <= 0:
             raise ValueError('--max-duration must be positive')
         if spec.key in ('daily', 'signin', 'agency', 'mail', 'shop', 'weekly_shop', 'foster', 'share', 'flower', 'bond') and args.times not in (None, 1):
-            raise ValueError('Non-battle flows execute once')
+            raise ValueError('Non-battle tasks execute once')
         if args.times is not None and args.times < 1:
             raise ValueError('--times 必须为正整数')
         require_cli_approval(args.config, settings, spec.key, confirmed=args.confirm_risky)
@@ -191,7 +191,7 @@ def main(argv=None):
                 from .diagnostics import install_live_observer
                 install_live_observer(app, spec)
             if args.command == 'schedule':
-                from .flows.foster import schedule as run_schedule
+                from .handlers.foster import schedule as run_schedule
                 run_schedule(app, handle, handler, interval=settings.device.interval_ms,
                              max_duration=args.max_duration * 1000 if args.max_duration else None)
             else:
@@ -200,7 +200,7 @@ def main(argv=None):
             print(f'{spec.name}: 完成 {handler.completed} 次')
             if getattr(handler, 'result', None):
                 print(json.dumps(handler.result.json(), ensure_ascii=False, indent=2))
-                from .flows.common import Status
+                from .handlers.common import Status
                 if handler.result.status is Status.FAILED:
                     raise RuntimeError(handler.result.reason)
             if spec.key in ('liudao', 'liudao_jue') and handler.last_run:

@@ -5,7 +5,7 @@ from yys.settings import Settings, DailySettings
 from yys.tasks import register_tasks
 from yys.daily import DailyQueue
 from yys.persistence import Journal
-from yys.flows.common import Status
+from yys.handlers.common import Status
 from .fakes import Frame, FakeDevice, evidence
 
 
@@ -51,6 +51,26 @@ def test_mail_reward_popup_that_appears_late_is_dismissed_before_finishing(fake_
     assert device.current == 'done' if hasattr(device, 'current') else True
 
 
+def test_mail_handler_uses_fresh_phase_state_on_resubmission(fake_clock):
+    settings = Settings()
+    frames = [Frame('mail', evidence(('领取邮箱', '一键领取')), 'confirm'),
+              Frame('confirm', evidence(('领取邮箱', '全部领取确定')), 'empty'),
+              Frame('empty', evidence(('领取邮箱', '无邮件'), ('领取邮箱', '红叉')), 'home'),
+              Frame('home', evidence(('庭院灯笼', '加成'), ('领取邮箱', '邮箱入口图片')), 'empty')]
+    device = FakeDevice(frames, 'mail', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handle, handler = register_tasks(app, settings)['mail']
+        handle.submit()
+        app.run(interval=0, raise_on_failure=True)
+        assert handler.result.details == {'claimed': True}
+
+        handle.submit()
+        app.run(interval=0, raise_on_failure=True)
+        assert handle.status is TaskStatus.DONE
+        assert handler.result.details == {'claimed': False}
+    assert [name for name, _ in device.actions] == ['mail', 'confirm', 'empty', 'home', 'empty']
+
+
 def test_daily_runs_ordinary_tasks_once_and_resumes_after_interruption(fake_clock, tmp_path):
     settings = Settings()
     device = FakeDevice([Frame('mail', evidence(('领取邮箱', '无邮件'), ('领取邮箱', '红叉')), 'done'),
@@ -78,9 +98,9 @@ def test_weekly_default_purchases_without_read_only_switch(fake_clock, tmp_path)
               Frame('shop', evidence(('商店购买', '礼包屋'), ('商店购买', '返回')), 'home'),
               Frame('home', evidence(('庭院灯笼', '加成')))]
     device = FakeDevice(frames, 'page', fake_clock)
-    from yys.flows.shop import WeeklyShopFlow
+    from yys.handlers.shop import WeeklyShopHandler
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handler = WeeklyShopFlow(config, app.navigator, Journal('shop', tmp_path))
+        handler = WeeklyShopHandler(config, app.navigator, Journal('shop', tmp_path))
         handle = app.task('shop', handler)
         handle.submit()
         app.run(interval=0, raise_on_failure=True)
@@ -122,10 +142,10 @@ def test_agency_resumes_existing_reward_without_bulk_action(fake_clock):
 
 def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_path, monkeypatch):
     settings = Settings()
-    from yys.flows.foster import FosterFlow
+    from yys.handlers.foster import FosterHandler
     from yys.persistence import FosterDeadline
     values = iter(['剩余时间1小时46分钟', '剩余时间1小时45分钟'])
-    monkeypatch.setattr('yys.flows.foster.remaining_text', lambda tick: next(values))
+    monkeypatch.setattr('yys.handlers.foster.remaining_text', lambda tick: next(values))
     frames = [Frame('foster', evidence(('寄养', '寄养界面')), 'time'),
               Frame('time', evidence(('寄养', '剩余时间')), 'foster_return'),
               Frame('foster_return', evidence(('寄养', '寄养界面')), 'barrier'),
@@ -134,7 +154,7 @@ def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_pat
               Frame('home', evidence(('庭院灯笼', '加成')))]
     device = FakeDevice(frames, 'foster', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handler = FosterFlow(settings.foster, app.navigator, FosterDeadline(tmp_path), clock=lambda: 1000)
+        handler = FosterHandler(settings.foster, app.navigator, FosterDeadline(tmp_path), clock=lambda: 1000)
         app.task('foster', handler).submit()
         app.run(interval=0, raise_on_failure=True)
         assert handler.result.status is Status.COMPLETED

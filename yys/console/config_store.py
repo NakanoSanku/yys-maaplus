@@ -65,7 +65,7 @@ def prepare_task_settings(
             raise ValueError(f'{spec.key}.page_title must be the current event title before connecting')
 
     if spec.key in NON_BATTLE_ONCE_KEYS and times not in (None, 1):
-        raise ValueError('Non-battle flows execute once')
+        raise ValueError('Non-battle tasks execute once')
     if times is not None and times < 1:
         raise ValueError('--times 必须为正整数')
 

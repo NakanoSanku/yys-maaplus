@@ -1,12 +1,13 @@
 """Task-local policies, state and execution for team."""
+from dataclasses import dataclass
 from maaplus import CONTINUE
 from yys.ui import GROUPS, click, locator, any_hit
 from yys.steps import boxes, stable, require_transition, wait_for
-from yys.flows.common import Flow, Status, navigate
+from yys.handlers.common import CountedHandler, HandlerRun, Status, navigate
 from yys.navigation import Scene
 from yys.steps import now
-from yys.flows.dungeon import fight
-from yys.flows.dungeon import challenge, lock
+from yys.handlers.dungeon import fight
+from yys.handlers.dungeon import challenge, lock
 from yys.steps import switch_buffs
 from yys.steps import Outcome
 from yys.decisions import team_ready
@@ -53,41 +54,49 @@ def ready(tick, config):
     return team_ready(config.role, config.size, challenge_visible, count, empty)
 
 
-class TeamFlow(Flow):
-    @property
-    def completed(self):
-        return self.result.details.get('completed', 0) if self.result else 0
+@dataclass
+class TeamRun(HandlerRun):
+    completed: int = 0
+    attacks: int = 0
+    failure: str = ''
 
-    def run(self, s):
-        self.result = None
+
+class TeamHandler(CountedHandler):
+    run_type = TeamRun
+
+    def start(self, s, run):
         config = self.settings
-        count = 0
-        attacks = 0
-        failed = False
-        reason = ''
         s.tick.state['team_finishing'] = False
         yield from lock(s, '副本组队', ('组队解锁',), ('组队上锁',), config.wait_timeout_ms)
         yield from switch_buffs(s, config.buffs, True, config.wait_timeout_ms)
         if config.buffs and config.role == 'leader':
             yield from s.sleep(5000)
-        while count < config.times:
-            s.tick.state['battle_attacks'] = attacks
-            if config.role == 'leader':
-                yield from self.wait_teammates(s)
-            result = yield from fight(s, config, page=room,
-                start=lambda session: challenge(session, '副本组队', CHALLENGES),
-                success=('组队专用结算',), max_misses=6, member=config.role == 'member')
-            attacks += int(result.entered)
-            if result.outcome is not Outcome.SUCCESS:
-                failed = True
-                reason = result.reason or 'battle failed'
-                break
-            count += 1
+        return self.battle
+
+    def battle(self, s, run):
+        config = self.settings
+        if run.completed >= config.times:
+            return self.cleanup
+        s.tick.state['battle_attacks'] = run.attacks
+        if config.role == 'leader':
+            yield from self.wait_teammates(s)
+        result = yield from fight(s, config, page=room,
+            start=lambda session: challenge(session, '副本组队', CHALLENGES),
+            success=('组队专用结算',), max_misses=6, member=config.role == 'member')
+        run.attacks += int(result.entered)
+        if result.outcome is not Outcome.SUCCESS:
+            run.failure = result.reason or 'battle failed'
+            return self.cleanup
+        run.completed += 1
+        return self.battle
+
+    def cleanup(self, s, run):
+        config = self.settings
         s.tick.state['team_finishing'] = True
         yield from switch_buffs(s, config.buffs, False, config.wait_timeout_ms)
         yield from navigate(s, self.navigator, Scene.EXPLORE, config.wait_timeout_ms)
-        return self.finish(Status.FAILED if failed else Status.COMPLETED, reason,
-                           completed=count, attacks=attacks, target=config.times)
+        return self.finish(Status.FAILED if run.failure else Status.COMPLETED, run.failure,
+                           completed=run.completed, attacks=run.attacks, target=config.times)
 
     def wait_teammates(self, s):
         started = now(s.tick)

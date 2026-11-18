@@ -1,10 +1,10 @@
-"""Ordered queue of ordinary App tasks, with durable per-flow outcomes."""
+"""Ordered queue of ordinary App tasks with durable outcomes."""
 
 import random
 from datetime import datetime, timedelta, timezone
 from maaplus import DONE, script, TaskStatus
 from .decisions import rest_range, rest_rounds
-from .flows.common import FlowResult, Status
+from .handlers.common import HandlerResult, Status
 from .persistence import Journal
 
 
@@ -47,17 +47,17 @@ class DailyQueue:
                 result = getattr(handler, 'result', None)
                 if key == 'digui' and result is not None and result.status is Status.FAILED:
                     # Auto.js continueOnFail: safely exited regional bosses do not stop daily.
-                    result = FlowResult(Status.SKIPPED, result.reason, result.details)
+                    result = HandlerResult(Status.SKIPPED, result.reason, result.details)
                 if result is None:
                     run = getattr(handler, 'last_run', None)
-                    result = FlowResult(Status.COMPLETED, 'task returned', {
+                    result = HandlerResult(Status.COMPLETED, 'task returned', {
                         'completed': handler.completed, 'attacks': getattr(run, 'attacks', 0)})
                 state['results'][key] = result.json()
                 if result.status is Status.FAILED:
                     raise RuntimeError(f'{key}: {result.reason}')
             except BaseException as error:
                 status = Status.INTERRUPTED if isinstance(error, (KeyboardInterrupt, SystemExit)) else Status.FAILED
-                state['results'][key] = FlowResult(status, str(error)).json()
+                state['results'][key] = HandlerResult(status, str(error)).json()
                 self.journal.write(state)
                 raise
             state['current'] = None

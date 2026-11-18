@@ -126,12 +126,12 @@ class DeviceSettings:
             raise ValueError('interval_ms 必须为非负整数')
 
 
-DAILY_FLOWS = ('signin', 'agency', 'share', 'bounty', 'exploration', 'digui', 'bond',
-               'flower', 'shop', 'weekly_shop', 'mail', 'illustration', 'courtyard_bonus')
+DAILY_TASK_KEYS = ('signin', 'agency', 'share', 'bounty', 'exploration', 'digui', 'bond',
+                   'flower', 'shop', 'weekly_shop', 'mail', 'illustration', 'courtyard_bonus')
 
 
 @dataclass(frozen=True)
-class FlowSettings:
+class TaskTimingSettings:
     timeout_ms: int = 180_000
     wait_timeout_ms: int = 30_000
 
@@ -142,7 +142,7 @@ class FlowSettings:
 
 
 @dataclass(frozen=True)
-class AgencySettings(FlowSettings):
+class AgencySettings(TaskTimingSettings):
     # Auto.js 庭院事务.js: 日常页签见到「完成」标记就点「一键完成」。一键完成会一起做
     # 每日首抽免费（召唤）、宠物喂养（金币/寿司）、寮集体任务（交材料）；确认框点取消（最多 2 次）。
     one_click: bool = False
@@ -154,7 +154,7 @@ class AgencySettings(FlowSettings):
 
 
 @dataclass(frozen=True)
-class BondSettings(FlowSettings):
+class BondSettings(TaskTimingSettings):
     # Auto.js 一键每日.js 吉闻祝福：好友 → 吉闻 → 一键祝福，填入祝福语并提交（会向好友发送文字）。
     blessing: bool = False
     blessing_text: str = '春风有信，花开有期'
@@ -168,7 +168,7 @@ class BondSettings(FlowSettings):
 
 
 @dataclass(frozen=True)
-class IllustrationSettings(FlowSettings):
+class IllustrationSettings(TaskTimingSettings):
     # Auto.js 领取邮箱.js: 出现「确定启用」（启用新插画）时点确认，再关掉分享/奖励界面。
     confirm_enable: bool = False
 
@@ -180,7 +180,7 @@ class IllustrationSettings(FlowSettings):
 
 @dataclass(frozen=True)
 class DailySettings:
-    order: tuple[str, ...] = DAILY_FLOWS
+    order: tuple[str, ...] = DAILY_TASK_KEYS
     signin: bool = True
     agency: bool = True
     share: bool = False
@@ -196,18 +196,18 @@ class DailySettings:
     courtyard_bonus: bool = False
 
     def __post_init__(self):
-        if not isinstance(self.order, (tuple, list)) or any(key not in DAILY_FLOWS for key in self.order):
-            raise ValueError('daily.order contains an unknown flow')
+        if not isinstance(self.order, (tuple, list)) or any(key not in DAILY_TASK_KEYS for key in self.order):
+            raise ValueError('daily.order contains an unknown task')
         if len(set(self.order)) != len(self.order):
             raise ValueError('daily.order must not contain duplicates')
         object.__setattr__(self, 'order', tuple(self.order))
-        for key in DAILY_FLOWS:
+        for key in DAILY_TASK_KEYS:
             if type(getattr(self, key)) is not bool:
                 raise ValueError(f'daily.{key} must be a boolean')
 
 
 @dataclass(frozen=True)
-class ShopSettings(FlowSettings):
+class ShopSettings(TaskTimingSettings):
     pages: tuple[str, ...] = ('特殊', '勋章', '友情页', '功勋商店')
 
     def __post_init__(self):
@@ -220,7 +220,7 @@ class ShopSettings(FlowSettings):
 
 
 @dataclass(frozen=True)
-class FosterSettings(FlowSettings):
+class FosterSettings(TaskTimingSettings):
     strategy: str = 'all_cards'
     max_pages: int = 10
     retry_seconds: int = 1800
@@ -512,14 +512,14 @@ class Settings:
     guild: RaidSettings = field(default_factory=RaidSettings)
     exploration: ExplorationSettings = field(default_factory=ExplorationSettings)
     daily: DailySettings = field(default_factory=DailySettings)
-    signin: FlowSettings = field(default_factory=FlowSettings)
+    signin: TaskTimingSettings = field(default_factory=TaskTimingSettings)
     agency: AgencySettings = field(default_factory=AgencySettings)
-    mail: FlowSettings = field(default_factory=FlowSettings)
-    share: FlowSettings = field(default_factory=FlowSettings)
+    mail: TaskTimingSettings = field(default_factory=TaskTimingSettings)
+    share: TaskTimingSettings = field(default_factory=TaskTimingSettings)
     bond: BondSettings = field(default_factory=BondSettings)
-    flower: FlowSettings = field(default_factory=FlowSettings)
+    flower: TaskTimingSettings = field(default_factory=TaskTimingSettings)
     illustration: IllustrationSettings = field(default_factory=IllustrationSettings)
-    courtyard_bonus: FlowSettings = field(default_factory=FlowSettings)
+    courtyard_bonus: TaskTimingSettings = field(default_factory=TaskTimingSettings)
     digui: DiguiSettings = field(default_factory=DiguiSettings)
     team: TeamSettings = field(default_factory=TeamSettings)
     secret: DungeonSettings = field(default_factory=DungeonSettings)

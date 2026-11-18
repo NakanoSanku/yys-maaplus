@@ -128,7 +128,7 @@ def register_tasks(app, settings, *, overrides=None):
                           navigation_max_steps=100, retries=0)
         result[spec.key] = (handle, handler)
     # submit/every/at belong to the caller; never launch unrequested work here.
-    result.update(register_flows(app, settings))
+    result.update(register_daily_tasks(app, settings))
     result.update(register_dungeon_tasks(app, settings, overrides))
     from .handlers.liudao import LiudaoHandler
     config = settings.liudao
@@ -151,23 +151,22 @@ def register_tasks(app, settings, *, overrides=None):
     return result
 
 
-def register_flows(app, settings):
-    from .flows.agency import AgencyFlow
-    from .flows.claims import MailFlow, FreeRowFlow
-    from .flows.rewards import ShareFlow, FlowerFlow, BondFlow, IllustrationFlow
-    from .flows.shop import GiftFlow, WeeklyShopFlow
-    from yys.flows.foster import FosterFlow
-    from yys.flows.bounty import BountyFlow
-    from .flows.common import UnsupportedFlow
-    types = {'agency': AgencyFlow, 'mail': MailFlow, 'share': ShareFlow,
-             'flower': FlowerFlow, 'bond': BondFlow, 'shop': GiftFlow,
-             'weekly_shop': WeeklyShopFlow, 'foster': FosterFlow, 'bounty': BountyFlow,
-             'illustration': IllustrationFlow}
+def register_daily_tasks(app, settings):
+    from .handlers.agency import AgencyHandler
+    from .handlers.claims import MailHandler, FreeRowHandler
+    from .handlers.rewards import ShareHandler, FlowerHandler, BondHandler, IllustrationHandler
+    from .handlers.shop import GiftHandler, WeeklyShopHandler
+    from yys.handlers.foster import FosterHandler
+    from yys.handlers.bounty import BountyHandler
+    types = {'agency': AgencyHandler, 'mail': MailHandler, 'share': ShareHandler,
+             'flower': FlowerHandler, 'bond': BondHandler, 'shop': GiftHandler,
+             'weekly_shop': WeeklyShopHandler, 'foster': FosterHandler, 'bounty': BountyHandler,
+             'illustration': IllustrationHandler}
     result = {}
     for spec in ROUND3_REGISTRY:
         config = getattr(settings, spec.key)
         if spec.key in ('signin', 'courtyard_bonus'):
-            handler = FreeRowFlow(config, app.navigator, spec.key)
+            handler = FreeRowHandler(config, app.navigator, spec.key)
             context = Scene.COURTYARD_AGENCY
         elif spec.key in types:
             handler = types[spec.key](config, app.navigator)
@@ -177,7 +176,7 @@ def register_flows(app, settings):
             elif spec.key == 'bond':
                 context = Scene.COURTYARD
         else:
-            raise ValueError(f'No flow implementation for {spec.key}')
+            raise ValueError(f'No handler implementation for {spec.key}')
         handle = app.task(spec.name, handler, context=context, priority=50 if spec.key == 'foster' else 10,
                           timeout=config.timeout_ms, navigation_timeout=config.wait_timeout_ms,
                           navigation_max_steps=100, retries=0)
@@ -186,18 +185,18 @@ def register_flows(app, settings):
 
 
 def register_dungeon_tasks(app, settings, overrides=None):
-    from .flows.dungeon import DungeonFlow
-    from .flows.digui import DiguiFlow
-    from yys.flows.team import TeamFlow
-    from yys.flows.qiling import QilingFlow
-    types = {'digui': DiguiFlow, 'team': TeamFlow, 'qiling': QilingFlow}
+    from .handlers.dungeon import DungeonHandler
+    from .handlers.digui import DiguiHandler
+    from yys.handlers.team import TeamHandler
+    from yys.handlers.qiling import QilingHandler
+    types = {'digui': DiguiHandler, 'team': TeamHandler, 'qiling': QilingHandler}
     result = {}
     for spec in DUNGEON_REGISTRY:
         config = getattr(settings, spec.key)
         if overrides and spec.key in overrides:
             config = replace(config, **overrides[spec.key])
         handler = (types[spec.key](config, app.navigator) if spec.key in types
-                   else DungeonFlow(config, app.navigator, spec))
+                   else DungeonHandler(config, app.navigator, spec))
         context = spec.scene
         if spec.key == 'qiling' and config.mode == 'member':
             context = None  # waits for task-scoped invitation guard, no invented entry

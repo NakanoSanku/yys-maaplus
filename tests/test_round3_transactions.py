@@ -3,9 +3,9 @@ from types import SimpleNamespace
 from datetime import datetime
 import pytest
 from maaplus import App, TaskStatus
-from yys.flows.common import FlowResult, Status
-from yys.flows.shop import WeeklyShopFlow
-from yys.flows.foster import schedule
+from yys.handlers.common import HandlerResult, Status
+from yys.handlers.shop import WeeklyShopHandler
+from yys.handlers.foster import schedule
 from yys.persistence import Journal, FosterDeadline
 from yys.navigation import create_navigator
 from yys.settings import Settings
@@ -38,7 +38,7 @@ def test_purchase_commits_only_after_reward_and_journals_before_buy(fake_clock, 
 
     device.click_area = checked
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handler = WeeklyShopFlow(config, app.navigator, journal)
+        handler = WeeklyShopHandler(config, app.navigator, journal)
         app.task('shop', handler).submit()
         app.run(interval=0, raise_on_failure=True)
         assert handler.result.details['products'][0]['status'] == 'purchased'
@@ -54,7 +54,7 @@ def test_purchase_missing_reward_retains_intent_and_does_not_repeat(fake_clock, 
     frames[3].next_click = None
     device = FakeDevice(frames, 'page', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        app.task('shop', WeeklyShopFlow(config, app.navigator, journal)).submit()
+        app.task('shop', WeeklyShopHandler(config, app.navigator, journal)).submit()
         with pytest.raises(RuntimeError, match='Purchase outcome unknown'):
             app.run(interval=0, raise_on_failure=True)
     assert list(journal.read().values()) == ['intent: outcome unknown']
@@ -69,7 +69,7 @@ def test_foster_scheduler_uses_persisted_at_then_immediate_after(tmp_path, monke
         at=lambda when: calls.append(('at', when)),
         after=lambda delay: calls.append(('after', delay)),
         cancel=lambda: calls.append(('cancel', None)), status=TaskStatus.FAILED)
-    handler = SimpleNamespace(deadline=deadline, result=FlowResult(Status.COMPLETED, 'existing foster countdown read'))
+    handler = SimpleNamespace(deadline=deadline, result=HandlerResult(Status.COMPLETED, 'existing foster countdown read'))
     app = SimpleNamespace(run=lambda **kwargs: calls.append(('run', kwargs)))
     deadline.save(time.time() + 3600, 'already fostering')
     schedule(app, handle, handler)
@@ -82,8 +82,8 @@ def test_foster_scheduler_uses_persisted_at_then_immediate_after(tmp_path, monke
 
 
 def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monkeypatch):
-    from yys.flows.foster import FosterFlow
-    from yys.flows.foster import Candidate
+    from yys.handlers.foster import FosterHandler
+    from yys.handlers.foster import Candidate
     from yys.navigation import Scene
     from yys.ui import locator
     from yys.ui.ocr import OCR
@@ -110,8 +110,8 @@ def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monke
             tick.click_area((10, 20, 30, 40))
             return NavigationState.WAITING
 
-    monkeypatch.setattr(FosterFlow, 'scan', scan)
-    monkeypatch.setattr(FosterFlow, 'select', select)
+    monkeypatch.setattr(FosterHandler, 'scan', scan)
+    monkeypatch.setattr(FosterHandler, 'select', select)
     confirm = evidence(('寄养', '结界卡确认'))
     confirm[id(OCR.cancel)] = (350, 500, 80, 30)
     confirm[id(locator('寄养', '结界卡确认'))] = (800, 500, 80, 30)
@@ -131,7 +131,7 @@ def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monke
 
     device.click_area = checked
     with App.from_runtime(device) as app:
-        handler = FosterFlow(settings.foster, Navigator(), deadline, clock=lambda: 1000)
+        handler = FosterHandler(settings.foster, Navigator(), deadline, clock=lambda: 1000)
         app.task('foster', handler).submit()
         app.run(interval=0, raise_on_failure=True)
         assert handler.result.status is Status.COMPLETED
@@ -142,12 +142,12 @@ def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monke
 
 
 def test_bounty_one_battle_duplicate_rewards_count_once(fake_clock, monkeypatch):
-    from yys.flows.bounty import BountyCard
-    from yys.flows.bounty import BountyFlow
+    from yys.handlers.bounty import BountyCard
+    from yys.handlers.bounty import BountyHandler
     settings = Settings()
     config = replace(settings.bounty, times=1)
-    monkeypatch.setattr('yys.flows.bounty.cards', lambda tick: [BountyCard(300, (200, 200, 80, 120))])
-    monkeypatch.setattr('yys.flows.bounty.destination', lambda tick: ('fragment', (10, 20, 30, 40)))
+    monkeypatch.setattr('yys.handlers.bounty.cards', lambda tick: [BountyCard(300, (200, 200, 80, 120))])
+    monkeypatch.setattr('yys.handlers.bounty.destination', lambda tick: ('fragment', (10, 20, 30, 40)))
     frames = [Frame('panel', evidence(('悬赏封印', '悬赏封印界面')), 'location'),
               Frame('location', evidence(('悬赏封印', '发现地点'), ('悬赏封印', '前往')), 'challenge'),
               Frame('challenge', evidence(('悬赏封印', '式神碎片挑战')), 'battle'),
@@ -161,7 +161,7 @@ def test_bounty_one_battle_duplicate_rewards_count_once(fake_clock, monkeypatch)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
         from yys.guards import register_guards
         register_guards(app, settings)
-        handler = BountyFlow(config, app.navigator)
+        handler = BountyHandler(config, app.navigator)
         app.task('bounty', handler).submit()
         app.run(interval=0, raise_on_failure=True)
         assert handler.last_run.attacks == handler.last_run.completed == 1

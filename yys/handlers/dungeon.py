@@ -1,4 +1,4 @@
-"""副本共用：组队战斗生命周期、挑战准备、秘闻/英杰的专用钩子和副本脚本。"""
+"""副本共用：组队战斗生命周期、挑战准备、秘闻与英杰处理器。"""
 
 from dataclasses import dataclass
 from enum import auto, Enum
@@ -21,7 +21,7 @@ from ..steps import (
     switch_buffs,
 )
 from ..ui import any_hit, click, click_any, GROUPS, locator
-from .common import Flow, navigate, Status
+from .common import CountedHandler, HandlerRun, navigate, Status
 
 
 # ── 组队战斗生命周期 ────────────────────────────────────────────
@@ -219,24 +219,25 @@ class HeroHook:
         return Hook.NONE
 
 
-# ── 副本脚本 ────────────────────────────────────────────────────
+# ── 秘闻与英杰 ─────────────────────────────────────────────────
 
-class DungeonFlow(Flow):
+@dataclass
+class DungeonRun(HandlerRun):
+    completed: int = 0
+    attacks: int = 0
+    clicks: int = 0
+    reason: str = ''
+    failed: bool = False
+
+
+class DungeonHandler(CountedHandler):
+    run_type = DungeonRun
+
     def __init__(self, settings, navigator, spec):
         super().__init__(settings, navigator)
         self.spec = spec
 
-    @property
-    def completed(self):
-        return self.result.details.get('completed', 0) if self.result else 0
-
-    def run(self, s):
-        self.result = None
-        count = 0
-        attempts = 0
-        clicks = 0
-        reason = ''
-        failed = False
+    def start(self, s, run):
         spec = self.spec
         config = self.settings
         if config.preset_enabled:
@@ -244,27 +245,36 @@ class DungeonFlow(Flow):
         yield from lock(s, spec.group, spec.unlocked, spec.locked, config.wait_timeout_ms,
                         allow_missing=spec.key == 'secret')
         yield from switch_buffs(s, config.buffs, True, config.wait_timeout_ms)
-        while count < config.times:
-            s.tick.state['battle_attacks'] = attempts
-            marking = Marking(config.mark, config.mark_position)
-            hook = SecretHook(marking) if spec.key == 'secret' else HeroHook(spec.key, config)
-            result = yield from fight(
-                s, config, page=lambda tick: any_hit(tick, spec.group, spec.challenges + spec.locked),
-                start=lambda session: challenge(session, spec.group, spec.challenges),
-                success=spec.success, hook=hook.run,
-                max_misses=4 if spec.key == 'hero_skill' else 6)
-            attempts += int(result.entered)
-            clicks += result.attempts
-            if result.outcome is Outcome.SUCCESS:
-                count += 1
-            else:
-                failed = result.outcome is Outcome.FAILURE or not hook.stop_reason
-                reason = hook.stop_reason or result.reason or 'battle failed'
-                break
-            yield from s.sleep(800)
+        return self.battle
+
+    def battle(self, s, run):
+        spec, config = self.spec, self.settings
+        if run.completed >= config.times:
+            return self.cleanup
+        s.tick.state['battle_attacks'] = run.attacks
+        marking = Marking(config.mark, config.mark_position)
+        hook = SecretHook(marking) if spec.key == 'secret' else HeroHook(spec.key, config)
+        result = yield from fight(
+            s, config, page=lambda tick: any_hit(tick, spec.group, spec.challenges + spec.locked),
+            start=lambda session: challenge(session, spec.group, spec.challenges),
+            success=spec.success, hook=hook.run,
+            max_misses=4 if spec.key == 'hero_skill' else 6)
+        run.attacks += int(result.entered)
+        run.clicks += result.attempts
+        if result.outcome is not Outcome.SUCCESS:
+            run.failed = result.outcome is Outcome.FAILURE or not hook.stop_reason
+            run.reason = hook.stop_reason or result.reason or 'battle failed'
+            return self.cleanup
+        run.completed += 1
+        yield from s.sleep(800)
+        return self.battle
+
+    def cleanup(self, s, run):
+        spec, config = self.spec, self.settings
         yield from switch_buffs(s, config.buffs, False, config.wait_timeout_ms)
-        if spec.key == 'secret' and config.share_reward and count and not failed:
+        if spec.key == 'secret' and config.share_reward and run.completed and not run.failed:
             yield from share(s, spec.group, '分享', config.wait_timeout_ms)
         yield from navigate(s, self.navigator, Scene.EXPLORE, config.wait_timeout_ms)
-        return self.finish(Status.FAILED if failed else Status.COMPLETED, reason,
-                           completed=count, attacks=attempts, challenge_clicks=clicks, target=config.times)
+        return self.finish(Status.FAILED if run.failed else Status.COMPLETED, run.reason,
+                           completed=run.completed, attacks=run.attacks, challenge_clicks=run.clicks,
+                           target=config.times)

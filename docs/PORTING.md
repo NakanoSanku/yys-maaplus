@@ -152,7 +152,7 @@ Qiling `auto_summon=true`、`intermediate_compass=true`、技能 `upgrade_skill=
 | `yys/settings.py`, `tasks.py`, `cli.py`, `diagnostics.py`, `daily.py`, `scroll.py` | ported+offline-only：严格设置/显式键、唯一注册表、命令计数、live预算/阶段证据、每日及绘卷队列 |
 | `yys/navigation.py`, `routes.py` | ported+offline-only：所有新入口/退出图边、稳定观察、受配置保护的建房导航 |
 | `yys/guards.py`, `team_guards.py` | ported+offline-only：任务专属社会弹窗全局守卫，保留原世界守卫，御魂满停止 |
-| `yys/flows/dungeon.py`, `dungeon_hooks.py`, `digui.py`, `team.py`, `qiling.py` | ported+offline-only：小脚本仅玩法选择/循环，明确共享经验/技能生命周期与各自差异 |
+| `yys/handlers/` 下的 `dungeon.py`、`digui.py`、`team.py`、`qiling.py` | ported+offline-only：处理器按阶段推进，各玩法复用单场战斗与结算逻辑 |
 | `yys/steps.py`, `dungeon_battle.py`, `dungeon_setup.py`, `digui_selection.py`, `team_invite.py`, `qiling.py`, `qiling_team.py`, `preset.py`, `marking.py`, `share_reward.py` | ported+offline-only：有界转场、稳定识别、单战计数、召唤/邀请/预设/标记等共享子流程 |
 | `yys/decisions.py`, `decisions.py`, `ui/digui.py`, `ui/__init__.py` | ported+offline-only：纯策略、几何、派生只读ROI和未验证标识清单 |
 | `yys/handlers/raid.py`, `handlers/raid.py`, `steps.py` | ported+offline-only（新增部分）：预设/标记；状态数据移出 handler，旧 auto 保级策略未改变 |
@@ -171,11 +171,11 @@ Qiling `auto_summon=true`、`intermediate_compass=true`、技能 `upgrade_skill=
 | 来源 / 子流程 | 最终状态 | 实现及未覆盖行为 |
 |---|---|---|
 | 一键每日 / getDailyRestartState / goNextDailyFlow | ported+offline-only | `daily.py` 普通 App handle 顺序队列、TOML 开关/顺序、逐项持久化结果、中国日期恢复；完成项不重复。中断的资源流程保守停止待核对，不能保证远端恰好执行一次。 |
-| 每日一签/签到 | ported+offline-only（子集）；独立入口 not ported | `flows/claims.py` 精确 OCR 免费行与同行按钮；召唤/喂养/集体任务行被拒绝。没有可证明的独立签到入口和完整抽签交互；未见到目标行会跳过。 |
-| 领取邮箱 | ported+live-verified（无可领取分支）；领取链 ported+offline-only | `flows/claims.py` 领取、确认、奖励、返回；从不已读或删除，不启用插画设置。新 mail close ROI 实机通过。 |
-| 庭院事务 | 完整批量流程 not ported（已禁用）；已有奖励关闭 ported+live-verified | `flows/agency.py` 检查/关闭现有摘要。旧 完成 标志不足以证明免费安全，事故后完全禁止一键完成；其他免费行待逐项识别，不能将事故中自动签到视作验收。 |
-| 庭院加成补给/永久勾玉卡 | ported+offline-only（免费行子集） | `FreeRowFlow` 独立任务；精确行名白名单，无 buff 切换。未识别时跳过。 |
-| 分享蓝票/截图分享 | ported+offline-only | `flows/rewards.py` 图鉴→绘卷→游戏内微信二维码、关闭、奖励、返回；不发送给联系人。已显示截图分享由奖励脚本关闭。 |
+| 每日一签/签到 | ported+offline-only（子集）；独立入口 not ported | `handlers/claims.py` 精确 OCR 免费行与同行按钮；召唤/喂养/集体任务行被拒绝。没有可证明的独立签到入口和完整抽签交互；未见到目标行会跳过。 |
+| 领取邮箱 | ported+live-verified（无可领取分支）；领取链 ported+offline-only | `handlers/claims.py` 领取、确认、奖励、返回；从不已读或删除，不启用插画设置。新 mail close ROI 实机通过。 |
+| 庭院事务 | 完整批量流程 not ported（已禁用）；已有奖励关闭 ported+live-verified | `handlers/agency.py` 检查/关闭现有摘要。旧 完成 标志不足以证明免费安全，事故后完全禁止一键完成；其他免费行待逐项识别，不能将事故中自动签到视作验收。 |
+| 庭院加成补给/永久勾玉卡 | ported+offline-only（免费行子集） | `FreeRowHandler` 独立任务；精确行名白名单，无 buff 切换。未识别时跳过。 |
+| 分享蓝票/截图分享 | ported+offline-only | `handlers/rewards.py` 图鉴→绘卷→游戏内微信二维码、关闭、奖励、返回；不发送给联系人。已显示截图分享由奖励脚本关闭。 |
 | 羁绊提升 | ported+offline-only（已有弹窗） | 独立 `bond` 任务；只处理已有奖励弹窗。 |
 | 吉闻祝福 | not ported | 旧流程填写并提交文字；no-chat 边界下未实现发送逻辑，返回明确 skipped。 |
 | 插画/下载/启用 | 已有奖励弹窗 ported+offline-only；下载/启用 not ported | `illustration` 只处理已有截图分享/奖励，启用会改设置故不点击；下载与引导弹窗无新证据。 |
@@ -184,15 +184,15 @@ Qiling `auto_summon=true`、`intermediate_compass=true`、技能 `upgrade_skill=
 | 每周商店 | ported+offline-only | 特殊/勋章/友情/功勋产品顺序，明确货币按钮、全买、购买、结果；确认前日志，结果不明不重买；只读弹窗取消有 fake-App 测试。 |
 | 每日调用探索 | ported+offline-only（队列集成）；探索小怪 ported+live-verified | 复用原注册任务。R1 删除私有 navigator，使用同一 `app.navigator`；R2 追加两次尝试/一胜，未见 BOSS/宝箱，未放宽上限。未入战退出修复仅离线回归。 |
 | 每日调用地域鬼王 | not ported（明确排除） | 独立 `digui` stub，默认关闭；启用会记录 not ported。 |
-| 悬赏发现/已持有目标/选址/领奖 | ported+offline-only | `flows/bounty.py` 多结果卡片/进度关联、碎片优先秘闻、上下滚动；`flows/bounty.py` 原生观察。实际入口未到达。 |
-| 悬赏战斗/每日调用 | ported+offline-only | `flows/bounty.py` 四状态，`flows/bounty.py` 复用准备/自动/结算，碎片每目标 2、秘闻 6，另受整个运行总进攻 cap 限制；实机 0 战。 |
+| 悬赏发现/已持有目标/选址/领奖 | ported+offline-only | `handlers/bounty.py` 多结果卡片/进度关联、碎片优先秘闻、上下滚动；`handlers/bounty.py` 原生观察。实际入口未到达。 |
+| 悬赏战斗/每日调用 | ported+offline-only | `handlers/bounty.py` 四状态，`handlers/bounty.py` 复用准备/自动/结算，碎片每目标 2、秘闻 6，另受整个运行总进攻 cap 限制；实机 0 战。 |
 | 新悬赏接受、现世/未解锁线索、完整跨视口追踪 | not ported | 只有免费接受的纯策略谓词，无运行时接受按钮路径；`owned_only=false` 被拒绝。现世/线索停止，不猜退出；当前以视口+x位置记目标，不宣称旧完整追踪等价。 |
-| 寄养好友选择/放入 | ported+offline-only | `flows/foster.py` 好友/跨区列表、有界扫描、源排序和直接高收益命中、重定位并复核卡片；只读确认前取消，普通模式 intent 在确认前持久化。候补/成功分支未实机验证。 |
+| 寄养好友选择/放入 | ported+offline-only | `handlers/foster.py` 好友/跨区列表、有界扫描、源排序和直接高收益命中、重定位并复核卡片；只读确认前取消，普通模式 intent 在确认前持久化。候补/成功分支未实机验证。 |
 | 寄养失效卡/失败重新扫描 | not ported | 当前确认失败即停止；源失效卡重试尚未实现，避免重复未知结果。 |
 | 识别寄养时间 | ported+offline-only | `JOCR` 原生模型，两读严格解析/差值检查；合成中文图原生识别测试通过，无实机倒计时图。 |
 | fosterScheduler | ported+offline-only | `handle.at()` / `after()` 和 `.maaplus/state/foster.json` UTC 截止时间；重启保留，进程运行期间调度，无自建线程/系统计划任务。 |
 
-MaaPlus 支持这些普通任务、队列和 timer，不需要巨型 handler 或框架修改。所有内部退出/重定位使用 App 的共享 GraphNavigator。`Flow` 对绑定的生成器方法调用原生 `script(self.run)`，保留原生等待、超时、guards 与 tick 图像缓存。小纯决策模块离线测试，购买/寄养确认和日程有持久化回归。所有旧引用项目保持只读；无提交。
+普通任务、队列和定时调度使用 MaaPlus API。任务阶段保存在当前执行的 `tick.state`，阶段内复用 MaaPlus 的等待、超时、守卫和截图缓存。退出及重定位复用 App 的导航图。纯决策、购买和寄养确认以及日程持久化均有离线回归测试。
 
 ## Round 2 — 2026-11-12
 
@@ -300,15 +300,15 @@ Fixture 原 140 PNG / 172.49 MiB 降为 30 张实际断言的标注 PNG / 16.80 
 | 旧文件 | 新模块 / 计划 |
 |---|---|
 | `src/yys/LBS现世.js` | ported+offline-only: round5/* + handlers/activities.py；边界见Round 5 Deviations |
-| `src/yys/一键每日.js` | ported+offline-only: yys/daily.py + flows/*；普通 App 任务顺序队列、逐项结果、恢复；各子流程限制见 Round 3 表 |
+| `src/yys/一键每日.js` | ported+offline-only: yys/daily.py + handlers/*；普通 App 任务顺序队列、逐项结果、恢复；各子流程限制见 Round 3 表 |
 | `src/yys/一键绘卷.js` | ported+offline-only: scroll.py，复用探索/个突/寮突 App tasks；YOLO/自动贪吃鬼/被顶重放未移植 |
 | `src/yys/业原火.js` | ported+live-verified（有限路径）: yys/handlers/battle.py (sougenbi) |
 | `src/yys/个突新.js` | ported+live-verified（有限路径）: yys/handlers/raid.py + state.py |
 | `src/yys/六道椒图.js` | ported+live-verified（5局「极」）：yys/liudao/* + handlers/liudao.py；未验证分支见LIVE_TEST |
 | `src/yys/六道觉.js` | ported+offline-only: handlers/liudao_jue.py + liudao/jue_{state,screens}.py + handlers/liudao_jue.py；实际金币/技能读数失败停止；寄养/卡住重启未移植 |
 | `src/yys/单人战斗.js` | ported+live-verified（有限路径）: yys/handlers/battle.py + yys/tasks.py (solo) |
-| `src/yys/地域鬼王.js` | ported+offline-only: flows/digui.py + ui/digui.py；daily 默认启用，边界见 Deviations |
-| `src/yys/契灵.js` | ported+offline-only: flows/qiling.py + qiling_team.py；单人/队长/队友、召唤、捕获；插队未移植 |
+| `src/yys/地域鬼王.js` | ported+offline-only: handlers/digui.py + ui/digui.py；daily 默认启用，边界见 Deviations |
+| `src/yys/契灵.js` | ported+offline-only: handlers/qiling.py；单人/队长/队友、召唤、捕获；插队未移植 |
 | `src/yys/寮突.js` | ported+live-verified（有限路径）: yys/handlers/raid.py:guild + handlers/raid.py（独立八格视口） |
 | `src/yys/对弈竞猜.js` | not ported (external network + betting; user decision) |
 | `src/yys/御灵.js` | ported+live-verified（有限路径）: yys/handlers/battle.py (spirit) |
@@ -322,11 +322,11 @@ Fixture 原 140 PNG / 172.49 MiB 降为 30 张实际断言的标注 PNG / 16.80 
 | `src/yys/测试.js` | not ported（旧临时调试入口不迁移） |
 | `src/yys/狭间暗域.js` | ported+offline-only: handlers/dark_domain.py（规则、状态和执行）；默认12实际进攻预算，6/4/2配额和可选蛇魔 |
 | `src/yys/百鬼夜行.js` | ported+offline-only: round5/* + handlers/activities.py；边界见Round 5 Deviations |
-| `src/yys/秘闻副本.js` | ported+offline-only: flows/dungeon.py + dungeon_hooks.py；挑战、剧情、标记、预设、可选分享 |
-| `src/yys/组队战斗.js` | ported+offline-only: flows/team.py + routes.py + flows/team.py + team_guards.py；清理御魂未移植 |
+| `src/yys/秘闻副本.js` | ported+offline-only: handlers/dungeon.py；挑战、剧情、标记、预设、可选分享 |
+| `src/yys/组队战斗.js` | ported+offline-only: handlers/team.py + routes.py + guards.py；清理御魂未移植 |
 | `src/yys/自动道馆.js` | ported+offline-only: round5/* + handlers/activities.py；边界见Round 5 Deviations |
-| `src/yys/英杰技能本.js` | ported+offline-only: flows/dungeon.py + dungeon_hooks.py；升级/重置默认开启；清理御魂未移植 |
-| `src/yys/英杰经验本.js` | ported+offline-only: flows/dungeon.py + dungeon_hooks.py；清理御魂、寄养插队未移植 |
+| `src/yys/英杰技能本.js` | ported+offline-only: handlers/dungeon.py；升级/重置默认开启；清理御魂未移植 |
+| `src/yys/英杰经验本.js` | ported+offline-only: handlers/dungeon.py；清理御魂、寄养插队未移植 |
 | `src/yys/觉醒副本.js` | ported+live-verified（有限路径）: yys/handlers/battle.py (awakening) |
 | `src/yys/超鬼王.js` | ported+offline-only: round5/* + handlers/activities.py；边界见Round 5 Deviations |
 | `src/yys/黄金之河.js` | ported+offline-only: round5/*；disabled by default，活动专用/可能过期 |
@@ -335,25 +335,25 @@ Fixture 原 140 PNG / 172.49 MiB 降为 30 张实际断言的标注 PNG / 16.80 
 | `src/tasks/刷新庭院位置.js` | not ported（源借进出寮刷新位置；尚无必要证据，不盲目导航） |
 | `src/tasks/加成开关.js` | ported+offline-only: yys/steps.py |
 | `src/tasks/加成管理.js` | ported+offline-only: yys/steps.py |
-| `src/tasks/商店购买.js` | ported+offline-only: flows/shop.py:GiftFlow（源是登录礼包）；运行时直接领取免费礼包；未进入实机商店 |
+| `src/tasks/商店购买.js` | ported+offline-only: handlers/shop.py:GiftHandler（源是登录礼包）；运行时直接领取免费礼包；未进入实机商店 |
 | `src/tasks/奉纳御魂.js` | not ported（消耗资产的清理流程未实现） |
-| `src/tasks/寄养.js` | ported+offline-only: flows/foster.py；好友/跨区扫描、排序、放入、持久化；失效卡重扫未移植，实机未进入 |
+| `src/tasks/寄养.js` | ported+offline-only: handlers/foster.py；好友/跨区扫描、排序、放入、持久化；失效卡重扫未移植，实机未进入 |
 | `src/tasks/庭院事务.js` | not ported（完整批量完成被禁用：Round 3 导致禁止的召唤/喂养）；检查/关闭现有奖励已 live-verified，独立免费行只 offline-only |
 | `src/tasks/御魂副本清御魂.js` | not ported（同上；不执行奉纳） |
 | `src/tasks/悬赏协作.js` | ported+offline-only: yys/guards.py:invitation_guard（无推送） |
-| `src/tasks/悬赏封印.js` | ported+offline-only（已持有勾玉悬赏发现/选址/碎片和秘闻战斗子集）：flows/bounty.py（发现、选址和执行）；新接受/现世/线索未移植 |
+| `src/tasks/悬赏封印.js` | ported+offline-only（已持有勾玉悬赏发现/选址/碎片和秘闻战斗子集）：handlers/bounty.py（发现、选址和执行）；新接受/现世/线索未移植 |
 | `src/tasks/手动清理御魂.js` | not ported（独立清理玩法不在三轮范围） |
 | `src/tasks/抽厕纸.js` | not ported（召唤不在授权范围） |
 | `src/tasks/探索添加狗粮.js` | ported+offline-only（核心 helper）: yys/handlers/exploration.py（默认关闭，仅离线测试） |
 | `src/tasks/探索贪吃鬼.js` | ported+offline-only（核心 helper）: yys/handlers/exploration.py（进食核心离线 helper；无自动入口/清仓触发） |
 | `src/tasks/检测在庭院.js` | ported+live-verified（有限路径）: yys/navigation.py（灯笼识别） |
-| `src/tasks/每周商店.js` | ported+offline-only: flows/shop.py:WeeklyShopFlow + flows/shop.py；购买意图日志防重复；未实机打开弹窗 |
+| `src/tasks/每周商店.js` | ported+offline-only: handlers/shop.py:WeeklyShopHandler；购买意图日志防重复；未实机打开弹窗 |
 | `src/tasks/清理御魂.js` | not ported（本轮御魂满停止；自动清理不在三轮玩法范围内，需独立策略） |
 | `src/tasks/监听游戏异常.js` | ported+offline-only: yys/guards.py（去除通知推送） |
 | `src/tasks/结算.js` | ported+live-verified（有限路径）: yys/steps.py |
 | `src/tasks/自动战斗.js` | ported+offline-only: yys/steps.py:auto_battle_step |
 | `src/tasks/血条标记.js` | ported+offline-only: decisions.py + steps.py；三次有界尝试、稳定坐标后点击 |
-| `src/tasks/识别寄养时间.js` | ported+offline-only: ui/ocr.py + flows/foster.py（原生 OCR 两读、差值检查、+1 分钟、最多 6 小时） |
+| `src/tasks/识别寄养时间.js` | ported+offline-only: ui/ocr.py + handlers/foster.py（原生 OCR 两读、差值检查、+1 分钟、最多 6 小时） |
 | `src/tasks/进入突破界面.js` | ported+live-verified（有限路径）: yys/navigation.py（探索入口及个人/阴阳寮标签） |
 | `src/tasks/退出战斗界面.js` | not ported（通用旧入口未移植；个突故意失败 helper 仅 offline-only） |
 | `src/tasks/退出粉色叉界面.js` | not ported（不采用无上下文泛用关闭；已知弹窗有具名图导航） |
@@ -407,7 +407,7 @@ Fixture 原 140 PNG / 172.49 MiB 降为 30 张实际断言的标注 PNG / 16.80 
 | `src/config/领取邮箱.json` | [courtyard](../yys/ui/screens/courtyard/courtyard.py)、[illustration_enable](../yys/ui/screens/daily/illustration_enable.py)、[mail](../yys/ui/screens/mail/mail.py)、[mail_claim_confirm](../yys/ui/screens/mail/mail_claim_confirm.py)、[mail_delete_confirm](../yys/ui/screens/mail/mail_delete_confirm.py)、[reward_dialog](../yys/ui/screens/common/reward_dialog.py)、[share](../yys/ui/screens/daily/share.py)（按画面拆分；玩法范围不变） |
 | `src/core/actions.js` | yys/bootstrap.py + 原生 Tick actions |
 | `src/core/appLauncher.js` | yys/guards.py（原生 app lifecycle） |
-| `src/core/fosterScheduler.js` | ported+offline-only: flows/foster.py:schedule，handle.at()/after() + persistence.FosterDeadline |
+| `src/core/fosterScheduler.js` | ported+offline-only: handlers/foster.py:schedule，handle.at()/after() + persistence.FosterDeadline |
 | `src/core/game.js` | 原生 locators + yys/recognition.py |
 | `src/core/gameRecovery.js` | yys/guards.py + recovery.py / INVALIDATE |
 | `src/core/kickState.js` | RecoveryGuard + settings |

@@ -13,7 +13,7 @@ from .fakes import Frame, FakeDevice, evidence
 def test_closing_the_sign_in_card_confirms_the_claim(monkeypatch):
     # Live: 每日一签 showed only the sign-in card (no 获得奖励); the flow closed it, never counted it
     # as the reward and timed out on the agency page.
-    import yys.flows.claims as claims
+    import yys.handlers.claims as claims
     from yys.steps import Outcome
     clock = [0]
     shown = ['签到界面红叉']
@@ -28,7 +28,7 @@ def test_closing_the_sign_in_card_confirms_the_claim(monkeypatch):
     monkeypatch.setattr(claims, 'step', lambda *a, **kw: Outcome.NONE)
     monkeypatch.setattr(claims, 'click', fake_click)
     navigator = SimpleNamespace(detect=lambda tick: Scene.COURTYARD_AGENCY)
-    flow = claims.FreeRowFlow(Settings().signin, navigator, 'signin')
+    flow = claims.FreeRowHandler(Settings().signin, navigator, 'signin')
     steps = 0
     for value in flow.reward(SimpleNamespace(tick=None)):
         assert value is CONTINUE
@@ -62,9 +62,9 @@ def _foster_frames(first_entry):
 @pytest.mark.parametrize('first_entry', ['flash', 'barrier'])
 def test_foster_reopens_the_panel_from_the_friends_barrier_without_reentering(fake_clock, tmp_path,
                                                                             monkeypatch, first_entry):
-    from yys.flows.foster import Candidate
-    from yys.flows.common import Status
-    from yys.flows.foster import FosterFlow
+    from yys.handlers.foster import Candidate
+    from yys.handlers.common import Status
+    from yys.handlers.foster import FosterHandler
     from yys.persistence import FosterDeadline
     settings = Settings()
     chosen = Candidate('太鼓76', 0, 0, 0)
@@ -76,11 +76,11 @@ def test_foster_reopens_the_panel_from_the_friends_barrier_without_reentering(fa
     def select(self, s, card):
         yield CONTINUE
 
-    monkeypatch.setattr(FosterFlow, 'scan', scan)
-    monkeypatch.setattr(FosterFlow, 'select', select)
+    monkeypatch.setattr(FosterHandler, 'scan', scan)
+    monkeypatch.setattr(FosterHandler, 'select', select)
     device = FakeDevice(_foster_frames(first_entry), 'foster', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handler = FosterFlow(settings.foster, app.navigator,
+        handler = FosterHandler(settings.foster, app.navigator,
                              FosterDeadline(tmp_path), clock=lambda: 1000)
         app.task('foster', handler).submit()
         app.run(interval=0, raise_on_failure=True)
@@ -93,9 +93,9 @@ def test_foster_reopens_the_panel_from_the_friends_barrier_without_reentering(fa
 
 
 def test_foster_refuses_to_reenter_from_an_unknown_page(fake_clock, tmp_path, monkeypatch):
-    from yys.flows.foster import FosterFlow
+    from yys.handlers.foster import FosterHandler
     from yys.persistence import FosterDeadline
-    from yys.flows.foster import Candidate
+    from yys.handlers.foster import Candidate
     settings = Settings()
 
     def scan(self, s):
@@ -105,15 +105,15 @@ def test_foster_refuses_to_reenter_from_an_unknown_page(fake_clock, tmp_path, mo
     def select(self, s, card):
         yield CONTINUE
 
-    monkeypatch.setattr(FosterFlow, 'scan', scan)
-    monkeypatch.setattr(FosterFlow, 'select', select)
+    monkeypatch.setattr(FosterHandler, 'scan', scan)
+    monkeypatch.setattr(FosterHandler, 'select', select)
     frames = [Frame('foster', evidence(('寄养', '寄养界面')), 'list'),
               Frame('list', evidence(('寄养', '进入结界2')), 'flash'),
               Frame('flash', evidence(('寄养', '结界好友位')), after_captures=(1, 'unknown')),
               Frame('unknown')]
     device = FakeDevice(frames, 'foster', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handler = FosterFlow(settings.foster, app.navigator,
+        handler = FosterHandler(settings.foster, app.navigator,
                              FosterDeadline(tmp_path), clock=lambda: 1000)
         app.task('foster', handler, retries=0).submit()
         app.run(interval=0, raise_on_failure=False)

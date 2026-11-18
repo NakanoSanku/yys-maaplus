@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone
 import time
 from maaplus import CONTINUE, TaskStatus
-from yys.flows.common import Flow, Status, navigate, press
+from yys.handlers.common import Handler, HandlerRun, Status, navigate, press
 from yys.navigation import Scene
 from yys.persistence import FosterDeadline
 from yys.ui import GROUPS, locator
@@ -73,13 +73,20 @@ def where(card):
     return f'{TAB_TEXT[card.tab]}第 {card.page + 1} 页第 {card.slot + 1} 个'
 
 
-class FosterFlow(Flow):
+@dataclass
+class FosterRun(HandlerRun):
+    chosen: Candidate | None = None
+
+
+class FosterHandler(Handler):
+    run_type = FosterRun
+
     def __init__(self, settings, navigator, deadline=None, clock=time.time):
         super().__init__(settings, navigator)
         self.deadline = deadline or FosterDeadline()
         self.clock = clock
 
-    def run(self, s):
+    def start(self, s, run):
         if self.deadline.read().get('reason') == 'placement intent: outcome unknown':
             raise RuntimeError('Previous foster placement outcome unknown; inspect before resuming')
         # No 智能放入: changing the account team is outside this flow's scope.
@@ -88,21 +95,25 @@ class FosterFlow(Flow):
         yield CONTINUE
         yield from s.wait_any(locator('foster_countdown', '剩余时间'), locator('guild', '进入结界2'))
         if s.tick.match(locator('foster_countdown', '剩余时间')):
-            readings = []
-            texts = []
-            for _ in range(2):
-                text = remaining_text(s.tick)
-                texts.append(text)
-                readings.append(parse_remaining(text))
-                yield from s.sleep(600)
-            due = self.clock() + delay_seconds(readings)
-            self.deadline.save(due, 'already fostering', readings=texts)
-            at = datetime.fromtimestamp(due).strftime('%m-%d %H:%M')
-            self.explain(s, f'已在寄养中，剩余时间读数 {texts}；记下到期时间 {at}，这次不做操作')
-            yield from navigate(s, self.navigator, Scene.COURTYARD)
-            self.finish(Status.COMPLETED,
-                        'existing foster countdown read', next_due=due, readings=texts)
-            return
+            return self.read_countdown
+        return self.select_card
+
+    def read_countdown(self, s, run):
+        readings = []
+        texts = []
+        for _ in range(2):
+            text = remaining_text(s.tick)
+            texts.append(text)
+            readings.append(parse_remaining(text))
+            yield from s.sleep(600)
+        due = self.clock() + delay_seconds(readings)
+        self.deadline.save(due, 'already fostering', readings=texts)
+        at = datetime.fromtimestamp(due).strftime('%m-%d %H:%M')
+        self.explain(s, f'已在寄养中，剩余时间读数 {texts}；记下到期时间 {at}，这次不做操作')
+        yield from navigate(s, self.navigator, Scene.COURTYARD)
+        return self.finish(reason='existing foster countdown read', next_due=due, readings=texts)
+
+    def select_card(self, s, run):
         strategy = STRATEGY_TEXT.get(self.settings.strategy, self.settings.strategy)
         self.explain(s, f'没有在寄养：扫描好友和跨区好友的结界卡（每类最多 {self.settings.max_pages} 页），'
                         f'策略「{strategy}」')
@@ -112,17 +123,24 @@ class FosterFlow(Flow):
             self.explain(s, f'没有可用的结界卡，{self.settings.retry_seconds // 60} 分钟后再试')
             self.deadline.save(self.clock() + self.settings.retry_seconds, 'no usable cards')
             yield from navigate(s, self.navigator, Scene.COURTYARD)
-            self.finish(Status.SKIPPED, 'no usable friend barriers')
-            return
-        chosen = ordered[0]
+            return self.finish(Status.SKIPPED, 'no usable friend barriers')
+        run.chosen = chosen = ordered[0]
         found = '、'.join(card.reward for card in candidates)
         self.explain(s, f'找到：{found}；按策略「{strategy}」选收益最高的 {chosen.reward}（{where(chosen)}）')
         yield from self.select(s, chosen)
         yield from navigate(s, self.navigator, Scene.FOSTER_FRIEND)
+        return self.confirm_placement
+
+    def confirm_placement(self, s, run):
+        chosen = run.chosen
         yield from self.open_confirmation(s)
         self.deadline.save(self.clock() + 6 * 3600, 'placement intent: outcome unknown', candidate=chosen.__dict__)
         self.explain(s, f'确认寄养到 {chosen.reward}；先记下"结果未知"，确认成功后才改为已寄养')
         yield from press(s, 'foster_placement', '结界卡确认')
+        return self.settlement
+
+    def settlement(self, s, run):
+        chosen = run.chosen
         yield from s.wait_any(locator('foster_wait_confirm', '候补确定'), locator('foster_success', '寄养成功_友'))
         if s.tick.match(locator('foster_wait_confirm', '候补确定')):
             yield from press(s, 'foster_wait_confirm', '候补确定')
@@ -131,7 +149,7 @@ class FosterFlow(Flow):
         self.deadline.save(due, 'placement confirmed', candidate=chosen.__dict__)
         self.explain(s, f'寄养成功，6 小时后（{datetime.fromtimestamp(due).strftime("%m-%d %H:%M")}）到期')
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        self.finish(reason='placement confirmed', next_due=due, candidate=chosen.__dict__)
+        return self.finish(reason='placement confirmed', next_due=due, candidate=chosen.__dict__)
 
     def open_confirmation(self, s):
         # Live 2026-11-14: the friend foster page slides in (结界好友位 at x=1143, later 974);

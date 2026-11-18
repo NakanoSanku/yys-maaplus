@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from maaplus import App
 
 from yys.console.safety import active_safety_warnings
-from yys.flows.common import Status
+from yys.handlers.common import Status
 from yys.navigation import create_navigator
 from yys.settings import Settings
 from yys.tasks import register_tasks

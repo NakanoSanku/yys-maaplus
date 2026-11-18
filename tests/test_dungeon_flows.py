@@ -6,7 +6,7 @@ from yys.settings import Settings
 from yys.navigation import create_navigator
 from yys.guards import register_guards
 from yys.tasks import register_tasks, find_task
-from yys.flows.common import Status
+from yys.handlers.common import Status
 from .fakes import FakeDevice, Frame, evidence, live, page_label
 
 
@@ -98,7 +98,7 @@ def test_team_leader_waits_member_never_challenges(role, size, fake_clock):
 
 
 def test_digui_select_one_daily_slot_and_settle(fake_clock, monkeypatch):
-    monkeypatch.setattr('yys.flows.digui.challenge_hour', lambda: True)
+    monkeypatch.setattr('yys.handlers.digui.challenge_hour', lambda: True)
     from yys.ui.digui import marker
     home = evidence(('地域鬼王', '筛选'), ('地域鬼王', '今日挑战'))
     hot = {**home, **evidence(('地域鬼王', '热门'), ('地域鬼王', '未选择')),

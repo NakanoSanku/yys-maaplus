@@ -1,12 +1,11 @@
 """Task-local policies, state and execution for bounty."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from yys.ui import GROUPS, locator
 from maaplus import CONTINUE
-from yys.flows.common import center, press, Flow, Status, navigate
+from yys.handlers.common import center, press, Handler, HandlerRun, Status, navigate
 from yys.navigation import Scene
 from yys.steps import StableButton, auto_battle_step, now, prepare_step
 from yys.steps import Outcome, step
-from enum import Enum, auto
 
 
 def location(forwards, fragments, secrets):
@@ -95,84 +94,91 @@ def fight(s, kind, settings, navigator):
     raise TimeoutError('Bounty battle timed out')
 
 
-class Phase(Enum):
-    DISCOVER = auto()
-    LOCATION = auto()
-    BATTLE = auto()
-    RETURN = auto()
-
-
 @dataclass
-class BountyRun:
-    phase: Phase = Phase.DISCOVER
+class BountyRun(HandlerRun):
     attacks: int = 0
     completed: int = 0
+    viewport: int = 0
+    skipped: set[tuple[int, int]] = field(default_factory=set)
+    panel_reopened: bool = False
+    card: BountyCard | None = None
+    kind: str = ''
+    outcome: Outcome = Outcome.NONE
 
 
-class BountyFlow(Flow):
-    def run(self, s):
-        run = BountyRun()
+class BountyHandler(Handler):
+    run_type = BountyRun
+
+    def start(self, s, run):
         self.last_run = run
-        s.state['battle'] = run
-        skipped = set()
-        panel_reopened = False
-        for viewport in range(2):
-            while run.attacks < self.settings.times:
-                run.phase = Phase.DISCOVER
-                yield from navigate(s, self.navigator, Scene.BOUNTY)
-                if viewport == 1 and panel_reopened:
-                    s.tick.swipe([(980, 280), (260, 280)], duration=900)
-                    yield CONTINUE
-                panel_reopened = False
-                yield from s.sleep(1500)
-                if s.tick.match(locator('bounty_list', '悬赏领取')):
-                    yield from press(s, 'bounty_list', '悬赏领取')
-                    yield from press(s, 'reward_dialog', '悬赏封印_获得奖励')
-                    continue
-                owned = cards(s.tick)
-                card = next((card for card in owned if (viewport, card.identity) not in skipped), None)
-                if card is None:
-                    break
-                identity = (viewport, card.identity)
-                s.tick.click_area(card.area)
-                yield CONTINUE
-                run.phase = Phase.LOCATION
-                yield from s.wait_any(locator('bounty_locations', '发现地点'), locator('bounty_locations', '现世'), locator('bounty_list', '线索'))
-                if s.tick.match(locator('bounty_locations', '现世')) or s.tick.match(locator('bounty_list', '线索')):
-                    # Unsupported panels are not dismissed with a guessed cross.
-                    raise RuntimeError('Present-world/locked-clue bounty: no verified exit; stopped')
-                selected = destination(s.tick)
-                for _ in range(self.settings.max_scrolls):
-                    if selected:
-                        break
-                    s.tick.swipe([(730, 505), (730, 250)], duration=1200)
-                    yield CONTINUE
-                    yield from s.sleep(1000)
-                    selected = destination(s.tick)
-                if selected is None:
-                    skipped.add(identity)
-                    yield from navigate(s, self.navigator, Scene.BOUNTY)
-                    continue
-                kind, box = selected
-                s.state['bounty_forward'] = box
-                target = Scene.BOUNTY_FRAGMENT if kind == 'fragment' else Scene.SECRET
-                yield from navigate(s, self.navigator, target)
-                run.phase = Phase.BATTLE
-                run.attacks += 1
-                outcome = yield from fight(s, kind, self.settings, self.navigator)
-                run.phase = Phase.RETURN
-                yield from navigate(s, self.navigator, Scene.COURTYARD)
-                panel_reopened = True
-                if outcome is Outcome.FAILURE:
-                    self.finish(Status.FAILED, 'bounty battle lost', attacks=run.attacks, victories=run.completed)
-                    return
-                run.completed += 1
-            if run.attacks >= self.settings.times:
+        if run.attacks >= self.settings.times:
+            return self.cleanup
+        s.state['battle_phase'] = 'DISCOVER'
+        yield from navigate(s, self.navigator, Scene.BOUNTY)
+        if run.viewport == 1 and run.panel_reopened:
+            s.tick.swipe([(980, 280), (260, 280)], duration=900)
+            yield CONTINUE
+        run.panel_reopened = False
+        yield from s.sleep(1500)
+        if s.tick.match(locator('bounty_list', '悬赏领取')):
+            yield from press(s, 'bounty_list', '悬赏领取')
+            yield from press(s, 'reward_dialog', '悬赏封印_获得奖励')
+            return self.start
+        run.card = next((card for card in cards(s.tick) if (run.viewport, card.identity) not in run.skipped), None)
+        if run.card is not None:
+            s.tick.click_area(run.card.area)
+            yield CONTINUE
+            return self.select_location
+        if run.viewport == 1:
+            return self.cleanup
+        yield from navigate(s, self.navigator, Scene.BOUNTY)
+        s.tick.swipe([(980, 280), (260, 280)], duration=900)
+        yield CONTINUE
+        yield from s.sleep(1000)
+        run.viewport = 1
+        return self.start
+
+    def select_location(self, s, run):
+        s.state['battle_phase'] = 'LOCATION'
+        yield from s.wait_any(locator('bounty_locations', '发现地点'),
+                              locator('bounty_locations', '现世'), locator('bounty_list', '线索'))
+        if s.tick.match(locator('bounty_locations', '现世')) or s.tick.match(locator('bounty_list', '线索')):
+            raise RuntimeError('Present-world/locked-clue bounty: no verified exit; stopped')
+        selected = destination(s.tick)
+        for _ in range(self.settings.max_scrolls):
+            if selected:
                 break
-            if viewport == 0:
-                yield from navigate(s, self.navigator, Scene.BOUNTY)
-                s.tick.swipe([(980, 280), (260, 280)], duration=900)
-                yield CONTINUE
-                yield from s.sleep(1000)
+            s.tick.swipe([(730, 505), (730, 250)], duration=1200)
+            yield CONTINUE
+            yield from s.sleep(1000)
+            selected = destination(s.tick)
+        if selected is None:
+            run.skipped.add((run.viewport, run.card.identity))
+            yield from navigate(s, self.navigator, Scene.BOUNTY)
+            return self.start
+        run.kind, box = selected
+        s.state['bounty_forward'] = box
+        target = Scene.BOUNTY_FRAGMENT if run.kind == 'fragment' else Scene.SECRET
+        yield from navigate(s, self.navigator, target)
+        return self.battle
+
+    def battle(self, s, run):
+        s.state['battle_phase'] = 'BATTLE'
+        run.attacks += 1
+        s.state['battle_attacks'] = run.attacks
+        run.outcome = yield from fight(s, run.kind, self.settings, self.navigator)
+        return self.return_from_battle
+
+    def return_from_battle(self, s, run):
+        s.state['battle_phase'] = 'RETURN'
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        self.finish(reason='owned jade-reward bounties inspected', attacks=run.attacks, victories=run.completed)
+        run.panel_reopened = True
+        if run.outcome is Outcome.FAILURE:
+            return self.finish(Status.FAILED, 'bounty battle lost', attacks=run.attacks, victories=run.completed)
+        run.completed += 1
+        return self.start
+
+    def cleanup(self, s, run):
+        yield from navigate(s, self.navigator, Scene.COURTYARD)
+        return self.finish(reason='owned jade-reward bounties inspected',
+                           attacks=run.attacks, victories=run.completed)

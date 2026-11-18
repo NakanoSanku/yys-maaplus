@@ -1,5 +1,7 @@
 """Daily claims: row selection, mailbox and claim execution."""
-from yys.flows.common import center, Flow, Status, clear_rewards, navigate, press, settle
+from dataclasses import dataclass
+
+from yys.handlers.common import center, Handler, HandlerRun, Status, clear_rewards, navigate, press, settle
 from yys.navigation import Scene
 from yys.ui import any_hit, locator, click
 from yys.ui.screens.daily.agency import AgencyUI
@@ -27,38 +29,55 @@ def claim_row(labels, buttons, allowed):
     return None
 
 
-class MailFlow(Flow):
-    def run(self, s):
-        claimed = bool(s.tick.match(locator('mail', '一键领取')))
-        if claimed:
+@dataclass
+class MailRun(HandlerRun):
+    claimed: bool = False
+
+
+class MailHandler(Handler):
+    run_type = MailRun
+
+    def start(self, s, run):
+        run.claimed = bool(s.tick.match(locator('mail', '一键领取')))
+        if run.claimed:
             self.explain(s, '邮箱里有可领的附件：点「一键领取」并确认（只领取，不读、不删邮件）')
             yield from press(s, 'mail', '一键领取')
             yield from press(s, 'mail_claim_confirm', '全部领取确定')
-            yield from settle(s, 'reward_dialog', ('领取邮箱_获得奖励',),
-                              lambda tick: any_hit(tick, 'mail', ('一键已读', '删除已读', '无邮件')))
-        else:
-            self.explain(s, '邮箱里没有「一键领取」，没有可领的附件，直接返回庭院')
-        # Completed means the free claim flow completed, not that mail was erased.
+            return self.settlement
+        self.explain(s, '邮箱里没有「一键领取」，没有可领的附件，直接返回庭院')
+        return self.leave
+
+    def settlement(self, s, run):
+        yield from settle(s, 'reward_dialog', ('领取邮箱_获得奖励',),
+                          lambda tick: any_hit(tick, 'mail', ('一键已读', '删除已读', '无邮件')))
+        return self.leave
+
+    def leave(self, s, run):
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        if claimed:
+        if run.claimed:
             # The reward popup can appear after the mailbox already looks settled.
             yield from clear_rewards(s)
             yield from navigate(s, self.navigator, Scene.COURTYARD)
-        self.finish(Status.COMPLETED, 'claimed' if claimed else 'no claimable mail', claimed=claimed)
+        return self.finish(Status.COMPLETED, 'claimed' if run.claimed else 'no claimable mail',
+                           claimed=run.claimed)
 
 
-class FreeRowFlow(Flow):
+class FreeRowHandler(Handler):
     def __init__(self, settings, navigator, key):
         super().__init__(settings, navigator)
         self.key = key
 
-    def run(self, s):
+    def start(self, s, run):
         if click(s.tick, 'agency', '日常未点击'):
             yield CONTINUE
         # Initial agency page can be an empty loading shell; wait for content.
         labels = '」或「'.join(FREE_ROWS[self.key])
         self.explain(s, f'打开庭院事务，按名称找「{labels}」这一行，只点这一行的「完成」（不用一键完成）')
         yield from s.sleep(3000)
+        return self.select_row
+
+    def select_row(self, s, run):
+        labels = '」或「'.join(FREE_ROWS[self.key])
         for page in range(10):
             if self.navigator.detect(s.tick) is not Scene.COURTYARD_AGENCY:
                 raise RuntimeError('Agency page disappeared while selecting a free row')
@@ -69,17 +88,19 @@ class FreeRowFlow(Flow):
                 self.explain(s, f'找到「{labels}」，点这一行的「完成」领取')
                 s.tick.click_area(target)
                 yield CONTINUE
-                yield from self.reward(s)
-                yield from navigate(s, self.navigator, Scene.COURTYARD)
-                self.finish(reason='individual free row reward observed', flow=self.key)
-                return
+                return self.confirm_claim
             self.explain(s, f'这一屏没有可领的「{labels}」，向下滑（第 {page + 1}/10 次）')
             s.tick.swipe([(900, 580), (900, 220)], duration=650)
             yield CONTINUE
             yield from s.sleep(1000)
         self.explain(s, f'滑了 10 屏都没有可领的「{labels}」（可能今天已领），跳过')
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        self.finish(Status.SKIPPED, 'no individually recognized free row', flow=self.key)
+        return self.finish(Status.SKIPPED, 'no individually recognized free row', flow=self.key)
+
+    def confirm_claim(self, s, run):
+        yield from self.reward(s)
+        yield from navigate(s, self.navigator, Scene.COURTYARD)
+        return self.finish(reason='individual free row reward observed', flow=self.key)
 
     def reward(self, s):
         started = now(s.tick)

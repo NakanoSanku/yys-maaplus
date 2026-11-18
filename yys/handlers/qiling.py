@@ -1,15 +1,17 @@
 """Task-local policies, state and execution for qiling."""
+from dataclasses import dataclass, field
+
 from maaplus import CONTINUE, NavigationState
 from yys.ui import any_hit, click, click_any, GROUPS, locator
 from yys.steps import now
 from yys.steps import region_box, wait_for, require_transition, stable
-from yys.flows.dungeon import Hook, Phase, fight
+from yys.handlers.dungeon import Hook, Phase, fight
 from yys.ui.screens.qiling.qiling_map import QilingMapUI
 from yys.navigation import Scene
 from yys.decisions import QilingMapAction, parse_qiling_count, qiling_map, qiling_map_action
 from yys.steps import Outcome
-from yys.flows.common import Flow, Status, navigate
-from yys.flows.dungeon import lock, challenge
+from yys.handlers.common import CountedHandler, HandlerRun, Status, navigate
+from yys.handlers.dungeon import lock, challenge
 from yys.steps import apply
 
 
@@ -226,69 +228,85 @@ class MapEntry:
         raise TimeoutError('Qiling map did not reach the target 结契 page')
 
 
-class QilingFlow(Flow):
-    @property
-    def completed(self):
-        return self.result.details.get('completed', 0) if self.result else 0
+@dataclass
+class QilingRun(HandlerRun):
+    completed: int = 0
+    attacks: int = 0
+    reason: str = ''
+    failed: bool = False
+    preset_done: bool = False
+    summoned_at: float | None = None
+    invitation: Invite = field(default_factory=Invite)
+    entry: MapEntry | None = None
 
-    def run(self, s):
-        self.result = None
+
+class QilingHandler(CountedHandler):
+    run_type = QilingRun
+
+    def start(self, s, run):
         config = self.settings
-        count = 0
-        attacks = 0
-        reason = ''
-        failed = False
-        preset_done = not config.preset_enabled
-        summon_at = None
-        invitation = Invite()
-        entry = MapEntry(config, self.navigator)
-        s.tick.state['team_finishing'] = False
-        while count < config.times:
-            if config.mode != 'member':
-                entered = yield from entry.run(s)
-                attacks += entry.search_attacks
-                entry.search_attacks = 0
-                if not entered:
-                    reason = entry.stop_reason
-                    break
-                summon_at = s.tick.state.pop('qiling_summoned_at', summon_at)
-                if config.auto_summon and summon_at is not None and now(s.tick) - summon_at >= 1800000:
-                    if click(s.tick, 'qiling_summon', '召唤按钮'):
-                        yield CONTINUE
-                        if (yield from wait_for(s, summon_page)):
-                            if not (yield from summon(s, config)):
-                                reason = 'no summoning stones/targets'
-                                break
-                    summon_at = now(s.tick)
-                if not preset_done:
-                    yield from apply(s, config.preset)
-                    preset_done = True
-                if config.mode == 'leader':
-                    yield from create(s, config)
-                    yield from invitation.wait(s, config)
-                else:
-                    yield from lock(s, '契灵', ('契灵解锁',), ('契灵上锁',), config.wait_timeout_ms)
-                if config.auto_summon and summon_at is None:
-                    summon_at = now(s.tick)
-            capture = CaptureHook(config)
-            s.tick.state['battle_attacks'] = attacks
-            result = yield from fight(s, config, page=lambda tick: operation(tick) or summon_page(tick)
-                    or on_map(tick),
-                start=lambda session: challenge(session, '契灵',
-                    ('组队挑战',) if config.mode == 'leader' else ('挑战',)),
-                success=('契灵达摩结算',), intermediate=('通用胜利结算',),
-                hook=capture.run, max_misses=4, member=config.mode == 'member')
-            attacks += int(result.entered)
-            if result.outcome is not Outcome.SUCCESS:
-                failed = True
-                reason = result.reason or 'battle failed'
-                break
-            count += 1
-            if capture.intermediate_used:
-                reason = 'intermediate compass settled; stop as legacy'
-                break
+        if run.entry is None:
+            run.entry = MapEntry(config, self.navigator)
+            s.tick.state['team_finishing'] = False
+        if run.completed >= config.times:
+            return self.cleanup
+        if config.mode == 'member':
+            return self.battle
+        entered = yield from run.entry.run(s)
+        run.attacks += run.entry.search_attacks
+        run.entry.search_attacks = 0
+        if not entered:
+            run.reason = run.entry.stop_reason
+            return self.cleanup
+        return self.prepare_battle
+
+    def prepare_battle(self, s, run):
+        config = self.settings
+        run.summoned_at = s.tick.state.pop('qiling_summoned_at', run.summoned_at)
+        if config.auto_summon and run.summoned_at is not None and now(s.tick) - run.summoned_at >= 1800000:
+            if click(s.tick, 'qiling_summon', '召唤按钮'):
+                yield CONTINUE
+                if (yield from wait_for(s, summon_page)):
+                    if not (yield from summon(s, config)):
+                        run.reason = 'no summoning stones/targets'
+                        return self.cleanup
+            run.summoned_at = now(s.tick)
+        if config.preset_enabled and not run.preset_done:
+            yield from apply(s, config.preset)
+            run.preset_done = True
+        if config.mode == 'leader':
+            yield from create(s, config)
+            yield from run.invitation.wait(s, config)
+        else:
+            yield from lock(s, '契灵', ('契灵解锁',), ('契灵上锁',), config.wait_timeout_ms)
+        if config.auto_summon and run.summoned_at is None:
+            run.summoned_at = now(s.tick)
+        return self.battle
+
+    def battle(self, s, run):
+        config = self.settings
+        capture = CaptureHook(config)
+        s.tick.state['battle_attacks'] = run.attacks
+        result = yield from fight(s, config, page=lambda tick: operation(tick) or summon_page(tick)
+                or on_map(tick),
+            start=lambda session: challenge(session, '契灵',
+                ('组队挑战',) if config.mode == 'leader' else ('挑战',)),
+            success=('契灵达摩结算',), intermediate=('通用胜利结算',),
+            hook=capture.run, max_misses=4, member=config.mode == 'member')
+        run.attacks += int(result.entered)
+        if result.outcome is not Outcome.SUCCESS:
+            run.failed = True
+            run.reason = result.reason or 'battle failed'
+            return self.cleanup
+        run.completed += 1
+        if capture.intermediate_used:
+            run.reason = 'intermediate compass settled; stop as legacy'
+            return self.cleanup
+        return self.start
+
+    def cleanup(self, s, run):
         s.tick.state['team_finishing'] = True
-        yield from navigate(s, self.navigator, Scene.EXPLORE, config.wait_timeout_ms)
-        return self.finish(Status.FAILED if failed else Status.COMPLETED, reason,
-                           completed=count, attacks=attacks, searches=entry.searches,
-                           target=config.times)
+        yield from navigate(s, self.navigator, Scene.EXPLORE, self.settings.wait_timeout_ms)
+        return self.finish(Status.FAILED if run.failed else Status.COMPLETED, run.reason,
+                           completed=run.completed, attacks=run.attacks, searches=run.entry.searches,
+                           target=self.settings.times)

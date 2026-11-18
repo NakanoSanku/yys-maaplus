@@ -22,7 +22,7 @@ def maintenance_window():
 # Tasks where the generic guard may tick 不再提醒 / press 确定 (the legacy 单人挑战 behaviour).
 GENERIC_CONFIRM_TASKS = frozenset((
     '单人副本', '业原火', '御灵', '单人觉醒', '个人突破', '寮突', '探索', '悬赏封印', '一键绘卷',
-    # Non-battle flows that had the generic behaviour before this list existed; kept as is.
+    # Non-battle tasks with the legacy generic confirmation behaviour.
     '每日一签', '庭院事务', '领取邮箱', '分享蓝票', '羁绊', '花合战', '商店购买', '每周商店', '寄养',
     '插画', '庭院加成', '一键每日',
 ))
