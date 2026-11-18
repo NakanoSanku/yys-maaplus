@@ -793,7 +793,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                     title={wsConnected ? '实时连接正常' : '正在重连'}
                     aria-label={wsConnected ? '已连接' : '重连中'}
                   />
-                  {devices.length > 1 && (
+                  {devices.length > 1 && page !== 'home' && (
                     <div className="phone-header-device-select">
                       <Suspense fallback={null}>
                         <LazyMobileDeviceSelector
@@ -1007,7 +1007,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 aria-current={active ? 'page' : undefined}
                 onClick={() => setPage(item.key)}
               >
-                {icon}
+                <span className="mobile-bottom-nav-icon" aria-hidden="true">{icon}</span>
                 <span>{item.label}</span>
               </button>
             );

@@ -343,34 +343,32 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(bottomNav).toBeInTheDocument();
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
 
-    // Header device selector appears when >1 devices
-    expect(await screen.findByRole('combobox', { name: '切换设备' })).toBeInTheDocument();
+    const selector = await screen.findByRole('combobox', { name: '切换设备' });
+    const controls = screen.getByTestId('controls-bar');
+    expect(controls).toContainElement(selector);
+    expect(controls).toContainElement(screen.getByTestId('current-task-card'));
 
-    // Verify top-to-bottom section order in HomeView on phone
+    // The queue has room on screen until the user opens the preview.
     const workspace = screen.getByTestId('home-device-workspace');
-    const childrenIds = Array.from(workspace.children).map((el) =>
-      el.getAttribute('data-testid') || el.textContent?.slice(0, 12) || 'block',
-    );
-    const controlsIdx = workspace.innerHTML.indexOf('controls-bar');
-    const progressIdx = workspace.innerHTML.indexOf('current-task-card');
-    const shotIdx = workspace.innerHTML.indexOf('screenshot-card');
-    const queueIdx = workspace.innerHTML.indexOf('queue-panel');
-    const logsIdx = workspace.innerHTML.indexOf('mobile-logs-entry-card');
-    expect(controlsIdx).toBeGreaterThan(-1);
-    expect(workspace.innerHTML.indexOf('常用任务')).toBe(-1);
-    expect(controlsIdx).toBeLessThan(progressIdx);
-    expect(progressIdx).toBeLessThan(shotIdx);
-    expect(shotIdx).toBeLessThan(queueIdx);
-    expect(queueIdx).toBeLessThan(logsIdx);
-    void childrenIds;
+    expect(workspace).not.toHaveTextContent('常用任务');
+    const preview = screen.getByRole('button', { name: '画面预览' });
+    const logsEntry = screen.getByRole('button', { name: /查看日志/ });
+    expect(logsEntry.compareDocumentPosition(screen.getByTestId('queue-panel')) &
+      Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(preview).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('screenshot-card')).not.toBeInTheDocument();
 
     // Explicit fullscreen screenshot button opens fullscreen dialog
+    fireEvent.click(preview);
+    expect(preview).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(screen.getByRole('button', { name: '全屏查看' }));
     expect(await screen.findByTestId('screenshot-fullscreen-dialog')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    fireEvent.click(preview);
+    expect(screen.queryByTestId('screenshot-card')).not.toBeInTheDocument();
 
     // Log drawer opens and filters are collapsed behind "筛选" button
-    fireEvent.click(screen.getByRole('button', { name: /查看日志/ }));
+    fireEvent.click(logsEntry);
     expect(await screen.findByTestId('mobile-log-drawer')).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('筛选关键词或任务名...')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '筛选' }));
@@ -566,6 +564,7 @@ describe('Mobile layout and LAN pairing flows', () => {
   it('opens fullscreen screenshot viewer after 500ms long-press on preview image', async () => {
     installViewportMock(360);
     render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '画面预览' }));
     const shotArea = await screen.findByRole('button', { name: '点击刷新游戏画面' });
 
     fireEvent.pointerDown(shotArea, { button: 0 });

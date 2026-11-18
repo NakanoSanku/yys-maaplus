@@ -79,6 +79,49 @@ def load_resource(path=RESOURCE):
     return resource
 
 
+class QueueResourceCache:
+    """Reuse the loaded bundle within one device queue while its files are unchanged."""
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path is not None else RESOURCE
+        self.clear()
+
+    def clear(self):
+        self._resource = None
+        self._signature = None
+
+    def _file_signature(self):
+        files = []
+        directories = [self.path]
+        while directories:
+            with os.scandir(directories.pop()) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        directories.append(entry.path)
+                    elif entry.is_file():
+                        info = entry.stat()
+                        files.append((entry.path, info.st_mtime_ns, info.st_size))
+        return tuple(sorted(files))
+
+    def __call__(self):
+        try:
+            signature = self._file_signature()
+        except OSError:
+            # An edit during the scan may invalidate the snapshot. Let the loader
+            # report failures and try reuse again at the next queue item.
+            self.clear()
+            return load_resource(self.path)
+        if self._resource is not None and signature == self._signature:
+            return self._resource
+        self.clear()
+        resource = load_resource(self.path)
+        # Runtime.close owns resources with an explicit close hook.
+        if not callable(getattr(resource, 'close', None)):
+            self._signature = signature
+            self._resource = resource
+        return resource
+
+
 def resolution_guard(tick, *, observe=None):
     if observe is not None:
         observe(tick.image, tick.context.task_name)
@@ -275,7 +318,7 @@ def _create_app(settings, *, serial=None, debug_images='on_failure', trace=None)
     return app
 
 
-def _build_app(settings, *, serial=None, debug_images='on_failure', trace=None):
+def _build_app(settings, *, serial=None, debug_images='on_failure', trace=None, resource_loader=None):
     from .failure_images import FailureFrames, create_task_debug
     owned_trace = trace is None
     if owned_trace:
@@ -287,7 +330,8 @@ def _build_app(settings, *, serial=None, debug_images='on_failure', trace=None):
         controller, address, adb_path = connect_device(settings, serial=serial)
         settings = resolve_package(settings, address, adb_path)
         debug = create_task_debug(trace, debug_images)
-        tasker, resource = Tasker(), load_resource()
+        tasker = Tasker()
+        resource = (resource_loader or load_resource)()
         navigator, interaction = create_navigator(settings), create_interaction()
         if isinstance(debug, FailureFrames) and isinstance(trace, TaskTraceSession) and not trace.verbose:
             if not tasker.bind(resource, controller) or getattr(tasker, 'inited', True) is False:

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 from maaplus import InstanceManager
 from maaplus.scheduler import Scheduler
-from ..bootstrap import _build_app, device_lease, resolve_device_identity
+from ..bootstrap import QueueResourceCache, _build_app, device_lease, resolve_device_identity
 from ..diagnostics import install_live_observer
 from ..persistence import Journal, initialize_device_state, journal_scope
 from ..progress import task_counts
@@ -495,6 +495,7 @@ class DeviceWorker:
                 device = replace(device, identity=identity)
                 with ExitStack() as leases:
                     leases.enter_context(device_lease(identity))
+                    resources = QueueResourceCache()
                     while True:
                         with self._lock:
                             if self._stop_requested:
@@ -503,7 +504,7 @@ class DeviceWorker:
                         item = self._pop_next_item(device.id)
                         if item is None:
                             break
-                        self._execute_item(device, item, leases)
+                        self._execute_item(device, item, leases, resources)
             except Exception as exc:
                 final_state = 'error'
                 final_error = str(exc)
@@ -529,10 +530,18 @@ class DeviceWorker:
         callback = self._on_item_finished if finished else self._on_item_updated
         callback(device_id, snapshot)
 
-    def _build_device_app(self, device: DeviceConfig, settings: Settings, *, debug_images: str, trace: ConsoleTraceSession) -> Any:
+    def _build_device_app(
+        self, device: DeviceConfig, settings: Settings, *, debug_images: str, trace: ConsoleTraceSession,
+        resources: QueueResourceCache,
+    ) -> Any:
         if self._app_builder is not None:
             return self._app_builder(device=device, settings=settings, debug_images=debug_images, trace=trace)
-        app, _address, _adb = _build_app(settings, serial=device.serial or None, debug_images=debug_images, trace=trace)
+        try:
+            app, _address, _adb = _build_app(settings, serial=device.serial or None, debug_images=debug_images,
+                                            trace=trace, resource_loader=resources)
+        except Exception:
+            resources.clear()
+            raise
         return app
 
     def _instrument_app(self, app: Any, item: QueueItem) -> Any:
@@ -587,7 +596,9 @@ class DeviceWorker:
         app.scheduler = ConsoleScheduler.wrap(app.scheduler, tick_scope=tick_scope, on_started=started)
         return app
 
-    def _execute_item(self, device: DeviceConfig, item: QueueItem, leases: ExitStack) -> None:
+    def _execute_item(
+        self, device: DeviceConfig, item: QueueItem, leases: ExitStack, resources: QueueResourceCache,
+    ) -> None:
         with self._lock:
             item.status = 'running'
             item.started_at = item.started_at or now_iso()
@@ -634,7 +645,8 @@ class DeviceWorker:
                 )
                 require_config_approval(config_path, raw_toml, settings, spec.key)
                 debug_images = 'hits' if device.safe_mode else 'on_failure'
-                app = self._build_device_app(device, effective_settings, debug_images=debug_images, trace=trace)
+                app = self._build_device_app(device, effective_settings, debug_images=debug_images, trace=trace,
+                                             resources=resources)
                 if device.identity == device.serial:
                     connected_identity = self._identity_resolver(device)
                     if connected_identity != device.identity:
@@ -779,12 +791,12 @@ class DeviceWorker:
                         try:
                             self._fleet.remove(device.id, wait=True)
                         except Exception:
-                            pass
+                            resources.clear()
                     if app is not None and not registered_fleet:
                         try:
                             app.close()
                         except Exception:
-                            pass
+                            resources.clear()
                 try:
                     trace.close()
                 except Exception:

@@ -5,7 +5,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
-import { ChevronRight, Maximize2, MonitorSmartphone, RefreshCw } from 'lucide-react';
+import { ChevronDown, Maximize2, Monitor, MonitorSmartphone, RefreshCw, ScrollText } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import type {
   Device,
@@ -18,7 +18,8 @@ import type {
   UiConfig,
   WorkerSnapshot,
 } from '../api/types';
-import { ControlsBar, CurrentTaskProgress } from '../components/ControlsBar';
+import { ControlsBar } from '../components/ControlsBar';
+import { MobileDeviceSelector } from '../components/MobileDeviceSelector';
 import { QueuePanel } from '../components/QueuePanel';
 import type { LogFocus } from '../components/VirtualizedLogPane';
 import { ContextualTip } from '../guide/ContextualTip';
@@ -125,6 +126,7 @@ export function HomeView({
   const breakpoint = useBreakpoint();
   const isPhone = isPhoneProp ?? breakpoint.isPhone;
   const [autoRefreshScreen, setAutoRefreshScreen] = useState(false);
+  const [phonePreviewOpen, setPhonePreviewOpen] = useState(false);
   const [fullscreenShotOpen, setFullscreenShotOpen] = useState(false);
   const [logFocus, setLogFocus] = useState<(LogFocus & { deviceId: string }) | undefined>();
   const logsRef = useRef<HTMLDivElement>(null);
@@ -135,12 +137,12 @@ export function HomeView({
   const activeDeviceId = selectedDevice?.id ?? devices[0]?.id ?? '';
 
   useEffect(() => {
-    if (!autoRefreshScreen || !activeDeviceId) return;
+    if (!autoRefreshScreen || !activeDeviceId || (isPhone && !phonePreviewOpen && !fullscreenShotOpen)) return;
     const timer = setInterval(() => {
       void onCaptureScreenshot(activeDeviceId);
     }, 5000);
     return () => clearInterval(timer);
-  }, [autoRefreshScreen, activeDeviceId, onCaptureScreenshot]);
+  }, [autoRefreshScreen, activeDeviceId, isPhone, phonePreviewOpen, fullscreenShotOpen, onCaptureScreenshot]);
 
   useEffect(() => {
     if (isPhone || !logsOpen || logFocus?.deviceId !== activeDeviceId) return;
@@ -261,32 +263,37 @@ export function HomeView({
     void onCaptureScreenshot(activeDevice.id);
   };
 
+  const startTip = activeTipId === 'start_button' && (
+    <ContextualTip
+      tipId="start_button"
+      uiConfig={uiConfig}
+      dismissedTips={dismissedTips}
+      onDismiss={onDismissTip}
+    />
+  );
   const controlsElement = (
-    <>
-      {activeTipId === 'start_button' && (
-        <ContextualTip
-          tipId="start_button"
-          uiConfig={uiConfig}
-          dismissedTips={dismissedTips}
-          onDismiss={onDismissTip}
+    <ControlsBar
+      device={activeDevice}
+      snapshot={snapshot}
+      nextItem={nextItem}
+      deviceSelector={isPhone && devices.length > 1 ? (
+        <MobileDeviceSelector
+          options={devices.map(({ id, name }) => ({ value: id, label: name }))}
+          value={activeDevice.id}
+          onChange={onSelectDevice}
         />
-      )}
-      <ControlsBar
-        device={activeDevice}
-        snapshot={snapshot}
-        nextItem={nextItem}
-        busy={isBusy}
-        isPhone={isPhone}
-        canAdmin={canAdmin}
-        onStart={() => void onDeviceControl(activeDevice.id, 'start')}
-        onPause={() => void onDeviceControl(activeDevice.id, 'pause')}
-        onResume={() => void onDeviceControl(activeDevice.id, 'resume')}
-        onStop={() => void onDeviceControl(activeDevice.id, 'stop')}
-        onSkip={() => void onDeviceControl(activeDevice.id, 'skip')}
-        onOpenLogs={openLogs}
-        onToggleSafeMode={(next) => void onToggleSafeMode(activeDevice, next)}
-      />
-    </>
+      ) : undefined}
+      busy={isBusy}
+      isPhone={isPhone}
+      canAdmin={canAdmin}
+      onStart={() => void onDeviceControl(activeDevice.id, 'start')}
+      onPause={() => void onDeviceControl(activeDevice.id, 'pause')}
+      onResume={() => void onDeviceControl(activeDevice.id, 'resume')}
+      onStop={() => void onDeviceControl(activeDevice.id, 'stop')}
+      onSkip={() => void onDeviceControl(activeDevice.id, 'skip')}
+      onOpenLogs={openLogs}
+      onToggleSafeMode={(next) => void onToggleSafeMode(activeDevice, next)}
+    />
   );
 
   const queuePanelElement = (
@@ -318,7 +325,7 @@ export function HomeView({
     <Card padding={isPhone ? 3 : 4} variant="default" data-testid="screenshot-card">
       <div className="panel-header-row">
         <div>
-          <h3 className="panel-title">画面预览</h3>
+          {!isPhone && <h3 className="panel-title">画面预览</h3>}
           {showScreenshotImg && <span className="console-muted">{lastUpdatedText}</span>}
         </div>
         <div className="console-inline-gap">
@@ -393,32 +400,39 @@ export function HomeView({
         </Suspense>
       )}
 
+      {!isPhone && startTip}
       {controlsElement}
+      {isPhone && startTip}
 
       {isPhone ? (
         <>
-          <Card padding={3} variant="default" data-testid="current-task-card">
-            <CurrentTaskProgress snapshot={snapshot} deviceError={activeDevice.last_error} nextItem={nextItem} />
-          </Card>
-
-          {screenshotCard}
-
-          {queuePanelElement}
-
-
-          <Card padding={3} variant="default" data-testid="mobile-logs-entry-card">
+          <div className="mobile-workspace-tools" role="group" aria-label="设备工具">
             <button
               type="button"
-              className="mobile-logs-entry-btn"
+              className="mobile-workspace-tool"
+              aria-controls="phone-game-preview"
+              aria-expanded={phonePreviewOpen}
+              onClick={() => setPhonePreviewOpen((open) => !open)}
+            >
+              <Monitor size={18} aria-hidden="true" />
+              <span>画面预览</span>
+              <ChevronDown size={16} className="mobile-tool-chevron" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="mobile-workspace-tool"
               onClick={() => changeLogsOpen(true)}
             >
-              <span className="logs-collapsible-trigger">
-                <strong>查看日志</strong>
-                <Badge label={`${logs.length} 条`} variant="neutral" />
-              </span>
-              <ChevronRight size={18} />
+              <ScrollText size={18} aria-hidden="true" />
+              <span>查看日志</span>
+              {logs.length > 0 && <span className="mobile-tool-count" aria-label={`${logs.length} 条`}>{logs.length}</span>}
             </button>
-          </Card>
+          </div>
+          <div id="phone-game-preview" hidden={!phonePreviewOpen}>
+            {phonePreviewOpen && screenshotCard}
+          </div>
+
+          {queuePanelElement}
 
           {logsOpen && (
             <Suspense fallback={null}>

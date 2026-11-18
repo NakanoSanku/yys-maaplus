@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -14,6 +15,7 @@ export interface ControlsBarProps {
   device: Device;
   snapshot: WorkerSnapshot;
   nextItem?: QueueItem | null;
+  deviceSelector?: ReactNode;
   busy?: boolean;
   isPhone?: boolean;
   canAdmin?: boolean;
@@ -118,6 +120,7 @@ export function ControlsBar({
   device,
   snapshot,
   nextItem,
+  deviceSelector,
   busy = false,
   isPhone = false,
   onStart,
@@ -149,7 +152,11 @@ export function ControlsBar({
       <div className="controls-header">
         <div className="controls-title-group">
           <div className="controls-title-row">
-            <h2 className="controls-device-name">{device.name}</h2>
+            {isPhone && deviceSelector ? (
+              <div className="controls-mobile-device">{deviceSelector}</div>
+            ) : (
+              <h2 className="controls-device-name">{device.name}</h2>
+            )}
             <Badge label={meta.label} variant={meta.badgeVariant} />
             {device.safe_mode && (
               <Tooltip content="安全试运行每次最多运行 1～3 次。可在「设备」页编辑这台设备时关闭。">
@@ -228,7 +235,11 @@ export function ControlsBar({
         </div>
       </div>
 
-      {!isPhone && (
+      {isPhone ? (
+        <div className="controls-phone-progress" data-testid="current-task-card">
+          <CurrentTaskProgress snapshot={snapshot} deviceError={device.last_error} nextItem={nextItem} />
+        </div>
+      ) : (
         <CurrentTaskProgress snapshot={snapshot} deviceError={device.last_error} nextItem={nextItem} />
       )}
     </Card>

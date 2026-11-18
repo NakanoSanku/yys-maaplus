@@ -76,6 +76,62 @@ def native_runtime():
     runtime.stop()
 
 
+def test_queue_resource_cache_reloads_if_a_bundle_file_changes(tmp_path, monkeypatch):
+    from yys import bootstrap
+
+    asset = tmp_path / 'image' / 'template.png'
+    asset.parent.mkdir()
+    asset.write_bytes(b'original')
+    monkeypatch.setattr(bootstrap, 'load_resource', lambda path: object())
+
+    cache = bootstrap.QueueResourceCache(tmp_path)
+    original = cache()
+    assert cache() is original
+    asset.write_bytes(b'edited template')
+    replacement = cache()
+    assert replacement is not original
+    assert cache() is replacement
+    assert bootstrap.QueueResourceCache(tmp_path)() is not replacement
+
+
+@pytest.mark.native
+def test_cached_native_bundle_rebinds_after_closing_a_task_app(tmp_path, monkeypatch):
+    from yys import bootstrap
+    from yys.narration import TaskTraceSession
+    from yys.settings import Settings
+
+    def memory_connection(settings, *, serial=None):
+        controller = MemoryController()
+        assert controller.post_connection().wait().succeeded
+        return controller, 'offline', 'adb'
+
+    monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
+    monkeypatch.setattr(bootstrap, 'connect_device', memory_connection)
+    monkeypatch.setattr(bootstrap, 'resolve_package', lambda settings, *_: settings)
+    cache = bootstrap.QueueResourceCache()
+    loc = locator('准备', '准备')
+    template_path = loc.template[0] if hasattr(loc, 'template') else loc.custom_recognition_param['templates'][0]
+    with Image.open(RESOURCE / 'image' / template_path) as im:
+        template = np.asarray(im.convert('RGB'))[..., ::-1]
+    image = np.zeros((720, 1280, 3), dtype=np.uint8)
+    y, x = loc.roi[1] + 2, loc.roi[0] + 2
+    image[y:y + template.shape[0], x:x + template.shape[1]] = template
+
+    runtimes = []
+    for policy in ('on_failure', 'hits'):
+        with TaskTraceSession(tmp_path, emit=lambda **_: None) as trace:
+            app, _, _ = bootstrap._build_app(Settings(), trace=trace, debug_images=policy, resource_loader=cache)
+            with app:
+                active = app.scheduler.runtime
+                runtimes.append(active)
+                assert Tick(active, image).match(loc).box[:2] == (x, y)
+    first, second = runtimes
+    assert first.resource is second.resource is cache()
+    assert first.tasker is not second.tasker
+    assert first.controller is not second.controller
+    assert first.debug is not second.debug
+
+
 @pytest.mark.parametrize('group,key', [('单人挑战','单人御魂觉醒'), ('准备','准备')])
 @pytest.mark.native
 def test_native_maafw_template_and_color_callback_with_synthetic_fixture(native_runtime,tmp_path,group,key):

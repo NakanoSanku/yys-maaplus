@@ -125,25 +125,33 @@ export function QueuePanel({
           <h3 className="panel-title">任务队列</h3>
           {counts && <span className="console-muted">{counts}</span>}
         </div>
-        <div className="console-inline-gap">
+        <div className={isPhone ? 'console-inline-gap queue-toolbar-phone' : 'console-inline-gap'}>
           <Button
             label="添加任务"
             variant="primary"
             size="sm"
-            icon={<Plus size={15} />}
+            icon={isPhone ? undefined : <Plus size={15} />}
             isDisabled={busy || tasks.length === 0}
             onClick={() => setAddOpen(true)}
           />
-          <Button label="应用方案" variant="secondary" size="sm" icon={<Layers size={15} />}
+          <Button label="应用方案" variant="secondary" size="sm" icon={isPhone ? undefined : <Layers size={15} />}
             isDisabled={busy} onClick={() => setPresetModal('apply')} />
-          {onRepeat && items.length > 0 && <Button label="循环运行" variant="secondary" size="sm" icon={<Repeat size={15} />}
-            isDisabled={busy || active} onClick={() => setManagement({ kind: 'repeat', rounds: 2 })} />}
+          {onRepeat && items.length > 0 && !(isPhone && looping && onEndLoops) && (
+            <Button label="循环运行" variant="secondary" size="sm" icon={isPhone ? undefined : <Repeat size={15} />}
+              isDisabled={busy || active} onClick={() => setManagement({ kind: 'repeat', rounds: 2 })} />
+          )}
           {looping && onEndLoops && <Button label="本轮后停止" variant="secondary" size="sm" isDisabled={busy} onClick={() => void onEndLoops()} />}
           <MoreMenu
             label="队列更多操作"
             variant="secondary"
             size="sm"
+            className={isPhone ? 'queue-toolbar-overflow' : undefined}
             items={[
+              ...(isPhone && looping && onEndLoops && onRepeat ? [{
+                label: '循环运行',
+                isDisabled: busy || active,
+                onClick: () => setManagement({ kind: 'repeat', rounds: 2 }),
+              }] : []),
               ...(onRepeat ? [{ label: '重新运行队列', isDisabled: busy || active || items.length === 0, onClick: () => setManagement({ kind: 'repeat', rounds: 1 }) }] : []),
               {
                 label: '存为方案',
