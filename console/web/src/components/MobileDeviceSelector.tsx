@@ -10,6 +10,7 @@ export interface MobileDeviceSelectorProps {
 }
 
 export function MobileDeviceSelector({ devices, value, onChange }: MobileDeviceSelectorProps) {
+  const hasSearch = devices.length > 5;
   const byName = new Map<string, number>();
   const bySerial = new Map<string, number>();
   for (const device of devices) {
@@ -17,21 +18,22 @@ export function MobileDeviceSelector({ devices, value, onChange }: MobileDeviceS
     byName.set(name, (byName.get(name) ?? 0) + 1);
     bySerial.set(device.serial, (bySerial.get(device.serial) ?? 0) + 1);
   }
-  const identifiers = new Map<string, string>();
+  const titles = new Map<string, string>();
   const options = devices.map((device) => {
     const name = device.name.trim().toLowerCase();
     const identifier = device.serial && bySerial.get(device.serial) === 1 ? device.serial : device.id;
-    const showIdentifier = (byName.get(name) ?? 0) > 1;
-    if (showIdentifier) identifiers.set(device.id, identifier);
+    const duplicateName = (byName.get(name) ?? 0) > 1;
+    titles.set(device.id, duplicateName ? `${identifier} · ${device.name}` : device.name);
     const current = device.worker?.current_item;
     const meta = deviceStateMeta(device);
     const target = current?.progress_target ?? 0;
     return {
       value: device.id,
-      label: device.name,
+      label: hasSearch ? `${device.name} ${device.serial} ${device.id}` : device.name,
       description: (
-        <>
-          {showIdentifier && <span className="mobile-device-option-address console-muted">{identifier}</span>}
+        <span className="mobile-device-option">
+          <strong>{device.name}</strong>
+          {(hasSearch || duplicateName) && <span className="mobile-device-option-address console-muted">{identifier}</span>}
           <span className="mobile-device-option-meta">
             <Badge label={meta.label} variant={meta.badgeVariant} />
             {device.pending_count > 0 && <span className="console-muted">待执行 {device.pending_count} 项</span>}
@@ -45,7 +47,7 @@ export function MobileDeviceSelector({ devices, value, onChange }: MobileDeviceS
           )}
           {current && target > 0 && <progress className="mobile-device-option-progress" aria-hidden="true"
             value={current.completed} max={target} />}
-        </>
+        </span>
       ),
     };
   });
@@ -55,18 +57,15 @@ export function MobileDeviceSelector({ devices, value, onChange }: MobileDeviceS
       isLabelHidden
       size="sm"
       presentation="bottom-sheet"
+      hasSearch={hasSearch}
+      searchPlaceholder="搜索名称、地址或编号"
+      emptySearchText="没有匹配的设备"
       options={options}
       value={value}
       onChange={onChange}
-      renderOption={(option) => (
-        <span className="mobile-device-option">
-          <strong>{option.label}</strong>
-          {option.description}
-        </span>
-      )}
+      renderOption={(option) => option.description}
       renderValue={(option) => {
-        const identifier = identifiers.get(option.value);
-        const title = identifier ? `${identifier} · ${option.label}` : option.label;
+        const title = titles.get(option.value) ?? option.label;
         return <span className="mobile-device-selector-value" title={title}>{title}</span>;
       }}
     />

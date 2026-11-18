@@ -11,6 +11,20 @@ export function failureScreenshotUrl(deviceId: string, runId: string | undefined
     ? consoleApi.failureImageUrl(deviceId, runId, reportId) : '';
 }
 
+export function FailureScreenshotDialog({ src, closeLabel = '关闭截图', isPhone, onClose }: {
+  src: string;
+  closeLabel?: string;
+  isPhone: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <ScreenshotViewer isOpen onOpenChange={(open) => { if (!open) onClose(); }} isPhone={isPhone} imageUrl={src}
+        title="故障截图" imageAlt="故障截图" closeLabel={closeLabel} imageErrorMessage="故障截图暂不可用" />
+    </Suspense>
+  );
+}
+
 export function FailureScreenshotButton({ src, closeLabel, isDisabled }: {
   src: string;
   closeLabel: string;
@@ -20,11 +34,6 @@ export function FailureScreenshotButton({ src, closeLabel, isDisabled }: {
   return <>
     <Button label="查看故障截图" variant="secondary" size="md" className="touch-target-btn"
       aria-haspopup="dialog" isDisabled={isDisabled} onClick={() => setOpen(true)} />
-    {open && (
-      <Suspense fallback={null}>
-        <ScreenshotViewer isOpen onOpenChange={setOpen} isPhone imageUrl={src} title="故障截图"
-          imageAlt="故障截图" closeLabel={closeLabel} imageErrorMessage="故障截图暂不可用" />
-      </Suspense>
-    )}
+    {open && <FailureScreenshotDialog src={src} closeLabel={closeLabel} isPhone onClose={() => setOpen(false)} />}
   </>;
 }

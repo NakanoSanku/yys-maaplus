@@ -5,6 +5,22 @@ import { Card } from '@astryxdesign/core/Card';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ShieldAlert, Smartphone } from 'lucide-react';
 
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+function readPairingToken(value: string) {
+  const input = value.trim();
+  if (!input || TOKEN_PATTERN.test(input)) return input;
+  try {
+    const link = new URL(input);
+    if (link.protocol !== 'http:' && link.protocol !== 'https:') return '';
+    const tokens = link.searchParams.getAll('pair');
+    const token = tokens[0]?.trim();
+    return tokens.length === 1 && token && TOKEN_PATTERN.test(token) ? token : '';
+  } catch {
+    return '';
+  }
+}
+
 export interface PairingGateProps {
   lanEnabled: boolean;
   error: string;
@@ -20,13 +36,14 @@ export function PairingGate({
   onSubmitToken,
   onRetryStatus,
 }: PairingGateProps) {
-  const [tokenInput, setTokenInput] = useState('');
+  const [pairingInput, setPairingInput] = useState('');
+  const token = readPairingToken(pairingInput);
+  const invalidInput = Boolean(pairingInput.trim() && !token);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const cleaned = tokenInput.trim();
-    if (!cleaned || busy) return;
-    void onSubmitToken(cleaned);
+    if (!token || busy) return;
+    void onSubmitToken(token);
   };
 
   return (
@@ -36,7 +53,7 @@ export function PairingGate({
           <div className="console-inline-gap">
             {lanEnabled ? <Smartphone size={22} /> : <ShieldAlert size={22} />}
             <h2 className="console-title" style={{ margin: 0 }}>
-              {lanEnabled ? '需要手机配对授权' : '未开启局域网手机访问'}
+              {lanEnabled ? '手机配对' : '未开启局域网手机访问'}
             </h2>
           </div>
 
@@ -53,23 +70,31 @@ export function PairingGate({
           {lanEnabled ? (
             <>
               <p className="console-muted" style={{ margin: 0, lineHeight: 1.6 }}>
-                请在电脑端打开「设置 → 手机访问」或查看控制台启动终端，使用手机扫码或直接打开带有配对令牌的链接。
-                如果已有令牌文本，也可以在下方粘贴完成配对：
+                在电脑端的「设置 → 手机访问」或启动终端找到配对链接。可扫码访问，也可将链接粘贴到下方。
               </p>
-              <form className="console-col" style={{ gap: 12 }} onSubmit={handleSubmit}>
+              <form className="pairing-gate-form" onSubmit={handleSubmit}>
                 <TextInput
-                  label="配对令牌"
-                  placeholder="粘贴网址中的 pair 参数令牌"
-                  value={tokenInput}
-                  onChange={setTokenInput}
+                  label="配对链接或令牌"
+                  type="password"
+                  controlClassName="pairing-gate-control"
+                  hasClear
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  hasAutoCorrect={false}
+                  hasSpellCheck={false}
+                  enterKeyHint="go"
+                  isDisabled={busy}
+                  status={invalidInput ? { type: 'error', message: '请粘贴包含令牌的配对链接，或输入令牌。' } : undefined}
+                  value={pairingInput}
+                  onChange={setPairingInput}
                 />
-                <div className="console-row">
+                <div className="pairing-gate-actions">
                   <Button
                     type="submit"
                     label={busy ? '配对中…' : '立即配对'}
                     variant="primary"
                     size="lg"
-                    isDisabled={busy || !tokenInput.trim()}
+                    isDisabled={busy || !token}
                   />
                   <Button
                     label="重新检查状态"

@@ -178,20 +178,25 @@ def test_digui_counts_only_open_challenge_slots(runtime):
 
 
 def test_secret_matches_the_five_equipped_portraits_despite_different_order():
-    from yys.handlers.secret import portrait_crop, same_prepared_team
+    from yys.handlers.secret import gray_portrait, prepared_team_matcher
 
     folder = Path('tests/fixtures/live/secret_preset')
     manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
     samples = []
     for path in ('verified-deployed.png', 'equipped-roster.png'):
-        frame = Image.new('L', (1280, 720))
+        frame = Image.new('RGB', (1280, 720))
         with Image.open(folder / path) as image:
-            frame.paste(image.convert('L'), tuple(manifest[path]['crop'][:2]))
-        samples.append(np.asarray(frame, dtype=np.float32))
+            frame.paste(image, tuple(manifest[path]['crop'][:2]))
+        samples.append(np.asarray(frame)[..., ::-1].copy())
     preview, equipped = samples
-    portraits = tuple(portrait_crop(preview, x, 547, 60) for x in (315, 391, 467, 544, 621))
-    assert same_prepared_team(portraits, equipped)
-    assert not same_prepared_team((*portraits[:-1], portraits[0]), equipped)
+    portraits = tuple(gray_portrait(preview, x, 547, 60) for x in (315, 391, 467, 544, 621))
+    matches = prepared_team_matcher(portraits)
+    assert matches(equipped)
+    duplicate = equipped.copy()
+    duplicate[622:664, 1170:1212] = equipped[294:336, 1170:1212]
+    assert not matches(duplicate)
+    assert matches(equipped)
+    assert not prepared_team_matcher((*portraits[:-1], portraits[0]))(equipped)
 
 
 def test_investigation_preset_binds_the_team_name_to_the_same_row_as_its_soul_button(runtime):

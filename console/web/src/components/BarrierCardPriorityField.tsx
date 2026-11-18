@@ -10,38 +10,52 @@ export function cardTypesFromOptions(options?: Record<string, unknown>): string[
   return Array.isArray(types) && types.length > 0 && types.every((type) => typeof type === 'string') ? types : null;
 }
 
-export function barrierCardOptions(types: string[] | undefined, priorities: string[] | null): Record<string, string[]> {
-  return types?.length && priorities ? { card_types: priorities } : {};
+interface BarrierCardPriorityDraft {
+  useDefault: boolean;
+  order: string[];
+}
+
+export function readBarrierCardPriority(options?: Record<string, unknown>): BarrierCardPriorityDraft {
+  const order = cardTypesFromOptions(options);
+  return { useDefault: order === null, order: order ?? [] };
+}
+
+export function barrierCardOptions(types: string[] | undefined, value: BarrierCardPriorityDraft): Record<string, string[]> {
+  return types?.length && !value.useDefault ? { card_types: value.order } : {};
 }
 
 export function BarrierCardPriorityField({ types, value, onChange, isPhone, allowDefault = true, disabled }: {
   types?: string[];
-  value: string[] | null;
-  onChange: (value: string[] | null) => void;
+  value: BarrierCardPriorityDraft;
+  onChange: (value: BarrierCardPriorityDraft) => void;
   isPhone: boolean;
   allowDefault?: boolean;
   disabled?: boolean;
 }) {
   if (!types?.length) return null;
 
-  const useDefault = allowDefault && value === null;
-  const selected = value ?? types.slice(0, 1);
+  const useDefault = allowDefault && value.useDefault;
+  const selected = value.order.length ? value.order : types.slice(0, 1);
   const available = types.filter((type) => !selected.includes(type));
+  const changeOrder = (order: string[]) => onChange({ useDefault: false, order });
 
   function move(index: number, position: number) {
     const next = [...selected];
     const [type] = next.splice(index, 1);
     next.splice(position, 0, type);
-    onChange(next);
+    changeOrder(next);
   }
-  const remove = (type: string) => onChange(selected.filter((entry) => entry !== type));
+  const remove = (type: string) => changeOrder(selected.filter((entry) => entry !== type));
 
   return (
     <div className="barrier-card-priority">
       <strong>{allowDefault ? '结界卡优先级' : '默认结界卡优先级'}</strong>
       {allowDefault && (
         <Switch label="使用设备默认优先级" value={useDefault} isDisabled={disabled}
-          onChange={(enabled) => onChange(enabled ? null : selected)} />
+          onChange={(enabled) => onChange({ useDefault: enabled, order: selected })} />
+      )}
+      {useDefault && value.order.length > 0 && (
+        <p className="console-muted barrier-card-saved-order">保留的自选顺序 {value.order.join(' → ')}</p>
       )}
       {!useDefault && (
         <>
@@ -79,13 +93,13 @@ export function BarrierCardPriorityField({ types, value, onChange, isPhone, allo
                 {available.map((type) => (
                   <Button key={type} label={type} aria-label={`添加 ${type}`} icon={<Plus size={15} />}
                     variant="secondary" size="sm" className="touch-target-btn" isDisabled={disabled}
-                    onClick={() => onChange([...selected, type])} />
+                    onClick={() => changeOrder([...selected, type])} />
                 ))}
               </div>
             </div>
           ) : (
             <Selector label="添加卡种" options={available} value="" placeholder="选择卡种"
-              size="sm" isDisabled={disabled} onChange={(type) => onChange([...selected, type])} />
+              size="sm" isDisabled={disabled} onChange={(type) => changeOrder([...selected, type])} />
           ))}
         </>
       )}

@@ -94,6 +94,7 @@ describe('Home schedules section', () => {
     const workspace = await screen.findByTestId('home-device-workspace');
     const section = await screen.findByTestId('schedules-view');
     expect(workspace).toContainElement(section);
+    expect(section.closest('#home-schedules')).toHaveAttribute('aria-label', '定时计划');
     expect(within(section).getByRole('button', { name: '新建计划' })).toBeInTheDocument();
     expect(within(section).getByText('我的计划')).toBeInTheDocument();
     // Removed pages and cards stay removed.
@@ -127,5 +128,44 @@ describe('Home schedules section', () => {
     expect(mocks.setScheduleEnabled).toHaveBeenCalledExactlyOnceWith('morning', false);
     await act(async () => finishSnapshot(oldSnapshot));
     expect(toggle).not.toBeChecked();
+  });
+
+  it('shows the selected phone device’s next plan and updates it after pausing or switching', async () => {
+    const matchMedia = window.matchMedia.bind(window);
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      ...matchMedia(media), matches: media === '(max-width: 767px)' || media === '(max-width: 1023px)',
+    }));
+    try {
+      const morning: SchedulesState['rules'][number] = {
+        id: 'phone-first', name: '早间邮箱', device_id: 'd1', enabled: true,
+        kind: 'daily', time_hhmm: '08:00', weekdays: [0], interval_minutes: 1, run_at: '',
+        target_type: 'task', target_key: 'mail', times: 1, options: {}, auto_start: true,
+        next_run_at: '2026-11-23T08:00:00+08:00', last_run_at: '', missed_at: '', missed_reason: '', last_error: '',
+      };
+      const other = { ...DEVICE, id: 'd2', name: '副设备', worker: { ...DEVICE.worker, device_id: 'd2' } };
+      const later = { ...morning, id: 'phone-later', name: '稍后执行', next_run_at: '2026-11-23T00:30:00Z' };
+      const otherRule = { ...morning, id: 'phone-other', name: '副设备早班', device_id: other.id, next_run_at: '2026-11-23T06:00:00+08:00' };
+      const foster = { ...SCHEDULES.foster, auto_refoster: true, next_due_at: '2026-11-23T07:00:00+08:00',
+        last_triggered_due: '2026-11-22T23:00:00Z' };
+      mocks.getSnapshot.mockResolvedValue({ devices: [DEVICE, other], tasks: [], presets: [], queues: { d1: [], d2: [] },
+        schedules: { ...SCHEDULES, rules: [later, otherRule, morning], foster } });
+      mocks.setScheduleEnabled.mockResolvedValue({ ...morning, enabled: false, next_run_at: '' });
+      render(<App />);
+
+      const link = await screen.findByRole('link', { name: /定时计划/ });
+      expect(link).toHaveAttribute('href', '#home-schedules');
+      expect(link.querySelector('time')).toHaveAttribute('datetime', morning.next_run_at);
+      expect(link).toHaveTextContent('11-23 08:00');
+      fireEvent.click(await screen.findByRole('switch', { name: '启用 早间邮箱' }));
+      await waitFor(() => expect(link.querySelector('time')).toHaveAttribute('datetime', later.next_run_at));
+
+      const controls = within(screen.getByTestId('controls-bar'));
+      fireEvent.click(controls.getByRole('combobox', { name: '切换设备' }));
+      const choices = within(await screen.findByRole('listbox', { name: '切换设备' }));
+      fireEvent.click(choices.getByRole('option', { name: /副设备/ }));
+      expect(link.querySelector('time')).toHaveAttribute('datetime', otherRule.next_run_at);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -16,9 +16,8 @@ export const STATE_META: Record<WorkerState, StateMeta> = {
   error: { label: '出错', badgeVariant: 'error' },
 };
 
-export function deviceStateMeta(device: Device): StateMeta {
+export function deviceStateMeta(device: Device, state = device.worker?.state ?? 'idle'): StateMeta {
   if (!device.enabled) return { label: '已停用', badgeVariant: 'neutral' };
-  const state = device.worker?.state ?? 'idle';
   if (state === 'idle' && device.last_error) return { label: '上次失败', badgeVariant: 'error' };
   return STATE_META[state] ?? STATE_META.idle;
 }

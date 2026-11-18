@@ -25,6 +25,7 @@ import type {
   TaskCatalogEntry,
   UiConfig,
 } from './api/types';
+import { FailureScreenshotDialog, failureScreenshotUrl } from './components/FailureScreenshotButton';
 import type { LogFocus } from './components/VirtualizedLogPane';
 import { useBreakpoint } from './hooks/useBreakpoint';
 import { useConsoleLogs } from './hooks/useConsoleLogs';
@@ -95,6 +96,27 @@ const EMPTY_SCHEDULES: SchedulesState = {
   missed: [],
 };
 
+function nextScheduleAt(schedules: SchedulesState, deviceId: string): string {
+  let next = '';
+  let nextTime = Infinity;
+  const consider = (stamp: string) => {
+    const time = Date.parse(stamp);
+    if (time < nextTime) {
+      next = stamp;
+      nextTime = time;
+    }
+  };
+  for (const rule of schedules.rules) {
+    if (rule.enabled && rule.device_id === deviceId) consider(rule.next_run_at);
+  }
+  const { foster } = schedules;
+  if (foster.auto_refoster && foster.device_id === deviceId
+      && Date.parse(foster.next_due_at) !== Date.parse(foster.last_triggered_due)) {
+    consider(foster.next_due_at);
+  }
+  return next;
+}
+
 interface ConsoleShellProps {
   themeMode: ThemeMode;
   onToggleTheme: () => void;
@@ -162,6 +184,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     if (isPhone && logPanel === 'inline') setLogPanel('drawer');
   }, [isPhone, logPanel]);
   const [logSelection, setLogSelection] = useState<{ deviceId: string; focus: LogFocus; allRuns?: boolean }>();
+  const [failureImage, setFailureImage] = useState('');
   const [screenshotVersions, setScreenshotVersions] = useState<Record<string, string>>({});
   const [screenshotErrors, setScreenshotErrors] = useState<Record<string, string>>({});
   const capturesInFlight = useRef(new Set<string>());
@@ -323,6 +346,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
   const isRemote = Boolean(authState?.remote);
   const isPaired = authState ? authState.paired : false;
+  useEffect(() => { if (!isPaired) setFailureImage(''); }, [isPaired]);
   const canAdmin = authState ? authState.can_admin : true;
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? devices[0] ?? null;
   const logDeviceId = selectedDevice?.id ?? '';
@@ -485,19 +509,30 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
               const { device_id: deviceId, item } = event;
               const title = `「${item.task_name}」在${event.device_name}执行失败`;
               const reason = item.error ? formatActionableError(item.error) : '';
+              const screenshot = failureScreenshotUrl(deviceId, item.run_id, item.report_path);
+              const logsAction = (
+                <Button label="查看日志" size="sm" variant="ghost" className="task-toast-action" onClick={() => {
+                  dismiss();
+                  if (!latestDevices.current.some((device) => device.id === deviceId)) return;
+                  setPage('home');
+                  setSelectedDeviceId(deviceId);
+                  setLogSelection({ deviceId, focus: { task: item.task_name, problemsOnly: true, runId: item.run_id } });
+                  setLogPanel((current) => current ?? 'inline');
+                }} />
+              );
               const dismiss = toast({
                 body: reason ? `${title}。${reason}` : title,
                 type: 'error',
-                endContent: (
-                  <Button label="查看日志" size="sm" variant="ghost" className="task-toast-action" onClick={() => {
-                    dismiss();
-                    if (!latestDevices.current.some((device) => device.id === deviceId)) return;
-                    setPage('home');
-                    setSelectedDeviceId(deviceId);
-                    setLogSelection({ deviceId, focus: { task: item.task_name, problemsOnly: true, runId: item.run_id } });
-                    setLogPanel((current) => current ?? 'inline');
-                  }} />
-                ),
+                endContent: screenshot ? (
+                  <div className="task-failure-toast-actions">
+                    <Button label="查看故障截图" size="sm" variant="secondary" className="task-toast-action"
+                      aria-haspopup="dialog" onClick={() => {
+                        dismiss();
+                        if (latestDevices.current.some((device) => device.id === deviceId)) setFailureImage(screenshot);
+                      }} />
+                    {logsAction}
+                  </div>
+                ) : logsAction,
                 renderContent: ({ dismiss: closeToast, endContent }) => (
                   <div className="task-failure-toast">
                     <strong>{title}</strong>
@@ -1049,6 +1084,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 onDeletePreset={handleDeletePreset}
                 onCaptureScreenshot={handleCaptureScreenshot}
                 onClearLogs={handleClearLogs}
+                nextScheduleAt={isPhone && selectedDevice ? nextScheduleAt(schedules, selectedDevice.id) : undefined}
                 schedulesSection={
                   <Suspense fallback={<div className="console-muted">正在加载定时计划…</div>}>
                     <LazySchedulesView
@@ -1158,6 +1194,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
           })}
         </nav>
       )}
+      {failureImage && <FailureScreenshotDialog src={failureImage} isPhone={isPhone} onClose={() => setFailureImage('')} />}
     </div>
   );
 }

@@ -21,13 +21,14 @@ ROSTER = '式神录队伍预设'
 READY = '备战预设滑块'
 
 
-def grayscale(image):
-    return np.asarray(Image.fromarray(image[..., ::-1]).convert('L'), dtype=np.float32)
-
-
 def portrait_crop(image, x, y, size):
     radius = size // 2
     return image[y - radius:y + radius, x - radius:x + radius]
+
+
+def gray_portrait(image, x, y, size):
+    crop = portrait_crop(image, x, y, size)
+    return np.asarray(Image.fromarray(crop[..., ::-1]).convert('L'), dtype=np.float32)
 
 
 def normalize_portraits(chips):
@@ -36,10 +37,10 @@ def normalize_portraits(chips):
     return chips / np.maximum(norm, 1)
 
 
-def same_prepared_team(preview, actual):
-    """Compare five portraits. The gear screen shows them in a different order and scale."""
+def prepared_team_matcher(preview):
+    """Build a reusable check for the five portraits shown in the preset."""
     if len(preview) != 5:
-        return False
+        return lambda _: False
 
     sizes = (40, 44, 48, 52, 56, 60)
     cores = []
@@ -50,17 +51,23 @@ def same_prepared_team(preview, actual):
             cores.append(normalize_portraits(portrait_crop(np.asarray(scaled), 26, 26, 24)))
     references = np.stack(cores).reshape(len(cores), -1)
 
-    matches = []
-    for y in (315, 396, 479, 560, 643):
-        windows = sliding_window_view(portrait_crop(actual, 1191, y, 42), (24, 24))
-        normalized = normalize_portraits(windows)
-        scores = (normalized.reshape(-1, references.shape[1]) @ references.T).max(axis=0)
-        # Keep the original sum at the cutoff where floating point accumulation order can matter.
-        for index in np.flatnonzero(np.abs(scores - 0.80) <= 1e-4):
-            scores[index] = (normalized * cores[index]).sum(axis=(-2, -1)).max()
-        matches.append((scores.reshape(len(preview), len(sizes)) >= 0.80).any(axis=1))
-    assigned = np.asarray(matches)
-    return bool((assigned.sum(axis=0) == 1).all() and (assigned.sum(axis=1) == 1).all())
+    def matches(actual):
+        assigned = set()
+        for y in (315, 396, 479, 560, 643):
+            windows = sliding_window_view(gray_portrait(actual, 1191, y, 42), (24, 24))
+            normalized = normalize_portraits(windows)
+            scores = (normalized.reshape(-1, references.shape[1]) @ references.T).max(axis=0)
+            # Keep the original accumulation near the cutoff.
+            for index in np.flatnonzero(np.abs(scores - 0.80) <= 1e-4):
+                scores[index] = (normalized * cores[index]).sum(axis=(-2, -1)).max()
+            candidates = np.flatnonzero((scores.reshape(len(preview), len(sizes)) >= 0.80).any(axis=1))
+            # Each slot must match one distinct portrait, regardless of order.
+            if candidates.size != 1 or candidates[0] in assigned:
+                return False
+            assigned.add(candidates[0])
+        return True
+
+    return matches
 
 
 def equip_roster_preset(s, value):
@@ -102,17 +109,18 @@ def deploy_ready_preset(s, value):
     portraits = ()
     if not marked:
         # When the next floor retains the same formation, the red badge may be absent.
-        image = grayscale(s.tick.image)
         x, y = selected[:2]
-        portraits = tuple(portrait_crop(image, x + dx, y + 77, 60) for dx in (134, 210, 286, 363, 440))
+        image = s.tick.image
+        portraits = tuple(gray_portrait(image, x + dx, y + 77, 60) for dx in (134, 210, 286, 363, 440))
     # The margin outside the picker closes it without reapplying the formation.
     yield from preset_area(s, (853, 647, 22, 22))
     if not (yield from wait_for(s, lambda tick: not tick.match(slider))):
         raise TimeoutError('确认秘闻出战后备战预设面板未关闭')
     if portraits:
+        match_team = prepared_team_matcher(portraits)
         yield from press(s, 'preset', '备战调整御魂')
         yield from s.wait(locator('preset', '备战御魂页'))
-        matches = yield from wait_for(s, lambda tick: same_prepared_team(portraits, grayscale(tick.image)), 4000)
+        matches = yield from wait_for(s, lambda tick: match_team(tick.image), 4000)
         yield from press(s, 'preset', '备战御魂返回')
         yield from s.wait(locator('preset', '备战预设灯笼'))
         if not matches:

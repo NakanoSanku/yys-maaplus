@@ -108,6 +108,13 @@ body,
   font-size: 0.875rem;
 }
 
+.task-failure-toast-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
 .task-toast-action {
   grid-column: 1 / -1;
   justify-self: start;
@@ -786,6 +793,11 @@ body,
 .barrier-card-priority {
   display: grid;
   gap: 8px;
+}
+
+.barrier-card-saved-order {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .barrier-card-order {
@@ -1936,7 +1948,7 @@ body,
   min-width: 0;
 }
 
-.controls-mobile-device [role="combobox"] {
+.controls-mobile-device :is([role="combobox"], button[aria-haspopup="dialog"]) {
   width: 100%;
   min-width: 0;
   min-height: 44px;
@@ -2166,6 +2178,12 @@ body,
   min-height: 54px;
   padding-inline: 4px;
   font-size: 0.8125rem;
+}
+
+.mobile-tool-next {
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .with-schedules .mobile-tool-chevron {
@@ -2701,6 +2719,7 @@ body,
 
 .pairing-gate-wrap {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2718,12 +2737,28 @@ body,
   gap: 12px;
 }
 
-.pairing-gate-submit {
+.pairing-gate-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 @media (max-width: 767px) {
+  .pairing-gate-control {
+    min-height: 44px;
+  }
+
+  .pairing-gate-control input {
+    align-self: stretch;
+    font-size: 16px;
+  }
+
+  .pairing-gate-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .console-page,
   .home-stack {
     max-width: 100%;

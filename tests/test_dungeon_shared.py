@@ -52,6 +52,41 @@ def test_dungeon_records_battle_on_the_first_frame_with_the_automatic_hud(fake_c
     assert not device.actions
 
 
+@pytest.mark.parametrize('interrupted', [False, True])
+def test_buff_close_requires_all_requested_labels_to_disappear_on_one_frame(fake_clock, interrupted):
+    from yys.steps import BuffRowsUI, ROWS, switch_buffs
+
+    first = id(locator('加成管理', '觉醒加成'))
+    second = id(locator('加成管理', '御魂加成'))
+    first_hit = {first: (356, 134, 90, 25)}
+    second_hit = {second: (356, 207, 90, 25)}
+    panel = {**first_hit, **second_hit, id(BuffRowsUI.ON_0): ROWS[0][2], id(BuffRowsUI.ON_1): ROWS[1][2]}
+    if interrupted:
+        # The first label disappears as the second becomes visible at the shared deadline.
+        close_frames = [Frame('closing', first_hit, after_captures=(2, 'still-open')), Frame('still-open', second_hit)]
+    else:
+        close_frames = [Frame('closing', second_hit, after_captures=(1, 'first-reappears')),
+                        Frame('first-reappears', first_hit, after_captures=(1, 'closed')), Frame('closed')]
+    device = FakeDevice([Frame('panel', panel, 'closing'), *close_frames], 'panel', fake_clock)
+
+    @script
+    def run(s):
+        yield from switch_buffs(s, ('觉醒加成', '御魂加成'), True, timeout=1000)
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('加成切换', run).submit()
+        if interrupted:
+            with pytest.raises(TaskFailedError, match='未确认加成面板已关闭'):
+                app.run(interval=0, raise_on_failure=True)
+        else:
+            app.run(interval=0, raise_on_failure=True)
+            assert device.current == 'closed'
+
+    assert device.captures == 4
+    assert [name for name, _ in device.actions] == ['panel']
+
+
 def test_preset_group_soul_confirm_team_deploy_sequence(fake_clock):
     panel = evidence(('预设阵容', '预设滑块'))
     frames = [Frame('entry', evidence(('预设阵容', '地鬼预设')), 'panel'),
@@ -98,6 +133,33 @@ def test_preset_contract_confirmation_can_lead_directly_to_gear_confirmation(fak
     assert [name for name, _ in device.actions] == ['picker', 'contract', 'gear']
 
 
+def test_preset_observes_a_brief_receipt_after_returning_to_the_panel(fake_clock):
+    panel = evidence(('preset', '预设滑块'))
+    gear = panel | evidence(('preset_confirm', '更换预设御魂'), ('preset_confirm', '更换确定'))
+    received = panel | evidence(('preset', '预设御魂已使用'))
+    device = FakeDevice([
+        Frame('picker', panel, 'gear'),
+        Frame('gear', gear, 'applying'),
+        Frame('applying', panel, after_captures=(1, 'old-confirmation')),
+        Frame('old-confirmation', gear, after_captures=(1, 'receipt')),
+        Frame('receipt', received, after_captures=(1, 'settled')),
+        Frame('settled', panel),
+    ], 'picker', fake_clock)
+
+    @script
+    def run(s):
+        yield from apply_preset_souls(s, (874, 163, 29, 29), '御魂/业原火')
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('换装', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert device.current == 'receipt'
+    assert device.captures == 5
+    assert [name for name, _ in device.actions] == ['picker', 'gear']
+
+
 def test_stale_preset_toast_does_not_count_for_the_next_team(fake_clock):
     panel = evidence(('preset', '预设滑块'))
     toast = panel | evidence(('preset', '预设御魂已使用'))
@@ -130,6 +192,47 @@ def test_preset_reports_missing_saved_souls_without_deploying(fake_clock):
         with pytest.raises(TaskFailedError, match='尚未保存全队式神的预设御魂'):
             app.run(interval=0, raise_on_failure=True)
     assert device.actions == [('picker', (886, 282, 29, 29))]
+
+
+@pytest.mark.parametrize(('samples', 'capture'), [
+    ((12, 12), 3),      # moved and settled on the next frame
+    ((12, 24), 4),      # still moving
+    ((0, 0), 4),        # swipe did not visibly change the list
+])
+def test_preset_search_reads_rows_early_only_after_the_list_moves_and_settles(samples, capture, fake_clock):
+    import numpy as np
+    from yys.steps import find_preset_label
+
+    panel = evidence(('preset', '预设滑块'))
+    key = id(locator('preset', '预设队名'))
+    target = (592, 293, 96, 24)
+    visible = {**panel, key: {'box': target, 'text': '【目标预设】'}}
+    frames = [Frame('picker', panel, 'first'), Frame('first', visible, after_captures=(1, 'second')),
+              Frame('second', visible, after_captures=(1, 'last')), Frame('last', visible)]
+    images = {frame.name: np.full((720, 1280, 3), value, dtype=np.uint8)
+              for frame, value in zip(frames, (0, *samples, 36))}
+
+    class CapturedDevice(FakeDevice):
+        def screenshot(self):
+            self.observed = super().screenshot()
+            return images[self.current]
+
+        def match(self, marker, image, **kwargs):
+            return super().match(marker, self.observed, **kwargs)
+
+    device = CapturedDevice(frames, 'picker', fake_clock)
+
+    @script
+    def run(s):
+        assert (yield from find_preset_label(s, '预设队名', '目标预设', scrolls=10)) == target
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('预设搜索', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert device.captures == capture
+    assert [name for name, _ in device.actions] == ['picker']
 
 
 @pytest.mark.parametrize(('names', 'target', 'index'), [

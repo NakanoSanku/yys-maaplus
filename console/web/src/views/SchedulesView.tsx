@@ -14,7 +14,7 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ArrowUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import { consoleApi } from '../api/client';
-import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } from '../components/BarrierCardPriorityField';
+import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions, readBarrierCardPriority } from '../components/BarrierCardPriorityField';
 import type {
   Device,
   QueuePreset,
@@ -137,7 +137,7 @@ export function SchedulesView({
   const defaultTargets = { task: tasks[0]?.key ?? 'daily', preset: presets[0]?.id ?? '' };
   const [targetKeys, setTargetKeys] = useState(defaultTargets);
   const targetKey = targetKeys[targetType] || defaultTargets[targetType];
-  const [cardTypes, setCardTypes] = useState<string[] | null>(null);
+  const [cardPriority, setCardPriority] = useState(readBarrierCardPriority);
   const [times, setTimes] = useState(1);
   const [useDefaultTimes, setUseDefaultTimes] = useState(false);
   const [autoStart, setAutoStart] = useState(true);
@@ -204,7 +204,7 @@ export function SchedulesView({
     setOriginalOnceOffset('');
     setTargetType('task');
     setTargetKeys(defaultTargets);
-    setCardTypes(null);
+    setCardPriority(readBarrierCardPriority());
     setTimes(1);
     setUseDefaultTimes(false);
     setAutoStart(true);
@@ -226,7 +226,7 @@ export function SchedulesView({
     setOriginalOnceOffset(scheduleOffset(rule.run_at));
     setTargetType(rule.target_type);
     setTargetKeys({ ...defaultTargets, [rule.target_type]: rule.target_key });
-    setCardTypes(cardTypesFromOptions(rule.options));
+    setCardPriority(readBarrierCardPriority(rule.options));
     setTimes(rule.times ?? 1);
     setUseDefaultTimes(rule.target_type === 'task' && rule.times == null);
     setAutoStart(rule.auto_start);
@@ -261,7 +261,7 @@ export function SchedulesView({
         target_key: targetKey,
         times: targetType === 'task' ? taskTimes : null,
         ...(targetType === 'task' && chosenTask?.card_types
-          ? { options: barrierCardOptions(chosenTask.card_types, cardTypes) }
+          ? { options: barrierCardOptions(chosenTask.card_types, cardPriority) }
           : {}),
         auto_start: autoStart,
         cut_in: cutIn,
@@ -373,9 +373,7 @@ export function SchedulesView({
 
   return (
     <div
-      className={embedded ? 'console-page home-schedules' : 'console-page'}
-      id={embedded ? 'home-schedules' : undefined}
-      tabIndex={embedded && isPhone ? -1 : undefined}
+      className="console-page"
       data-testid="schedules-view"
     >
       <div className="console-section-header schedule-section-header">
@@ -763,7 +761,7 @@ export function SchedulesView({
                   />
                   {targetType === 'task' && (
                     <>
-                      <BarrierCardPriorityField isPhone={isPhone} types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />
+                      <BarrierCardPriorityField isPhone={isPhone} types={selectedTask?.card_types} value={cardPriority} onChange={setCardPriority} />
                       {selectedTask?.takes_times && <>
                         <Switch label="使用配置中的默认次数" value={useDefaultTimes} onChange={setUseDefaultTimes} />
                         {!useDefaultTimes && <NumberInput

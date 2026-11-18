@@ -12,7 +12,7 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ArrowLeft, Check, ChevronDown, Trash2 } from 'lucide-react';
 import type { PresetItemSpec, QueueItem, QueuePreset, TaskCatalogEntry } from '../api/types';
-import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } from './BarrierCardPriorityField';
+import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions, readBarrierCardPriority } from './BarrierCardPriorityField';
 import {
   TASK_GROUP_LABELS,
   TASK_GROUP_ORDER,
@@ -90,7 +90,7 @@ export function QueueDialogs({
   const [recentKeys, setRecentKeys] = useState<string[]>([]);
   const [groupFilter, setGroupFilter] = useState<'all' | TaskGroupKey>('all');
   const [selectedKey, setSelectedKey] = useState('');
-  const [cardTypes, setCardTypes] = useState<string[] | null>(null);
+  const [cardPriority, setCardPriority] = useState(readBarrierCardPriority);
   const [countOptions, setCountOptions] = useState<{ task: string; value: number; byConfig: boolean; invalid: boolean } | null>(null);
   const [showTaskSettings, setShowTaskSettings] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -110,7 +110,7 @@ export function QueueDialogs({
     setSearch('');
     setGroupFilter('all');
     setSelectedKey('');
-    setCardTypes(null);
+    setCardPriority(readBarrierCardPriority());
     setCountOptions(null);
     setShowTaskSettings(false);
     setAddError('');
@@ -204,12 +204,12 @@ export function QueueDialogs({
     setSubmitting(true);
     try {
       const targetTimes = needsCount ? (count.byConfig ? null : count.value) : 1;
-      await onEnqueue(selectedTask.key, targetTimes, barrierCardOptions(selectedTask.card_types, cardTypes));
+      await onEnqueue(selectedTask.key, targetTimes, barrierCardOptions(selectedTask.card_types, cardPriority));
       if (keepPicking) {
         setAddedTaskName(selectedTask.name);
         setSelectedKey('');
         setShowTaskSettings(false);
-        setCardTypes(null);
+        setCardPriority(readBarrierCardPriority());
         setCountOptions(null);
       } else {
         onAddOpenChange(false);
@@ -247,8 +247,8 @@ export function QueueDialogs({
         onEntryErrorChange={(error) => setCountOptions((prev) => ({ ...(prev?.task === count.task ? prev : count), invalid: error != null }))} />}
     </div>
   );
-  const cardFields = <BarrierCardPriorityField isPhone={isPhone} types={selectedTask?.card_types} value={cardTypes}
-    onChange={setCardTypes} disabled={submitting} />;
+  const cardFields = <BarrierCardPriorityField isPhone={isPhone} types={selectedTask?.card_types} value={cardPriority}
+    onChange={setCardPriority} disabled={submitting} />;
   const planHint = selectedPlan && (
     <small data-testid="plan-expansion-hint">
       {describePresetItems(selectedPlan, taskNames).join('、')}

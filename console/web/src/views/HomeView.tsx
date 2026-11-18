@@ -87,6 +87,7 @@ export interface HomeViewProps {
   onDeletePreset: (presetId: string) => Promise<void> | void;
   onCaptureScreenshot: (deviceId: string) => Promise<void> | void;
   onClearLogs: (deviceId: string) => Promise<void> | void;
+  nextScheduleAt?: string;
   /** 定时计划 (timeline + rules), shown under the queue. */
   schedulesSection?: ReactNode;
 }
@@ -140,6 +141,7 @@ export function HomeView({
   onDeletePreset,
   onCaptureScreenshot,
   onClearLogs,
+  nextScheduleAt,
   schedulesSection,
 }: HomeViewProps) {
   const breakpoint = useBreakpoint();
@@ -513,9 +515,13 @@ export function HomeView({
                 <span className="mobile-tool-count" aria-label={`${logs.length} 条`}>{logs.length}</span>}
             </button>
             {schedulesSection && (
-              <a className="mobile-workspace-tool" href="#home-schedules">
+              <a className="mobile-workspace-tool" href="#home-schedules"
+                aria-label={nextScheduleAt ? `定时计划，下次执行 ${nextScheduleAt.slice(0, 16).replace('T', ' ')}` : undefined}>
                 <CalendarClock size={18} aria-hidden="true" />
                 <span>定时计划</span>
+                {nextScheduleAt && <time className="mobile-tool-next console-muted" dateTime={nextScheduleAt}>
+                  {nextScheduleAt.slice(5, 16).replace('T', ' ')}
+                </time>}
               </a>
             )}
           </div>
@@ -597,7 +603,11 @@ export function HomeView({
           />
         </Suspense>
       )}
-      {schedulesSection}
+      {schedulesSection && (
+        <section id="home-schedules" className="home-schedules" aria-label="定时计划" tabIndex={isPhone ? -1 : undefined}>
+          {schedulesSection}
+        </section>
+      )}
 
       {fullscreenShotOpen && showScreenshotImg && (
         <Suspense fallback={null}>

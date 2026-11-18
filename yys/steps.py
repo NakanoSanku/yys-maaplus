@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field
 from enum import auto, Enum
 from time import monotonic
+import numpy as np
 from maaplus import CONTINUE, DONE, script
 from .decisions import mark_region, steady_box
 from .logic import explain, preset_observed
@@ -423,15 +424,32 @@ def find_preset_label(s, key, name, *, scrolls, panel_key='预设滑块', row_ma
         if label and (row_marker is None or preset_row_marker(s.tick, row_marker, label)):
             return label
 
+    def row_pixels(tick):
+        frame = tick.image
+        if isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[2] >= 2:
+            return frame[y:y + height:3, x:x + width:3, 1].tobytes()
+
     for path, count in (([top, bottom], 4), ([bottom, top], scrolls)):
         for _ in range(count):
             if not s.tick.match(marker):
                 raise RuntimeError('选择预设时面板已关闭')
             if label := visible_row():
                 return label
+            before = row_pixels(s.tick)
             s.tick.swipe(path, duration=650)
             yield CONTINUE
-            yield from s.sleep(550)
+            if not before:
+                yield from s.sleep(550)
+                continue
+            deadline = now(s.tick) + 550
+            previous = None
+            while now(s.tick) < deadline:
+                current = row_pixels(s.tick)
+                # Use two fresh, identical text crops only after the swipe changed the list.
+                if current and current == previous and current != before and s.tick.match(marker):
+                    break
+                previous = current
+                yield CONTINUE
     if s.tick.match(marker) and (label := visible_row()):
         return label
     raise RuntimeError(f'未找到预设「{name}」')
@@ -560,8 +578,8 @@ def apply_preset_souls(s, soul, value, *, panel_key='预设滑块'):
             raise TimeoutError('御魂更换确认后未返回预设面板')
         state = after_soul_confirmation(s.tick, previous, marker)
         if state == 'panel':
-            # The panel can reappear while the game processes the equipment changes.
-            yield from s.sleep(1800)
+            # The panel can reappear before a brief success toast. Ignore flashes of the old confirmation.
+            yield from wait_for(s, lambda tick: soul_state(tick) not in ('', previous), 1800)
             state = soul_state(s.tick)
     raise TimeoutError(f'「{value}」未确认全队使用预设御魂和阴阳术')
 
@@ -691,8 +709,12 @@ def switch_buffs(session, names, enabled, timeout):
     if not session.tick.click_area(CLOSE):
         raise RuntimeError('加成面板关闭失败')
     yield
-    for marker in markers:
-        yield from session.wait_gone(marker, timeout=timeout)
+    started = now(session.tick)
+    # A closing animation can hide different labels on different frames.
+    while any(session.tick.match(marker) for marker in markers):
+        if now(session.tick) - started >= timeout:
+            raise TimeoutError('未确认加成面板已关闭')
+        yield CONTINUE
 
 
 def make_buff_script(names, enabled, timeout):

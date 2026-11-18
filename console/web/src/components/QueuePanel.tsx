@@ -17,7 +17,7 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { ArrowDown, ArrowUp, ChevronRight, Layers, ListFilter, Pencil, Plus, Repeat, RotateCcw, Trash2 } from 'lucide-react';
 import type { PresetItemSpec, QueueEdit, QueueItem, QueuePreset, TaskCatalogEntry } from '../api/types';
 import { QUEUE_STATUS_META, formatActionableError } from '../utils/labels';
-import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } from './BarrierCardPriorityField';
+import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions, readBarrierCardPriority } from './BarrierCardPriorityField';
 import { FailureScreenshotButton, failureScreenshotUrl } from './FailureScreenshotButton';
 
 
@@ -859,7 +859,7 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
 }) {
   const editing = mode.kind === 'edit' ? mode.item : null;
   const [task, setTask] = useState(editing?.task ?? '');
-  const [cardTypes, setCardTypes] = useState(() => cardTypesFromOptions(editing?.options));
+  const [cardPriority, setCardPriority] = useState(() => readBarrierCardPriority(editing?.options));
   const [times, setTimes] = useState(editing?.times ?? 1);
   const [useDefault, setUseDefault] = useState(editing?.times == null);
   const [rounds, setRounds] = useState(mode.kind === 'repeat' ? mode.rounds : 1);
@@ -893,7 +893,7 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
       if (editing) await onUpdate?.(editing.id, {
         task,
         times: spec?.takes_times ? (useDefault ? null : times) : 1,
-        ...(spec?.card_types ? { options: barrierCardOptions(spec.card_types, cardTypes) } : {}),
+        ...(spec?.card_types ? { options: barrierCardOptions(spec.card_types, cardPriority) } : {}),
       });
       else await onRepeat?.(selectedItems.map((item) => item.id), forever ? 0 : rounds);
       onClose();
@@ -920,7 +920,7 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
             searchPlaceholder="搜索任务名称"
             emptySearchText="没有匹配的任务"
             renderOption={isPhone ? (option) => <span className="phone-selector-option-label">{option.label}</span> : undefined} />
-          <BarrierCardPriorityField isPhone={isPhone} types={spec?.card_types} value={cardTypes} onChange={setCardTypes} />
+          <BarrierCardPriorityField isPhone={isPhone} types={spec?.card_types} value={cardPriority} onChange={setCardPriority} />
           {spec?.takes_times ? <>
             <Switch label="使用配置中的默认次数" value={useDefault} onChange={setUseDefault} />
             {!useDefault && <NumberInput {...numberInputLayout} label="执行次数" min={1} isIntegerOnly value={times} onChange={setTimes} onEntryErrorChange={(value) => setInvalidTimes(value != null)} />}

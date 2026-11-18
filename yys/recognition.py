@@ -17,6 +17,7 @@ from maa.pipeline import JCustomRecognition, JRecognitionType, JTemplateMatch
 
 SINGLE_COLOR_SAMPLE_SIZE = 10
 _FIRST_MATCH_SCAN_ROWS = 192
+_ANCHOR_SCAN_MIN_PIXELS = 16_384
 _PREPARATION_TEMPLATES = frozenset(('准备和挑战/准备.png', '准备和挑战/准备一.png'))
 # Smaller search areas are cheaper to check directly with Maa.
 _PROJECTION_MIN_AREA = {
@@ -41,20 +42,53 @@ def _color_bounds(color, tolerance):
                  for channel in map(int, bgr(color)))
 
 
+def _matching_byte_channel(values, low, high):
+    if low == high:
+        return values == low
+    if low == 0:
+        return values <= high
+    if high == 255:
+        return values >= low
+    return (values >= low) & (values <= high)
+
+
 def _matching_pixels(pixels, color, tolerance):
     matching = np.ones(pixels.shape[:-1], dtype=bool)
     byte_channels = pixels.dtype == np.uint8
     for channel, (low, high) in enumerate(_color_bounds(color, tolerance)):
         values = pixels[..., channel]
-        if byte_channels and low == high:
-            matching &= values == low
+        if byte_channels:
+            if (low, high) != (0, 255):
+                matching &= _matching_byte_channel(values, low, high)
         else:
-            # Byte values already satisfy the clipped ends of the range.
-            if not byte_channels or low > 0:
-                matching &= values >= low
-            if not byte_channels or high < 255:
-                matching &= values <= high
+            matching &= (values >= low) & (values <= high)
     return matching
+
+
+@lru_cache(maxsize=512)
+def _ordered_color_bounds(color, tolerance):
+    bounds = enumerate(_color_bounds(color, tolerance))
+    return tuple(sorted(bounds, key=lambda entry: entry[1][1] - entry[1][0]))
+
+
+def _anchor_indices(crop, color, tolerance):
+    if crop.dtype != np.uint8 or crop.shape[0] * crop.shape[1] < _ANCHOR_SCAN_MIN_PIXELS:
+        return np.flatnonzero(_matching_pixels(crop, color, tolerance))
+    (channel, limits), *remaining = _ordered_color_bounds(color, tolerance)
+    matching = _matching_byte_channel(crop[..., channel], *limits)
+    if np.count_nonzero(matching) * 8 <= matching.size:
+        # On sparse matches, sample the other channels only at candidate coordinates.
+        anchors = np.flatnonzero(matching)
+        if anchors.size:
+            yy, xx = np.divmod(anchors, crop.shape[1])
+            keep = np.ones(anchors.shape, dtype=bool)
+            for channel, limits in remaining:
+                keep &= _matching_byte_channel(crop[yy, xx, channel], *limits)
+            anchors = anchors[keep]
+        return anchors
+    for channel, limits in remaining:
+        matching &= _matching_byte_channel(crop[..., channel], *limits)
+    return np.flatnonzero(matching)
 
 
 def _matching_anchors(image, roi, params, *, first_only=False):
@@ -80,7 +114,7 @@ def _matching_anchors(image, roi, params, *, first_only=False):
     rows = min(_FIRST_MATCH_SCAN_ROWS, bottom - top) if first_only else bottom - top
     for row in range(top, bottom, rows):
         crop = image[row:min(row + rows, bottom), left:right]
-        anchors = np.flatnonzero(_matching_pixels(crop, params['first'], tolerance))
+        anchors = _anchor_indices(crop, params['first'], tolerance)
         if not anchors.size:
             continue
         # Convert only candidate pixels to coordinates, retaining row-major search order.

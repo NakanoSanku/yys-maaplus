@@ -88,6 +88,24 @@ def test_multicolor_keeps_inclusive_bounds_at_byte_extremes():
     assert multi_color(image, roi, params) == (3, 0, 1, 1)
 
 
+@pytest.mark.parametrize('background_blue', [0, 250])
+def test_wide_multicolor_preserves_scan_order_with_sparse_or_dense_first_channel(background_blue):
+    from yys.recognition import _FIRST_MATCH_SCAN_ROWS
+
+    boundary = 10 + _FIRST_MATCH_SCAN_ROWS
+    image = np.zeros((250, 160, 3), dtype=np.uint8)
+    image[..., 0] = background_blue
+    image[10, 8] = (250, 0, 96)  # Only the narrowest channel agrees.
+    image[14, 126] = image[boundary, 26] = image[boundary, 44] = (255, 62, 102)
+    image[boundary - 2, [34, 52]] = (0, 255, 0)
+    params = {'first': '#6044fa', 'points': [(8, -2, '#00ff00')], 'tolerance': 6}
+    roi = (8, 10, 120, 220)
+
+    assert multi_color(image, roi, params) == (26, boundary, 25, 25)
+    image[12, 134] = (0, 255, 0)  # The first valid sample can sit outside the search area.
+    assert multi_color(image, roi, params) == (126, 14, 25, 25)
+
+
 @pytest.mark.parametrize('sample_color, expected', [
     ('#00ff00', [8, 29]),
     ('#000000', [8, 19, 29]),

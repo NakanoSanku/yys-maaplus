@@ -239,7 +239,7 @@ describe('QueuePanel', () => {
       { task: 'barrier_card', times: 1, options: { card_types: ['斗鱼'] } }));
   });
 
-  it('moves a card directly to first place from the phone settings sheet', async () => {
+  it.each([false, true])('preserves card order when switching default priority on a phone (save default %s)', async (saveDefault) => {
     const matchMedia = window.matchMedia.bind(window);
     vi.stubGlobal('matchMedia', (media: string) => ({
       ...matchMedia(media), matches: media === '(max-width: 767px)' || media === '(max-width: 1023px)',
@@ -257,9 +257,16 @@ describe('QueuePanel', () => {
       fireEvent.click(await screen.findByRole('button', { name: '卡种操作 伞室内' }));
       const sheet = await screen.findByRole('dialog', { name: '卡种操作 伞室内' });
       fireEvent.click(await within(sheet).findByRole('button', { name: '移到首位' }));
+      const defaults = await screen.findByRole('switch', { name: '使用设备默认优先级' });
+      fireEvent.click(defaults);
+      expect(screen.getByText('保留的自选顺序 伞室内 → 太鼓 → 斗鱼')).toBeInTheDocument();
+      fireEvent.click(defaults);
+      const order = screen.getByRole('list', { name: '结界卡优先级' });
+      expect(within(order).getAllByRole('listitem').map((row) => row.querySelector('span')?.textContent)).toEqual(['伞室内', '太鼓', '斗鱼']);
+      if (saveDefault) fireEvent.click(defaults);
       fireEvent.click(await screen.findByRole('button', { name: '保存修改' }));
       await waitFor(() => expect(update).toHaveBeenCalledWith(card.id, {
-        task: 'barrier_card', times: 1, options: { card_types: ['伞室内', '太鼓', '斗鱼'] },
+        task: 'barrier_card', times: 1, options: saveDefault ? {} : { card_types: ['伞室内', '太鼓', '斗鱼'] },
       }));
     } finally {
       vi.unstubAllGlobals();

@@ -9,7 +9,7 @@ import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { ListChecks, ListFilter, Pause, Play, ScrollText, Square } from 'lucide-react';
 import type { Device, QueueItem, WorkerSnapshot, WorkerState } from '../api/types';
-import { STATE_META, formatActionableError } from '../utils/labels';
+import { deviceStateMeta, formatActionableError } from '../utils/labels';
 
 export interface ControlsBarProps {
   device: Device;
@@ -136,7 +136,7 @@ export function ControlsBar({
   }, [isPhone]);
 
   const state = snapshot.state ?? device.worker?.state ?? 'idle';
-  const meta = STATE_META[state] ?? STATE_META.idle;
+  const meta = deviceStateMeta(device, state);
   const isIdle = state === 'idle' || state === 'error';
   const canStop = !busy && !isIdle && state !== 'stopping';
   const canSkip = !busy && (state === 'running' || state === 'paused');

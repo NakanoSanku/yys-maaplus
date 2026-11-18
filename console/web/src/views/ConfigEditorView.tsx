@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ResponsiveConfirm } from '../components/ResponsiveConfirm';
-import { BarrierCardPriorityField, cardTypesFromOptions } from '../components/BarrierCardPriorityField';
+import { BarrierCardPriorityField, readBarrierCardPriority } from '../components/BarrierCardPriorityField';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -428,8 +428,8 @@ export function ConfigEditorView({
                   <div className="config-group">
                     <h3>放置结界卡</h3>
                     <BarrierCardPriorityField isPhone={isPhone} types={barrierCardTypes} allowDefault={false} disabled={readOnly}
-                      value={cardTypesFromOptions(draft.barrier_card)}
-                      onChange={(value) => setField('barrier_card', 'card_types', value)} />
+                      value={readBarrierCardPriority(draft.barrier_card)}
+                      onChange={({ order }) => setField('barrier_card', 'card_types', order)} />
                   </div>
                 </Card>
               )}

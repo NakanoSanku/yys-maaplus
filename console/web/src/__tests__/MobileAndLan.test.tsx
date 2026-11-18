@@ -400,6 +400,43 @@ describe('Mobile layout and LAN pairing flows', () => {
     ));
   });
 
+  it('opens a failed device screenshot from the phone notification and returns to settings', async () => {
+    installViewportMock(320);
+    const other = makeDevice('d2', '备用模拟器');
+    mocks.snapshot.mockResolvedValue({ tasks: SAMPLE_TASKS, devices: [makeDevice('d1', '主机'), other], presets: [],
+      schedules: EMPTY_SCHEDULES, queues: { d1: [], d2: [] } });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '设置' }));
+    await screen.findByTestId('settings-view');
+    const events = mocks.connect.mock.calls.at(-1)?.[0];
+    const item: QueueItem = {
+      id: 'fault', task: 'solo', task_name: '单人御魂', times: 1, options: {}, status: 'failed', completed: 0,
+      result: null, error: '等待结算超时', report_path: 'previous-run/failures/report/summary.md',
+      created_at: '', started_at: '', finished_at: '', schedule_id: '', run_id: 'fault-run',
+    };
+    const finished = { type: 'task_finished', device_id: other.id, device_name: other.name };
+    act(() => events.onEvent({ ...finished, item }));
+    expect(mocks.toast.mock.lastCall?.[0].endContent.props.label).toBe('查看日志');
+
+    const dismiss = vi.fn();
+    mocks.toast.mockReturnValueOnce(dismiss);
+    act(() => events.onEvent({ ...finished, item: { ...item, report_path: 'fault-run/failures/report/summary.md' } }));
+    const [screenshot, logs] = mocks.toast.mock.lastCall?.[0].endContent.props.children;
+    expect(screenshot.props.label).toBe('查看故障截图');
+    expect(logs.props.label).toBe('查看日志');
+    act(() => screenshot.props.onClick());
+
+    const viewer = within(await screen.findByRole('dialog', { name: '故障截图' }));
+    expect(viewer.getByRole('img', { name: '故障截图' })).toHaveAttribute(
+      'src', '/api/devices/d2/logs/failure-image?run_id=fault-run&report_id=report',
+    );
+    expect(dismiss).toHaveBeenCalledOnce();
+    expect(mocks.getLogs).not.toHaveBeenCalled();
+    fireEvent.click(viewer.getByRole('button', { name: '关闭截图' }));
+    expect(screen.queryByRole('dialog', { name: '故障截图' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('settings-view')).toBeInTheDocument();
+  });
+
   it('follows the system colour scheme until the user picks a theme', () => {
     const realMatch = window.matchMedia;
     Object.defineProperty(window, 'matchMedia', {
@@ -540,6 +577,36 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(trigger).toHaveTextContent('127.0.0.1:16416');
     expect(controls).toHaveTextContent('6 / 8 次');
     expect(within(controls).getByRole('button', { name: '继续' })).toBeInTheDocument();
+  });
+
+  it('searches a long phone device list by name, address or id and keeps the selected status', async () => {
+    installViewportMock(320);
+    const devices = Array.from({ length: 9 }, (_, index) => ({
+      ...makeDevice(`phone-${index + 1}`, index === 1 || index === 8 ? '夜间任务机' : `模拟器 ${index + 1}`),
+      serial: `127.0.0.1:${16401 + index}`,
+      enabled: index !== 8,
+    }));
+    mocks.snapshot.mockResolvedValue({ tasks: SAMPLE_TASKS, devices, presets: [], schedules: EMPTY_SCHEDULES, queues: {} });
+    render(<App />);
+
+    const controls = within(await screen.findByTestId('controls-bar'));
+    fireEvent.click(controls.getByRole('button', { name: /切换设备/ }));
+    const picker = within(await screen.findByRole('listbox', { name: '切换设备' }));
+    const search = screen.getByPlaceholderText('搜索名称、地址或编号');
+    fireEvent.change(search, { target: { value: '夜间任务机' } });
+    expect(picker.getAllByRole('option')).toHaveLength(2);
+    fireEvent.change(search, { target: { value: 'phone-2' } });
+    expect(picker.getByRole('option')).toHaveTextContent('127.0.0.1:16402');
+    fireEvent.change(search, { target: { value: '不存在的设备' } });
+    expect(picker.getByText('没有匹配的设备')).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: '16409' } });
+    const result = picker.getByRole('option');
+    expect(result).toHaveTextContent('已停用');
+    fireEvent.click(result);
+
+    expect(controls.getByRole('button', { name: /切换设备/ })).toHaveTextContent('127.0.0.1:16409');
+    expect(screen.getByTestId('current-task-card')).toHaveTextContent('已停用');
+    expect(controls.getByRole('button', { name: '开始' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('locates the current attempt in a long queue even when results or search hide it', async () => {
@@ -753,13 +820,36 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(mocks.snapshot).not.toHaveBeenCalled();
     expect(mocks.connect).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText('配对令牌'), { target: { value: 'manual-tok' } });
+    fireEvent.change(screen.getByLabelText('配对链接或令牌'), { target: { value: 'manual-tok' } });
     fireEvent.click(screen.getByRole('button', { name: '立即配对' }));
 
     await waitFor(() => {
       expect(mocks.pair).toHaveBeenCalledWith('manual-tok');
     });
     expect(await screen.findByTestId('home-device-workspace')).toBeInTheDocument();
+  });
+
+  it('uses the token from a pasted pairing link and keeps malformed links in the form', async () => {
+    installViewportMock(320);
+    mocks.getAuthStatus
+      .mockResolvedValueOnce({ lan: true, remote: true, paired: false, can_admin: false })
+      .mockResolvedValue({ lan: true, remote: true, paired: true, can_admin: false });
+
+    render(<App />);
+    const input = await screen.findByLabelText('配对链接或令牌');
+    const submit = screen.getByRole('button', { name: '立即配对' });
+    expect(input).toHaveAttribute('type', 'password');
+    fireEvent.change(input, { target: { value: 'http://192.0.2.40:8765/?pair=first&pair=second' } });
+    expect(screen.getByText('请粘贴包含令牌的配对链接，或输入令牌。')).toBeInTheDocument();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.submit(input.closest('form')!);
+    expect(mocks.pair).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '  http://192.0.2.40:8765/?pair=phone-link_token  ' } });
+    fireEvent.click(submit);
+    expect(await screen.findByTestId('home-device-workspace')).toBeInTheDocument();
+    expect(mocks.pair).toHaveBeenCalledExactlyOnceWith('phone-link_token');
+    expect(window.location.search).toBe('');
   });
 
   it('limits settings categories and admin controls for paired remote sessions', async () => {
@@ -980,7 +1070,7 @@ describe('Mobile layout and LAN pairing flows', () => {
     await screen.findByTestId('pairing-gate');
     mocks.pair.mockResolvedValue({ ok: true, lan: true, remote: true, paired: true, can_admin: false });
     mocks.getAuthStatus.mockResolvedValue({ lan: true, remote: true, paired: true, can_admin: false });
-    fireEvent.change(screen.getByLabelText('配对令牌'), { target: { value: 'new-token' } });
+    fireEvent.change(screen.getByLabelText('配对链接或令牌'), { target: { value: 'new-token' } });
     fireEvent.click(screen.getByRole('button', { name: '立即配对' }));
     await screen.findByTestId('home-device-workspace');
     expect(mocks.connect).toHaveBeenCalledTimes(2);
