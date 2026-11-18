@@ -666,6 +666,9 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const handleReorderQueue = (deviceId: string, orderedIds: string[]) =>
     runDeviceOp(deviceId, () => sendQueueUpdate(deviceId, () => consoleApi.reorderQueue(deviceId, orderedIds)));
 
+  const handleMoveQueueItem = (deviceId: string, itemId: string, position: number) =>
+    withBusyDevice(deviceId, () => sendQueueUpdate(deviceId, () => consoleApi.moveQueueItem(deviceId, itemId, position)));
+
   const handlePrioritizeQueueItem = async (deviceId: string, itemId: string) => {
     await runDeviceOp(deviceId, async () => {
       await sendQueueUpdate(deviceId, () => consoleApi.prioritizeQueueItem(deviceId, itemId));
@@ -987,6 +990,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 onToggleSafeMode={handleToggleSafeMode}
                 onEnqueue={handleEnqueue}
                 onReorderQueue={handleReorderQueue}
+                onMoveQueueItem={handleMoveQueueItem}
                 onPrioritizeQueueItem={handlePrioritizeQueueItem}
                 onRemoveQueueItem={handleRemoveQueueItem}
                 onRetryQueueItem={handleRetryQueueItem}

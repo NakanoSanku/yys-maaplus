@@ -11,7 +11,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ArrowLeft, Check, ChevronDown, Trash2 } from 'lucide-react';
-import type { PresetItemSpec, QueuePreset, TaskCatalogEntry } from '../api/types';
+import type { PresetItemSpec, QueueItem, QueuePreset, TaskCatalogEntry } from '../api/types';
 import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } from './BarrierCardPriorityField';
 import {
   TASK_GROUP_LABELS,
@@ -28,6 +28,21 @@ function hasTaskSettings(task: TaskCatalogEntry | null) {
   return Boolean(task?.takes_times || task?.card_types?.length);
 }
 
+function recentManualTasks(items: QueueItem[], taskNames: ReadonlyMap<string, string>): string[] {
+  const latest = new Map<string, { time: number; index: number }>();
+  items.forEach((item, index) => {
+    if (item.schedule_id || item.group_id || !taskNames.has(item.task)) return;
+    const time = Date.parse(item.created_at);
+    if (Number.isFinite(time) && time >= (latest.get(item.task)?.time ?? -Infinity)) {
+      latest.set(item.task, { time, index });
+    }
+  });
+  return [...latest.entries()]
+    .sort(([, left], [, right]) => right.time - left.time || right.index - left.index)
+    .slice(0, 3)
+    .map(([key]) => key);
+}
+
 function describePresetItems(preset: QueuePreset, taskNames: ReadonlyMap<string, string>) {
   return preset.items.map((item) => {
     const name = taskNames.get(item.task) ?? item.task;
@@ -42,6 +57,7 @@ export interface QueueDialogsProps {
   presetModal: 'apply' | 'save' | null;
   onPresetModalChange: (modal: 'apply' | 'save' | null) => void;
   tasks: TaskCatalogEntry[];
+  queueItems: QueueItem[];
   presets: QueuePreset[];
   savablePresetItems: PresetItemSpec[];
   isPhone: boolean;
@@ -61,6 +77,7 @@ export function QueueDialogs({
   presetModal,
   onPresetModalChange,
   tasks,
+  queueItems,
   presets,
   savablePresetItems,
   isPhone,
@@ -70,6 +87,7 @@ export function QueueDialogs({
   onDeletePreset,
 }: QueueDialogsProps) {
   const [search, setSearch] = useState('');
+  const [recentKeys, setRecentKeys] = useState<string[]>([]);
   const [groupFilter, setGroupFilter] = useState<'all' | TaskGroupKey>('all');
   const [selectedKey, setSelectedKey] = useState('');
   const [cardTypes, setCardTypes] = useState<string[] | null>(null);
@@ -87,6 +105,8 @@ export function QueueDialogs({
 
   useEffect(() => {
     if (!addOpen) return;
+    // Keep shortcuts in place while this picker is open, even as the queue updates.
+    setRecentKeys(isPhone ? recentManualTasks(queueItems, taskNames) : []);
     setSearch('');
     setGroupFilter('all');
     setSelectedKey('');
@@ -108,6 +128,10 @@ export function QueueDialogs({
   const searchAllGroups = isPhone && query !== '';
   const visibleGroup = searchAllGroups ? 'all' : groupFilter;
   const groupedTasks = useMemo(() => {
+    const recent = isPhone && visibleGroup === 'all' && !query
+      ? recentKeys.flatMap((key) => tasks.find((task) => task.key === key) ?? [])
+      : [];
+    const recentTasks = new Set(recent.map((task) => task.key));
     const buckets: Record<TaskGroupKey, TaskCatalogEntry[]> = {
       routine: [],
       battle: [],
@@ -115,18 +139,20 @@ export function QueueDialogs({
       other: [],
     };
     for (const task of tasks) {
+      if (recentTasks.has(task.key)) continue;
       const group = classifyTaskGroup(task);
       if (visibleGroup !== 'all' && group !== visibleGroup) continue;
       if (query && ![task.name, task.key, task.start_hint, task.scene, ...(task.card_types ?? [])]
         .some((label) => label.toLowerCase().includes(query))) continue;
       buckets[group].push(task);
     }
-    return TASK_GROUP_ORDER.map((groupKey) => ({
+    const sections = TASK_GROUP_ORDER.map((groupKey) => ({
       groupKey,
       label: TASK_GROUP_LABELS[groupKey],
       items: buckets[groupKey].sort((a, b) => Number(b.enabled_by_default) - Number(a.enabled_by_default)),
     })).filter((section) => section.items.length > 0);
-  }, [tasks, query, visibleGroup]);
+    return recent.length ? [{ groupKey: 'recent', label: '最近添加', items: recent }, ...sections] : sections;
+  }, [tasks, query, visibleGroup, recentKeys, isPhone]);
 
   const visibleTasks = groupedTasks.flatMap((section) => section.items);
   const selectedTask = visibleTasks.find((task) => task.key === selectedKey)
@@ -322,7 +348,8 @@ export function QueueDialogs({
                     <div className="console-muted">没有匹配的任务，请换个关键词试试。</div>
                   ) : (
                     groupedTasks.map((section) => (
-                      <div key={section.groupKey} className="task-group-section">
+                      <div key={section.groupKey} role="group" aria-label={section.label}
+                        className={`task-group-section${section.groupKey === 'recent' ? ' is-recent' : ''}`}>
                         <div className="task-group-heading">{section.label}</div>
                         <div className="task-group-grid">
                           {section.items.map((task) => {
@@ -344,7 +371,7 @@ export function QueueDialogs({
                                   {active && <Check size={15} aria-hidden="true" />}
                                 </div>
                                 <span className="console-muted task-pick-hint">
-                                  {getTaskStartHint(task)}
+                                  {section.groupKey === 'recent' ? task.scene : getTaskStartHint(task)}
                                 </span>
                               </button>
                             );
@@ -359,7 +386,7 @@ export function QueueDialogs({
               </div>}
             </LayoutContent>
           }
-          footer={
+          footer={(!isPhone || selectedTask || addError || addedTaskName) && (
             <LayoutFooter hasDivider>
               {isPhone ? (
                 <div className="task-picker-phone-footer">
@@ -369,13 +396,15 @@ export function QueueDialogs({
                     <strong>{selectedTask.name}</strong>
                     {!opensSettings && !selectedTask.enabled_by_default && <small>{DISABLED_REASON}</small>}
                   </div>}
-                  <div className="task-picker-phone-actions">
-                    {selectedTask && !opensSettings && (
-                      <Button label="加入并继续" variant="secondary" isDisabled={submitting || !validCount}
-                        onClick={() => void handleConfirmAdd(true)} />
-                    )}
-                    {confirmAdd}
-                  </div>
+                  {selectedTask && (
+                    <div className="task-picker-phone-actions">
+                      {!opensSettings && (
+                        <Button label="加入并继续" variant="secondary" isDisabled={submitting || !validCount}
+                          onClick={() => void handleConfirmAdd(true)} />
+                      )}
+                      {confirmAdd}
+                    </div>
+                  )}
                 </div>
               ) : <div className="task-picker-footer">
                 {errorNotice}
@@ -393,7 +422,7 @@ export function QueueDialogs({
                 </div>
               </div>}
             </LayoutFooter>
-          }
+          )}
         />
       </Dialog>
 

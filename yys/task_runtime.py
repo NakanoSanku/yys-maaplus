@@ -10,10 +10,11 @@ from maa.define import Rect
 from maa.pipeline import JCustomRecognition, JOCR, JTemplateMatch
 from maaplus import MatchResult, Runtime
 from maaplus.locator import locator_name, recognition_type
-from .recognition import SINGLE_COLOR_SAMPLE_SIZE, match_fixed_multi_color
+from .recognition import SINGLE_COLOR_SAMPLE_SIZE, fixed_multi_color_roi, match_fixed_multi_color
 
 
 _RECOGNITION_CACHE_LIMIT = 128
+_MULTI_COLOR_CACHE_MIN_AREA = 32_768
 
 
 def _fixed_recognition_region(locator, image):
@@ -45,7 +46,7 @@ def _fixed_recognition_region(locator, image):
     return x, y, width, height, padding
 
 
-def _recognition_snapshot(locator, image, region, name, digest):
+def _recognition_key(locator, image, region):
     if type(locator) is JTemplateMatch:
         templates = tuple(locator.template) if isinstance(locator.template, list) else locator.template
         thresholds = tuple(locator.threshold) if isinstance(locator.threshold, list) else locator.threshold
@@ -57,7 +58,7 @@ def _recognition_snapshot(locator, image, region, name, digest):
         config = locator.custom_recognition, dumps(locator.custom_recognition_param)
     else:
         return None
-    return name, image.shape, region, config, digest
+    return type(locator), image.shape, region, config
 
 
 def _absolute_recognition_detail(detail, x, y):
@@ -148,22 +149,32 @@ class TaskRuntime(Runtime):
     def match(self, locator, image, *, label=None):
         started = perf_counter()
         name = locator_name(locator)
-        detail = match_fixed_multi_color(image, locator, name)
-        region = _fixed_recognition_region(locator, image) if name is not None and detail is None else None
-        snapshot = (_recognition_snapshot(locator, image, region, name, self._region_digest(image, region))
-                    if region is not None else None)
-        if snapshot is not None:
-            remembered = self._recognition_matches.pop(id(locator), None)
-            if remembered is not None and remembered[0] == snapshot:
+        color_roi = fixed_multi_color_roi(image, locator, name)
+        region = _fixed_recognition_region(locator, image) if name is not None and color_roi is None else None
+        key = _recognition_key(locator, image, region) if region is not None else None
+        observed = self._observed_frame
+        if key is not None:
+            digest = self._region_digest(image, region)
+        elif (color_roi is not None and observed is not None and observed[0] is image
+              and (not any(color_roi) or color_roi[2] * color_roi[3] >= _MULTI_COLOR_CACHE_MIN_AREA)):
+            # Offsets and masks can read beyond the ROI. The recorded full-frame digest covers them.
+            key = name, image.shape, color_roi, dumps(locator.custom_recognition_param)
+            digest = observed[1]
+        detail = None
+        if key is not None:
+            # Different task labels may refer to identical recognition parameters.
+            remembered = self._recognition_matches.pop(key, None)
+            if remembered is not None and remembered[0] == digest:
                 detail = remembered[1]
         if detail is None:
-            detail = self._native_detail(locator, image, region)
+            detail = (match_fixed_multi_color(image, locator, name, roi=color_roi) if color_roi is not None
+                      else self._native_detail(locator, image, region))
         match = MatchResult(detail, self.click_area)
         if label is None:
             label = name if name is not None else getattr(locator, 'custom_recognition', recognition_type(locator).name)
         match.debug_path = self.debug._match(image, locator, match, label)
-        if snapshot is not None and not match.detail.raw_image.size and not match.detail.draw_images:
-            self._recognition_matches[id(locator)] = (snapshot, match.detail)
+        if key is not None and not match.detail.raw_image.size and not match.detail.draw_images:
+            self._recognition_matches[key] = (digest, match.detail)
             if len(self._recognition_matches) > _RECOGNITION_CACHE_LIMIT:
                 self._recognition_matches.popitem(last=False)
         self._trace('recognition', name=name, hit=match.hit, box=match.box,

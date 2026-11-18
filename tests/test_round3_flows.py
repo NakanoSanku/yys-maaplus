@@ -268,7 +268,14 @@ def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_pat
     from yys.handlers.foster import FosterHandler
     from yys.persistence import FosterDeadline
     values = iter(['剩余时间1小时46分钟', '剩余时间1小时45分钟'])
-    monkeypatch.setattr('yys.handlers.foster.remaining_text', lambda tick: next(values))
+    read_at = []
+    saved_at = []
+
+    def read(tick):
+        read_at.append(tick.image['capture'])
+        return next(values)
+
+    monkeypatch.setattr('yys.handlers.foster.remaining_text', read)
     frames = [Frame('foster', evidence(('寄养', '寄养界面')), 'time'),
               Frame('time', evidence(('寄养', '剩余时间')), 'foster_return'),
               Frame('foster_return', evidence(('寄养', '寄养界面')), 'barrier'),
@@ -276,11 +283,21 @@ def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_pat
               Frame('guild', evidence(('寄养', '进入结界'), ('庭院事务', '阴阳寮返回')), 'home'),
               Frame('home', evidence(('庭院灯笼', '加成')))]
     device = FakeDevice(frames, 'foster', fake_clock)
+    deadline = FosterDeadline(tmp_path)
+    original_save = deadline.save
+
+    def save(*args, **kwargs):
+        saved_at.append(device.captures)
+        return original_save(*args, **kwargs)
+
+    monkeypatch.setattr(deadline, 'save', save)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handler = FosterHandler(settings.foster, app.navigator, FosterDeadline(tmp_path), clock=lambda: 1000)
+        handler = FosterHandler(settings.foster, app.navigator, deadline, clock=lambda: 1000)
         app.task('foster', handler).submit()
         app.run(interval=0, raise_on_failure=True)
         assert handler.result.status is Status.COMPLETED
         assert FosterDeadline(tmp_path).due() == 1000 + 106 * 60
     assert device.current == 'home'
+    assert read_at[1] - read_at[0] == 2
+    assert saved_at == [read_at[1]]
     assert [name for name, _ in device.actions] == ['foster', 'time', 'foster_return', 'barrier', 'guild']

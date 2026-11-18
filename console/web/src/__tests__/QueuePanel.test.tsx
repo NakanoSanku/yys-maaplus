@@ -120,6 +120,42 @@ describe('QueuePanel', () => {
     await waitFor(() => expect(enqueue).toHaveBeenCalledWith('barrier_card', 1, { card_types: ['斗鱼', '太鼓'] }));
   });
 
+  it('brings recently added manual tasks to the top of the phone catalog', async () => {
+    const enqueue = vi.fn();
+    const recentCard: QueueItem = {
+      ...SAMPLE_ITEMS[1], id: 'recent-card', task: BARRIER_TASK.key, task_name: BARRIER_TASK.name,
+      created_at: '2026-11-14T10:04:00+08:00', options: { card_types: ['斗鱼'] },
+    };
+    const scheduled: QueueItem = {
+      ...recentCard, id: 'scheduled', task: 'golden', task_name: '黄金之河',
+      created_at: '2026-11-14T10:05:00+08:00', schedule_id: 'scheduled',
+    };
+    const items = [recentCard, ...SAMPLE_ITEMS, scheduled];
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+      items={items} tasks={[...SAMPLE_TASKS, BARRIER_TASK]} presets={[]} onEnqueue={enqueue}
+      onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()} onClearFinished={vi.fn()}
+      onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
+    </Theme>);
+    fireEvent.click(screen.getByRole('button', { name: '添加任务' }));
+    const dialog = within(await screen.findByTestId('add-task-dialog'));
+    const recent = within(await dialog.findByRole('group', { name: '最近添加' })).getAllByRole('button');
+    expect(recent).toHaveLength(3);
+    expect(recent[0]).toHaveTextContent(BARRIER_TASK.name);
+    expect(recent[1]).toHaveTextContent('单人副本');
+    expect(recent[2]).toHaveTextContent('一键日常');
+    expect(dialog.getAllByRole('button', { name: /^放置结界卡/ })).toHaveLength(1);
+    expect(dialog.queryByRole('button', { name: '加入队列' })).not.toBeInTheDocument();
+
+    fireEvent.click(dialog.getByRole('radio', { name: '战斗' }));
+    expect(dialog.queryByRole('group', { name: '最近添加' })).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('radio', { name: '全部' }));
+    fireEvent.click(dialog.getByRole('button', { name: /^放置结界卡/ }));
+    expect(dialog.getByRole('heading', { name: '放置结界卡' })).toBeInTheDocument();
+    expect(dialog.getByRole('switch', { name: '使用设备默认优先级' })).toBeChecked();
+    fireEvent.click(dialog.getByRole('button', { name: '加入队列' }));
+    await waitFor(() => expect(enqueue).toHaveBeenCalledExactlyOnceWith('barrier_card', 1, {}));
+  });
+
   it('finds card types across phone task groups and preserves the card priorities', async () => {
     const enqueue = vi.fn();
     render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
@@ -174,7 +210,7 @@ describe('QueuePanel', () => {
     expect(enqueue).toHaveBeenNthCalledWith(2, 'barrier_card', 1, { card_types: ['太鼓'] });
     const search = screen.getByRole('textbox', { name: '搜索任务' });
     expect(search).toHaveValue('太鼓');
-    expect(screen.getByRole('button', { name: '加入队列' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('button', { name: '加入队列' })).not.toBeInTheDocument();
     fireEvent.change(search, { target: { value: '' } });
     expect(screen.getByRole('radio', { name: '战斗' })).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(screen.getByRole('button', { name: /^单人副本/ }));

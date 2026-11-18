@@ -482,6 +482,56 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(within(controls).getByRole('button', { name: '继续' })).toBeInTheDocument();
   });
 
+  it('locates the current attempt in a long queue even when results or search hide it', async () => {
+    installViewportMock(320);
+    const waiting: QueueItem = {
+      id: 'waiting', task: 'daily', task_name: '一键日常', status: 'pending', completed: 0,
+      times: 1, options: {}, result: null, error: '', report_path: '', created_at: '',
+      started_at: '', finished_at: '', schedule_id: '',
+    };
+    const current: QueueItem = {
+      ...waiting, id: 'spirit-live', task: 'spirit', task_name: '御灵', status: 'paused',
+      attempt_id: 'active-attempt', run_id: 'active-run', times: 8, progress_target: 8, completed: 3,
+    };
+    const finished: QueueItem = { ...waiting, id: 'finished', task_name: '已完成的日常', status: 'done' };
+    const device = makeDevice('d1', '手机队列');
+    const worker = {
+      ...device.worker, state: 'paused' as const,
+      current_item: { ...current, attempt_id: 'earlier-attempt' },
+    };
+    const items = [...Array.from({ length: 25 }, (_, i) => ({ ...waiting, id: `waiting-${i}` })), current, finished];
+    mocks.snapshot.mockResolvedValue({ tasks: SAMPLE_TASKS, devices: [{ ...device, worker }], presets: [],
+      schedules: EMPTY_SCHEDULES, queues: { d1: items } });
+    mocks.getQueue.mockResolvedValue({ items });
+    render(<App />);
+
+    const controls = within(await screen.findByTestId('controls-bar'));
+    expect(controls.queryByRole('button', { name: '定位当前任务' })).not.toBeInTheDocument();
+    const events = mocks.connect.mock.calls.at(-1)?.[0];
+    act(() => {
+      events.onStatusChange(true);
+      events.onEvent({ type: 'device_state', ...worker, current_item: current });
+    });
+    const locate = controls.getByRole('button', { name: '定位当前任务' });
+    const panel = within(screen.getByTestId('queue-panel'));
+    fireEvent.click(panel.getByRole('radio', { name: '已结束 1' }));
+    fireEvent.change(panel.getByRole('textbox', { name: '搜索队列' }), { target: { value: '日常' } });
+    expect(panel.queryByTestId('queue-item-spirit-live')).not.toBeInTheDocument();
+
+    fireEvent.click(locate);
+    expect(panel.getByRole('radio', { name: '当前任务 26' })).toHaveAttribute('aria-checked', 'true');
+    expect(panel.getByRole('textbox', { name: '搜索队列' })).toHaveValue('');
+    expect(panel.getByTestId('queue-item-spirit-live')).toHaveFocus();
+    expect(panel.queryByTestId('queue-item-waiting-24')).not.toBeInTheDocument();
+
+    fireEvent.change(panel.getByRole('textbox', { name: '搜索队列' }), { target: { value: '御灵' } });
+    fireEvent.click(panel.getByRole('radio', { name: '已结束 1' }));
+    fireEvent.click(locate);
+    expect(panel.getByRole('textbox', { name: '搜索队列' })).toHaveValue('御灵');
+    expect(panel.getByTestId('queue-item-spirit-live')).toHaveFocus();
+    expect(mocks.controlDevice).not.toHaveBeenCalled();
+  });
+
   it('keeps the selected device busy while another device finishes its start request', async () => {
     installViewportMock(320);
     const first = makeDevice('d1', '设备一');

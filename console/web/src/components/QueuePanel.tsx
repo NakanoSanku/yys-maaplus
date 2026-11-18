@@ -6,13 +6,14 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { Suspense, lazy, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
+import { useToast } from '@astryxdesign/core/Toast';
 import { ArrowDown, ArrowUp, ChevronRight, Layers, ListFilter, Pencil, Plus, Repeat, RotateCcw, Trash2 } from 'lucide-react';
 import type { PresetItemSpec, QueueEdit, QueueItem, QueuePreset, TaskCatalogEntry } from '../api/types';
 import { QUEUE_STATUS_META, formatActionableError } from '../utils/labels';
@@ -20,7 +21,7 @@ import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } fr
 
 
 const LazyQueueDialogs = lazy(() => import('./QueueDialogs'));
-const LazyResultSheet = lazy(() => import('@astryxdesign/core/BottomSheet')
+const LazyQueueSheet = lazy(() => import('@astryxdesign/core/BottomSheet')
   .then(({ BottomSheet }) => ({ default: BottomSheet })));
 const PHONE_QUEUE_BATCH = 20;
 const terminalStatuses = new Set<QueueItem['status']>(['done', 'failed', 'cancelled', 'skipped']);
@@ -97,7 +98,7 @@ function QueueResultDialog({ item, counted, onClose, onOpenLogs }: {
     if (!open) onClose();
   };
   return (
-    <LazyResultSheet isOpen onOpenChange={handleOpenChange}
+    <LazyQueueSheet isOpen onOpenChange={handleOpenChange}
       height="hug" label={`${item.task_name}运行结果`}>
       <Layout
         header={<DialogHeader title={item.task_name} hasDivider onOpenChange={handleOpenChange} />}
@@ -129,11 +130,21 @@ function QueueResultDialog({ item, counted, onClose, onOpenLogs }: {
             }} />
         </LayoutFooter>}
       />
-    </LazyResultSheet>
+    </LazyQueueSheet>
   );
 }
 
+export interface QueuePanelHandle {
+  locateCurrent(item: QueueItem): void;
+}
+
+function focusQueueTarget(node: HTMLElement | null) {
+  node?.focus({ preventScroll: true });
+  node?.scrollIntoView?.({ block: 'center' });
+}
+
 export interface QueuePanelProps {
+  ref?: Ref<QueuePanelHandle>;
   deviceId: string;
   items: QueueItem[];
   currentItem?: QueueItem | null;
@@ -148,6 +159,7 @@ export interface QueuePanelProps {
     options?: Record<string, unknown>,
   ) => Promise<void> | void;
   onReorder: (orderedIds: string[]) => Promise<void> | void;
+  onMove?: (itemId: string, position: number) => Promise<void> | void;
   onPrioritize?: (itemId: string) => Promise<void> | void;
   onRemove: (itemId: string) => Promise<void> | void;
   onRetry: (itemId: string) => Promise<void> | void;
@@ -163,6 +175,7 @@ export interface QueuePanelProps {
 }
 
 export function QueuePanel({
+  ref,
   items,
   currentItem,
   tasks,
@@ -172,6 +185,7 @@ export function QueuePanel({
   taskPicker,
   onEnqueue,
   onReorder,
+  onMove,
   onPrioritize,
   onRemove,
   onRetry,
@@ -185,6 +199,7 @@ export function QueuePanel({
   onSavePreset,
   onDeletePreset,
 }: QueuePanelProps) {
+  const toast = useToast();
   const [management, setManagement] = useState<QueueManagement | null>(null);
   const [selectedResult, setSelectedResult] = useState<QueueItem | null>(null);
   const active = items.some((item) => item.status === 'running' || item.status === 'paused');
@@ -200,6 +215,9 @@ export function QueuePanel({
   const [currentLimit, setCurrentLimit] = useState(PHONE_QUEUE_BATCH);
   const [resultLimit, setResultLimit] = useState(PHONE_QUEUE_BATCH);
   const phoneToolsRef = useRef<HTMLDivElement>(null);
+  const currentRowRef = useRef<HTMLDivElement>(null);
+  const pendingLocation = useRef<QueueItem | null>(null);
+  const moveFeedback = useRef<(() => void) | null>(null);
   const term = isPhone ? search.trim().toLowerCase() : '';
 
   const { currentItems, finishedItems, pendingPositions } = useMemo(() => {
@@ -244,6 +262,31 @@ export function QueuePanel({
     () => term ? currentItems.filter((item) => queueSearchLabels(item).some((label) => label.includes(term))) : currentItems,
     [currentItems, term],
   );
+  const changeSearch = (value: string) => {
+    setSearch(value);
+    setCurrentLimit(PHONE_QUEUE_BATCH);
+    setResultLimit(PHONE_QUEUE_BATCH);
+  };
+  useImperativeHandle(ref, () => ({
+    locateCurrent(item) {
+      if (currentRowRef.current) {
+        focusQueueTarget(currentRowRef.current);
+        return;
+      }
+      pendingLocation.current = item;
+      setPhoneView('current');
+      if (term && !matchingCurrent.includes(item)) changeSearch('');
+    },
+  }));
+  useLayoutEffect(() => {
+    const requested = pendingLocation.current;
+    if (!requested) return;
+    pendingLocation.current = null;
+    if (currentItem?.id === requested.id && currentItem.attempt_id === requested.attempt_id) {
+      focusQueueTarget(currentRowRef.current);
+    }
+  }, [currentItem, showResults, term]);
+
   const availableCount = showResults ? results.length : matchingCurrent.length;
   let visibleItems = items;
   if (isPhone) {
@@ -370,11 +413,7 @@ export function QueuePanel({
               <TextInput label="搜索队列" isLabelHidden
                 placeholder={showResults ? '任务、方案、卡种或运行结果' : '任务名 / 方案名 / 卡种'} size="lg" hasClear
                 enterKeyHint="search" controlClassName="queue-phone-search-control" value={search}
-                onChange={(value) => {
-                  setSearch(value);
-                  setCurrentLimit(PHONE_QUEUE_BATCH);
-                  setResultLimit(PHONE_QUEUE_BATCH);
-                }} />
+                onChange={changeSearch} />
               {(hasMore || (term && availableCount > 0)) && (
                 <span className="console-muted" role="status">
                   {hasMore ? `已显示 ${visibleItems.length} / ${availableCount} 项` : `找到 ${availableCount} 项`}
@@ -396,8 +435,9 @@ export function QueuePanel({
         <div className={isPhone ? 'queue-list queue-list-phone' : 'queue-list'} data-testid="queue-list">
           {visibleItems.map((item, idx) => {
             const running = item.status === 'running' || item.status === 'paused';
-            const progress = running && item.attempt_id && currentItem?.id === item.id
-              && currentItem.attempt_id === item.attempt_id ? currentItem : item;
+            const isCurrentAttempt = running && currentItem?.id === item.id && currentItem.attempt_id === item.attempt_id;
+            const progress = isCurrentAttempt && item.attempt_id ? currentItem : item;
+            const locatable = isPhone && isCurrentAttempt;
             const meta = queueResultStatus(item);
             const skipped = item.status === 'skipped';
             const manualSkip = skipped && item.error === 'skipped by user';
@@ -453,7 +493,9 @@ export function QueuePanel({
               )}
             </>;
             return (
-              <div key={item.id} className="queue-row" data-status={item.status} data-testid={`queue-item-${item.id}`}>
+              <div key={item.id} className="queue-row" data-status={item.status} data-testid={`queue-item-${item.id}`}
+                ref={locatable ? currentRowRef : undefined} tabIndex={locatable ? -1 : undefined}
+                role={locatable ? 'group' : undefined} aria-label={locatable ? `${item.task_name}，${meta.label}` : undefined}>
                 {showResults ? (
                   <button type="button" className="queue-result-open" aria-haspopup="dialog"
                     aria-label={`查看 ${item.task_name} 运行结果，${meta.label}`} onClick={() => setSelectedResult(item)}>
@@ -470,6 +512,12 @@ export function QueuePanel({
                       size="md"
                       presentation="bottom-sheet"
                       className="touch-target-btn"
+                      onOpenChange={(open) => {
+                        if (open) {
+                          moveFeedback.current?.();
+                          moveFeedback.current = null;
+                        }
+                      }}
                       items={[
                         ...(showLogs && !showFailureActions ? [{ label: '任务日志', onClick: () => onOpenLogs(item.task_name, item.status === 'failed', item.run_id) }] : []),
                         ...(onUpdate && !['running', 'paused'].includes(item.status) ? [{ label: '修改设置', isDisabled: busy, onClick: () => setManagement({ kind: 'edit', item }) }] : []),
@@ -490,6 +538,11 @@ export function QueuePanel({
                                 isDisabled: !canMoveDown,
                                 onClick: () => handleMovePending(item.id, 1),
                               },
+                              ...(onMove ? [{
+                                label: '移到指定位置',
+                                isDisabled: busy || pendingCount < 2,
+                                onClick: () => setManagement({ kind: 'move', item }),
+                              }] : []),
                             ]
                           : []),
                         ...(canRetry && !showFailureActions
@@ -579,15 +632,23 @@ export function QueuePanel({
               }} />
           )}
           {showReturnToFilters && (
-            <Button label="返回筛选" variant="ghost" icon={<ArrowUp size={15} />} onClick={() => {
-              phoneToolsRef.current?.scrollIntoView?.({ block: 'center' });
-              phoneToolsRef.current?.focus({ preventScroll: true });
-            }} />
+            <Button label="返回筛选" variant="ghost" icon={<ArrowUp size={15} />}
+              onClick={() => focusQueueTarget(phoneToolsRef.current)} />
           )}
         </div>
       )}
 
-      {management && <QueueManagementDialog
+      {management?.kind === 'move' ? onMove && (
+        <Suspense fallback={null}>
+          <QueuePositionDialog item={items.find((item) => item.id === management.item.id) ?? management.item}
+            pendingIndex={pendingPositions.get(management.item.id)}
+            pendingCount={pendingCount} busy={busy} onClose={() => setManagement(null)}
+            onMove={async (id, position) => {
+              await onMove(id, position);
+              moveFeedback.current = toast({ body: `已移到待执行第 ${position} 位`, autoHideDuration: 3000 });
+            }} />
+        </Suspense>
+      ) : management && <QueueManagementDialog
         mode={management} items={items} tasks={tasks} isPhone={isPhone}
         onClose={() => setManagement(null)} onUpdate={onUpdate} onRepeat={onRepeat} />}
       {selectedResult && (
@@ -605,6 +666,7 @@ export function QueuePanel({
             presetModal={presetModal}
             onPresetModalChange={setPresetModal}
             tasks={tasks}
+            queueItems={items}
             presets={presets}
             savablePresetItems={savablePresetItems}
             isPhone={isPhone}
@@ -625,10 +687,69 @@ export function QueuePanel({
   );
 }
 
-export type QueueManagement = { kind: 'edit'; item: QueueItem } | { kind: 'repeat'; rounds: number };
+type QueueEditOrRepeat = { kind: 'edit'; item: QueueItem } | { kind: 'repeat'; rounds: number };
+export type QueueManagement = QueueEditOrRepeat | { kind: 'move'; item: QueueItem };
+
+function QueuePositionDialog({ item, pendingIndex, pendingCount, busy, onMove, onClose }: {
+  item: QueueItem;
+  pendingIndex: number | undefined;
+  pendingCount: number;
+  busy: boolean;
+  onMove: (itemId: string, position: number) => Promise<void> | void;
+  onClose: () => void;
+}) {
+  const [position, setPosition] = useState((pendingIndex ?? 0) + 1);
+  const [invalid, setInvalid] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const stale = pendingIndex === undefined;
+  const currentPosition = (pendingIndex ?? 0) + 1;
+  const valid = !stale && !invalid && Number.isSafeInteger(position)
+    && position >= 1 && position <= pendingCount && position !== currentPosition;
+  const close = () => { if (!submitting) onClose(); };
+  const handleOpenChange = (open: boolean) => { if (!open) close(); };
+  const title = '移到指定位置';
+
+  const save = async () => {
+    if (busy || submitting || !valid) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      await onMove(item.id, position);
+      onClose();
+    } catch (err) {
+      setError(formatActionableError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return <LazyQueueSheet isOpen label={title} onOpenChange={handleOpenChange} height="hug" className="queue-dialog-phone">
+    <Layout
+      header={<DialogHeader title={title} hasDivider onOpenChange={handleOpenChange} />}
+      content={<LayoutContent><div className="dialog-stack">
+        {error && <Banner status="error" role="alert" title="移动失败" description={error} />}
+        <div className="queue-position-summary">
+          <strong>{item.task_name}</strong>
+          {stale ? <span role="status">此任务已离开待执行队列</span>
+            : <span className="console-muted">当前第 {currentPosition} 位，共 {pendingCount} 项待执行</span>}
+        </div>
+        {!stale && <NumberInput size="lg" width="100%" controlClassName="queue-phone-number-control"
+          label="移动到第几位" min={1} max={pendingCount} isIntegerOnly hasNumberSteppers={false}
+          value={position} onChange={setPosition} onEntryErrorChange={(value) => setInvalid(value != null)}
+          isDisabled={busy || submitting} />}
+      </div></LayoutContent>}
+      footer={<LayoutFooter hasDivider><div className="dialog-footer-actions">
+        <Button label="取消" variant="secondary" isDisabled={submitting} onClick={close} />
+        <Button label={submitting ? '移动中…' : '确认移动'} variant="primary"
+          isDisabled={busy || submitting || !valid} onClick={() => void save()} />
+      </div></LayoutFooter>}
+    />
+  </LazyQueueSheet>;
+}
 
 function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate, onRepeat }: {
-  mode: QueueManagement;
+  mode: QueueEditOrRepeat;
   items: QueueItem[];
   tasks: TaskCatalogEntry[];
   isPhone: boolean;

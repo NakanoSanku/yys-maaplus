@@ -139,6 +139,12 @@ export const consoleApi = {
       },
     ),
 
+  moveQueueItem: (deviceId: string, itemId: string, position: number) =>
+    requestJson<{ items: QueueItem[] }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/queue/${encodeURIComponent(itemId)}/move`,
+      { method: 'POST', body: JSON.stringify({ position }) },
+    ),
+
   clearQueue: (deviceId: string, onlyFinished = false) =>
     requestJson<{ items: QueueItem[] }>(
       `/api/devices/${encodeURIComponent(deviceId)}/queue/clear`,

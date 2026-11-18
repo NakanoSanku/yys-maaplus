@@ -1063,6 +1063,9 @@ class ConsoleService:
         return snapshot
 
     def prioritize_queue_item(self, device_id: str, item_id: str) -> list[dict[str, Any]]:
+        return self.move_queue_item(device_id, item_id, 1)
+
+    def move_queue_item(self, device_id: str, item_id: str, position: int) -> list[dict[str, Any]]:
         self._ensure_device(device_id)
         with self._lock:
             queue = self._queues.get(device_id, [])
@@ -1070,12 +1073,15 @@ class ConsoleService:
             if target is None:
                 raise KeyError(f'Unknown queue item: {item_id}')
             if target.status != 'pending':
-                raise ValueError('只有待执行任务可以移到队首')
+                raise ValueError('只有待执行任务可以调整位置')
             pending = [item for item in queue if item.status == 'pending']
-            if pending[0] is target:
+            if type(position) is not int or not 1 <= position <= len(pending):
+                raise ValueError(f'请输入 1 到 {len(pending)} 之间的待执行位置')
+            if pending[position - 1] is target:
                 return [item.to_dict() for item in queue]
             pending.remove(target)
-            waiting = iter([target, *pending])
+            pending.insert(position - 1, target)
+            waiting = iter(pending)
             self._queues[device_id] = [next(waiting) if item.status == 'pending' else item for item in queue]
             try:
                 snapshot = self._save_queues_locked()[device_id]

@@ -139,6 +139,19 @@ def test_paired_phone_moves_only_pending_slots_when_prioritizing(console, monkey
         assert phone.post(prioritize).json()['items'] == expected
         assert service._queues_path.read_bytes() == saved
 
+        move = f'{path}/{other["id"]}/move'
+        for invalid in (0, 4, '2', 1.5, True, None):
+            assert phone.post(move, json={'position': invalid}).status_code == 400
+        assert phone.post(f'{path}/{active.id}/move', json={'position': 2}).status_code == 400
+        with monkeypatch.context() as io:
+            io.setattr(service, '_save_queues_locked', fail_save)
+            assert phone.post(move, json={'position': 2}).status_code == 400
+        assert phone.get(path).json()['items'] == expected
+
+        middle = [expected[index] for index in (0, 1, 2, 4, 3)]
+        assert phone.post(move, json={'position': 2}).json()['items'] == middle
+        assert phone.get(path).json()['items'] == middle
+
     active.status = 'done'
     service._handle_item_finished('d1', active)
     assert service._pop_next_pending('d1').id == card['id']

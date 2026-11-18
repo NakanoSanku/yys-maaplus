@@ -63,8 +63,8 @@ def grocery_observation(tick, product):
     return ('available', tuple(item.box)) if item else None
 
 
-def wait_for_scrolled_product(s, observe):
-    """Use an early receipt when it stays in place; otherwise wait out the scroll."""
+def wait_for_shelf_to_settle(s, observe):
+    """Confirm stable shelf evidence across two captures before the scroll timeout."""
     yield CONTINUE
     deadline = now(s.tick) + 1000
     previous = None
@@ -123,12 +123,23 @@ def merit_card(labels, title):
                      prices[0] if len(prices) == 1 else None, locked)
 
 
-def ready_merit_card(tick, title):
-    if tick.match(locator('merit_shop', '货架标题')):
-        card = merit_card(merit_labels(tick), title)
-        if card and (card.locked or card.stock == 0 or (card.stock is not None and card.price)):
-            return card
-    return None
+def merit_scroll_observation(tick, title, previous_edge, forward):
+    if not tick.match(locator('merit_shop', '货架标题')):
+        return None
+    labels = merit_labels(tick)
+    card = merit_card(labels, title)
+    if card:
+        if card.locked or card.stock == 0 or (card.stock is not None and card.price):
+            return card, ()
+        return None
+    if previous_edge is None:
+        return None
+    positions = tuple((text, tuple(box)) for text, box in labels if text in MERIT_ROWS)
+    edge = (max if forward else min)((MERIT_ROWS[text] for text, _ in positions), default=previous_edge)
+    target = MERIT_ROWS[title]
+    # A known row must enter in the scroll direction, with the target still further ahead.
+    advanced = previous_edge < edge < target if forward else target < edge < previous_edge
+    return (None, positions) if advanced else None
 
 
 def merit_amount(tick, key):
@@ -263,7 +274,7 @@ class WeeklyShopHandler(Handler):
             if attempt == scroll_limit:
                 break
             s.tick.swipe([(600, 560), (600, 180)], duration=650)
-            target = yield from wait_for_scrolled_product(s, lambda tick: grocery_observation(tick, product))
+            target = yield from wait_for_shelf_to_settle(s, lambda tick: grocery_observation(tick, product))
             if target is None:
                 target = grocery_observation(s.tick, product)
         return 'missing'
@@ -273,6 +284,7 @@ class WeeklyShopHandler(Handler):
         card = None
         for attempt in range(5):
             distance = 370
+            rows = []
             if card is None:
                 if not s.tick.match(locator('merit_shop', '货架标题')):
                     raise RuntimeError(f'查找「{title}」时功勋货架不可见')
@@ -300,9 +312,13 @@ class WeeklyShopHandler(Handler):
                     raise RuntimeError(f'无法核对「{title}」的货架库存和单价')
                 distance = 175
             if attempt < 4:
-                start = 510 if distance > 0 else 175
+                forward = distance > 0
+                start = 510 if forward else 175
+                previous_edge = (max if forward else min)(rows, default=None)
                 s.tick.swipe([(600, start), (600, start - distance)], duration=650)
-                card = yield from wait_for_scrolled_product(s, lambda tick: ready_merit_card(tick, title))
+                observation = yield from wait_for_shelf_to_settle(
+                    s, lambda tick: merit_scroll_observation(tick, title, previous_edge, forward))
+                card = observation[0] if observation else None
         return 'missing'
 
     def purchase(self, s, page, product, identity, limit, *, merit=None):

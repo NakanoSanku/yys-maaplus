@@ -35,6 +35,7 @@ OPERATOR_WRITES = frozenset({
     ('POST', '/api/devices/{device_id}/queue/repeat'),
     ('POST', '/api/devices/{device_id}/queue/end-loops'),
     ('POST', '/api/devices/{device_id}/queue/{item_id}/prioritize'),
+    ('POST', '/api/devices/{device_id}/queue/{item_id}/move'),
     ('POST', '/api/devices/{device_id}/queue/{item_id}/retry'),
     ('DELETE', '/api/devices/{device_id}/queue/{item_id}'),
     ('POST', '/api/presets'), ('DELETE', '/api/presets/{preset_id}'),
@@ -307,6 +308,10 @@ def create_app(
     @app.post('/api/devices/{device_id}/queue/{item_id}/prioritize')
     def prioritize_queue_item(device_id: str, item_id: str) -> dict[str, Any]:
         return {'items': _call(resolved_service.prioritize_queue_item, device_id, item_id)}
+
+    @app.post('/api/devices/{device_id}/queue/{item_id}/move')
+    def move_queue_item(device_id: str, item_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return {'items': _call(resolved_service.move_queue_item, device_id, item_id, payload.get('position'))}
 
     @app.post('/api/devices/{device_id}/queue/{item_id}/retry')
     def retry_queue_item(device_id: str, item_id: str) -> dict[str, Any]:

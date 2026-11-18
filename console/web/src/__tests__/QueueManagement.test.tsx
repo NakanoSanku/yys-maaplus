@@ -5,6 +5,9 @@ import { defaultThemeSlug, themes } from '../../astryx-themes.js';
 import type { QueueItem, TaskCatalogEntry } from '../api/types';
 import { QueuePanel, type QueuePanelProps } from '../components/QueuePanel';
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@astryxdesign/core/Toast', () => ({ useToast: () => toast }));
+
 const tasks: TaskCatalogEntry[] = [
   { key: 'solo', name: '单人副本', scene: '', start_hint: '', enabled_by_default: true, takes_times: true, category: 'battle' },
   { key: 'mail', name: '领取邮箱', scene: '', start_hint: '', enabled_by_default: true, takes_times: false, category: 'routine' },
@@ -63,6 +66,54 @@ describe('queue editing and repeat controls', () => {
     expect(await screen.findByText('任务状态已变化')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it('moves a filtered phone task by its position in the whole waiting queue', async () => {
+    const move = vi.fn().mockRejectedValueOnce(new Error('暂时无法保存队列')).mockResolvedValueOnce(undefined);
+    const dismiss = vi.fn();
+    toast.mockReturnValueOnce(dismiss);
+    const waiting = Array.from({ length: 25 }, (_, index) => item(`row-${index}`, {
+      task_name: index === 4 ? '目标任务' : `御灵 ${index}`,
+    }));
+    render(panel({ isPhone: true, items: [item('running', { status: 'running' }), ...waiting], onMove: move }));
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索队列' }), { target: { value: '目标任务' } });
+    fireEvent.click(screen.getByRole('button', { name: '操作 目标任务' }));
+    const menu = within(await screen.findByRole('dialog', { name: '操作 目标任务' }));
+    fireEvent.click(menu.getByRole('button', { name: '移到指定位置' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '移到指定位置' }));
+    expect(dialog.getByText('当前第 5 位，共 25 项待执行')).toBeInTheDocument();
+    const input = dialog.getByLabelText('移动到第几位');
+    expect(input).toHaveValue('5');
+    expect(dialog.getByRole('button', { name: '确认移动' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.change(input, { target: { value: '22' } });
+    fireEvent.blur(input);
+    fireEvent.click(dialog.getByRole('button', { name: '确认移动' }));
+    expect(await dialog.findByText('暂时无法保存队列')).toBeInTheDocument();
+    expect(input).toHaveValue('22');
+    fireEvent.click(dialog.getByRole('button', { name: '确认移动' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '移到指定位置' })).not.toBeInTheDocument());
+    expect(move.mock.calls).toEqual([['row-4', 22], ['row-4', 22]]);
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ body: '已移到待执行第 22 位' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索队列' }), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '操作 御灵 1' }));
+    await screen.findByRole('dialog', { name: '操作 御灵 1' });
+    expect(dismiss).toHaveBeenCalledOnce();
+  });
+
+  it('prevents moving a task after the worker has taken it from the waiting queue', async () => {
+    const move = vi.fn();
+    const target = item('a', { task_name: '目标任务' });
+    const other = item('b');
+    const props = { isPhone: true, onMove: move };
+    const view = render(panel({ ...props, items: [target, other] }));
+    fireEvent.click(screen.getByRole('button', { name: '操作 目标任务' }));
+    const menu = within(await screen.findByRole('dialog', { name: '操作 目标任务' }));
+    fireEvent.click(menu.getByRole('button', { name: '移到指定位置' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '移到指定位置' }));
+    view.rerender(panel({ ...props, items: [{ ...target, status: 'running' }, other] }));
+    expect(dialog.getByText('此任务已离开待执行队列')).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: '确认移动' }));
+    expect(move).not.toHaveBeenCalled();
   });
 
   it.each([false, true])('offers rerun for completed tasks on phone=%s', async (isPhone) => {

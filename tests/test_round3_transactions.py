@@ -323,6 +323,61 @@ def test_merit_bulk_purchase_checks_card_dialog_budget_and_total(fake_clock, tmp
             assert all(name not in ('five', 'reward') for name, _ in device.actions)
 
 
+def test_merit_scroll_waits_for_a_new_row_to_settle_before_scrolling_again(fake_clock, tmp_path):
+    from maaplus import script
+
+    shelf = evidence(('merit_shop', '货架标题'))
+    device = FakeDevice([
+        Frame('top', shelf, 'unchanged'),
+        Frame('unchanged', shelf, 'moving'),
+        Frame('moving', shelf, after_captures=(1, 'middle')),
+        Frame('middle', shelf, 'bottom'),
+        Frame('bottom', shelf),
+    ], 'top')
+    top = [('功勋礼包', (549, 169, 109, 31))]
+    products = {
+        'top': top,
+        'unchanged': top,
+        'moving': [('奉为达摩', (549, 300, 109, 31))],
+        'middle': [('奉为达摩', (549, 179, 109, 31))],
+        'bottom': [('皮肤券', (549, 181, 78, 31)), ('6级寮解锁', (526, 308, 124, 28))],
+    }
+    original_screenshot = device.screenshot
+    original_match = device.match
+    original_swipe = device.swipe
+    swipes = []
+
+    def screenshot():
+        fake_clock[0] += 0.3
+        return original_screenshot()
+
+    def match(marker, image, **kwargs):
+        if marker is locator('merit_shop', '商品名称'):
+            texts, boxes = zip(*products[image['frame']])
+            return SimpleNamespace(texts=texts, boxes=boxes)
+        return original_match(marker, image, **kwargs)
+
+    def swipe(points, *args, **kwargs):
+        swipes.append((device.current, device.captures))
+        return original_swipe(points, *args, **kwargs)
+
+    device.screenshot, device.match, device.swipe = screenshot, match, swipe
+    journal = Journal('shop', tmp_path)
+    handler = WeeklyShopHandler(Settings().weekly_shop, None, journal)
+
+    @script
+    def scan(s):
+        assert (yield from handler.merit_product(s, '功勋_皮肤券', 'day/功勋商店/功勋_皮肤券')) == 'locked'
+
+    with App.from_runtime(device) as app:
+        app.task('merit', scan).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert swipes == [('top', 1), ('unchanged', 6), ('middle', 9)]
+    assert all(points == ((600, 510), (600, 140)) for _, points in device.actions)
+    assert not journal.read()
+
+
 @pytest.mark.parametrize('stock,balance,expected', [
     ('本周剩余数量7', '22', 'insufficient_funds'),
     ('6级寮解锁', '172', 'locked'),

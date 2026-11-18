@@ -26,6 +26,7 @@ export interface ControlsBarProps {
   onStop: () => void;
   onSkip: () => void;
   onOpenLogs?: (task: string, problemsOnly: boolean, runId?: string) => void;
+  onLocateCurrent?: () => void;
   onToggleSafeMode?: (next: boolean) => void;
 }
 
@@ -115,6 +116,7 @@ export function ControlsBar({
   onStop,
   onSkip,
   onOpenLogs,
+  onLocateCurrent,
 }: ControlsBarProps) {
   const state = snapshot.state ?? device.worker?.state ?? 'idle';
   const meta = STATE_META[state] ?? STATE_META.idle;
@@ -226,8 +228,14 @@ export function ControlsBar({
                   )}
                 </div>
               </div>
-              {openTaskLogs && <Button label="日志" aria-label="任务日志" icon={<ScrollText size={16} />}
-                variant="secondary" size="sm" className="touch-target-btn" onClick={openTaskLogs} />}
+              {(onLocateCurrent || openTaskLogs) && (
+                <div className="controls-dock-actions">
+                  {onLocateCurrent && <Button label="定位" aria-label="定位当前任务" variant="ghost"
+                    size="sm" className="touch-target-btn" onClick={onLocateCurrent} />}
+                  {openTaskLogs && <Button label="日志" aria-label="任务日志" icon={<ScrollText size={16} />}
+                    variant="secondary" size="sm" className="touch-target-btn" onClick={openTaskLogs} />}
+                </div>
+              )}
               {hasTarget && <progress className="controls-dock-progress" aria-label="当前运行进度"
                 aria-valuetext={`${currentItem.completed} / ${target} 次`} value={currentItem.completed} max={target} />}
             </div>

@@ -170,8 +170,8 @@ class MultiColor(CustomRecognition):
         return self.AnalyzeResult(box=results[0]['box'], detail={'$all': results, '$filtered': results})
 
 
-def match_fixed_multi_color(image, locator, name):
-    """Run the project's fixed-ROI callback on the original BGR frame."""
+def fixed_multi_color_roi(image, locator, name):
+    """Find the ROI for a multi-color marker that can run on the BGR frame."""
     if (not name or type(locator) is not JCustomRecognition or locator.custom_recognition != 'LegacyMultiColor'
             or locator.index != 0 or locator.roi_offset not in ((0, 0, 0, 0), [0, 0, 0, 0])
             or not isinstance(locator.custom_recognition_param, dict)):
@@ -185,6 +185,15 @@ def match_fixed_multi_color(image, locator, name):
     if any(roi) and (x < 0 or y < 0 or width <= 0 or height <= 0
                      or x + width > image.shape[1] or y + height > image.shape[0]):
         return None
+    return tuple(roi)
+
+
+def match_fixed_multi_color(image, locator, name, *, roi=None):
+    """Run the project's fixed-ROI callback on the original BGR frame."""
+    if roi is None:
+        roi = fixed_multi_color_roi(image, locator, name)
+        if roi is None:
+            return None
     _, results = _multi_color_results(image, roi, locator.custom_recognition_param)
     filtered = [{**item, 'box': list(item['box'])} for item in results]
     all_results = filtered or [{'box': [0, 0, 0, 0], 'detail': ''}]

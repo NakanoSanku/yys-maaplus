@@ -22,7 +22,7 @@ import type {
 } from '../api/types';
 import { ControlsBar } from '../components/ControlsBar';
 import { MobileDeviceSelector } from '../components/MobileDeviceSelector';
-import { QueuePanel } from '../components/QueuePanel';
+import { QueuePanel, type QueuePanelHandle } from '../components/QueuePanel';
 import type { LogFocus } from '../components/VirtualizedLogPane';
 import { ContextualTip } from '../guide/ContextualTip';
 import type { TipId } from '../guide/defaults';
@@ -73,6 +73,7 @@ export interface HomeViewProps {
     options?: Record<string, unknown>,
   ) => Promise<void> | void;
   onReorderQueue: (deviceId: string, orderedIds: string[]) => Promise<void> | void;
+  onMoveQueueItem?: (deviceId: string, itemId: string, position: number) => Promise<void> | void;
   onPrioritizeQueueItem?: (deviceId: string, itemId: string) => Promise<void> | void;
   onRemoveQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
   onRetryQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
@@ -124,6 +125,7 @@ export function HomeView({
   onToggleSafeMode,
   onEnqueue,
   onReorderQueue,
+  onMoveQueueItem,
   onPrioritizeQueueItem,
   onRemoveQueueItem,
   onRetryQueueItem,
@@ -145,6 +147,7 @@ export function HomeView({
   const [fullscreenShotOpen, setFullscreenShotOpen] = useState(false);
   const [taskPickerDeviceId, setTaskPickerDeviceId] = useState<string | null>(null);
   const logsRef = useRef<HTMLDivElement>(null);
+  const queueRef = useRef<QueuePanelHandle>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef(false);
   const pressOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -226,6 +229,11 @@ export function HomeView({
     last_screenshot_at: '',
   };
   const queue = queuesByDevice[activeDevice.id] ?? [];
+  const currentItem = snapshot.current_item;
+  const activeQueueItem = isPhone && currentItem ? queue.find((item) =>
+    item.id === currentItem.id && item.attempt_id === currentItem.attempt_id
+      && (item.status === 'running' || item.status === 'paused'),
+  ) : undefined;
   const logs = logHistory?.archive ?? logsByDevice[activeDevice.id] ?? [];
   const nextItem = queue.find((entry) => entry.status === 'pending') ?? null;
   const addTaskInControls = isPhone && snapshot.state === 'idle' && activeDevice.enabled
@@ -332,6 +340,7 @@ export function HomeView({
       onStop={() => void onDeviceControl(activeDevice.id, 'stop')}
       onSkip={() => void onDeviceControl(activeDevice.id, 'skip')}
       onOpenLogs={openLogs}
+      onLocateCurrent={activeQueueItem ? () => queueRef.current?.locateCurrent(activeQueueItem) : undefined}
       onToggleSafeMode={(next) => void onToggleSafeMode(activeDevice, next)}
     />
   );
@@ -339,6 +348,7 @@ export function HomeView({
   const queuePanelElement = (
     <QueuePanel
       key={activeDevice.id}
+      ref={queueRef}
       deviceId={activeDevice.id}
       items={queue}
       currentItem={snapshot.current_item}
@@ -349,6 +359,7 @@ export function HomeView({
       taskPicker={{ open: taskPickerDeviceId === activeDevice.id, onOpenChange: changeTaskPickerOpen, inControls: addTaskInControls }}
       onEnqueue={(task, times, options) => onEnqueue(activeDevice.id, task, times, options)}
       onReorder={(orderedIds) => onReorderQueue(activeDevice.id, orderedIds)}
+      onMove={onMoveQueueItem ? (itemId, position) => onMoveQueueItem(activeDevice.id, itemId, position) : undefined}
       onPrioritize={onPrioritizeQueueItem ? (itemId) => onPrioritizeQueueItem(activeDevice.id, itemId) : undefined}
       onRemove={(itemId) => onRemoveQueueItem(activeDevice.id, itemId)}
       onRetry={(itemId) => onRetryQueueItem(activeDevice.id, itemId)}

@@ -439,8 +439,19 @@ body,
   border-inline-start: 3px solid #507be1;
 }
 
+.queue-list-phone .queue-row[tabindex='-1']:focus {
+  outline: 2px solid var(--color-primary, #2563eb);
+  outline-offset: 2px;
+}
+
 .queue-row[data-status='failed'] {
   border-inline-start: 3px solid #cf4248;
+}
+
+.queue-position-summary {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
 }
 
 .queue-row-main {
@@ -945,6 +956,14 @@ body,
 .task-picker-phone-browse .task-pick-item {
   min-height: 56px;
   padding: 10px 12px;
+}
+
+.task-picker-phone-browse .is-recent .task-group-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 106px), 1fr));
+}
+
+.task-picker-phone-browse .is-recent .task-pick-top {
+  flex-wrap: wrap;
 }
 
 .task-picker-phone-form {
@@ -1839,6 +1858,12 @@ body,
   display: grid;
   flex: 1;
   min-width: 0;
+  gap: 4px;
+}
+
+.controls-dock-actions {
+  display: flex;
+  flex: none;
   gap: 4px;
 }
 

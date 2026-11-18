@@ -150,13 +150,12 @@ class FosterHandler(Handler):
         return self.select_card
 
     def read_countdown(self, s, run):
-        readings = []
-        texts = []
-        for _ in range(2):
-            text = remaining_text(s.tick)
-            texts.append(text)
-            readings.append(parse_remaining(text))
-            yield from s.sleep(600)
+        first = remaining_text(s.tick)
+        initial = parse_remaining(first)
+        yield from s.sleep(600)
+        second = remaining_text(s.tick)
+        readings = [initial, parse_remaining(second)]
+        texts = [first, second]
         due = self.clock() + delay_seconds(readings)
         self.deadline.save(due, 'already fostering', readings=texts)
         at = datetime.fromtimestamp(due).strftime('%m-%d %H:%M')

@@ -202,6 +202,8 @@ def test_compact_runtime_color_matches_agree_with_the_native_callback(native_run
                                      custom_recognition_param={**params, 'macMax': 3})
         shifted = JCustomRecognition('LegacyMultiColor', roi=(4, 4, 90, 90), roi_offset=(1, 1, 0, 0),
                                      custom_recognition_param=params)
+        wide = JCustomRecognition('LegacyMultiColor', roi=(4, 4, 236, 150),
+                                  custom_recognition_param={**params, 'points': [[250, 0, '#00ff00']]})
 
     blank = np.zeros((720, 1280, 3), dtype=np.uint8)
     marked = blank.copy()
@@ -218,6 +220,17 @@ def test_compact_runtime_color_matches_agree_with_the_native_callback(native_run
                 assert (result.hit, result.box, result.boxes, result.detail.raw_detail) == (
                     reference.hit, reference.box, reference.boxes, reference.detail.raw_detail)
         assert compact.match(Colors.shifted, marked).detail.reco_id > 0
+
+        marked[16, 260, 1] = 255
+        compact.observe_frame(marked, '图色校验')
+        wide = compact.match(Colors.wide, marked)
+        assert wide.hit and wide.box == native_runtime.match(Colors.wide, marked).box
+        fresh = marked.copy()
+        compact.observe_frame(fresh, '图色校验')
+        assert compact.match(Colors.wide, fresh).detail is wide.detail
+        fresh[16, 260, 1] = 0  # The stencil reaches beyond the anchor ROI.
+        compact.observe_frame(fresh, '图色校验')
+        assert not compact.match(Colors.wide, fresh)
 
 
 @pytest.mark.native
@@ -480,7 +493,6 @@ def test_compact_ocr_keeps_text_and_boxes_and_reuses_unchanged_regions(
 
 
 @pytest.mark.native
-@pytest.mark.native
 def test_shared_recognition_regions_use_the_observed_frame_digest(native_runtime, tmp_path, monkeypatch):
     from dataclasses import replace
     from yys import task_runtime
@@ -492,6 +504,7 @@ def test_shared_recognition_regions_use_the_observed_frame_digest(native_runtime
 
     class Markers(UI):
         title = replace(source)
+        alias = replace(source)
         alternate = replace(source, threshold=[0.79])
         whole_frame = replace(source, roi=(0, 0, 0, 0))
 
@@ -513,16 +526,22 @@ def test_shared_recognition_regions_use_the_observed_frame_digest(native_runtime
         )
         runtime.observe_frame(frame, '单人觉醒')
         _, _, width, height = source.roi
-        for marker in (Markers.title, Markers.alternate, Markers.whole_frame):
+        results = []
+        for marker in (Markers.title, Markers.alias, Markers.alternate, Markers.whole_frame):
             result = runtime.match(marker, frame)
             expected = native_runtime.match(marker, frame)
             assert result.hit and (result.box, result.detail.raw_detail) == (expected.box, expected.detail.raw_detail)
+            results.append(result.detail)
+        assert results[0] is results[1]
+        assert results[0] is not results[2]
+        assert results[0] is not results[3]
         assert hashes == [width * height * 3]
 
         frame.fill(0)
         runtime.observe_frame(frame, '单人觉醒')
         assert not runtime.match(Markers.whole_frame, frame)
         assert not runtime.match(Markers.title, frame)
+        assert not runtime.match(Markers.alias, frame)
 
 
 def test_cached_native_bundle_rebinds_after_closing_a_task_app(tmp_path, monkeypatch):
