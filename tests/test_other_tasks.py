@@ -65,6 +65,48 @@ def test_other_modes_setup_and_two_battles_offline(key,fake_clock):
             assert [frame for frame, area in device.actions if area == (127, 628, 75, 38)] == ['setup0_1', 'setup0_2']
 
 
+@pytest.mark.parametrize(('motion', 'frames_to_select'), [('steady', 2), ('moving', 3), ('late', 6)])
+def test_awakening_waits_for_a_settled_floor_after_scrolling(fake_clock, motion, frames_to_select):
+    from maaplus import script
+    from yys.handlers.awakening import AwakeningHandler
+
+    class IntervalDevice(FakeDevice):
+        def screenshot(self):
+            previous = self.clock[0]
+            image = super().screenshot()
+            self.clock[0] = previous + 0.3
+            return image
+
+    spec = next(spec for spec in REGISTRY if spec.key == 'awakening')
+    handler = AwakeningHandler(spec, replace(Settings().awakening, difficulty=10))
+    page = evidence(('觉醒副本', '觉醒挑战界面'))
+    floor_key = id(AwakeningChallengeUI.层数列表)
+    correct = (127, 628, 75, 38)
+    stationary = page | {floor_key: {'box': correct, 'text': '拾层'}}
+    moving = page | {floor_key: {'box': (127, 560, 75, 38), 'text': '拾层'}}
+    device = IntervalDevice([
+        Frame('top', page, 'floor' if motion == 'steady' else motion),
+        Frame('moving', moving, after_captures=(1, 'floor')),
+        Frame('late', page, after_captures=(4, 'floor')),
+        Frame('floor', stationary, 'selected'),
+        Frame('selected', stationary | {id(AwakeningChallengeUI.选中层数色带): (187, 630, 25, 25)}),
+    ], 'top', fake_clock)
+
+    @script
+    def setup(session):
+        yield from handler.configure_challenge(session)
+        assert session.tick.image['frame'] == 'selected'
+
+    with App.from_runtime(device) as app:
+        app.task('觉醒选层', setup).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert [frame for frame, _ in device.actions] == ['top', 'floor']
+    assert device.actions[-1][1] == correct
+    swiped, clicked = sorted(device.acted)
+    assert clicked - swiped == frames_to_select
+
+
 @pytest.mark.parametrize('spec',REGISTRY)
 def test_yield_only_on_recoverable_challenge_page(spec):
     settings=getattr(Settings(),spec.key)

@@ -114,13 +114,15 @@ def wait_for(s, predicate, timeout=5000):
     return False
 
 
-def transition(s, group, key, predicate, *, attempts=3, timeout=3000):
-    for _ in range(attempts):
+def transition(s, group, key, predicate, *, attempts=3, timeout=3000, first_target_stable=False):
+    """Skip the first stability wait only when the caller verified the target on this tick."""
+    for attempt in range(attempts):
         if predicate(s.tick):
             return True
-        target = yield from stable(s, locator(group, key), timeout)
-        if target is None:
-            continue
+        if not (first_target_stable and attempt == 0):
+            target = yield from stable(s, locator(group, key), timeout)
+            if target is None:
+                continue
         click(s.tick, group, key)
         yield CONTINUE
         if (yield from wait_for(s, predicate, timeout)):

@@ -57,6 +57,21 @@ def test_multicolor_scans_in_row_order_after_clipping_the_region():
     assert multi_color(image, roi, params) == (3, 4, 7, 4)
 
 
+def test_multicolor_continues_past_rejected_anchors_and_reads_across_scan_bands():
+    from yys.recognition import _FIRST_MATCH_SCAN_ROWS
+
+    boundary = 10 + _FIRST_MATCH_SCAN_ROWS
+    image = np.zeros((boundary * 2, 80, 3), dtype=np.uint8)
+    image[14, 50, 2] = image[boundary, 26, 2] = image[boundary + 1, 8, 2] = 255
+    image[boundary - 2, 28, 1] = image[boundary - 1, 10, 1] = 255
+    params = {'first': '#ff0000', 'points': [(2, -2, '#00ff00')], 'tolerance': 0}
+    roi = (0, 10, 80, boundary)
+
+    assert multi_color(image, roi, params) == (26, boundary, 25, 25)
+    image[12, 52, 1] = 255
+    assert multi_color(image, roi, params) == (50, 14, 25, 25)
+
+
 def test_multicolor_keeps_inclusive_bounds_at_byte_extremes():
     image = np.array([[(11, 20, 250), (5, 20, 244), (0, 25, 255), (10, 15, 245)]], dtype=np.uint8)
     params = {'first': '#fa1405', 'points': [], 'tolerance': 5}
@@ -71,6 +86,31 @@ def test_multicolor_keeps_inclusive_bounds_at_byte_extremes():
 
     image[0, 2, 1] = 26
     assert multi_color(image, roi, params) == (3, 0, 1, 1)
+
+
+@pytest.mark.parametrize('sample_color, expected', [
+    ('#00ff00', [8, 29]),
+    ('#000000', [8, 19, 29]),
+])
+def test_multicolor_mask_can_change_samples_of_anchors_outside_the_mask(sample_color, expected):
+    from yys.recognition import _multi_color_results
+
+    image = np.full((12, 40, 3), 255, dtype=np.uint8)
+    image[3, [8, 19, 29]] = (0, 0, 255)
+    if sample_color == '#000000':
+        # Masking the first anchor zeroes the second anchor's sample at x=14.
+        image[3, [3, 24]] = 0
+    else:
+        image[3, [3, 14, 24]] = (0, 255, 0)
+    original = image.copy()
+    params = {'first': '#ff0000', 'points': [(-5, 0, sample_color)], 'tolerance': 0,
+              'macMax': 4, 'maskWidth': 10, 'maskHeight': 6, 'estimateWidth': 7, 'estimateHeight': 5}
+
+    count, results = _multi_color_results(image, (6, 1, 31, 8), params)
+
+    assert count == 4
+    assert [item['box'] for item in results] == [(x, 3, 7, 5) for x in expected]
+    assert np.array_equal(image, original)
 
 
 def test_color_template_grid_ratio_and_single_first_color_search():
@@ -299,6 +339,81 @@ def test_compact_color_template_preserves_the_first_color_window_outside_the_sea
 
 
 @pytest.mark.native
+def test_victory_projection_skips_native_misses_and_still_checks_relocated_victory(native_runtime):
+    marker = locator('结算', 'settlements/通用胜利结算')
+    params = marker.custom_recognition_param
+    callback = ColorTemplate(RESOURCE / 'image')
+    native_calls = []
+
+    def run_recognition(_algorithm, template_locator, pixels):
+        native_calls.append(template_locator)
+        return native_runtime.match(template_locator, pixels).detail
+
+    context = SimpleNamespace(run_recognition_direct=run_recognition)
+    source = Path(__file__).parent / 'fixtures/live/solo_battle/20261112T152057_586595.png'
+    with Image.open(source) as photo:
+        combat = np.asarray(photo.convert('RGB'))[..., ::-1].copy()
+
+    def recognize(image, threshold):
+        arguments = SimpleNamespace(image=image, roi=marker.roi, custom_recognition_param=json.dumps(
+            {**params, 'thresholds': [threshold]},
+        ))
+        return callback.analyze(context, arguments)
+
+    assert recognize(combat, .8) is None
+    assert not native_calls
+    recognize(combat, .01)
+    assert len(native_calls) == 1  # The projected bound does not reject a low threshold.
+
+    victory = combat.copy()
+    x, y = 1024, 285
+    banner = callback.template(params['templates'][0]).astype(np.uint8)
+    height, width = banner.shape[:2]
+    victory[y:y + height, x:x + width] = banner
+    result = recognize(victory, .8)
+    assert len(native_calls) == 2
+    assert result is not None and result.box == (x, y, width, height)
+    assert native_runtime.match(marker, victory).box == result.box
+
+
+@pytest.mark.native
+def test_preparation_variants_share_only_the_same_projected_pixels(native_runtime, monkeypatch):
+    from yys import recognition
+
+    markers = [locator('准备', key) for key in ('准备', '准备一')]
+    callback = ColorTemplate(RESOURCE / 'image')
+    original = recognition._project_frame
+    projections = []
+
+    def counted(image, fft_shape):
+        projections.append(image.shape)
+        return original(image, fft_shape)
+
+    monkeypatch.setattr(recognition, '_project_frame', counted)
+    context = SimpleNamespace(run_recognition_direct=lambda _type, marker, image: native_runtime.match(marker, image).detail)
+
+    def recognize(marker, frame):
+        args = SimpleNamespace(image=frame, roi=marker.roi,
+                               custom_recognition_param=json.dumps(marker.custom_recognition_param))
+        return callback.analyze(context, args)
+
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    assert recognize(markers[0], frame) is None
+    frame[0, 0] = 255  # A change outside the crop is irrelevant.
+    assert recognize(markers[1], frame.copy()) is None
+    assert len(projections) == 1
+
+    marker = markers[1]
+    banner = callback.template(marker.custom_recognition_param['templates'][0]).astype(np.uint8)
+    height, width = banner.shape[:2]
+    x, y = 980, 333
+    frame[y:y + height, x:x + width] = banner
+    result = recognize(marker, frame)
+    assert result is not None and result.box == (x, y, width, height)
+    assert len(projections) == 2  # The original buffer now contains a new observation.
+
+
+@pytest.mark.native
 @pytest.mark.parametrize(('folder', 'filename', 'group', 'key'), [
     ('barrier_cards', 'inventory-first.png', 'barrier_cards', '首项时长'),
     ('foster', 'remaining-time.png', 'foster_countdown', 'foster_time'),
@@ -365,6 +480,51 @@ def test_compact_ocr_keeps_text_and_boxes_and_reuses_unchanged_regions(
 
 
 @pytest.mark.native
+@pytest.mark.native
+def test_shared_recognition_regions_use_the_observed_frame_digest(native_runtime, tmp_path, monkeypatch):
+    from dataclasses import replace
+    from yys import task_runtime
+    from yys.failure_images import FailureFrames
+    from yys.narration import TaskTraceSession
+    from yys.ui import locator
+
+    source = locator('觉醒副本', '觉醒挑战界面')
+
+    class Markers(UI):
+        title = replace(source)
+        alternate = replace(source, threshold=[0.79])
+        whole_frame = replace(source, roi=(0, 0, 0, 0))
+
+    path = Path('tests/fixtures/live/awakening/20261112T151418_551378.png')
+    with Image.open(path) as photo:
+        frame = np.asarray(photo.convert('RGB'))[..., ::-1].copy()
+    hashes = []
+    digest = task_runtime.sha256
+
+    def record_hash(pixels):
+        hashes.append(pixels.nbytes)
+        return digest(pixels)
+
+    monkeypatch.setattr(task_runtime, 'sha256', record_hash)
+    with TaskTraceSession(tmp_path, emit=lambda **_: None) as trace:
+        runtime = task_runtime.TaskRuntime(
+            tasker=native_runtime.tasker, controller=native_runtime.controller,
+            resource=native_runtime.resource, debug=FailureFrames(trace), trace=trace,
+        )
+        runtime.observe_frame(frame, '单人觉醒')
+        _, _, width, height = source.roi
+        for marker in (Markers.title, Markers.alternate, Markers.whole_frame):
+            result = runtime.match(marker, frame)
+            expected = native_runtime.match(marker, frame)
+            assert result.hit and (result.box, result.detail.raw_detail) == (expected.box, expected.detail.raw_detail)
+        assert hashes == [width * height * 3]
+
+        frame.fill(0)
+        runtime.observe_frame(frame, '单人觉醒')
+        assert not runtime.match(Markers.whole_frame, frame)
+        assert not runtime.match(Markers.title, frame)
+
+
 def test_cached_native_bundle_rebinds_after_closing_a_task_app(tmp_path, monkeypatch):
     from yys import bootstrap
     from yys.narration import TaskTraceSession

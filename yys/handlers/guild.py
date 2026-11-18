@@ -30,6 +30,8 @@ class GuildHandler(RaidHandler):
     attack_key = '进攻'
 
     def _read_board(self, tick):
+        if tick.match(locator('guild_select', '选择阴阳寮')) or tick.match(locator('guild_board', '击败无次数')):
+            return (), ()
         board = read_guild_board(tick)
         if 'guild_scroll' in tick.state:
             previous, since = tick.state['guild_scroll']

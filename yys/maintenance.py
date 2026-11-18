@@ -112,6 +112,16 @@ def _inside(path: Path, root: Path) -> bool:
     return resolved != root and resolved.is_relative_to(root) and not path.is_symlink() and not is_junction()
 
 
+def _display_size(size: int) -> str:
+    if size >= GB:
+        return f'{size / GB:.1f} GB'
+    if size >= 1024 ** 2:
+        return f'{size / 1024 ** 2:.0f} MB'
+    if size >= 1024:
+        return f'{size / 1024:.0f} KB'
+    return f'{size} B'
+
+
 @dataclass
 class _Run:
     path: Path
@@ -133,7 +143,7 @@ def run_cleanup(maaplus_dir: Path, policy: CleanupPolicy | None = None, *, dry_r
         if not _inside(path, root):
             result.errors.append(f'跳过不在 .maaplus 内的路径：{path}')
             return False
-        result.actions.append(f'{label} {path.relative_to(root)} ({size / 1024 ** 2:.0f} MB)')
+        result.actions.append(f'{label} {path.relative_to(root)} ({_display_size(size)})')
         if not dry_run:
             try:
                 remove_tree(path)
@@ -207,7 +217,7 @@ def run_cleanup(maaplus_dir: Path, policy: CleanupPolicy | None = None, *, dry_r
             too_old = (now - mtime) / 86400 >= policy.native_days
             if not (too_many or too_old) or mtime >= protect_after or not _inside(item, root):
                 continue
-            result.actions.append(f'删除旧框架日志 {item.relative_to(root)} ({size / 1024 ** 2:.0f} MB)')
+            result.actions.append(f'删除旧框架日志 {item.relative_to(root)} ({_display_size(size)})')
             if not dry_run:
                 try:
                     remove_file(item)

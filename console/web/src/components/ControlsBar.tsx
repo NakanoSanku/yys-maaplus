@@ -7,7 +7,7 @@ import { FeedbackButton } from './FeedbackButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { ListChecks, ListFilter, Pause, Play, Square } from 'lucide-react';
+import { ListChecks, ListFilter, Pause, Play, ScrollText, Square } from 'lucide-react';
 import type { Device, QueueItem, WorkerSnapshot, WorkerState } from '../api/types';
 import { STATE_META, formatActionableError } from '../utils/labels';
 
@@ -69,53 +69,35 @@ function getPrimaryAction(
 
 export interface CurrentTaskProgressProps {
   snapshot: WorkerSnapshot;
-  errorText?: string;
   nextItem?: QueueItem | null;
-  onOpenErrorLogs?: () => void;
 }
 
-export function CurrentTaskProgress({ snapshot, errorText = snapshot.last_error, nextItem, onOpenErrorLogs }: CurrentTaskProgressProps) {
+export function CurrentTaskProgress({ snapshot, nextItem }: CurrentTaskProgressProps) {
   const currentItem = snapshot.current_item;
   const target = currentItem?.progress_target;
 
   return (
-    <>
-      <div className="controls-progress-row">
-        {currentItem && target != null && target > 0 ? (
-          <ProgressBar
-            label={`当前任务：${currentItem.task_name}`}
-            value={currentItem.completed}
-            max={target}
-            hasValueLabel
-            formatValueLabel={() => `${currentItem.completed} / ${target} 次`}
-          />
-        ) : currentItem ? (
-          <div className="console-muted">
-            当前任务：{currentItem.task_name}
-            {currentItem.completed > 0 && ` · 已完成 ${currentItem.completed} 次`}
-          </div>
-        ) : (
-          <div className="controls-next-task" data-testid="controls-no-active-task">
-            <ListChecks size={16} aria-hidden="true" />
-            {nextItem ? <span>下一项 <strong>{nextItem.task_name}</strong></span> : <span>队列暂无待运行任务</span>}
-          </div>
-        )}
-      </div>
-
-      {errorText && (
-        <div className="controls-error-row">
-          <Banner
-            status="error"
-            container="card"
-            collapsible={false}
-            title="最近记录的故障"
-            description={formatActionableError(errorText)}
-            endContent={onOpenErrorLogs && <Button label="查看故障日志" variant="secondary" size="sm"
-              className="touch-target-btn" onClick={onOpenErrorLogs} />}
-          />
+    <div className="controls-progress-row">
+      {currentItem && target != null && target > 0 ? (
+        <ProgressBar
+          label={`当前任务：${currentItem.task_name}`}
+          value={currentItem.completed}
+          max={target}
+          hasValueLabel
+          formatValueLabel={() => `${currentItem.completed} / ${target} 次`}
+        />
+      ) : currentItem ? (
+        <div className="console-muted">
+          当前任务：{currentItem.task_name}
+          {currentItem.completed > 0 && ` · 已完成 ${currentItem.completed} 次`}
+        </div>
+      ) : (
+        <div className="controls-next-task" data-testid="controls-no-active-task">
+          <ListChecks size={16} aria-hidden="true" />
+          {nextItem ? <span>下一项 <strong>{nextItem.task_name}</strong></span> : <span>队列暂无待运行任务</span>}
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -147,6 +129,8 @@ export function ControlsBar({
   const currentItem = snapshot.current_item;
   const currentTask = currentItem?.task_name ?? '';
   const target = currentItem?.progress_target;
+  const hasTarget = target != null && target > 0;
+  const openTaskLogs = currentTask && onOpenLogs ? () => onOpenLogs(currentTask, false, currentItem?.run_id) : undefined;
   const hasRecordedRun = Boolean(device.last_error && device.last_error_run_id && (state !== 'error' || !snapshot.last_error));
   const errorText = hasRecordedRun ? device.last_error : snapshot.last_error || device.last_error;
   const openErrorLogs = errorText && onOpenLogs ? () => onOpenLogs(
@@ -163,8 +147,15 @@ export function ControlsBar({
       )}
     </>
   );
-  const progress = <CurrentTaskProgress snapshot={snapshot} errorText={errorText} nextItem={nextItem}
-    onOpenErrorLogs={isPhone ? openErrorLogs : undefined} />;
+  const progress = <CurrentTaskProgress snapshot={snapshot} nextItem={nextItem} />;
+  const error = errorText && (
+    <div className="controls-error-row">
+      <Banner status="error" container="card" collapsible={false} title="最近记录的故障"
+        description={formatActionableError(errorText)}
+        endContent={isPhone && openErrorLogs && <Button label="查看故障日志" variant="secondary" size="sm"
+          className="touch-target-btn" onClick={openErrorLogs} />} />
+    </div>
+  );
   const actions = (
     <div className={isPhone ? 'controls-action-row is-phone' : 'controls-action-row'}>
       <Button
@@ -181,13 +172,13 @@ export function ControlsBar({
         <Button label="停止" variant="secondary" size="md" icon={<Square size={15} />}
           isDisabled={!canStop} onClick={onStop} />
       )}
-      {!isPhone && onOpenLogs && (currentTask || openErrorLogs) && (
+      {!isPhone && (openTaskLogs || openErrorLogs) && (
         <Button
           label={currentTask ? '任务日志' : '查看异常'}
           variant="ghost"
           size="md"
           icon={<ListFilter size={16} />}
-          onClick={currentTask ? () => onOpenLogs(currentTask, false, currentItem?.run_id) : openErrorLogs}
+          onClick={openTaskLogs || openErrorLogs}
         />
       )}
       <MoreMenu
@@ -196,10 +187,6 @@ export function ControlsBar({
         size="md"
         className={isPhone ? 'touch-target-btn' : undefined}
         items={[
-          ...(isPhone && onOpenLogs && currentTask ? [{
-            label: '任务日志',
-            onClick: () => onOpenLogs(currentTask, false, currentItem?.run_id),
-          }] : []),
           ...(isPhone ? [{
             label: '停止任务',
             variant: 'destructive' as const,
@@ -226,20 +213,32 @@ export function ControlsBar({
             {deviceSelector ?? <h2 className="controls-device-name" title={device.name}>{device.name}</h2>}
           </div>
           {actions}
-          {currentItem && target != null && target > 0 && (
-            <progress
-              className="controls-dock-progress"
-              aria-label="当前运行进度"
-              aria-valuetext={`${currentItem.completed} / ${target} 次`}
-              value={currentItem.completed}
-              max={target}
-            />
+          {currentItem && (
+            <div className="controls-dock-task">
+              <div className="controls-dock-summary">
+                <strong className="controls-dock-task-name" title={currentTask}>{currentTask}</strong>
+                <div className="controls-phone-status">
+                  {statusBadges}
+                  {(hasTarget || currentItem.completed > 0) && (
+                    <span className="console-muted controls-dock-count">
+                      {hasTarget ? `${currentItem.completed} / ${target} 次` : `已完成 ${currentItem.completed} 次`}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {openTaskLogs && <Button label="日志" aria-label="任务日志" icon={<ScrollText size={16} />}
+                variant="secondary" size="sm" className="touch-target-btn" onClick={openTaskLogs} />}
+              {hasTarget && <progress className="controls-dock-progress" aria-label="当前运行进度"
+                aria-valuetext={`${currentItem.completed} / ${target} 次`} value={currentItem.completed} max={target} />}
+            </div>
           )}
         </Card>
-        <Card padding={3} variant="default" className="controls-phone-progress" data-testid="current-task-card">
-          <div className="controls-phone-status">{statusBadges}</div>
-          {progress}
-        </Card>
+        {(!currentItem || errorText) && (
+          <Card padding={3} variant="default" className="controls-phone-progress" data-testid="current-task-card">
+            {!currentItem && <><div className="controls-phone-status">{statusBadges}</div>{progress}</>}
+            {error}
+          </Card>
+        )}
       </>
     );
   }
@@ -259,6 +258,7 @@ export function ControlsBar({
         {actions}
       </div>
       {progress}
+      {error}
     </Card>
   );
 }

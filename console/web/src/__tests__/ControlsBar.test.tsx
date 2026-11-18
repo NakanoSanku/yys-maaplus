@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { Theme } from '@astryxdesign/core/theme';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultThemeSlug, themes } from '../../astryx-themes.js';
@@ -98,6 +98,33 @@ describe('ControlsBar', () => {
       expect(handlers.onStart).not.toHaveBeenCalled();
     }
   });
+
+  it('keeps the paused task and its exact run logs in the phone controls', () => {
+    const device = makeDevice('paused', 3, 12, true);
+    device.worker.current_item!.run_id = 'current-run';
+    device.last_error = '上一项失败';
+    device.last_error_run_id = 'previous-run';
+    device.last_error_task = '领取邮箱';
+    const onOpenLogs = vi.fn();
+    const onResume = vi.fn();
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light">
+      <ControlsBar isPhone device={device} snapshot={device.worker} onOpenLogs={onOpenLogs}
+        onStart={vi.fn()} onPause={vi.fn()} onResume={onResume} onStop={vi.fn()} onSkip={vi.fn()} />
+    </Theme>);
+
+    const controls = within(screen.getByTestId('controls-bar'));
+    expect(controls.getByText('单人副本')).toBeInTheDocument();
+    expect(controls.getByText('已暂停')).toBeInTheDocument();
+    expect(controls.getByText('安全试运行')).toBeInTheDocument();
+    expect(controls.getByRole('progressbar')).toHaveAttribute('aria-valuetext', '3 / 12 次');
+    fireEvent.click(controls.getByRole('button', { name: '任务日志' }));
+    expect(onOpenLogs).toHaveBeenNthCalledWith(1, '单人副本', false, 'current-run');
+    fireEvent.click(controls.getByRole('button', { name: '继续' }));
+    expect(onResume).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: '查看故障日志' }));
+    expect(onOpenLogs).toHaveBeenNthCalledWith(2, '领取邮箱', true, 'previous-run');
+  });
+
   it('shows single Start button in idle state without duplicate pause/resume clutter', () => {
     const { onStart } = renderBar('idle', 0, 10, true);
     expect(screen.getByText('空闲')).toBeInTheDocument();

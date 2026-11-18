@@ -29,6 +29,7 @@ const SETTINGS_TABS: { value: SettingsTabKey; label: string }[] = [
 export interface SettingsViewProps {
   initialTab?: SettingsTabKey;
   devices: Device[];
+  selectedDeviceId?: string;
   tasks: TaskCatalogEntry[];
   uiConfig: UiConfig;
   wsConnected: boolean;
@@ -47,6 +48,7 @@ export interface SettingsViewProps {
 export function SettingsView({
   initialTab = 'devices',
   devices,
+  selectedDeviceId,
   tasks,
   uiConfig,
   wsConnected,
@@ -101,7 +103,7 @@ export function SettingsView({
       )}
 
       {tab === 'config' && (
-        <ConfigEditorView devices={devices} canAdmin={canAdmin} onNotify={onNotify}
+        <ConfigEditorView devices={devices} selectedDeviceId={selectedDeviceId} canAdmin={canAdmin} onNotify={onNotify}
           barrierCardTypes={tasks.find((task) => task.key === 'barrier_card')?.card_types} />
       )}
 

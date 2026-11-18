@@ -8,7 +8,7 @@ from ..persistence import RefreshCooldown
 from ..steps import InputGate, now, panel
 from ..ui import any_hit, click, locator
 from ..ui.screens.raid.personal_board import PERSONAL_AREAS
-from .raid import Action, Cell, Decision, Phase, RaidHandler, RaidRun, Strategy, read_cells
+from .raid import Action, Cell, Decision, Phase, RaidHandler, RaidRun, Strategy
 
 # Auto.js 个突新.js levelPriority: (level, strategy) in priority order. A level
 # counts only when at least four board badges match it. 57/58 keep the current
@@ -82,6 +82,11 @@ class PersonalHandler(RaidHandler):
         deadline = self.cooldown.read()
         return RaidRun(since=now(tick), cooldown_until=deadline)
 
+    def _read_board(self, tick):
+        if tick.match(locator('personal_no_ticket_dialog', '突破无票')):
+            return (), self.board_areas
+        return super()._read_board(tick)
+
     def _board(self, tick, run):
         result = super()._board(tick, run)
         if run.phase is Phase.SELECT:
@@ -102,7 +107,7 @@ class PersonalHandler(RaidHandler):
         if not self.spec.on_page(tick) or not tick.match(locator('personal_board', '刷新')):
             gate.previous = None
             return CONTINUE
-        cells = read_cells(tick)
+        cells, _ = self._read_board(tick)
         decision = self._decide(tick, run, cells)
         lock = self.spec.unlocked if run.intent is Action.LOSE else self.spec.locked
         if ((decision.action, decision.target) != (run.intent, run.target)
@@ -119,6 +124,8 @@ class PersonalHandler(RaidHandler):
         return CONTINUE
 
     def _decide(self, tick, run, cells):
+        if tick.match(locator('personal_no_ticket_dialog', '突破无票')):
+            return Decision(Action.STOP, reason='no tickets')
         defeated = cells.count(Cell.DEFEATED)
         if run.previous_defeated >= 8 and defeated == 0:
             self._reset_board(run)
@@ -132,8 +139,7 @@ class PersonalHandler(RaidHandler):
                 explain(tick, f'策略（配置 strategy = {self.settings.strategy}）：{STRATEGY_TEXT[run.strategy]}')
         return personal(cells, run.failures, strategy=run.strategy,
                         deliberate=run.deliberate, ninth_failures=run.ninth_failures,
-                        cooldown_until=run.cooldown_until, now=time.time(),
-                        tickets=not tick.match(locator('personal_no_ticket_dialog', '突破无票')))
+                        cooldown_until=run.cooldown_until, now=time.time())
 
     def _handle_board_action(self, tick, run):
         if click(tick, 'personal_board', '刷新'):
@@ -153,6 +159,8 @@ class PersonalHandler(RaidHandler):
         counts = {}
         for level, _ in LEVEL_PRIORITY:
             counts[level] = len(tick.match(locator('个人突破', f'jb{level}')).boxes)
+            if counts[level] >= LEVEL_MIN_COUNT:
+                break
         strategy = level_strategy(counts)
         seen = '、'.join(f'{level}级 {n} 个' for level, n in counts.items() if n) or '未认出等级'
         board = tick.state.get('personal_strategy_board', 0) + 1

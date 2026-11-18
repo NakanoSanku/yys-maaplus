@@ -2,8 +2,8 @@
 from ..logic import explain
 from ..navigation import Scene
 from ..steps import wait_for
-from ..ui import any_hit, locator
-from .battle import BattleHandler, click_config
+from ..ui import any_hit, click, locator
+from .battle import BattleHandler
 from .common import navigate
 
 
@@ -28,9 +28,17 @@ class SpiritHandler(BattleHandler):
             session.tick.state['battle'].preset_applied = False
         level = ('一', '二', '三')[settings.difficulty - 1]
         selected = locator('御灵', '御灵' + level + '层_已选择')
-        if session.tick.match(selected):
-            return
-        # Source clicked twice without validating. Require its existing selected-color evidence.
-        for _ in range(2):
-            yield from click_config(session, '御灵', '选择御灵' + level + '层', settings.wait_timeout_ms)
-        yield from session.wait(selected)
+        key = '选择御灵' + level + '层'
+        select = locator('御灵', key)
+        for timeout in (min(1200, settings.wait_timeout_ms), settings.wait_timeout_ms):
+            if session.tick.match(selected):
+                return
+            yield from session.wait(select, timeout=settings.wait_timeout_ms)
+            if session.tick.match(selected):
+                return
+            click(session.tick, '御灵', key)
+            yield
+            if (yield from wait_for(session, lambda tick: tick.match(selected), timeout)):
+                return
+        if not session.tick.match(selected):
+            raise TimeoutError(f'御灵{level}层未出现选中标记')

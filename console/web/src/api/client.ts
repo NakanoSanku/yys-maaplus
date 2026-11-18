@@ -232,6 +232,11 @@ export const consoleApi = {
     );
   },
 
+  failureImageUrl: (deviceId: string, runId: string, reportId: string) => {
+    const query = new URLSearchParams({ run_id: runId, report_id: reportId });
+    return `/api/devices/${encodeURIComponent(deviceId)}/logs/failure-image?${query}`;
+  },
+
   logsDownloadUrl: (
     deviceId: string,
     params?: { level?: string; task?: string; search?: string; run_id?: string; archive?: boolean },

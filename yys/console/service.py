@@ -35,7 +35,7 @@ from .paths import validate_adb_path, validate_device_id
 from .worker import serialized_lifecycle, serialized_config
 from .task_info import get_task_info
 from .discovery import discover_devices
-from .history import append_queue_history, load_archived_run_logs, load_queue_history, scan_run_history
+from .history import append_queue_history, load_archived_run_logs, load_queue_history, resolve_failure_image, scan_run_history
 from .logs import (
     DeviceLogStore,
     EventBroadcaster,
@@ -1414,21 +1414,29 @@ class ConsoleService:
     def list_history(self, *, limit: int = 100, task: str = '', device_id: str = '') -> list[dict[str, Any]]:
         return scan_run_history(self.workspace_dir, limit=limit, task=task, device_id=device_id)
 
+    def _owns_run(self, device_id: str, run_id: str) -> bool:
+        if not run_id:
+            return False
+        with self._lock:
+            if any(item.run_id == run_id for item in self._queues.get(device_id, ())):
+                return True
+        return any(row.get('device_id') == device_id and row.get('run_id') == run_id
+                   for row in load_queue_history(self.workspace_dir))
+
+    def get_failure_image(self, device_id: str, run_id: str, report_id: str) -> Path | None:
+        self._ensure_device(device_id)
+        if self._owns_run(device_id, run_id):
+            return resolve_failure_image(self.workspace_dir, run_id, report_id)
+        return None
+
     def query_logs(self, device_id: str, *, archive: bool = False, **filters: Any) -> list[dict[str, Any]]:
         self._ensure_device(device_id)
         if not archive:
             return self.log_store.query(device_id, **filters)
         run_id = str(filters.get('run_id') or '').strip()
-        if not run_id:
-            return []
-        with self._lock:
-            owned = any(item.run_id == run_id for item in self._queues.get(device_id, ()))
-        if not owned:
-            owned = any(row.get('device_id') == device_id and row.get('run_id') == run_id
-                        for row in load_queue_history(self.workspace_dir))
-        if not owned:
-            return []
-        return filter_log_entries(load_archived_run_logs(self.workspace_dir, device_id, run_id), **filters)
+        if self._owns_run(device_id, run_id):
+            return filter_log_entries(load_archived_run_logs(self.workspace_dir, device_id, run_id), **filters)
+        return []
 
     def export_logs(self, device_id: str, **filters: Any) -> str:
         return format_log_text(self.query_logs(device_id, limit=0, **filters))

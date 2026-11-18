@@ -1,5 +1,5 @@
 import { copyText } from '../utils/clipboard';
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -54,6 +54,21 @@ function formatTime(ts: string): string {
   return ts.slice(0, 8);
 }
 
+function FailureImagePreview({ src }: { src: string }) {
+  const [state, setState] = useState<'hidden' | 'visible' | 'unavailable'>('hidden');
+  const expanded = state !== 'hidden';
+  return <>
+    <div className="console-row log-failure-actions">
+      <Button label={expanded ? '收起截图' : '查看故障截图'} variant="secondary" size="sm"
+        aria-expanded={expanded} onClick={() => setState(expanded ? 'hidden' : 'visible')} />
+      {state === 'visible' && <a className="console-log-download" href={src} target="_blank" rel="noreferrer">查看原图</a>}
+    </div>
+    {state === 'visible' && <img className="log-failure-image" src={src} alt="故障截图"
+      onError={() => setState('unavailable')} />}
+    {state === 'unavailable' && <p role="status">故障截图暂不可用</p>}
+  </>;
+}
+
 export function VirtualizedLogPane({
   deviceId,
   entries,
@@ -68,13 +83,14 @@ export function VirtualizedLogPane({
   const programmaticTargetRef = useRef<number | null>(null);
   const autoScrollRef = useRef(true);
   const detailRef = useRef<HTMLElement | null>(null);
+  const mobileScrollEdge = useRef<'top' | 'bottom' | null>(null);
   const [levelFilter, setLevelFilter] = useState(focus?.problemsOnly ? PROBLEMS : 'ALL');
   const [taskFilter, setTaskFilter] = useState(focus?.task || 'ALL');
   const [localRunFilter, setLocalRunFilter] = useState(focus?.runId || '');
   const runFilter = runId ?? localRunFilter;
   const [searchText, setSearchText] = useState('');
   const [mobilePanel, setMobilePanel] = useState<'filters' | 'actions' | null>(null);
-  const [mobileLimit, setMobileLimit] = useState(MOBILE_PAGE_SIZE);
+  const [mobilePage, setMobilePage] = useState<{ first: number; last: number } | null>(null);
   const [autoScroll, setAutoScroll] = useState(true);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT_HEIGHT);
@@ -93,17 +109,21 @@ export function VirtualizedLogPane({
     setSearchText('');
     setSelectedSeq(null);
     setMobilePanel(null);
-    setMobileLimit(MOBILE_PAGE_SIZE);
+    setMobilePage(null);
     setAutoScroll(true);
   }, [focus]);
 
-  useEffect(() => setSelectedSeq(null), [showingArchive]);
+  useEffect(() => {
+    setSelectedSeq(null);
+    setMobilePage(null);
+  }, [runFilter, showingArchive]);
 
   const scopedEntries = useMemo(
     () => runFilter ? entries.filter((entry) => entry.run_id === runFilter) : entries,
     [entries, runFilter],
   );
   const taskOptions = useMemo(() => {
+    if (isPhone && !filtersExpanded) return [];
     const unique = new Set<string>();
     if (taskFilter !== 'ALL') unique.add(taskFilter);
     for (const item of scopedEntries) {
@@ -115,11 +135,12 @@ export function VirtualizedLogPane({
         .sort()
         .map((task) => ({ value: task, label: task })),
     ];
-  }, [scopedEntries, taskFilter]);
+  }, [scopedEntries, taskFilter, isPhone, filtersExpanded]);
 
   const filtered = useMemo(() => {
     const needle = searchText.trim().toLowerCase();
     const acceptedLevels = levelFilter === 'ALL' ? null : levelFilter.split(',');
+    if (!acceptedLevels && taskFilter === 'ALL' && !needle) return scopedEntries;
     return scopedEntries.filter((item) => {
       if (acceptedLevels && !acceptedLevels.includes(item.level)) {
         return false;
@@ -137,7 +158,45 @@ export function VirtualizedLogPane({
     });
   }, [scopedEntries, levelFilter, taskFilter, searchText]);
 
-  const selectedLog = selectedSeq === null ? undefined : filtered.find((entry) => entry.seq === selectedSeq);
+  const [mobileStart, mobileEnd] = useMemo(() => {
+    if (!isPhone) return [0, 0];
+    const latest = [Math.max(0, filtered.length - MOBILE_PAGE_SIZE), filtered.length];
+    if (!mobilePage) return latest;
+    // Sequence bounds hold the reading position as live logs arrive or the buffer rolls.
+    const start = filtered.findIndex((entry) => entry.seq >= mobilePage.first);
+    if (start < 0) return latest;
+    const next = filtered.findIndex((entry) => entry.seq > mobilePage.last);
+    return [start, Math.min(start + MOBILE_PAGE_SIZE, next > start ? next : filtered.length)];
+  }, [filtered, isPhone, mobilePage]);
+  const mobileRows = useMemo(() => isPhone ? filtered.slice(mobileStart, mobileEnd) : [],
+    [filtered, isPhone, mobileStart, mobileEnd]);
+
+  const showMobilePage = (start: number, end: number, edge?: 'top' | 'bottom') => {
+    if (start >= end) return;
+    mobileScrollEdge.current = edge ?? null;
+    setMobilePage({ first: filtered[start].seq, last: filtered[end - 1].seq });
+    if (edge) setSelectedSeq(null);
+  };
+  const followMobileLogs = () => {
+    mobileScrollEdge.current = 'bottom';
+    setMobilePage(null);
+    setSelectedSeq(null);
+  };
+  const resetMobileFilter = () => {
+    if (isPhone) followMobileLogs();
+  };
+
+  useLayoutEffect(() => {
+    const el = viewportRef.current;
+    if (!isPhone || !el) return;
+    const edge = mobileScrollEdge.current;
+    mobileScrollEdge.current = null;
+    if (edge === 'top') el.scrollTop = 0;
+    else if (edge === 'bottom' || !mobilePage) el.scrollTop = el.scrollHeight - el.clientHeight;
+  }, [isPhone, mobilePage, mobileRows, viewportHeight]);
+
+  const selectedLog = selectedSeq === null ? undefined
+    : (isPhone ? mobileRows : filtered).find((entry) => entry.seq === selectedSeq);
   useEffect(() => {
     if (selectedSeq !== null) detailRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [selectedSeq]);
@@ -149,9 +208,7 @@ export function VirtualizedLogPane({
     const el = viewportRef.current;
     if (!el) return;
     const effectiveHeight = el.clientHeight || viewportHeight || FALLBACK_VIEWPORT_HEIGHT;
-    const targetTop = isPhone
-      ? Math.max(0, el.scrollHeight - effectiveHeight)
-      : Math.max(0, count * LOG_ROW_HEIGHT - effectiveHeight);
+    const targetTop = Math.max(0, count * LOG_ROW_HEIGHT - effectiveHeight);
     if (Math.abs(el.scrollTop - targetTop) > 1) {
       programmaticTargetRef.current = targetTop;
       el.scrollTop = targetTop;
@@ -166,7 +223,7 @@ export function VirtualizedLogPane({
       const measured = el.clientHeight;
       if (measured > 0) {
         setViewportHeight(measured);
-        if (autoScrollRef.current) {
+        if (!isPhone && autoScrollRef.current) {
           pinScrollToBottom(filteredLengthRef.current);
         }
       }
@@ -178,17 +235,23 @@ export function VirtualizedLogPane({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [isPhone]);
 
   useEffect(() => {
-    if (!autoScroll) return;
+    if (isPhone || !autoScroll) return;
     pinScrollToBottom(filtered.length);
-  }, [filtered.length, autoScroll, viewportHeight]);
+  }, [filtered.length, autoScroll, isPhone, viewportHeight]);
 
   const handleScroll = () => {
     const el = viewportRef.current;
     if (!el) return;
     const top = el.scrollTop;
+    if (isPhone) {
+      if (!mobilePage && el.scrollHeight - el.clientHeight - top > LOG_ROW_HEIGHT * 2) {
+        showMobilePage(mobileStart, mobileEnd);
+      }
+      return;
+    }
     const measuredHeight = el.clientHeight;
     const height = measuredHeight || FALLBACK_VIEWPORT_HEIGHT;
     setScrollTop(top);
@@ -204,9 +267,7 @@ export function VirtualizedLogPane({
       return;
     }
     programmaticTargetRef.current = null;
-    if (isPhone && selectedSeq !== null) return;
-
-    const totalHeight = isPhone ? el.scrollHeight : filtered.length * LOG_ROW_HEIGHT;
+    const totalHeight = filtered.length * LOG_ROW_HEIGHT;
     if (totalHeight <= height) {
       if (!autoScroll) setAutoScroll(true);
       return;
@@ -266,9 +327,13 @@ export function VirtualizedLogPane({
 
   const hasActiveFilter =
     levelFilter !== 'ALL' || taskFilter !== 'ALL' || searchText.trim().length > 0;
-  const mobileSliceStart = Math.max(0, filtered.length - mobileLimit);
-  const mobileRows = filtered.slice(mobileSliceStart);
   const onlyProblems = levelFilter === PROBLEMS;
+  const reportPath = selectedLog?.fields.report_path;
+  const [reportRunId, folder, reportId, reportFile] = typeof reportPath === 'string'
+    ? reportPath.split(/[\\/]/).slice(-4) : [];
+  const failureImage = selectedLog?.run_id && selectedLog.run_id === reportRunId
+    && folder === 'failures' && reportId && reportFile === 'summary.md'
+    ? consoleApi.failureImageUrl(deviceId, selectedLog.run_id, reportId) : '';
   const logDetail = selectedLog && (
     <section className="console-log-detail" ref={detailRef} aria-label="日志详情">
       <div className="console-row-between">
@@ -276,6 +341,7 @@ export function VirtualizedLogPane({
         <Button label="收起详情" variant="ghost" size="sm" onClick={() => setSelectedSeq(null)} />
       </div>
       <p>{selectedLog.message}</p>
+      {failureImage && <FailureImagePreview key={failureImage} src={failureImage} />}
       {typeof selectedLog.fields.traceback === 'string' && (
         <details><summary>异常堆栈</summary><pre>{selectedLog.fields.traceback}</pre></details>
       )}
@@ -289,7 +355,7 @@ export function VirtualizedLogPane({
         data-testid={isPhone ? 'mobile-log-row' : 'virtualized-log-row'}
         aria-pressed={entry.seq === selectedSeq}
         onClick={() => {
-          if (isPhone && selectedSeq !== entry.seq) setAutoScroll(false);
+          if (isPhone && !mobilePage && selectedSeq !== entry.seq) showMobilePage(mobileStart, mobileEnd);
           setSelectedSeq((current) => current === entry.seq ? null : entry.seq);
         }}
         title={isPhone ? undefined : entry.message}
@@ -317,7 +383,7 @@ export function VirtualizedLogPane({
       onShowAllRuns?.();
       setLocalRunFilter('');
       setSelectedSeq(null);
-      setMobileLimit(MOBILE_PAGE_SIZE);
+      resetMobileFilter();
       setAutoScroll(true);
     }} />
   </>;
@@ -326,7 +392,10 @@ export function VirtualizedLogPane({
     variant={onlyProblems ? 'secondary' : 'ghost'}
     size="sm"
     aria-pressed={onlyProblems}
-    onClick={() => setLevelFilter(onlyProblems ? 'ALL' : PROBLEMS)}
+    onClick={() => {
+      setLevelFilter(onlyProblems ? 'ALL' : PROBLEMS);
+      resetMobileFilter();
+    }}
   />;
   const logActions = <>
     <Button
@@ -409,7 +478,10 @@ export function VirtualizedLogPane({
               size={isPhone ? 'md' : 'sm'}
               options={LEVEL_OPTIONS}
               value={levelFilter}
-              onChange={setLevelFilter}
+              onChange={(value) => {
+                setLevelFilter(value);
+                resetMobileFilter();
+              }}
             />
           </div>
           <div style={isPhone ? undefined : { width: 160 }}>
@@ -419,7 +491,10 @@ export function VirtualizedLogPane({
               size={isPhone ? 'md' : 'sm'}
               options={taskOptions}
               value={taskFilter}
-              onChange={setTaskFilter}
+              onChange={(value) => {
+                setTaskFilter(value);
+                resetMobileFilter();
+              }}
             />
           </div>
           <div className={isPhone ? 'mobile-log-search' : undefined} style={isPhone ? undefined : { flex: 1, minWidth: 160 }}>
@@ -430,18 +505,20 @@ export function VirtualizedLogPane({
               placeholder="筛选关键词或任务名..."
               hasClear
               value={searchText}
-              onChange={setSearchText}
+              onChange={(value) => {
+                setSearchText(value);
+                resetMobileFilter();
+              }}
             />
           </div>
           {isPhone && (
             <Switch className="mobile-log-autoscroll"
               label="自动滚动到最新日志"
-              value={autoScroll}
+              value={mobilePage === null}
+              isDisabled={filtered.length === 0}
               onChange={(checked) => {
-                setAutoScroll(checked);
-                if (checked) {
-                  pinScrollToBottom(filtered.length);
-                }
+                if (checked) followMobileLogs();
+                else showMobilePage(mobileStart, mobileEnd);
               }}
             />
           )}
@@ -469,19 +546,7 @@ export function VirtualizedLogPane({
             {scopedEntries.length === 0 ? (runFilter ? '暂无本次运行的日志' : '暂无任务日志') : '暂无匹配日志'}
           </div>
         ) : isPhone ? (
-          <div className="console-log-mobile-list">
-            {mobileSliceStart > 0 && (
-              <div style={{ paddingBottom: 8 }}>
-                <Button
-                  label={`加载更早日志（还有 ${mobileSliceStart} 条）`}
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setMobileLimit((prev) => prev + MOBILE_PAGE_SIZE)}
-                />
-              </div>
-            )}
-            {mobileRows.map(renderRow)}
-          </div>
+          <div className="console-log-mobile-list">{mobileRows.map(renderRow)}</div>
         ) : (
           <div className="console-log-spacer" style={{ height: totalHeight }}>
             <div
@@ -493,6 +558,21 @@ export function VirtualizedLogPane({
           </div>
         )}
       </div>
+      {isPhone && mobileRows.length > 0 && (filtered.length > MOBILE_PAGE_SIZE || mobilePage) && (
+        <nav className="mobile-log-pager" aria-label="日志翻页">
+          <div className="mobile-log-page-summary">
+            <span>第 {mobileStart + 1 === mobileEnd ? mobileEnd : `${mobileStart + 1}–${mobileEnd}`} 条</span>
+            <span className="console-muted">{mobilePage ? '已暂停跟随' : '实时跟随'}</span>
+          </div>
+          <div className="mobile-log-page-buttons">
+            <Button label="更早" aria-label="更早日志" size="sm" variant="ghost" isDisabled={mobileStart === 0}
+              onClick={() => showMobilePage(Math.max(0, mobileStart - MOBILE_PAGE_SIZE), mobileStart, 'bottom')} />
+            <Button label="较新" aria-label="较新日志" size="sm" variant="ghost" isDisabled={mobileEnd === filtered.length}
+              onClick={() => showMobilePage(mobileEnd, Math.min(mobileEnd + MOBILE_PAGE_SIZE, filtered.length), 'top')} />
+            {mobilePage && <Button label="回到最新" size="sm" variant="secondary" onClick={followMobileLogs} />}
+          </div>
+        </nav>
+      )}
       {!isPhone && logDetail}
     </div>
   );

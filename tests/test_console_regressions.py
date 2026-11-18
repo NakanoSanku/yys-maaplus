@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from yys.console.api import create_app
+from yys.console.auth import LanAuthManager
 from yys.console.history import append_queue_history, load_queue_history
 from yys.console.logs import EventBroadcaster, DeviceLogStore, log_context, ensure_log_capture_installed
 from yys.console.models import ScheduleRule, write_json
@@ -212,9 +213,17 @@ def test_archived_run_logs_are_readable_after_restart_and_scoped_to_the_owner(tm
 
     trace = tmp_path / '.maaplus/runs' / run_id / 'run.jsonl'
     trace.parent.mkdir(parents=True)
+    report = trace.parent / 'failures' / '20261118T080000000000Z-领取邮箱'
+    latest = report / 'images' / 'frame-2-last-frame-a.png'
+    last_input = report / 'images' / 'frame-1-last-input-b.png'
+    latest.parent.mkdir(parents=True)
+    latest.write_bytes(b'latest screenshot')
+    last_input.write_bytes(b'last input')
+    write_json(report / 'summary.json', {'run_id': run_id, 'debug_paths': [str(latest), str(last_input)]})
     fields = {'timestamp': '2026-11-18T08:00:00Z', 'task': '领取邮箱'}
     raw_start = {**fields, 'event': 'task.started'}
-    raw_end = {**fields, 'event': 'task.failed', 'reason': '收件完成画面未出现'}
+    raw_end = {**fields, 'event': 'task.failed', 'reason': '收件完成画面未出现',
+               'report_path': str(report / 'summary.md')}
     records = [raw_start, raw_end]
     if key_steps:
         records += [
@@ -237,6 +246,22 @@ def test_archived_run_logs_are_readable_after_restart_and_scoped_to_the_owner(tm
             assert client.get(path, params={**filters, 'after_seq': start['seq']}).json()['entries'] == [failure]
             assert failure['message'] in client.get(f'{path}/download', params=filters).text
             assert client.get('/api/devices/other/logs', params=scope).json() == {'entries': []}
+            image_params = {'run_id': run_id, 'report_id': report.name}
+            image = client.get(f'{path}/failure-image', params=image_params)
+            assert image.status_code == 200 and image.content == latest.read_bytes()
+            assert image.headers['content-type'] == 'image/png' and image.headers['cache-control'] == 'no-store'
+            assert client.get('/api/devices/other/logs/failure-image', params=image_params).status_code == 404
+            assert client.get(f'{path}/failure-image', params={**image_params, 'report_id': '..'}).status_code == 404
+            auth = LanAuthManager(lan=True)
+            phone_app = create_app(reopened, lan=True, lan_ips=['192.0.2.1'], auth_manager=auth)
+            with TestClient(phone_app, base_url='http://127.0.0.1', client=('192.0.2.1', 1234)) as phone:
+                assert phone.get(f'{path}/failure-image', params=image_params).status_code == 401
+                assert phone.post('/api/auth/pair', json={'token': auth.pairing_token}).status_code == 200
+                assert phone.get(f'{path}/failure-image', params=image_params).content == latest.read_bytes()
+            latest.unlink()
+            assert client.get(f'{path}/failure-image', params=image_params).content == last_input.read_bytes()
+            last_input.unlink()
+            assert client.get(f'{path}/failure-image', params=image_params).status_code == 404
     finally:
         reopened.close()
 

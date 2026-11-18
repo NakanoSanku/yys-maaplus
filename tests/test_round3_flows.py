@@ -10,6 +10,48 @@ from yys.handlers.common import Status
 from .fakes import Frame, FakeDevice, evidence
 
 
+@pytest.mark.parametrize('case', ['ready', 'late', 'empty', 'ignored', 'briefly-hidden'])
+def test_flower_only_claims_once_and_waits_for_the_claim_to_clear(fake_clock, case):
+    settings = Settings()
+    settings = replace(settings, flower=replace(settings.flower, wait_timeout_ms=2000))
+    home = evidence(('庭院灯笼', '加成'))
+    heading = evidence(('flower', '花合战问号'))
+    page = heading | evidence(('flower', '花合战经验图色'))
+    claim = page | evidence(('flower', '全部领取'))
+    first = {'late': 'loading', 'empty': 'finished'}.get(case, 'claim')
+    after_claim = {'ignored': None, 'briefly-hidden': 'hidden'}.get(case, 'reward')
+    device = FakeDevice([
+        Frame('heading', heading, first),
+        Frame('loading', page, after_captures=(2, 'claim')),
+        Frame('claim', claim, after_claim),
+        Frame('hidden', page, after_captures=(1, 'still-claimable')),
+        Frame('still-claimable', claim),
+        Frame('reward', evidence(('reward_dialog', '一键每日_获得奖励')), 'finished'),
+        Frame('finished', page, 'home'),
+        Frame('home', home),
+    ], 'heading', fake_clock)
+
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handle, handler = register_tasks(app, settings)['flower']
+        handle.submit()
+        if case in ('ignored', 'briefly-hidden'):
+            with pytest.raises(RuntimeError, match='Reward did not return to a recognized page'):
+                app.run(interval=0, raise_on_failure=True)
+        else:
+            app.run(interval=0, raise_on_failure=True)
+            assert handler.result.reason == ('nothing claimable' if case == 'empty' else 'free tasks claimed')
+
+    actions = [name for name, _ in device.actions]
+    if case == 'empty':
+        assert actions == ['heading', 'finished']
+        assert sorted(device.acted)[1] - sorted(device.acted)[0] >= 4
+    elif case in ('ignored', 'briefly-hidden'):
+        assert actions == ['heading', 'claim']
+    else:
+        assert actions == ['heading', 'claim', 'reward', 'finished']
+        assert sorted(device.acted)[1] - sorted(device.acted)[0] == (1 if case == 'ready' else 3)
+
+
 def test_mail_claim_only_then_graph_return(fake_clock):
     settings = Settings()
     home = evidence(('庭院灯笼', '加成'), ('领取邮箱', '邮箱入口图片'))

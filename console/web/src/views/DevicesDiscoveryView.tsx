@@ -7,6 +7,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Table, pixel, proportional, type TableColumn } from '@astryxdesign/core/Table';
@@ -14,7 +15,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { consoleApi } from '../api/client';
 import type { Device, DiscoveredAliasGroup } from '../api/types';
 import { useBreakpoint } from '../hooks/useBreakpoint';
-import { STATE_META } from '../utils/labels';
+import { deviceStateMeta } from '../utils/labels';
 
 type DeviceRow = Device & Record<string, unknown>;
 
@@ -35,8 +36,9 @@ export function DevicesDiscoveryView({
 }: DevicesDiscoveryViewProps) {
   const { isPhone } = useBreakpoint();
   const [adbPathInput, setAdbPathInput] = useState('adb');
+  const [scanOpen, setScanOpen] = useState(false);
   const [discovering, setDiscovering] = useState(false);
-  const [groups, setGroups] = useState<DiscoveredAliasGroup[]>([]);
+  const [groups, setGroups] = useState<DiscoveredAliasGroup[] | null>(null);
   const [selectedAlias, setSelectedAlias] = useState<Record<string, string>>({});
   const [discoveryNames, setDiscoveryNames] = useState<Record<string, string>>({});
 
@@ -108,6 +110,7 @@ export function DevicesDiscoveryView({
   };
 
   const handleDiscover = async () => {
+    if (discovering) return;
     setDiscovering(true);
     try {
       const res = await consoleApi.discoverDevices(adbPathInput.trim() || 'adb');
@@ -122,7 +125,7 @@ export function DevicesDiscoveryView({
       });
       setSelectedAlias(nextAlias);
       setDiscoveryNames(nextNames);
-      onNotify(`发现 ${res.groups.length} 组物理设备实例`);
+      if (!isPhone) onNotify(`发现 ${res.groups.length} 组物理设备实例`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'ADB 发现失败', true);
     } finally {
@@ -204,18 +207,118 @@ export function DevicesDiscoveryView({
     },
   ];
 
+  const results = groups?.map((group) => ({
+    group,
+    added: devices.some((device) =>
+      (group.identity && device.identity === group.identity) || group.addresses.includes(device.serial),
+    ),
+  })) ?? [];
+  if (isPhone) results.sort((a, b) => Number(a.added) - Number(b.added));
+
+  const discoveryContent = (
+    <div className="console-col device-discovery-content">
+      <div className="console-row-between">
+        {!isPhone && <strong>ADB 自动发现</strong>}
+        <div className="console-row device-discovery-controls">
+          <TextInput
+            label="ADB 可执行路径"
+            isLabelHidden={!isPhone}
+            size={isPhone ? 'md' : 'sm'}
+            placeholder="adb"
+            value={adbPathInput}
+            isDisabled={discovering}
+            onChange={setAdbPathInput}
+          />
+          <Button
+            label={isPhone ? '重新扫描' : '扫描在线设备'}
+            variant="secondary"
+            size="sm"
+            isLoading={discovering}
+            onClick={handleDiscover}
+          />
+        </div>
+      </div>
+
+      {results.length ? (
+        <div className="console-grid-cards">
+          {results.map(({ group: grp, added }) => {
+            const chosen = selectedAlias[grp.identity] || grp.selected_address;
+            return (
+              <Card key={grp.identity} variant="muted" padding={4}>
+                <div className="console-col device-discovery-result">
+                  <div className="console-row-between">
+                    <strong>{grp.model || 'Android 设备'}</strong>
+                    <Badge
+                      label={added ? '已纳管' : `${grp.addresses.length} 个地址`}
+                      variant={added ? 'success' : 'info'}
+                    />
+                  </div>
+                  <div className="console-mono console-muted">设备识别码 {grp.identity}</div>
+                  <Selector
+                    label="连接地址"
+                    options={grp.addresses}
+                    value={chosen}
+                    width={isPhone ? '100%' : undefined}
+                    presentation={isPhone ? 'bottom-sheet' : undefined}
+                    renderOption={isPhone ? (option) => (
+                      <span className="phone-selector-option-label">{option.label ?? option.value}</span>
+                    ) : undefined}
+                    onChange={(val) =>
+                      setSelectedAlias((prev) => ({ ...prev, [grp.identity]: val }))
+                    }
+                  />
+                  <TextInput
+                    label="显示名称"
+                    size={isPhone ? 'md' : 'sm'}
+                    value={discoveryNames[grp.identity] ?? ''}
+                    onChange={(val) =>
+                      setDiscoveryNames((prev) => ({ ...prev, [grp.identity]: val }))
+                    }
+                  />
+                  <div className="device-discovery-add">
+                    <Button
+                      label={added ? '重复添加' : '添加到设备列表'}
+                      variant={isPhone && added ? 'secondary' : 'primary'}
+                      size="sm"
+                      onClick={() => void handleAdoptGroup(grp)}
+                    />
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="console-muted" role="status">
+          {discovering
+            ? '正在查找在线模拟器…'
+            : groups ? '未发现在线设备。确认模拟器已启动并开启 ADB 调试后，可重新扫描。'
+              : '扫描会合并指向同一模拟器的多个连接地址。'}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="console-page">
       <div className="console-section-header">
         <div>
           <h2 className="console-title">设备与发现</h2>
-          <p className="console-subtitle">
-            管理多开模拟器实例与各自配置，支持 ADB 同一实例多地址去重选择
-          </p>
+          {!isPhone && <p className="console-subtitle">
+            管理模拟器和配置，扫描自动合并同一模拟器的多个地址
+          </p>}
         </div>
-        {canAdmin && (
+        {canAdmin && (isPhone ? (
+          <div className="device-settings-actions">
+            <Button label="扫描设备" variant="primary" size="sm" onClick={() => {
+              setScanOpen(true);
+              void handleDiscover();
+            }} />
+            <Button label="手动添加" variant="secondary" size="sm" onClick={openAddDialog} />
+          </div>
+        ) : (
           <Button label="+ 手动添加设备" variant="primary" size="sm" onClick={openAddDialog} />
-        )}
+        ))}
       </div>
 
       {!canAdmin && (
@@ -224,11 +327,11 @@ export function DevicesDiscoveryView({
           container="card"
           collapsible={false}
           title="设备管理仅限电脑端操作"
-          description="扫描、添加、修改或删除本地模拟器配置涉及电脑环境，请在电脑上操作。"
+          description="请在电脑上扫描、添加或修改设备。"
         />
       )}
 
-      <Card padding={4}>
+        <Card padding={4}>
         <div className="console-col">
           <strong>已配置设备 ({devices.length})</strong>
           {isPhone ? (
@@ -237,7 +340,7 @@ export function DevicesDiscoveryView({
                 title="暂无已配置设备"
                 description={
                   canAdmin
-                    ? '可通过下方 ADB 自动发现或右上角手动添加模拟器地址。'
+                      ? '扫描在线设备，或手动填写模拟器的连接地址。'
                     : '请先在电脑端控制台添加或扫描模拟器。'
                 }
                 isCompact
@@ -245,23 +348,29 @@ export function DevicesDiscoveryView({
             ) : (
               <div className="mobile-card-list" data-testid="mobile-devices-list">
                 {devices.map((dev) => {
-                  const st = dev.worker?.state ?? 'idle';
-                  const meta = STATE_META[st] ?? STATE_META.idle;
+                  const meta = deviceStateMeta(dev);
+                  const current = dev.worker?.current_item;
                   return (
-                    <div key={dev.id} className="mobile-record-card">
-                      <div className="console-row-between">
+                    <article key={dev.id} className="mobile-record-card mobile-device-card" aria-label={dev.name}>
+                      <div className="mobile-device-card-title">
                         <strong>{dev.name}</strong>
                         <Badge label={meta.label} variant={meta.badgeVariant} />
                       </div>
                       <div className="console-mono console-muted">{dev.serial}</div>
                       <div className="console-muted">
-                        配置：{dev.config_file || 'config.toml'}
+                        {dev.config_file || 'config.toml'}
                         {dev.safe_mode ? ' · 安全试运行' : ''}
                       </div>
+                      {(current || dev.pending_count > 0) && (
+                        <div className="mobile-device-activity">
+                          {current && <span>当前 {current.task_name}</span>}
+                          {dev.pending_count > 0 && <span>待执行 {dev.pending_count} 项</span>}
+                        </div>
+                      )}
                       {dev.last_error && (
                         <div className="queue-row-error">{dev.last_error}</div>
                       )}
-                      <div className="console-row" style={{ flexWrap: 'wrap' }}>
+                      <div className="mobile-device-actions">
                         <Button
                           label="进入工作台"
                           size="sm"
@@ -269,23 +378,19 @@ export function DevicesDiscoveryView({
                           onClick={() => onOpenWorkspace(dev.id)}
                         />
                         {canAdmin && (
-                          <>
-                            <Button
-                              label="编辑"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => openEditDialog(dev)}
-                            />
-                            <Button
-                              label="删除"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setDeleteTarget(dev)}
-                            />
-                          </>
+                          <MoreMenu
+                            label={`管理 ${dev.name}`}
+                            size="sm"
+                            className="touch-target-btn"
+                            presentation="bottom-sheet"
+                            items={[
+                              { label: '编辑设备', onClick: () => openEditDialog(dev) },
+                              { label: '删除设备', variant: 'destructive', onClick: () => setDeleteTarget(dev) },
+                            ]}
+                          />
                         )}
                       </div>
-                    </div>
+                    </article>
                   );
                 })}
               </div>
@@ -300,7 +405,9 @@ export function DevicesDiscoveryView({
               emptyState={
                 <EmptyState
                   title="暂无已配置设备"
-                  description="可通过下方 ADB 自动发现或右上角手动添加模拟器地址。"
+                  description={canAdmin
+                    ? '可通过下方 ADB 自动发现或右上角手动添加模拟器地址。'
+                    : '请先在电脑端控制台添加或扫描模拟器。'}
                   isCompact
                 />
               }
@@ -309,93 +416,17 @@ export function DevicesDiscoveryView({
         </div>
       </Card>
 
-      <Card padding={4}>
-        <div className="console-col" style={{ gap: 12 }}>
-          <div className="console-row-between">
-            <strong>ADB 自动发现（同一模拟器多地址别名去重）</strong>
-            <div className="console-row">
-              <div style={{ width: 220, maxWidth: '100%' }}>
-                <TextInput
-                  label="ADB 可执行路径"
-                  isLabelHidden
-                  size="sm"
-                  placeholder="adb"
-                  value={adbPathInput}
-                  isDisabled={!canAdmin}
-                  onChange={setAdbPathInput}
-                />
-              </div>
-              <Button
-                label={canAdmin ? '扫描在线设备' : '请在电脑上操作'}
-                variant="secondary"
-                size="sm"
-                isLoading={discovering}
-                isDisabled={!canAdmin}
-                onClick={handleDiscover}
-              />
-            </div>
-          </div>
-
-          {groups.length === 0 ? (
-            <div className="console-muted">
-              点击“扫描在线设备”通过 `adb devices -l` 与系统句柄发现实例。同一实例的 `127.0.0.1:xxxx` 与 `emulator-xxxx` 会归并到同一卡片供选择。
-            </div>
-          ) : (
-            <div className="console-grid-cards">
-              {groups.map((grp) => {
-                const chosen = selectedAlias[grp.identity] || grp.selected_address;
-                const alreadyAdded = devices.some(
-                  (d) =>
-                    (grp.identity && d.identity === grp.identity) ||
-                    grp.addresses.includes(d.serial),
-                );
-                return (
-                  <Card key={grp.identity} variant="muted" padding={4}>
-                    <div className="console-col" style={{ gap: 10 }}>
-                      <div className="console-row-between">
-                        <strong>{grp.model || 'Android 设备'}</strong>
-                        <Badge
-                          label={alreadyAdded ? '已纳管' : `${grp.addresses.length} 个地址`}
-                          variant={alreadyAdded ? 'success' : 'info'}
-                        />
-                      </div>
-                      <div className="console-mono console-muted">设备识别码: {grp.identity}</div>
-                      <Selector
-                        label="选择使用哪个连接地址"
-                        options={grp.addresses.map((addr) => ({
-                          value: addr,
-                          label: addr,
-                        }))}
-                        value={chosen}
-                        onChange={(val) =>
-                          setSelectedAlias((prev) => ({ ...prev, [grp.identity]: val }))
-                        }
-                      />
-                      <TextInput
-                        label="显示名称"
-                        size="sm"
-                        value={discoveryNames[grp.identity] ?? ''}
-                        onChange={(val) =>
-                          setDiscoveryNames((prev) => ({ ...prev, [grp.identity]: val }))
-                        }
-                      />
-                      <div className="console-row" style={{ justifyContent: 'flex-end' }}>
-                        <Button
-                          label={alreadyAdded ? '重复添加' : '添加到设备列表'}
-                          variant="primary"
-                          size="sm"
-                          isDisabled={!canAdmin}
-                          onClick={() => void handleAdoptGroup(grp)}
-                        />
-                      </div>
-                    </div>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </Card>
+      {canAdmin && (isPhone ? (
+        <Dialog isOpen={scanOpen} onOpenChange={setScanOpen} variant="fullscreen"
+          aria-label="发现设备" className="device-discovery-phone">
+          <Layout
+            header={<DialogHeader title="发现设备" onOpenChange={setScanOpen} />}
+            content={<LayoutContent>{discoveryContent}</LayoutContent>}
+          />
+        </Dialog>
+      ) : (
+        <Card padding={4}>{discoveryContent}</Card>
+      ))}
 
       <Dialog
         isOpen={formOpen}
@@ -403,6 +434,7 @@ export function DevicesDiscoveryView({
         variant={isPhone ? 'fullscreen' : 'standard'}
         width={isPhone ? undefined : 480}
         purpose="form"
+        className={isPhone ? 'device-form-phone' : undefined}
       >
         <Layout
           header={
@@ -453,7 +485,7 @@ export function DevicesDiscoveryView({
           }
           footer={
             <LayoutFooter hasDivider>
-              <div className="console-row" style={{ justifyContent: 'flex-end', width: '100%' }}>
+              <div className="dialog-footer-actions">
                 <Button label="取消" variant="ghost" onClick={() => setFormOpen(false)} />
                 <Button label="保存" variant="primary" onClick={handleSaveDevice} />
               </div>

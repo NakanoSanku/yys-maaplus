@@ -139,12 +139,14 @@ def _service(tmp_path: Path) -> ConsoleService:
     return ConsoleService(tmp_path, start_scheduler=False)
 
 
-def test_maintenance_api_status_save_run_and_admin_only(tmp_path: Path) -> None:
+def test_maintenance_api_status_save_run_and_admin_only(tmp_path: Path, monkeypatch) -> None:
     _make_run(tmp_path / '.maaplus', _rid(1), 5)
     dist = tmp_path / 'dist'
     dist.mkdir()
     (dist / 'index.html').write_text('<!doctype html>', encoding='utf-8')
     service = _service(tmp_path)
+    events = []
+    monkeypatch.setattr(service.broadcaster, 'publish', events.append)
     service.cleanup._clock = lambda: NOW
     auth = LanAuthManager(lan=True)
     app = create_app(service, dist_dir=dist, lan=True, lan_ips=['192.168.1.10'], port=8765, auth_manager=auth)
@@ -157,10 +159,14 @@ def test_maintenance_api_status_save_run_and_admin_only(tmp_path: Path) -> None:
             assert saved['enabled'] is False and saved['policy']['images_days'] == 4
             preview = desktop.post('/api/maintenance/run', json={'dry_run': True}).json()
             assert preview['dry_run'] and preview['images_removed'] == 1 and preview['actions']
+            assert preview['actions'][0].endswith('(1000 B)')
             assert desktop.get('/api/maintenance').json()['last_result'] is None
+            assert not events
             done = desktop.post('/api/maintenance/run', json={}).json()
             assert done['images_removed'] == 1
             assert desktop.get('/api/maintenance').json()['last_result']['images_removed'] == 1
+            assert [event['type'] for event in events] == ['cleanup_finished']
+            assert events[0]['result']['dry_run'] is False
 
         with TestClient(app, base_url='http://192.168.1.10:8765', client=('192.168.1.50', 50000)) as phone:
             pair = phone.post('/api/auth/pair', json={'token': auth.pairing_token},

@@ -77,6 +77,7 @@ export function QueueDialogs({
   const [showTaskSettings, setShowTaskSettings] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [addError, setAddError] = useState('');
+  const [addedTaskName, setAddedTaskName] = useState('');
   const [presetName, setPresetName] = useState('');
   const [presetRounds, setPresetRounds] = useState(1);
   const pickerContent = useRef<HTMLDivElement>(null);
@@ -93,6 +94,7 @@ export function QueueDialogs({
     setCountOptions(null);
     setShowTaskSettings(false);
     setAddError('');
+    setAddedTaskName('');
     browseScroll.current = null;
   }, [addOpen]);
 
@@ -128,7 +130,7 @@ export function QueueDialogs({
 
   const visibleTasks = groupedTasks.flatMap((section) => section.items);
   const selectedTask = visibleTasks.find((task) => task.key === selectedKey)
-    ?? (visibleTasks.length === 1 ? visibleTasks[0] : null);
+    ?? (!addedTaskName && visibleTasks.length === 1 ? visibleTasks[0] : null);
   const selectedPlan = presets.find((preset) => preset.id === selectedTask?.plan_id);
   const needsCount = Boolean(selectedTask?.takes_times);
   const count = countOptions && countOptions.task === selectedTask?.key
@@ -144,17 +146,19 @@ export function QueueDialogs({
   }, [groupFilter, isPhone, search]);
 
   useLayoutEffect(() => {
-    if (!addOpen || !isPhone || browseScroll.current === null || !pickerContent.current) return;
+    if (!addOpen || !isPhone || !pickerContent.current) return;
+    const priorScroll = browseScroll.current;
+    if (priorScroll === null && !addedTaskName) return;
     if (configuringTask) {
       pickerContent.current.scrollTop = 0;
       pickerHeader.current?.querySelector('h2')?.focus({ preventScroll: true });
     } else {
-      pickerContent.current.scrollTop = browseScroll.current;
-      pickerContent.current.querySelector<HTMLButtonElement>('.task-pick-item[aria-pressed="true"]')
-        ?.focus({ preventScroll: true });
+      if (priorScroll !== null) pickerContent.current.scrollTop = priorScroll;
+      const selectedButton = pickerContent.current.querySelector<HTMLButtonElement>('.task-pick-item[aria-pressed="true"]');
+      (selectedButton ?? pickerHeader.current?.querySelector('h2'))?.focus({ preventScroll: true });
       browseScroll.current = null;
     }
-  }, [addOpen, isPhone, configuringTask]);
+  }, [addOpen, isPhone, configuringTask, addedTaskName]);
 
   const openTaskSettings = () => {
     browseScroll.current = pickerContent.current?.scrollTop ?? 0;
@@ -163,18 +167,27 @@ export function QueueDialogs({
 
   const pickTask = (task: TaskCatalogEntry) => {
     setAddError('');
+    setAddedTaskName('');
     setSelectedKey(task.key);
     if (isPhone && hasTaskSettings(task)) openTaskSettings();
   };
 
-  const handleConfirmAdd = async () => {
+  const handleConfirmAdd = async (keepPicking = false) => {
     if (!selectedTask || !validCount || submitting) return;
     setAddError('');
     setSubmitting(true);
     try {
       const targetTimes = needsCount ? (count.byConfig ? null : count.value) : 1;
       await onEnqueue(selectedTask.key, targetTimes, barrierCardOptions(selectedTask.card_types, cardTypes));
-      onAddOpenChange(false);
+      if (keepPicking) {
+        setAddedTaskName(selectedTask.name);
+        setSelectedKey('');
+        setShowTaskSettings(false);
+        setCardTypes(null);
+        setCountOptions(null);
+      } else {
+        onAddOpenChange(false);
+      }
     } catch (error) {
       setAddError(formatActionableError(error, '请检查任务队列后重试。'));
     } finally {
@@ -198,16 +211,18 @@ export function QueueDialogs({
   const countFields = needsCount && (
     <div className="task-picker-count">
       <Switch label={selectedPlan ? '使用方案默认轮数' : '使用配置中的默认次数'} value={count.byConfig}
+        isDisabled={submitting}
         onChange={(byConfig) => setCountOptions({ ...count, byConfig, invalid: false })} />
       {!count.byConfig && <NumberInput key={count.task} label={selectedPlan ? '循环轮数' : '执行次数'} min={1} isIntegerOnly
         hasNumberSteppers={!isPhone} size={isPhone ? 'lg' : undefined} width={isPhone ? '100%' : undefined}
         controlClassName={isPhone ? 'queue-phone-number-control' : undefined}
-        value={count.value}
+        value={count.value} isDisabled={submitting}
         onChange={(value) => setCountOptions((prev) => ({ ...(prev?.task === count.task ? prev : count), value }))}
         onEntryErrorChange={(error) => setCountOptions((prev) => ({ ...(prev?.task === count.task ? prev : count), invalid: error != null }))} />}
     </div>
   );
-  const cardFields = <BarrierCardPriorityField types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />;
+  const cardFields = <BarrierCardPriorityField types={selectedTask?.card_types} value={cardTypes}
+    onChange={setCardTypes} disabled={submitting} />;
   const planHint = selectedPlan && (
     <small data-testid="plan-expansion-hint">
       {describePresetItems(selectedPlan, taskNames).join('、')}
@@ -276,14 +291,23 @@ export function QueueDialogs({
                     enterKeyHint="search"
                     controlClassName={isPhone ? 'task-picker-phone-search' : undefined}
                     hasClear
+                    isDisabled={submitting}
                     value={search}
-                    onChange={setSearch}
+                    onChange={(value) => {
+                      setSearch(value);
+                      setAddedTaskName('');
+                      setAddError('');
+                    }}
                   />
                   {searchAllGroups ? (
                     <span role="status" className="console-muted">全部分类 · {visibleTasks.length} 项任务</span>
                   ) : (
-                    <SegmentedControl label="任务分组" value={groupFilter} size="sm"
-                      onChange={(val) => setGroupFilter(val as 'all' | TaskGroupKey)}>
+                    <SegmentedControl label="任务分组" value={groupFilter} size="sm" isDisabled={submitting}
+                      onChange={(val) => {
+                        setGroupFilter(val as 'all' | TaskGroupKey);
+                        setAddedTaskName('');
+                        setAddError('');
+                      }}>
                       <SegmentedControlItem value="all" label="全部" />
                       <SegmentedControlItem value="routine" label="日常" />
                       <SegmentedControlItem value="battle" label="战斗" />
@@ -308,6 +332,7 @@ export function QueueDialogs({
                                 key={task.key}
                                 type="button"
                                 aria-pressed={active}
+                                disabled={submitting}
                                 className={`task-pick-item${active ? ' is-active' : ''}${
                                   task.enabled_by_default ? '' : ' is-disabled-default'
                                 }`}
@@ -339,11 +364,18 @@ export function QueueDialogs({
               {isPhone ? (
                 <div className="task-picker-phone-footer">
                   {errorNotice}
+                  {addedTaskName && <div className="task-picker-selection" role="status">已加入队列 · {addedTaskName}</div>}
                   {!configuringTask && selectedTask && <div className="task-picker-selection" aria-live="polite">
                     <strong>{selectedTask.name}</strong>
                     {!opensSettings && !selectedTask.enabled_by_default && <small>{DISABLED_REASON}</small>}
                   </div>}
-                  {confirmAdd}
+                  <div className="task-picker-phone-actions">
+                    {selectedTask && !opensSettings && (
+                      <Button label="加入并继续" variant="secondary" isDisabled={submitting || !validCount}
+                        onClick={() => void handleConfirmAdd(true)} />
+                    )}
+                    {confirmAdd}
+                  </div>
                 </div>
               ) : <div className="task-picker-footer">
                 {errorNotice}

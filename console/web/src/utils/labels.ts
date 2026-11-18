@@ -1,5 +1,5 @@
 import type { BadgeVariant } from '@astryxdesign/core/Badge';
-import type { QueueStatus, TaskCatalogEntry, WorkerState } from '../api/types';
+import type { Device, QueueStatus, TaskCatalogEntry, WorkerState } from '../api/types';
 
 export interface StateMeta {
   label: string;
@@ -15,6 +15,13 @@ export const STATE_META: Record<WorkerState, StateMeta> = {
   stopping: { label: '停止中', badgeVariant: 'warning' },
   error: { label: '出错', badgeVariant: 'error' },
 };
+
+export function deviceStateMeta(device: Device): StateMeta {
+  if (!device.enabled) return { label: '已停用', badgeVariant: 'neutral' };
+  const state = device.worker?.state ?? 'idle';
+  if (state === 'idle' && device.last_error) return { label: '上次失败', badgeVariant: 'error' };
+  return STATE_META[state] ?? STATE_META.idle;
+}
 
 export const QUEUE_STATUS_META: Record<QueueStatus, StateMeta> = {
   pending: { label: '排队中', badgeVariant: 'neutral' },

@@ -109,6 +109,8 @@ def test_scrolled_guild_requires_visible_stationary_card_corners(fake_clock):
         return handler(Tick(device, device.screenshot(), context))
     advance()
     assert run.phase is Phase.BOARD and not device.actions
+    checked = {marker for capture, marker in device.matches if capture == 1}
+    assert checked.isdisjoint(id(locator('寮突', name)) for name in ('寮突_已突破', '寮突失败'))
     for y in (135, 150, 174):
         board[id(locator('guild_board', '左列亮卡'))] = (418, y, 20, 13)
         board[id(locator('guild_board', '右列亮卡'))] = (755, y, 20, 13)
@@ -147,6 +149,12 @@ def test_raid_starts_no_preset_on_ineligible_screen(key, screen, fake_clock):
     terminal = screen in ('no_quota', 'unselected', 'goal_reached')
     assert run.phase is (Phase.FINISHED if terminal else Phase.BOARD)
     assert not device.actions and 'preset_application' not in context.state
+    if key == 'guild' and screen in ('no_quota', 'unselected'):
+        checked = {marker for _, marker in device.matches}
+        assert checked.isdisjoint(id(locator('guild_board', name)) for name in ('左列亮卡', '右列亮卡'))
+    if key == 'personal' and screen == 'no_quota':
+        checked = {marker for _, marker in device.matches}
+        assert id(locator('personal_board', 'cell_defeated_0')) not in checked
 
 
 @pytest.mark.parametrize('key', ['personal', 'guild'])
@@ -468,6 +476,7 @@ def test_strategy_logs_follow_the_configured_or_automatic_board_lifetime(configu
     if configured == 'auto':
         assert [(e['fields']['board'], e['fields']['strategy'], e['fields']['levels'][57]) for e in logs] == [
             (1, 'drop', 3), (2, 'drop', 3), (3, 'keep', 6)]
+        assert [list(e['fields']['levels']) for e in logs] == [[57, 58, 56, 55, 59]] * 2 + [[57]]
         assert run.strategy is Strategy.KEEP
     else:
         assert len(logs) == 1 and configured in logs[0]['message']

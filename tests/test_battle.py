@@ -155,6 +155,26 @@ def test_success_also_turns_buff_off_before_done(fake_clock):
     assert device.current == 'closed'
 
 
+def test_solo_challenges_on_the_first_frame_with_confirmed_lock_when_buffs_are_empty(fake_clock):
+    device = solo_device(1, fake_clock)
+    room = device.frames['challenge0']
+    locked = dict(room.hits)
+    room.hits.pop(id(locator('单人挑战', '单人副本上锁')))
+    room.hits.update(evidence(('单人挑战', '单人副本解锁')))
+    room.next_click = 'lock_animation'
+    device.frames['lock_animation'] = Frame(
+        'lock_animation', evidence(('单人挑战', '单人御魂觉醒')), after_captures=(2, 'locked'),
+    )
+    device.frames['locked'] = Frame('locked', locked, 'prepare0')
+    app, handle, handler = run_solo(device, 1)
+    with app:
+        app.run(interval=0, raise_on_failure=True)
+    assert handle.status is TaskStatus.DONE and handler.completed == 1
+    assert [page for page, _ in device.actions[:2]] == ['challenge0', 'locked']
+    lock_click, challenge_click = sorted(device.acted)[:2]
+    assert challenge_click - lock_click == 3
+
+
 def test_network_wait_during_settlement_preserves_the_confirmed_win(fake_clock):
     device = solo_device(1, fake_clock)
     device.frames['reward0'].next_click = 'connecting'
@@ -193,6 +213,33 @@ def test_spirit_recovers_the_lock_controls_via_explore_before_challenge(fake_clo
     assert handle.status is TaskStatus.DONE and handler.completed == 1
     assert [scene for scene, _ in device.actions] == [
         'missing_controls', 'explore', 'selection', 'ready', 'result',
+    ]
+
+
+@pytest.mark.parametrize('response', ['immediate', 'delayed', 'retry'])
+def test_spirit_retries_level_selection_only_if_the_first_click_was_unconfirmed(fake_clock, response):
+    choice = ('御灵', '选择御灵三层')
+    choose_level = evidence(('御灵', '御灵挑战按钮'), ('御灵', '御灵阵容上锁'), choice)
+    choose_level[id(SpiritChallengeUI.spirit_title)] = (140, 19, 107, 38)
+    selected = {**choose_level, **evidence(('御灵', '御灵三层_已选择'))}
+    device = FakeDevice([
+        Frame('wrong_level', choose_level, 'selected' if response == 'immediate' else 'choosing'),
+        Frame('choosing', choose_level, 'selected', after_captures=(2, 'selected') if response == 'delayed' else None),
+        Frame('selected', selected, 'battle'),
+        Frame('battle', evidence(('准备', '检测在战斗场景')), after_captures=(2, 'result')),
+        Frame('result', evidence(('结算', 'settlements/御灵胜利结算')), 'end'),
+        Frame('end', selected),
+    ], 'wrong_level', fake_clock)
+    defaults = Settings()
+    settings = replace(defaults, spirit=replace(defaults.spirit, times=1, difficulty=3))
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handle, handler = register_tasks(app, settings)['spirit']
+        handle.submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert handle.status is TaskStatus.DONE and handler.completed == 1
+    assert [page for page, _ in device.actions] == [
+        'wrong_level', *(['choosing'] if response == 'retry' else []), 'selected', 'result',
     ]
 
 

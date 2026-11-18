@@ -81,11 +81,11 @@ class CleanupManager:
                     raw = self._load()
                     raw['last_result'] = {k: v for k, v in result.items() if k != 'actions'}
                     write_json(self._path, raw)
-            if self._on_finished is not None:
-                try:
-                    self._on_finished(result)
-                except Exception:
-                    pass
+                if self._on_finished is not None:
+                    try:
+                        self._on_finished(result)
+                    except Exception:
+                        pass
             return result
         finally:
             self._run_lock.release()

@@ -439,6 +439,21 @@ def create_app(
         )
         return {'entries': entries}
 
+    @app.get('/api/devices/{device_id}/logs/failure-image')
+    def get_failure_image(device_id: str, run_id: str, report_id: str) -> Response:
+        path = _call(resolved_service.get_failure_image, device_id, run_id, report_id)
+        missing = HTTPException(status_code=404, detail='没有可预览的故障截图')
+        if path is None:
+            raise missing
+        try:
+            image = path.read_bytes()
+        except FileNotFoundError as error:
+            raise missing from error
+        suffix = path.suffix.lower()
+        media_type = 'image/jpeg' if suffix in ('.jpg', '.jpeg') else f'image/{suffix[1:]}'
+        return Response(image, media_type=media_type,
+                        headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
     @app.get('/api/devices/{device_id}/logs/download')
     def download_logs(
         device_id: str,

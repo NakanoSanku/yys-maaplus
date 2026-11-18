@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 import re
 from maaplus import CONTINUE
 from yys.handlers.common import Handler, HandlerRun, center, navigate, press
-from yys.navigation import Scene
+from yys.navigation import Scene, scene_is
 from yys.persistence import Journal
 from yys.steps import now
 from yys.ui import locator
@@ -56,6 +56,27 @@ def shelf_limit(tick, product_box):
     return limits[0] if len(limits) == 1 else None
 
 
+def grocery_observation(tick, product):
+    if product == '御灵门票' and (sold := tick.match(locator('weekly_shop', '御灵门票售罄'))):
+        return 'sold_out', tuple(sold.box)
+    item = tick.match(locator('每周商店', product))
+    return ('available', tuple(item.box)) if item else None
+
+
+def wait_for_scrolled_product(s, observe):
+    """Use an early receipt when it stays in place; otherwise wait out the scroll."""
+    yield CONTINUE
+    deadline = now(s.tick) + 1000
+    previous = None
+    while now(s.tick) < deadline:
+        current = observe(s.tick)
+        if current is not None and current == previous:
+            return current
+        previous = current
+        yield CONTINUE
+    return None
+
+
 def dialog_quantity(tick, all_button):
     _, y, _, height = all_button.box
     counts = []
@@ -71,6 +92,11 @@ class MeritCard:
     stock: int | None
     price: int | None
     locked: bool
+
+
+def merit_labels(tick):
+    return [(''.join(text.split()), box) for text, box in
+            text_boxes(tick.match(locator('merit_shop', '商品名称')))]
 
 
 def merit_card(labels, title):
@@ -95,6 +121,14 @@ def merit_card(labels, title):
             prices.append(int(text))
     return MeritCard(titles[0], stocks[0] if len(stocks) == 1 else None,
                      prices[0] if len(prices) == 1 else None, locked)
+
+
+def ready_merit_card(tick, title):
+    if tick.match(locator('merit_shop', '货架标题')):
+        card = merit_card(merit_labels(tick), title)
+        if card and (card.locked or card.stock == 0 or (card.stock is not None and card.price)):
+            return card
+    return None
 
 
 def merit_amount(tick, key):
@@ -163,21 +197,37 @@ class WeeklyShopHandler(Handler):
 
     def select_category(self, s, page):
         started = now(s.tick)
-        while now(s.tick) - started <= self.settings.wait_timeout_ms:
-            tab = s.tick.match(locator('weekly_shop', '分类_' + page))
-            highlight = s.tick.match(locator('weekly_shop', '已选分类'))
-            if tab and highlight:
-                _, y, _, height = tab.box
+        tab_marker = locator('weekly_shop', '分类_' + page)
+        selected_marker = locator('weekly_shop', '已选分类')
+        retry_at = None
+        scrolled = False
+        previous = None
+        while (current := now(s.tick)) - started <= self.settings.wait_timeout_ms:
+            tab = s.tick.match(tab_marker)
+            tab_box = tuple(tab.box) if tab else None
+            selected_box = None
+            if tab_box and (highlight := s.tick.match(selected_marker)):
+                _, y, _, height = tab_box
                 _, hy, _, hh = highlight.box
                 if y < hy + hh and hy < y + height:
-                    return
-            if tab:
-                tab.click()
+                    selected_box = tuple(highlight.box)
+            observation = tab_box, selected_box
+            if selected_box and (retry_at is None or observation == previous):
+                return
+            rail_settled = scrolled and tab_box is not None and observation == previous
+            if not selected_box and (retry_at is None or current >= retry_at or rail_settled):
+                scrolled = not tab
+                if tab:
+                    tab.click()
+                else:
+                    # The three supported categories fit together at the top of the rail.
+                    s.tick.swipe([(1208, 165), (1208, 532)], duration=550)
+                previous = None
+                yield CONTINUE
+                retry_at = now(s.tick) + 850
             else:
-                # The three supported categories fit together at the top of the rail.
-                s.tick.swipe([(1208, 165), (1208, 532)], duration=550)
-            yield CONTINUE
-            yield from s.sleep(850)
+                previous = observation
+                yield CONTINUE
         raise TimeoutError(f'未能确认杂货铺选中「{page}」分类')
 
     def process_product(self, s, run):
@@ -202,34 +252,36 @@ class WeeklyShopHandler(Handler):
 
     def grocery_product(self, s, page, product, identity):
         scroll_limit = 3 if page == '特殊' else 0
-        result = 'missing'
+        target = grocery_observation(s.tick, product)
         for attempt in range(scroll_limit + 1):
-            if product == '御灵门票' and s.tick.match(locator('weekly_shop', '御灵门票售罄')):
-                result = 'sold_out'
-                break
-            item = s.tick.match(locator('每周商店', product))
-            if item:
-                limit = shelf_limit(s.tick, item.box)
-                result = yield from self.purchase(s, page, product, identity, limit)
-                break
+            if target:
+                status, box = target
+                if status == 'sold_out':
+                    return status
+                limit = shelf_limit(s.tick, box)
+                return (yield from self.purchase(s, page, product, identity, limit))
             if attempt == scroll_limit:
                 break
             s.tick.swipe([(600, 560), (600, 180)], duration=650)
-            yield CONTINUE
-            yield from s.sleep(1000)
-        return result
+            target = yield from wait_for_scrolled_product(s, lambda tick: grocery_observation(tick, product))
+            if target is None:
+                target = grocery_observation(s.tick, product)
+        return 'missing'
 
     def merit_product(self, s, product, identity):
         title = MERIT_TITLES[product]
+        card = None
         for attempt in range(5):
-            if not s.tick.match(locator('merit_shop', '货架标题')):
-                raise RuntimeError(f'查找「{title}」时功勋货架不可见')
-            labels = [(''.join(text.split()), box) for text, box in
-                      text_boxes(s.tick.match(locator('merit_shop', '商品名称')))]
-            card = merit_card(labels, title)
-            rows = [MERIT_ROWS[text] for text, _ in labels if text in MERIT_ROWS]
-            # A scroll may have left the previous product below the new target.
-            distance = -370 if rows and min(rows) > MERIT_ROWS[title] else 370
+            distance = 370
+            if card is None:
+                if not s.tick.match(locator('merit_shop', '货架标题')):
+                    raise RuntimeError(f'查找「{title}」时功勋货架不可见')
+                labels = merit_labels(s.tick)
+                card = merit_card(labels, title)
+                rows = [MERIT_ROWS[text] for text, _ in labels if text in MERIT_ROWS]
+                # A scroll may have left the previous product below the new target.
+                if rows and min(rows) > MERIT_ROWS[title]:
+                    distance = -370
             if card:
                 if card.locked:
                     return 'locked'
@@ -250,8 +302,7 @@ class WeeklyShopHandler(Handler):
             if attempt < 4:
                 start = 510 if distance > 0 else 175
                 s.tick.swipe([(600, start), (600, start - distance)], duration=650)
-                yield CONTINUE
-                yield from s.sleep(1000)
+                card = yield from wait_for_scrolled_product(s, lambda tick: ready_merit_card(tick, title))
         return 'missing'
 
     def purchase(self, s, page, product, identity, limit, *, merit=None):
@@ -349,14 +400,19 @@ class WeeklyShopHandler(Handler):
         # Six-star souls have a full-screen detail receipt. Remaining products
         # are invisible until it closes and the shelf has rearranged itself.
         started = now(s.tick)
+        retry_dismiss_at = started
+        shelf_seen = False
         scene = Scene.MERIT_SHOP if page == '功勋商店' else Scene.WEEKLY_SHOP
-        while now(s.tick) - started <= self.settings.wait_timeout_ms:
+        while (current := now(s.tick)) - started <= self.settings.wait_timeout_ms:
             key = next((key for key in ('获得奖励', '购买成功') if key in visible), None)
-            if key:
-                yield from press(s, '每周商店', key)
-                yield from s.sleep(800)
-            elif self.navigator.detect(s.tick) is scene:
+            shelf = key is None and scene_is(self.navigator, scene, s.tick)
+            if shelf and shelf_seen:
                 return
+            shelf_seen = shelf
+            if key and current >= retry_dismiss_at:
+                yield from press(s, '每周商店', key)
+                # Keep the retry cooldown, while checking for a settled shelf on each frame.
+                retry_dismiss_at = now(s.tick) + 800
             else:
                 yield CONTINUE
             visible = {key for key in ('获得奖励', '购买成功') if s.tick.match(locator('每周商店', key))}

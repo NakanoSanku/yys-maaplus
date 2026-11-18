@@ -58,6 +58,43 @@ def resolve_run_directory(workspace_dir: Path, run_id: str) -> Path | None:
     return None
 
 
+def resolve_failure_image(workspace_dir: Path, run_id: str, report_id: str) -> Path | None:
+    """Find the last screenshot retained by an exact failure report."""
+    directory = resolve_run_directory(workspace_dir, run_id)
+    if directory is None or not report_id or report_id in ('.', '..') or any(c in report_id for c in '/\\:\0'):
+        return None
+    report = directory / 'failures' / report_id
+    manifest = report / 'summary.json'
+    if manifest.resolve() != manifest or not manifest.is_file():
+        return None
+    try:
+        summary = read_json(manifest, {})
+    except (OSError, ValueError):
+        return None
+    if not isinstance(summary, dict) or summary.get('run_id') != run_id:
+        return None
+    paths = summary.get('debug_paths')
+    if not isinstance(paths, list):
+        return None
+    latest = None
+    for raw in reversed(paths):
+        if not isinstance(raw, str):
+            continue
+        name = raw.replace('\\', '/').rsplit('/', 1)[-1]
+        if any(c in name for c in ':\0'):
+            continue
+        image = report / 'images' / name
+        if image.suffix.lower() not in ('.png', '.jpg', '.jpeg', '.webp'):
+            continue
+        if image.resolve() != image or not image.is_file():
+            continue
+        if '-last-frame-' in name:
+            return image
+        if latest is None:
+            latest = image
+    return latest
+
+
 _PARSE_CACHE_LOCK = threading.Lock()
 _PARSE_CACHE: dict[str, tuple[int, int, dict[str, Any]]] = {}
 _PARSE_CACHE_MAX = 2048

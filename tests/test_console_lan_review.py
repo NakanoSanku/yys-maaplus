@@ -35,6 +35,7 @@ READS = {
     '/api/auth/status', '/api/health', '/api/snapshot', '/api/tasks', '/api/devices',
     '/api/devices/{device_id}/queue', '/api/presets', '/api/devices/{device_id}/screenshot',
     '/api/devices/{device_id}/logs', '/api/devices/{device_id}/logs/download', '/api/feedback/{filename}',
+    '/api/devices/{device_id}/logs/failure-image',
     '/api/schedules', '/api/config', '/api/ui-config', '/api/maintenance',
 }
 

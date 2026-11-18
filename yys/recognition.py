@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import dataclass
 from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +16,16 @@ from maa.pipeline import JCustomRecognition, JRecognitionType, JTemplateMatch
 
 
 SINGLE_COLOR_SAMPLE_SIZE = 10
+_FIRST_MATCH_SCAN_ROWS = 192
+_PREPARATION_TEMPLATES = frozenset(('准备和挑战/准备.png', '准备和挑战/准备一.png'))
+# Smaller search areas are cheaper to check directly with Maa.
+_PROJECTION_MIN_AREA = {
+    '结算/通用胜利结算.png': 400_000,
+    **{name: 200_000 for name in _PREPARATION_TEMPLATES},
+}
+_PROJECTION_WEIGHTS = 9, 10, 4
+_PROJECTION_NORM_SQUARED = sum(weight * weight for weight in _PROJECTION_WEIGHTS)
+_NORMALIZED_CCOEFF = 5
 
 
 def bgr(color):
@@ -44,8 +56,7 @@ def _matching_pixels(pixels, color, tolerance):
     return matching
 
 
-def multi_color(image, roi, params):
-    """First anchor, scan order; offsets may lie outside ROI but never outside image."""
+def _matching_anchors(image, roi, params, *, first_only=False):
     height, width = image.shape[:2]
     x, y, w, h = roi
     if w == 0 and h == 0:
@@ -64,43 +75,89 @@ def multi_color(image, roi, params):
         right, bottom = min(right, width - dx), min(bottom, height - dy)
     if left >= right or top >= bottom:
         return None
-    crop = image[top:bottom, left:right]
-    anchors = np.flatnonzero(_matching_pixels(crop, params['first'], tolerance))
-    if not anchors.size:
+    # A single match only needs the first band containing a valid anchor.
+    rows = min(_FIRST_MATCH_SCAN_ROWS, bottom - top) if first_only else bottom - top
+    for row in range(top, bottom, rows):
+        crop = image[row:min(row + rows, bottom), left:right]
+        anchors = np.flatnonzero(_matching_pixels(crop, params['first'], tolerance))
+        if not anchors.size:
+            continue
+        # Convert only candidate pixels to coordinates, retaining row-major search order.
+        yy, xx = np.divmod(anchors, right - left)
+        xx += left
+        yy += row
+        for dx, dy, color in points:
+            samples = image[yy + dy, xx + dx]
+            valid = _matching_pixels(samples, color, tolerance)
+            xx, yy = xx[valid], yy[valid]
+            if not xx.size:
+                break
+        if xx.size:
+            return xx, yy
+    return None
+
+
+def multi_color(image, roi, params):
+    """First anchor in scan order, with samples allowed outside the ROI."""
+    candidates = _matching_anchors(image, roi, params, first_only=True)
+    if candidates is None:
         return None
-    # Convert only candidate pixels to coordinates, retaining row-major search order.
-    yy, xx = np.divmod(anchors, right - left)
-    xx += left
-    yy += top
-    for dx, dy, color in points:
-        samples = image[yy + dy, xx + dx]
-        valid = _matching_pixels(samples, color, tolerance)
-        xx, yy = xx[valid], yy[valid]
-        if not xx.size:
-            return None
-    # Auto.js findMCs returned 25x25 around the anchor, not the sampled envelope.
+    xx, yy = candidates
     x, y = int(xx[0]), int(yy[0])
+    height, width = image.shape[:2]
+    # Auto.js findMCs returned 25x25 around the anchor.
     return x, y, min(25, width - x), min(25, height - y)
+
+
+def _masked_color_boxes(image, roi, params, count):
+    candidates = _matching_anchors(image, roi, params)
+    if candidates is None:
+        return []
+    points = [(0, 0, params['first']), *params['points']]
+    tolerance = int(params['tolerance'])
+    # A black mask can create a match if any sampled color accepts black.
+    accepts_black = any(all(low == 0 for low, _ in _color_bounds(color, tolerance))
+                        for _, _, color in points)
+    work = image.copy() if accepts_black else None
+    rx, ry, rw, rh = roi
+    height, width = image.shape[:2]
+    mask_width = max(10, int(params.get('maskWidth', 90)))
+    mask_height = max(6, int(params.get('maskHeight', 18)))
+    box_width = int(params.get('estimateWidth', 80))
+    box_height = int(params.get('estimateHeight', 12))
+    found = []
+    for _ in range(count):
+        if candidates is None or not candidates[0].size:
+            break
+        xx, yy = candidates
+        x, y = int(xx[0]), int(yy[0])
+        found.append((x, y, box_width, box_height))
+        if len(found) == count:
+            break
+        left, top = max(rx, x - 4, 0), max(ry, y - 4, 0)
+        right = min(width, rx + rw if rw else width, x + mask_width)
+        bottom = min(height, ry + rh if rh else height, y + mask_height)
+        if work is not None:
+            work[top:bottom, left:right] = 0
+            candidates = _matching_anchors(work, roi, params)
+        else:
+            # Invalidate every anchor with any sampled point inside the mask.
+            keep = np.ones(xx.shape, dtype=bool)
+            for dx, dy, _ in points:
+                keep &= (xx < left - dx) | (xx >= right - dx) | (yy < top - dy) | (yy >= bottom - dy)
+            candidates = xx[keep], yy[keep]
+    return found
 
 
 def _multi_color_results(image, roi, params):
     count = max(1, int(params.get('macMax', params.get('max', 1))))
-    work = image.copy() if count > 1 else image
-    results = []
-    for _ in range(count):
-        box = multi_color(work, roi, params)
-        if box is None:
-            break
-        x, y = box[:2]
-        if count > 1:
-            box = (x, y, int(params.get('estimateWidth', 80)), int(params.get('estimateHeight', 12)))
-        results.append({'box': box, 'detail': {'algorithm': 'legacy_multi_color', 'anchor': [x, y]}})
-        if count > 1:
-            rx, ry, rw, rh = roi
-            right = min(work.shape[1], rx + rw if rw else work.shape[1], x + max(10, int(params.get('maskWidth', 90))))
-            bottom = min(work.shape[0], ry + rh if rh else work.shape[0], y + max(6, int(params.get('maskHeight', 18))))
-            work[max(ry, y-4, 0):bottom, max(rx, x-4, 0):right] = 0
-    return count, results
+    if count == 1:
+        box = multi_color(image, roi, params)
+        boxes = () if box is None else (box,)
+    else:
+        boxes = _masked_color_boxes(image, roi, params, count)
+    return count, [{'box': box, 'detail': {'algorithm': 'legacy_multi_color', 'anchor': list(box[:2])}}
+                   for box in boxes]
 
 
 class MultiColor(CustomRecognition):
@@ -161,10 +218,92 @@ def color_check(image, template, box, tolerance=30, samples=1, ratio=.7):
     return matches / samples >= max(.1, min(ratio, 1))
 
 
+def _project_bgr(image):
+    blue, green, red = _PROJECTION_WEIGHTS
+    projected = image[..., 0].astype(np.uint16) * blue
+    projected += image[..., 1].astype(np.uint16) * green
+    projected += image[..., 2].astype(np.uint16) * red
+    return projected
+
+
+def _integral_image(image):
+    integral = np.zeros((image.shape[0] + 1, image.shape[1] + 1), dtype=np.int64)
+    values = integral[1:, 1:]
+    image.cumsum(axis=0, out=values)
+    values.cumsum(axis=1, out=values)
+    return integral
+
+
+def _window_sums(integral, height, width):
+    sums = integral[height:, width:] - integral[:-height, width:]
+    sums -= integral[height:, :-width]
+    sums += integral[:-height, :-width]
+    return sums
+
+
+@dataclass(frozen=True)
+class _ProjectedFrame:
+    spectrum: np.ndarray
+    pixel_sums: np.ndarray
+    squared_sums: np.ndarray
+
+
+def _project_frame(image, fft_shape):
+    pixels = _project_bgr(image)
+    return _ProjectedFrame(
+        np.fft.rfft2(pixels, s=fft_shape, axes=(0, 1)),
+        _integral_image(pixels),
+        _integral_image(np.square(pixels, dtype=np.int64)),
+    )
+
+
+@dataclass(frozen=True)
+class _ProjectedTemplate:
+    spectrum: np.ndarray
+    fft_shape: tuple[int, int]
+    height: int
+    width: int
+    pixel_sum: int
+    energy: int
+    energy_fraction: float
+
+    def could_match(self, image, threshold, project_frame):
+        # For a match with multichannel correlation t, its projected correlation
+        # c must satisfy t² <= p*c² + (1-p), where p is the template energy
+        # fraction along the projection. The orthogonal remainder contributes
+        # at most its norm by Cauchy-Schwarz. A nonpositive c contributes zero.
+        # Leave a score margin for Maa's single-precision template matcher.
+        conservative_threshold = threshold - .03
+        if conservative_threshold <= 0:
+            return True
+        minimum_squared = 1 - (1 - conservative_threshold ** 2) / self.energy_fraction
+        if minimum_squared <= 0:
+            return True
+
+        frame = project_frame(image, self.fft_shape)
+        height, width = self.height, self.width
+        count = height * width
+        spectrum = frame.spectrum * self.spectrum
+        covariance = np.fft.irfft2(spectrum, s=self.fft_shape, axes=(0, 1))
+        # Each retained window lies fully inside the image, so it cannot wrap.
+        covariance = covariance[:image.shape[0] - height + 1, :image.shape[1] - width + 1]
+        covariance += 1  # Allow transform round-off before testing the upper bound.
+        covariance *= count
+        sums = _window_sums(frame.pixel_sums, height, width)
+        covariance -= sums * self.pixel_sum
+        np.maximum(covariance, 0, out=covariance)
+        np.square(covariance, out=covariance)
+        energy = _window_sums(frame.squared_sums, height, width)
+        energy *= count
+        energy -= np.square(sums, out=sums)
+        return bool(np.any((energy > 0) & (covariance >= energy * (self.energy * minimum_squared))))
+
+
 class ColorTemplate(CustomRecognition):
     def __init__(self, image_dir: Path):
         super().__init__()
         self.image_dir = image_dir.resolve()
+        self._preparation_projection = None
 
     @lru_cache(maxsize=128)
     def template(self, name):
@@ -173,6 +312,42 @@ class ColorTemplate(CustomRecognition):
             raise ValueError('template outside image directory')
         with Image.open(path) as im:
             return np.asarray(im.convert('RGB'))[:, :, ::-1].astype(np.int16)
+
+    @lru_cache(maxsize=8)
+    def _template_projection(self, name, image_shape):
+        try:
+            template = self.template(name)
+        except (OSError, ValueError):
+            return None
+        height, width = template.shape[:2]
+        count = height * width
+        rows, columns = image_shape
+        # Bound the integer sums and keep the extra FFT limited to the large
+        # game-sized search where the native template dominates the frame.
+        if count > 16_384 or height > rows or width > columns:
+            return None
+        channels = template.reshape(-1, 3).astype(np.int64)
+        energy = int((count * np.square(channels).sum(axis=0) - np.square(channels.sum(axis=0))).sum())
+        plane = _project_bgr(template)
+        pixel_sum = int(plane.sum())
+        projected_energy = count * int(np.square(plane, dtype=np.int64).sum()) - pixel_sum ** 2
+        if energy <= 0 or projected_energy <= 0:
+            return None
+        shape = ((rows + 63) // 64 * 64, (columns + 127) // 128 * 128)
+        spectrum = np.fft.rfft2(plane, s=shape, axes=(0, 1)).conj()
+        return _ProjectedTemplate(spectrum, shape, height, width, pixel_sum, projected_energy,
+                                  projected_energy / (_PROJECTION_NORM_SQUARED * energy))
+
+    def _project_preparation_frame(self, image, fft_shape):
+        # Both preparation variants read this exact crop in separate Maa callbacks.
+        # Compare bytes because Maa can republish an image buffer with new pixels.
+        key = image.shape, fft_shape, sha256(image).digest()
+        cached = self._preparation_projection
+        if cached and cached[0] == key:
+            return cached[1]
+        frame = _project_frame(image, fft_shape)
+        self._preparation_projection = (key, frame)
+        return frame
 
     def analyze(self, context, argv):
         params = json.loads(argv.custom_recognition_param)
@@ -190,9 +365,19 @@ class ColorTemplate(CustomRecognition):
             x = y = 0
         for index, name in enumerate(params['templates']):
             threshold = params['thresholds'][min(index, len(params['thresholds']) - 1)]
+            minimum_area = _PROJECTION_MIN_AREA.get(name)
+            if (minimum_area is not None and type(threshold) in (int, float) and 0 < threshold <= 1
+                    and source.dtype == np.uint8 and source.ndim == 3 and source.shape[2] == 3):
+                rows, columns = source.shape[:2]
+                if (roi == (0, 0, columns, rows) and rows * columns >= minimum_area
+                        and rows <= 720 and columns <= 1280):
+                    projection = self._template_projection(name, (rows, columns))
+                    projector = self._project_preparation_frame if name in _PREPARATION_TEMPLATES else _project_frame
+                    if projection is not None and not projection.could_match(source, threshold, projector):
+                        continue
             detail = context.run_recognition_direct(
                 JRecognitionType.TemplateMatch,
-                JTemplateMatch(template=[name], roi=roi, threshold=[threshold]), source)
+                JTemplateMatch(template=[name], roi=roi, threshold=[threshold], method=_NORMALIZED_CCOEFF), source)
             if detail is None or not detail.hit or detail.box is None:
                 continue
             left, top, w, h = detail.box

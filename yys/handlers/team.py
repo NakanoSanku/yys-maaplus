@@ -69,8 +69,6 @@ class TeamHandler(CountedHandler):
         s.tick.state['team_finishing'] = False
         yield from lock(s, '副本组队', ('组队解锁',), ('组队上锁',), config.wait_timeout_ms)
         yield from switch_buffs(s, config.buffs, True, config.wait_timeout_ms)
-        if config.buffs and config.role == 'leader':
-            yield from s.sleep(5000)
         return self.battle
 
     def battle(self, s, run):
@@ -79,7 +77,7 @@ class TeamHandler(CountedHandler):
             return self.cleanup
         s.tick.state['battle_attacks'] = run.attacks
         if config.role == 'leader':
-            yield from self.wait_teammates(s)
+            yield from self.wait_teammates(s, confirm_room=bool(config.buffs) and run.attacks == 0)
         result = yield from fight(s, config, page=room,
             start=lambda session: challenge(session, '副本组队', CHALLENGES),
             success=('组队专用结算',), max_misses=6, member=config.role == 'member')
@@ -98,11 +96,20 @@ class TeamHandler(CountedHandler):
         return self.finish(Status.FAILED if run.failure else Status.COMPLETED, run.failure,
                            completed=run.completed, attacks=run.attacks, target=config.times)
 
-    def wait_teammates(self, s):
+    def wait_teammates(self, s, *, confirm_room=False):
         started = now(s.tick)
         invites = 0
         next_invite = 0
+        room_seen = False
         while now(s.tick) - started < 90000:
+            if confirm_room:
+                # Confirm the lobby on consecutive frames after closing the buff panel.
+                visible = room(s.tick)
+                if not (visible and room_seen):
+                    room_seen = visible
+                    yield CONTINUE
+                    continue
+                confirm_room = False
             if ready(s.tick, self.settings):
                 return
             if self.settings.invite_friends and now(s.tick) >= next_invite and room(s.tick):

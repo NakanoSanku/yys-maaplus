@@ -1,7 +1,9 @@
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
+import { useBreakpoint } from '../hooks/useBreakpoint';
 
 export function cardTypesFromOptions(options?: Record<string, unknown>): string[] | null {
   const types = options?.card_types;
@@ -19,17 +21,20 @@ export function BarrierCardPriorityField({ types, value, onChange, allowDefault 
   allowDefault?: boolean;
   disabled?: boolean;
 }) {
+  const { isPhone } = useBreakpoint();
   if (!types?.length) return null;
 
   const useDefault = allowDefault && value === null;
   const selected = value ?? types.slice(0, 1);
   const available = types.filter((type) => !selected.includes(type));
 
-  function move(index: number, offset: -1 | 1) {
+  function move(index: number, position: number) {
     const next = [...selected];
-    [next[index], next[index + offset]] = [next[index + offset], next[index]];
+    const [type] = next.splice(index, 1);
+    next.splice(position, 0, type);
     onChange(next);
   }
+  const remove = (type: string) => onChange(selected.filter((entry) => entry !== type));
 
   return (
     <div className="barrier-card-priority">
@@ -47,11 +52,21 @@ export function BarrierCardPriorityField({ types, value, onChange, allowDefault 
                   <span>{type}</span>
                   <div className="console-row">
                     <IconButton label={`上移 ${type}`} icon={<ArrowUp size={15} />} size="sm" variant="ghost"
-                      isDisabled={disabled || index === 0} onClick={() => move(index, -1)} />
+                      className={isPhone ? 'touch-target-btn' : undefined}
+                      isDisabled={disabled || index === 0} onClick={() => move(index, index - 1)} />
                     <IconButton label={`下移 ${type}`} icon={<ArrowDown size={15} />} size="sm" variant="ghost"
-                      isDisabled={disabled || index === selected.length - 1} onClick={() => move(index, 1)} />
-                    <IconButton label={`移除 ${type}`} icon={<Trash2 size={15} />} size="sm" variant="ghost"
-                      isDisabled={disabled || selected.length === 1} onClick={() => onChange(selected.filter((entry) => entry !== type))} />
+                      className={isPhone ? 'touch-target-btn' : undefined}
+                      isDisabled={disabled || index === selected.length - 1} onClick={() => move(index, index + 1)} />
+                    {isPhone ? (
+                      <MoreMenu label={`卡种操作 ${type}`} size="sm" className="touch-target-btn" presentation="bottom-sheet"
+                        isDisabled={disabled || selected.length === 1} items={[
+                          { label: '移到首位', isDisabled: index === 0, onClick: () => move(index, 0) },
+                          { label: '移除卡种', variant: 'destructive', onClick: () => remove(type) },
+                        ]} />
+                    ) : (
+                      <IconButton label={`移除 ${type}`} icon={<Trash2 size={15} />} size="sm" variant="ghost"
+                        isDisabled={disabled || selected.length === 1} onClick={() => remove(type)} />
+                    )}
                   </div>
                 </div>
               </li>
@@ -59,7 +74,9 @@ export function BarrierCardPriorityField({ types, value, onChange, allowDefault 
           </ol>
           {available.length > 0 && (
             <Selector label="添加卡种" options={available} value="" placeholder="选择卡种"
-              size="sm" isDisabled={disabled} onChange={(type) => onChange([...selected, type])} />
+              size="sm" isDisabled={disabled} onChange={(type) => onChange([...selected, type])}
+              width={isPhone ? '100%' : undefined} presentation={isPhone ? 'bottom-sheet' : undefined}
+              renderOption={isPhone ? (option) => <span className="phone-selector-option-label">{option.label ?? option.value}</span> : undefined} />
           )}
         </>
       )}

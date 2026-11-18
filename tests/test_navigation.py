@@ -91,6 +91,30 @@ def test_scene_detection_reuses_each_snapshot_and_refreshes_for_a_new_rule_or_fr
     assert seen == [1, 1, 2]
 
 
+def test_scene_membership_skips_unrelated_markers_and_preserves_dialog_priority():
+    map_marker = locator('explore_map', '探索界面')
+    prompt = locator('explore_exit_dialog', '探索退出战斗')
+    nav = SceneNavigator().scene(Scene.EXPLORE_EXIT_CONFIRM, prompt).scene(Scene.EXPLORE_MAP, map_marker)
+    device = FakeDevice([
+        Frame('unknown'),
+        Frame('covered_map', {id(map_marker): (15, 20, 30, 40), id(prompt): (200, 250, 100, 80)}),
+        Frame('map', {id(map_marker): (15, 20, 30, 40)}),
+    ], 'unknown')
+    tick = Tick(device, device.screenshot())
+    assert not nav.is_scene(Scene.EXPLORE_MAP, tick)
+    assert device.matches == [(1, id(map_marker))]
+
+    device.current = 'covered_map'
+    tick = Tick(device, device.screenshot())
+    assert not nav.is_scene(Scene.EXPLORE_MAP, tick)
+    assert nav.detect(tick) is Scene.EXPLORE_EXIT_CONFIRM
+
+    device.current = 'map'
+    tick = Tick(device, device.screenshot())
+    assert nav.is_scene(Scene.EXPLORE_MAP, tick)
+    assert nav.detect(tick) is Scene.EXPLORE_MAP
+
+
 @pytest.mark.parametrize(('target', 'other', 'banner', 'other_banner', 'title', 'other_title'), [
     (Scene.LIUDAO, Scene.LIUDAO_JUE, '月之海', '孔雀国', ('liudao_entry', '月之海标题'), ('jue_entry', '孔雀国标题')),
     (Scene.LIUDAO_JUE, Scene.LIUDAO, '孔雀国', '月之海', ('jue_entry', '孔雀国标题'), ('liudao_entry', '月之海标题')),

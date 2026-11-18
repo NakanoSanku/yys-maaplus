@@ -188,6 +188,35 @@ def test_soul_receipt_must_close_before_scanning_the_next_medal_product(fake_clo
         '随机六星御魂': 'purchased', '式神挑战券': 'purchased'}
 
 
+@pytest.mark.parametrize('receipt_returns', [False, True], ids=['clean-shelf', 'transient-shelf'])
+def test_merit_receipt_waits_for_a_stable_shelf_and_throttles_retries(fake_clock, tmp_path, receipt_returns):
+    from maaplus import script
+
+    settings = Settings()
+    shelf = evidence(('merit_shop', '货架标题'))
+    receipt = shelf | evidence(('每周商店', '购买成功'))
+    device = FakeDevice([
+        Frame('receipt', receipt, 'shelf-flash' if receipt_returns else 'shelf'),
+        Frame('shelf-flash', shelf, after_captures=(1, 'receipt-again')),
+        Frame('receipt-again', receipt, 'shelf'),
+        Frame('shelf', shelf),
+    ], 'receipt', fake_clock)
+
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = WeeklyShopHandler(settings.weekly_shop, app.navigator, Journal('shop', tmp_path))
+
+        @script
+        def run(s):
+            yield from handler.return_to_shelf(s, '功勋商店', {'购买成功'})
+            assert s.tick.image['frame'] == 'shelf'
+
+        app.task('receipt', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert device.acted == ({1, 4} if receipt_returns else {1})
+    assert device.captures == (6 if receipt_returns else 3)
+
+
 @pytest.mark.parametrize('title,currency', [
     ('御灵境之钥碎片', '金币购买'),
     ('御灵门票', '金币购买'),

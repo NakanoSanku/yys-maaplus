@@ -153,6 +153,36 @@ describe('QueuePanel', () => {
     await waitFor(() => expect(enqueue).toHaveBeenCalledWith('barrier_card', 1, { card_types: ['斗鱼', '太鼓'] }));
   });
 
+  it('continues adding from the same phone search after a confirmed enqueue', async () => {
+    const enqueue = vi.fn().mockRejectedValueOnce(new Error('暂时无法入队')).mockResolvedValue(undefined);
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+      items={[]} tasks={[...SAMPLE_TASKS, BARRIER_TASK]} presets={[]} onEnqueue={enqueue}
+      onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()} onClearFinished={vi.fn()}
+      onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
+    </Theme>);
+    fireEvent.click(screen.getByRole('button', { name: '添加任务' }));
+    fireEvent.click(await screen.findByRole('radio', { name: '战斗' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索任务' }), { target: { value: '太鼓' } });
+    fireEvent.click(screen.getByRole('button', { name: '设置任务' }));
+    fireEvent.click(screen.getByRole('switch', { name: '使用设备默认优先级' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入并继续' }));
+    expect(await screen.findByText('暂时无法入队')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '放置结界卡' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '加入并继续' }));
+
+    expect(await screen.findByText('已加入队列 · 放置结界卡')).toBeInTheDocument();
+    expect(enqueue).toHaveBeenNthCalledWith(2, 'barrier_card', 1, { card_types: ['太鼓'] });
+    const search = screen.getByRole('textbox', { name: '搜索任务' });
+    expect(search).toHaveValue('太鼓');
+    expect(screen.getByRole('button', { name: '加入队列' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.change(search, { target: { value: '' } });
+    expect(screen.getByRole('radio', { name: '战斗' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /^单人副本/ }));
+    fireEvent.click(screen.getByRole('button', { name: '加入队列' }));
+    await waitFor(() => expect(enqueue).toHaveBeenNthCalledWith(3, 'solo', 1, {}));
+    await waitFor(() => expect(screen.queryByTestId('add-task-dialog')).not.toBeInTheDocument());
+  });
+
   it('restores an existing card order and keeps the remaining subset on save', async () => {
     const update = vi.fn();
     const card: QueueItem = {
@@ -170,6 +200,33 @@ describe('QueuePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
     await waitFor(() => expect(update).toHaveBeenCalledWith(card.id,
       { task: 'barrier_card', times: 1, options: { card_types: ['斗鱼'] } }));
+  });
+
+  it('moves a card directly to first place from the phone settings sheet', async () => {
+    const matchMedia = window.matchMedia.bind(window);
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      ...matchMedia(media), matches: media === '(max-width: 767px)' || media === '(max-width: 1023px)',
+    }));
+    try {
+      const update = vi.fn().mockResolvedValue(undefined);
+      const card: QueueItem = { ...SAMPLE_ITEMS[1], task: BARRIER_TASK.key, task_name: BARRIER_TASK.name,
+        times: 1, options: { card_types: ['太鼓', '斗鱼', '伞室内'] } };
+      render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+        items={[card]} tasks={[BARRIER_TASK]} presets={[]} onEnqueue={vi.fn()} onReorder={vi.fn()} onRemove={vi.fn()}
+        onRetry={vi.fn()} onClearFinished={vi.fn()} onApplyPreset={vi.fn()} onSavePreset={vi.fn()}
+        onDeletePreset={vi.fn()} onUpdate={update} /></Theme>);
+      fireEvent.click(screen.getByRole('button', { name: '操作 放置结界卡' }));
+      fireEvent.click(await screen.findByRole('button', { name: '修改设置' }));
+      fireEvent.click(await screen.findByRole('button', { name: '卡种操作 伞室内' }));
+      const sheet = await screen.findByRole('dialog', { name: '卡种操作 伞室内' });
+      fireEvent.click(await within(sheet).findByRole('button', { name: '移到首位' }));
+      fireEvent.click(await screen.findByRole('button', { name: '保存修改' }));
+      await waitFor(() => expect(update).toHaveBeenCalledWith(card.id, {
+        task: 'barrier_card', times: 1, options: { card_types: ['伞室内', '太鼓', '斗鱼'] },
+      }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('shows the reason for a task skip and distinguishes a manual skip in the same plan', () => {
@@ -279,11 +336,10 @@ describe('QueuePanel', () => {
         onReorder={reorder} onPrioritize={prioritize} onRemove={remove} onRetry={vi.fn()} onClearFinished={vi.fn()}
         onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} /></Theme>);
       if (pendingIndex < 0) fireEvent.click(screen.getByRole('radio', { name: '已结束 1' }));
-      fireEvent.click(pendingIndex < 0 ? screen.getByRole('button', { name: '操作 一键日常' })
-        : screen.getAllByRole('button', { name: '操作 单人副本' })[pendingIndex]);
-      const actions = await screen.findAllByText(label);
-      // Astryx keeps closed popovers mounted; select the matching row's action.
-      fireEvent.click(actions[pendingIndex < 0 ? 0 : pendingIndex]);
+      const name = pendingIndex < 0 ? '操作 一键日常' : '操作 单人副本';
+      fireEvent.click(screen.getAllByRole('button', { name })[Math.max(0, pendingIndex)]);
+      const sheet = await screen.findByRole('dialog', { name });
+      fireEvent.click(await within(sheet).findByRole('button', { name: label }));
       if (label === '移到队首') {
         expect(prioritize).toHaveBeenCalledExactlyOnceWith('q3');
         expect(reorder).not.toHaveBeenCalled();
@@ -305,6 +361,49 @@ describe('QueuePanel', () => {
     expect(openLogs).toHaveBeenCalledWith(failed.task_name, true, 'failed-run');
     fireEvent.click(row.getByRole('button', { name: '重试' }));
     expect(retry).toHaveBeenCalledWith(failed.id);
+  });
+
+  it('shows the actual card receipt and its settings in a phone result dialog', async () => {
+    const openLogs = vi.fn();
+    const card: QueueItem = { ...SAMPLE_ITEMS[0], task: BARRIER_TASK.key, task_name: BARRIER_TASK.name,
+      status: 'done', options: { card_types: ['太鼓', '斗鱼'] }, error: '', completed: 1, run_id: 'card-run',
+      started_at: '2026-11-19T08:00:00Z', finished_at: '2026-11-19T08:00:04Z',
+      result: { reason: '已公开激活太鼓 13 小时，勾玉 +9/小时' } };
+    const view = (item: QueueItem) => <Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+      items={[item]} tasks={[BARRIER_TASK]} presets={[]} onEnqueue={vi.fn()}
+      onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()} onOpenLogs={openLogs} onClearFinished={vi.fn()}
+      onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} /></Theme>;
+    const { rerender } = render(view(card));
+
+    const open = screen.getByRole('button', { name: /查看 放置结界卡 运行结果/ });
+    expect(open).toHaveTextContent('已公开激活太鼓');
+    fireEvent.click(open);
+    const detail = within(await screen.findByRole('dialog', { name: '放置结界卡运行结果' }));
+    expect(detail.getByText('已公开激活太鼓 13 小时，勾玉 +9/小时')).toBeInTheDocument();
+    expect(detail.getByText('太鼓 → 斗鱼')).toBeInTheDocument();
+    expect(detail.getByText('4 秒')).toBeInTheDocument();
+    rerender(view({ ...card, run_id: 'later-run', result: { reason: '已公开激活斗鱼' } }));
+    expect(detail.getByText('已公开激活太鼓 13 小时，勾玉 +9/小时')).toBeInTheDocument();
+    fireEvent.click(detail.getByRole('button', { name: '查看本次日志' }));
+    expect(openLogs).toHaveBeenCalledExactlyOnceWith('放置结界卡', false, 'card-run');
+    expect(screen.queryByRole('dialog', { name: '放置结界卡运行结果' })).not.toBeInTheDocument();
+  });
+
+  it('opens the full message of a failed phone result with its confirmed progress', async () => {
+    const openLogs = vi.fn();
+    const failed = { ...SAMPLE_ITEMS[0], task: 'solo', task_name: '单人副本', completed: 3, progress_target: 8,
+      error: '返回挑战页后未见结算。请核对最后一张画面。', run_id: 'isolated-run', started_at: '2026-11-19T08:00:00Z' };
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+      items={[failed]} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
+      onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()} onOpenLogs={openLogs} onClearFinished={vi.fn()}
+      onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} /></Theme>);
+    fireEvent.click(screen.getByRole('button', { name: /查看 单人副本 运行结果/ }));
+    const detail = within(await screen.findByRole('dialog', { name: '单人副本运行结果' }));
+    expect(detail.getByText(failed.error)).toBeInTheDocument();
+    expect(detail.getByText('3 / 8 次')).toBeInTheDocument();
+    expect(detail.queryByText('结束时间')).not.toBeInTheDocument();
+    fireEvent.click(detail.getByRole('button', { name: '查看本次日志' }));
+    expect(openLogs).toHaveBeenCalledWith('单人副本', true, 'isolated-run');
   });
 
   it('shows elapsed time on phone results with a valid start and finish', () => {
@@ -331,6 +430,7 @@ describe('QueuePanel', () => {
       ...SAMPLE_ITEMS[0],
       id: `finished-${index}`,
       status: index === 2 || index === 25 ? 'failed' : 'done',
+      error: index === 2 ? '等待确认窗口超时' : '',
       started_at: index === 2 || index === 18 ? new Date(Date.UTC(2026, 10, 18, 10, index)).toISOString()
         : index === 25 ? '2026-11-18T12:24:30Z' : '',
       finished_at: new Date(Date.UTC(2026, 10, 18, 12, index)).toISOString(),
@@ -349,6 +449,8 @@ describe('QueuePanel', () => {
     expect(screen.queryByTestId('queue-item-finished-0')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '查看更早结果' }));
     expect(screen.getByTestId('queue-item-finished-0')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '返回筛选' }));
+    expect(screen.getByRole('region', { name: '队列筛选' })).toHaveFocus();
 
     const sort = screen.getByRole('combobox', { name: '结果排序' });
     expect(sort).toHaveTextContent('最近完成');
@@ -363,6 +465,15 @@ describe('QueuePanel', () => {
     fireEvent.click(screen.getByRole('switch', { name: '仅失败' }));
     expect(list.children.length).toBe(2);
     expect(list.firstElementChild).toBe(screen.getByTestId('queue-item-finished-2'));
+    const parse = vi.spyOn(Date, 'parse');
+    try {
+      fireEvent.change(screen.getByRole('textbox', { name: '搜索队列' }), { target: { value: '确认窗口' } });
+      expect(list.children.length).toBe(1);
+      expect(list.firstElementChild).toBe(screen.getByTestId('queue-item-finished-2'));
+      expect(parse).not.toHaveBeenCalledWith(results[2].finished_at);
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it('limits the phone queue, keeps the running item visible, and searches beyond either page', async () => {
@@ -392,8 +503,9 @@ describe('QueuePanel', () => {
     expect(screen.getByTestId('queue-list').children).toHaveLength(1);
     expect(screen.getByText('队列第 28 项')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '操作 放置结界卡' }));
-    fireEvent.click(await screen.findByText('修改设置'));
-    fireEvent.click(screen.getByRole('button', { name: '上移 斗鱼' }));
+    const actions = await screen.findByRole('dialog', { name: '操作 放置结界卡' });
+    fireEvent.click(await within(actions).findByRole('button', { name: '修改设置' }));
+    fireEvent.click(await screen.findByRole('button', { name: '上移 斗鱼' }));
     fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
     await waitFor(() => expect(onUpdate).toHaveBeenCalledWith('hidden-card', {
       task: 'barrier_card', times: 1, options: { card_types: ['斗鱼', '太鼓'] },

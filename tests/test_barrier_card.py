@@ -110,6 +110,29 @@ def test_highest_card_public_placement_is_single_and_observed(tmp_path, fake_clo
     else:
         assert journal.read()['state'] == 'pending'
     assert device.actions.count(('ready', ACTIVATE)) == (0 if invites else 1)
+    ticks = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
+    assert ticks['inventory'] - ticks['ascending'] == 2
+
+
+def test_card_selection_waits_for_the_first_row_to_stop_moving(tmp_path, fake_clock):
+    settings = Settings()
+    navigator = create_navigator(settings)
+    frames = placement_frames(TAIKO, 0, True)
+    ascending = next(frame for frame in frames if frame.name == 'ascending')
+    inventory = next(frame for frame in frames if frame.name == 'inventory')
+    ascending.next_click = 'moving'
+    moving = {**inventory.hits, id(locator(CARDS, '首项太鼓')): (240, 20, 30, 40)}
+    frames.append(Frame('moving', moving, after_captures=(1, 'inventory')))
+    device = FakeDevice(frames, 'unfiltered', fake_clock)
+    handler = BarrierCardHandler(replace(settings.barrier_card, card_types=('太鼓',)), navigator,
+                                 Journal('barrier_card', tmp_path))
+    with App.from_runtime(device, navigator=navigator) as app:
+        app.task('放置结界卡', handler, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert handler.result.status is Status.COMPLETED
+    ticks = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
+    assert 'moving' not in ticks and ticks['inventory'] - ticks['ascending'] == 3
 
 
 @pytest.mark.parametrize('fallback', [DOUYU, None], ids=['first-in-stock', 'all-out-of-stock'])

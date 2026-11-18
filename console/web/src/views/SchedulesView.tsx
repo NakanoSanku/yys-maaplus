@@ -112,6 +112,7 @@ export function SchedulesView({
     ? selectedDeviceId : devices[0]?.id ?? '';
   const timeZoneNote = useId();
   const [ruleScope, setRuleScope] = useState<'device' | 'all'>('device');
+  const [ruleSearch, setRuleSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>('');
   const [name, setName] = useState('');
@@ -157,7 +158,16 @@ export function SchedulesView({
     [showRuleScope, schedules.rules, defaultDeviceId],
   );
   const showDeviceRules = showRuleScope && ruleScope === 'device';
-  const visibleRules = showDeviceRules ? deviceRules : schedules.rules;
+  const scopedRules = showDeviceRules ? deviceRules : schedules.rules;
+  const ruleQuery = isPhone ? ruleSearch.trim().toLowerCase() : '';
+  const ruleTargetName = (rule: ScheduleRule) => (
+    (rule.target_type === 'task' ? taskByKey.get(rule.target_key) : presetById.get(rule.target_key))?.name
+    ?? rule.target_key
+  );
+  const visibleRules = ruleQuery ? scopedRules.filter((rule) => [
+    rule.name, ruleTargetName(rule), deviceNameById.get(rule.device_id) ?? '默认设备',
+    ...(cardTypesFromOptions(rule.options) ?? []),
+  ].some((text) => text.toLowerCase().includes(ruleQuery))) : scopedRules;
 
   const deviceOptions = devices.map((d) => ({ value: d.id, label: d.name }));
   const taskOptions = tasks.map((t) => ({ value: t.key, label: t.name }));
@@ -406,21 +416,30 @@ export function SchedulesView({
             </SegmentedControl>
           </div>
         )}
+        {isPhone && (scopedRules.length > 1 || ruleSearch !== '') && (
+          <div className="schedule-phone-search">
+            <TextInput label="搜索计划" isLabelHidden placeholder="计划名、任务、设备或卡种"
+              value={ruleSearch} onChange={setRuleSearch} hasClear size="lg" enterKeyHint="search"
+              controlClassName="schedule-phone-input" />
+            {ruleQuery && visibleRules.length > 0 && <span className="console-muted" role="status">找到 {visibleRules.length} 条</span>}
+          </div>
+        )}
 
         {visibleRules.length === 0 ? (
           <EmptyState
             isCompact
-            title={showDeviceRules ? '当前设备暂无计划' : '还没有定时计划'}
-            description="点右上角「新建计划」，可设置每天几点、每隔多久或单次执行。"
+            title={ruleQuery && scopedRules.length > 0 ? '没有匹配的计划' : showDeviceRules ? '当前设备暂无计划' : '还没有定时计划'}
+            description={ruleQuery ? undefined : '点「新建计划」，可设置每天几点、每隔多久或单次执行。'}
           />
         ) : (
           <div className={isPhone ? 'schedule-phone-list' : 'queue-list'}>
             {visibleRules.map((rule) => {
               const cardOrder = cardTypesFromOptions(rule.options)?.join(' → ');
+              const targetName = ruleTargetName(rule);
               const targetLabel =
                 rule.target_type === 'task'
-                  ? `${taskByKey.get(rule.target_key)?.name ?? rule.target_key}${cardOrder ? ` · ${cardOrder}` : ''} × ${rule.times ?? 1}`
-                  : `方案：${presetById.get(rule.target_key)?.name ?? rule.target_key}`;
+                  ? `${targetName}${cardOrder ? ` · ${cardOrder}` : ''} × ${rule.times ?? 1}`
+                  : `方案：${targetName}`;
               const timing = describeScheduleTiming(rule);
               const deviceName = deviceNameById.get(rule.device_id) ?? '默认设备';
               const nextRun = rule.next_run_at?.replace('T', ' ').slice(0, 16);
@@ -439,10 +458,10 @@ export function SchedulesView({
                     </button>
                     <div className="schedule-phone-rule-actions">
                       {toggle}
-                      <MoreMenu label={`计划操作 ${rule.name}`} size="sm" variant="ghost"
+                      <MoreMenu label={`计划操作 ${rule.name}`} size="sm" variant="ghost" presentation="bottom-sheet"
                         items={[
                           { label: '编辑计划', onClick: () => openEditModal(rule) },
-                          { label: '删除计划', onClick: () => void handleDeleteRule(rule.id) },
+                          { label: '删除计划', variant: 'destructive', onClick: () => void handleDeleteRule(rule.id) },
                         ]} />
                     </div>
                     <div className="schedule-phone-rule-meta">
@@ -674,14 +693,21 @@ export function SchedulesView({
                     </SegmentedControl>
                   </div>
 
-                  {targetType === 'task' ? (
+                  <Selector
+                    key={targetType}
+                    label={targetType === 'task' ? '选择任务' : '选择方案'}
+                    options={targetType === 'task' ? taskOptions : presetOptions}
+                    value={targetKey}
+                    onChange={setTargetKey}
+                    width={isPhone ? '100%' : undefined}
+                    presentation={isPhone ? 'bottom-sheet' : 'popover'}
+                    hasSearch={isPhone}
+                    searchPlaceholder={targetType === 'task' ? '搜索任务名称' : '搜索方案名称'}
+                    emptySearchText={targetType === 'task' ? '没有匹配的任务' : '没有匹配的方案'}
+                    renderOption={isPhone ? (option) => <span className="phone-selector-option-label">{option.label}</span> : undefined}
+                  />
+                  {targetType === 'task' && (
                     <>
-                      <Selector
-                        label="选择任务"
-                        options={taskOptions}
-                        value={targetKey}
-                        onChange={setTargetKey}
-                      />
                       <BarrierCardPriorityField types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />
                       {selectedTask?.takes_times && (
                         <NumberInput
@@ -696,13 +722,6 @@ export function SchedulesView({
                         />
                       )}
                     </>
-                  ) : (
-                    <Selector
-                      label="选择方案"
-                      options={presetOptions}
-                      value={targetKey}
-                      onChange={setTargetKey}
-                    />
                   )}
                 </section>
 

@@ -131,6 +131,17 @@ class SceneNavigator(GraphNavigator[Scene]):
         self._last_scan = None
         return super().scene(scene, marker)
 
+    def is_scene(self, scene, tick):
+        """Rule out a scene by its own marker, then honor the full detection order."""
+        last_scan = self._last_scan
+        if last_scan is not None and last_scan[0] is tick:
+            return last_scan[1] is scene
+        marker = self._scenes.get(scene)
+        if marker is None:
+            return False
+        visible = marker(tick) if callable(marker) else tick.match(marker)
+        return bool(visible and self.detect(tick) is scene)
+
     def detect(self, tick):
         # The guards, router and handler can all ask about the same fixed screenshot.
         last_scan = self._last_scan
@@ -142,6 +153,12 @@ class SceneNavigator(GraphNavigator[Scene]):
             tick.state['last_observed_scene'] = scene
             scene_observed(tick, scene.value)
         return scene
+
+
+def scene_is(navigator, scene, tick):
+    if isinstance(navigator, SceneNavigator):
+        return navigator.is_scene(scene, tick)
+    return navigator.detect(tick) is scene
 
 
 def create_navigator(settings):

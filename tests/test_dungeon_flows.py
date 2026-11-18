@@ -124,6 +124,42 @@ def test_team_leader_waits_member_never_challenges(role, size, fake_clock):
         assert 'wait' not in names
 
 
+@pytest.mark.parametrize('room_flickers', [False, True], ids=['ready', 'transition'])
+def test_team_leader_confirms_room_after_enabling_buffs(fake_clock, room_flickers):
+    from yys.steps import BuffRowsUI, ROWS
+    from yys.ui import locator
+
+    defaults = Settings()
+    settings = replace(defaults, team=replace(defaults.team, role='leader', buffs=('御魂加成',)))
+    room = evidence(('副本组队', '组队界面'), ('副本组队', '组队上锁'), ('副本组队', '组队挑战'))
+    buff_entry = evidence(('加成管理', '组队加成'))
+    label = {id(locator('加成管理', '御魂加成')): (350, 135, 100, 30)}
+    buff_off = {**label, id(BuffRowsUI.OFF_0): ROWS[0][2]}
+    buff_on = {**label, id(BuffRowsUI.ON_0): ROWS[0][2]}
+    frames = [
+        Frame('lobby', room | buff_entry, 'enable-off'),
+        Frame('enable-off', buff_off, 'enable-on'),
+        Frame('enable-on', buff_on, 'flash' if room_flickers else 'ready'),
+        Frame('flash', room, after_captures=(1, 'loading')),
+        Frame('loading', after_captures=(3, 'ready')),
+        Frame('ready', room, 'battle'),
+        Frame('battle', evidence(('副本组队', '检测在战斗场景')), after_captures=(2, 'reward')),
+        Frame('reward', evidence(('结算', 'settlements/组队专用结算')), 'return'),
+        Frame('return', room | buff_entry, 'disable-on'),
+        Frame('disable-on', buff_on, 'disable-off'),
+        Frame('disable-off', buff_off, 'leave'),
+        Frame('leave', room | evidence(('副本组队', '返回')), 'confirm'),
+        Frame('confirm', evidence(('副本组队', '确认退出'), ('副本组队', '退出组队确定')), 'explore'),
+        explore(),
+    ]
+    device, handler = run_task('team', frames, fake_clock, settings=settings)
+    assert handler.completed == 1
+    assert [name for name, _ in device.actions][:4] == ['lobby', 'enable-off', 'enable-on', 'ready']
+    _, _, closed_at, challenged_at, *_ = sorted(device.acted)
+    # The challenge step also takes a frame to verify that its button is steady.
+    assert challenged_at - closed_at == (7 if room_flickers else 3)
+
+
 def test_digui_select_one_daily_slot_and_settle(fake_clock, monkeypatch):
     monkeypatch.setattr('yys.handlers.digui.challenge_hour', lambda: True)
     from yys.ui.digui import marker
@@ -140,6 +176,60 @@ def test_digui_select_one_daily_slot_and_settle(fake_clock, monkeypatch):
     device, handler = run_task('digui', frames, fake_clock)
     assert handler.completed == 1
     assert device.current == 'courtyard'
+
+
+def test_digui_lazy_selection_remembers_later_bounties():
+    from maaplus import Tick
+    from yys.handlers.digui import Selection
+    from yys.ui.digui import marker
+
+    hits = {
+        id(marker(kind, 0, index)): (900, 240, 50, 40)
+        for kind, indices in (('bounty', (0, 2)), ('challenge', (0, 1, 2)))
+        for index in indices
+    }
+    device = FakeDevice([Frame('hot', hits)], 'hot')
+    selection = Selection(extreme=True)
+    assert selection.visible(Tick(device, device.screenshot()), 0, True) == 0
+    assert selection.bounties == {0, 2}
+    assert (1, id(marker('challenge', 0, 2))) not in device.matches
+    selection.selected.add(0)
+    assert selection.visible(Tick(device, device.screenshot()), 0, False) == 1
+    assert all((2, id(marker('bounty', 0, index))) not in device.matches for index in range(3))
+
+
+@pytest.mark.parametrize('flickers', [False, True])
+def test_digui_can_leave_slider_early_only_after_two_level_one_frames(fake_clock, flickers):
+    from maaplus import script
+    from yys.handlers.digui import difficulty
+
+    class IntervalDevice(FakeDevice):
+        def screenshot(self):
+            started = self.clock[0]
+            image = super().screenshot()
+            self.clock[0] = started + 0.3
+            return image
+
+    higher = evidence(('digui_challenge', '极'), ('digui_challenge', '滑块'))
+    selected = evidence(('digui_challenge', '极'), ('digui_challenge', '一级'))
+    device = IntervalDevice([
+        Frame('higher', higher, 'transient' if flickers else 'selected'),
+        Frame('transient', selected, after_captures=(1, 'still_moving')),
+        Frame('still_moving', higher, after_captures=(1, 'selected')),
+        Frame('selected', selected),
+    ], 'higher', fake_clock)
+
+    @script
+    def prepare(session):
+        yield from difficulty(session, False)
+        assert session.tick.image['frame'] == 'selected'
+
+    with App.from_runtime(device) as app:
+        app.task('地域鬼王一级', prepare).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert len(device.acted) == 1
+    assert device.captures - min(device.acted) == (3 if flickers else 2)
 
 
 @pytest.mark.parametrize('pause_on,resume_at', [
@@ -226,28 +316,41 @@ def qiling_count(index, text):
     return {id(getattr(OCR, f'qiling_count_{index}')): {'box': (10, 20, 30, 40), 'text': text}}
 
 
-@pytest.mark.parametrize('captured', [True, False])
-def test_qiling_found_target_opens_contract_and_counts_only_confirmed_capture(fake_clock, captured):
+@pytest.mark.parametrize('captured, receipt_stays', [(True, False), (True, True), (False, False)],
+                         ids=['captured', 'dismiss-retry', 'unconfirmed'])
+def test_qiling_found_target_opens_contract_and_counts_only_confirmed_capture(fake_clock, captured, receipt_stays):
     # Default target 镇墓兽 (平安京 index 0) already found: ×1 on the new map.
     settings = Settings()
     settings = replace(settings, qiling=replace(settings.qiling, auto_summon=False, times=1))
     selection = {**live('qiling_title'), **qiling_count(0, '×1')}
     page = evidence(('契灵', '契灵上锁'), ('契灵', '挑战'))
+    captured_receipt = evidence(('契灵', '捕获成功_图色'))
+    reward = evidence(('结算', 'settlements/契灵达摩结算'))
     frames = [Frame('unknown_count', live('qiling_title', 'qiling_search'), after_captures=(4, 'selection')),
               Frame('selection', selection, 'page'), Frame('page', page, 'battle'),
               Frame('battle', evidence(('副本组队', '检测在战斗场景')),
                     after_captures=(3, 'capture' if captured else 'reward')),
-              Frame('capture', evidence(('契灵', '捕获成功_图色')), 'reward'),
-              Frame('reward', evidence(('结算', 'settlements/契灵达摩结算')), 'return'),
+              Frame('capture', captured_receipt, 'missed-dismissal' if receipt_stays else 'reward'),
+              Frame('missed-dismissal', captured_receipt | reward, 'reward'),
+              Frame('reward', reward, 'return'),
               Frame('return', {**page, **evidence(('契灵', '契灵返回'))}, 'selection_return'),
               Frame('selection_return', {**selection, **evidence(('契灵', '契灵返回'))}, 'explore'), explore()]
     status = Status.COMPLETED if captured else Status.FAILED
     device, handler = run_task('qiling', frames, fake_clock, settings=settings, status=status)
     assert handler.completed == int(captured)
     assert handler.result.details['searches'] == 0
-    assert 'unknown_count' not in [name for name, _ in device.actions]
-    assert [name for name, _ in device.actions].count('capture') == int(captured)
-    if not captured:
+    clicked = {name: tick for (name, _), tick in zip(device.actions, sorted(device.acted), strict=True)}
+    assert 'unknown_count' not in clicked
+    if captured:
+        actions = dict(device.actions)
+        assert actions['capture'] == (41, 533, 516, 170)
+        if receipt_stays:
+            assert clicked['missed-dismissal'] - clicked['capture'] == 2
+            assert actions['missed-dismissal'] == (41, 533, 516, 170)
+        final_dismissal = 'missed-dismissal' if receipt_stays else 'capture'
+        assert clicked['reward'] - clicked[final_dismissal] == 1
+    else:
+        assert 'capture' not in clicked
         assert '未确认捕获成功' in handler.result.reason
 
 

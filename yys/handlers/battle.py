@@ -175,8 +175,12 @@ class BattleHandler:
             tick, self.spec.group, self.spec.unlocked, self.spec.locked
         ):
             return CONTINUE
-        run.enter(Phase.BUFF, tick)
-        return CONTINUE
+        if self.settings.buffs:
+            run.enter(Phase.BUFF, tick)
+            return CONTINUE
+        # This frame has confirmed the challenge page and needed no lock input.
+        run.enter(Phase.START, tick)
+        return self._start(tick, run)
 
     def _buff(self, tick, run):
         handler = run.scripts.setdefault(

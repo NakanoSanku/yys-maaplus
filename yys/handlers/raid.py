@@ -48,24 +48,17 @@ def _guild_stamp_on_card(stamps, x, top):
 
 def read_guild_board(tick):
     """Read statuses and click areas from the same complete cards on this frame."""
-    stamps = boxes(tick.match(locator('寮突', '寮突_已突破')))
-    failures = boxes(tick.match(locator('寮突', '寮突失败')))
     cards = []
     for light, dark in ((GuildCardUI.左列亮卡, GuildCardUI.左列暗卡), (GuildCardUI.右列亮卡, GuildCardUI.右列暗卡)):
         for marker, is_dark in ((light, False), (dark, True)):
             for x, y, _, _ in boxes(tick.match(marker)):
                 top = y + (2 if is_dark else 0)  # both templates relative to the light card's top
-                if top + 125 > 650:
-                    continue
-                if _guild_stamp_on_card(stamps, x, top):
-                    cell = Cell.DEFEATED
-                elif is_dark:
-                    cell = Cell.UNKNOWN
-                elif _guild_stamp_on_card(failures, x, top):
-                    cell = Cell.FAILED
-                else:
-                    cell = Cell.AVAILABLE
-                cards.append((top, x, cell))
+                if top + 125 <= 650:
+                    cards.append((top, x, is_dark))
+    if not cards:
+        return (), ()
+    stamps = boxes(tick.match(locator('寮突', '寮突_已突破')))
+    failures = None
     cells, areas = [], []
     while cards:
         top = min(row for row, _, _ in cards)
@@ -73,7 +66,16 @@ def read_guild_board(tick):
         cards = [card for card in cards if card[0] > top + 3]
         for anchor in (418, 755):
             column = [card for card in row if abs(card[1] - anchor) <= 3]
-            cells.append(column[0][2] if len(column) == 1 else Cell.UNKNOWN)
+            cell = Cell.UNKNOWN
+            if len(column) == 1:
+                card_top, x, is_dark = column[0]
+                if _guild_stamp_on_card(stamps, x, card_top):
+                    cell = Cell.DEFEATED
+                elif not is_dark:
+                    if failures is None:
+                        failures = boxes(tick.match(locator('寮突', '寮突失败')))
+                    cell = Cell.FAILED if _guild_stamp_on_card(failures, x, card_top) else Cell.AVAILABLE
+            cells.append(cell)
             areas.append((anchor + 96, top + 25, 190, 64))
     return tuple(cells), tuple(areas)
 

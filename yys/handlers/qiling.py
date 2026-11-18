@@ -78,16 +78,23 @@ class CaptureHook:
     def run(self, s, phase):
         if phase is Phase.START and operation(s.tick):
             return Hook.NONE
-        if any_hit(s.tick, 'qiling_caught', ('捕获成功_图色',)):
+        caught = locator('qiling_caught', '捕获成功_图色')
+        if s.tick.match(caught):
             if not self.captured:
                 explain(s.tick, f'捕获成功 · {self.config.target}')
                 self.captured = True
+            reward = locator('结算', 'settlements/契灵达摩结算')
             for _ in range(3):
-                # Re-detect every click; a moving animation must not authorize stale input.
-                if not any_hit(s.tick, 'qiling_caught', ('捕获成功_图色',)):
+                if not s.tick.match(caught):
                     break
                 s.tick.click_area((41, 533, 516, 170))
-                yield from s.sleep(1000)
+                retry_at = now(s.tick) + 1000
+                yield CONTINUE
+                # The result can be visible behind a receipt that did not close.
+                while now(s.tick) < retry_at:
+                    if not s.tick.match(caught) and s.tick.match(reward):
+                        break
+                    yield CONTINUE
             self.compass_since = None
             return Hook.HANDLED
         if self.config.intermediate_compass and s.tick.match(QilingCompassUI.连线三名):

@@ -96,14 +96,13 @@ class Selection:
         self.lower = False
 
     def visible(self, tick, page, bounty_only):
-        cards = []
-        for card in CARDS[page]:
-            index = card['index']
-            bounty = bool(tick.match(marker('bounty', page, index)))
-            challenge = bool(tick.match(marker('challenge', page, index)))
-            if bounty_only and bounty:
-                self.bounties.add(index)
-            cards.append((index, challenge, bounty))
+        indices = [card['index'] for card in CARDS[page]]
+        if bounty_only:
+            # Remember every visible bounty even when the first one is selected.
+            indices = [index for index in indices if tick.match(marker('bounty', page, index))]
+            self.bounties.update(indices)
+        cards = ((index, bool(tick.match(marker('challenge', page, index))), bounty_only)
+                 for index in indices)
         return choose_digui(cards, self.selected, self.rejected, self.bounties, bounty_only=bounty_only)
 
     def find(self, s):
@@ -142,8 +141,9 @@ def difficulty(s, extreme):
         return
     if not any_hit(s.tick, 'digui_challenge', ('极',)) and click(s.tick, 'digui_challenge', '普'):
         yield from s.sleep(800)
+    level_one = locator('digui_challenge', '一级')
     for _ in range(8):
-        if any_hit(s.tick, 'digui_challenge', ('一级',)):
+        if s.tick.match(level_one):
             return
         hit = s.tick.match(locator('digui_challenge', '滑块'))
         if not hit:
@@ -152,7 +152,11 @@ def difficulty(s, extreme):
         if box is None:
             return
         s.tick.swipe([(box[0] + box[2] // 2, box[1] + box[3] // 2), (83, 289)], duration=300)
-        yield from s.sleep(800)
+        swiped_at = now(s.tick)
+        yield CONTINUE
+        left_to_settle = 800 - (now(s.tick) - swiped_at)
+        if left_to_settle > 0 and (yield from stable(s, level_one, left_to_settle)) is not None:
+            return
 
 
 # ── 任务处理器 ─────────────────────────────────────────────────

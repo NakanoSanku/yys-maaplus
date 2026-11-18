@@ -9,7 +9,11 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { ExternalLink, Send } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import type { NotificationChanges, NotificationSettings, PushProvider } from '../api/types';
+import { useBreakpoint } from '../hooks/useBreakpoint';
 import { formatActionableError } from '../utils/labels';
+
+type PushPreferences = Omit<NotificationChanges, 'token' | 'uid'>;
+type ProviderFields = Pick<NotificationChanges, 'token' | 'uid'>;
 
 const PROVIDER_OPTIONS = [
   { label: 'WxPusher', value: 'wxpusher' },
@@ -22,18 +26,19 @@ const PROVIDER_DOCS: Record<PushProvider, string> = {
 };
 
 export default function NotificationsTab() {
+  const { isPhone } = useBreakpoint();
   const [saved, setSaved] = useState<NotificationSettings | null>(null);
-  const [draft, setDraft] = useState<NotificationChanges | null>(null);
+  const [draft, setDraft] = useState<PushPreferences | null>(null);
   // Undefined keeps the saved token for the current provider. An empty string removes it.
-  const [token, setToken] = useState<string | undefined>();
+  const [credentials, setCredentials] = useState<Partial<Record<PushProvider, ProviderFields>>>({});
   const [busy, setBusy] = useState<'load' | 'save' | 'test' | null>('load');
   const [notice, setNotice] = useState<{ status: 'success' | 'error'; text: string } | null>(null);
 
   const applySaved = (next: NotificationSettings) => {
     const { enabled, provider, on_success, on_failure, uid } = next;
     setSaved(next);
-    setDraft({ enabled, provider, on_success, on_failure, uid });
-    setToken(undefined);
+    setDraft({ enabled, provider, on_success, on_failure });
+    setCredentials({ [provider]: { uid } });
   };
 
   const load = useCallback(async () => {
@@ -65,18 +70,30 @@ export default function NotificationsTab() {
 
   const wxpusher = draft.provider === 'wxpusher';
   const tokenLabel = wxpusher ? 'WxPusher AppToken' : 'pushplus Token';
+  const { uid = '', token } = credentials[draft.provider] ?? {};
   const sameProvider = draft.provider === saved.provider;
   const usesSavedToken = sameProvider && saved.has_token;
   const hasToken = token === undefined ? usesSavedToken : Boolean(token.trim());
-  const ready = hasToken && (!wxpusher || Boolean(draft.uid.trim()));
+  const ready = hasToken && (!wxpusher || Boolean(uid.trim()));
   const dirty = !sameProvider || token !== undefined || draft.enabled !== saved.enabled
-    || draft.uid.trim() !== saved.uid || draft.on_success !== saved.on_success || draft.on_failure !== saved.on_failure;
+    || uid.trim() !== saved.uid || draft.on_success !== saved.on_success || draft.on_failure !== saved.on_failure;
   const invalidReason = draft.enabled && !ready
     ? '启用前需要填写当前服务的接收凭据。'
     : draft.enabled && !draft.on_success && !draft.on_failure ? '请选择至少一种任务结果。' : '';
 
-  const update = (changes: Partial<NotificationChanges>) => {
+  const actionHint = invalidReason || (dirty && ready ? '保存后可用当前凭据发送测试消息。' : '');
+
+  const update = (changes: Partial<PushPreferences>) => {
     setDraft({ ...draft, ...changes });
+    setNotice(null);
+  };
+
+  const updateCredentials = (changes: Partial<ProviderFields>) => {
+    const { provider } = draft;
+    setCredentials((previous) => ({
+      ...previous,
+      [provider]: { uid: '', ...previous[provider], ...changes },
+    }));
     setNotice(null);
   };
 
@@ -86,7 +103,7 @@ export default function NotificationsTab() {
     setNotice(null);
     try {
       applySaved(await consoleApi.saveNotificationSettings({
-        ...draft, uid: draft.uid.trim(), token: token?.trim(),
+        ...draft, uid: uid.trim(), token: token?.trim(),
       }));
       setNotice({ status: 'success', text: '推送设置已保存' });
     } catch (error) {
@@ -119,26 +136,26 @@ export default function NotificationsTab() {
             variant={saved.enabled ? 'success' : 'neutral'} />
         </div>
         <Selector label="推送服务" value={draft.provider} options={PROVIDER_OPTIONS} isDisabled={Boolean(busy)}
-          onChange={(value) => {
-            const provider = value as PushProvider;
-            update({ provider, uid: provider === saved.provider ? saved.uid : '' });
-            setToken(undefined);
-          }} />
+          width={isPhone ? '100%' : undefined} presentation={isPhone ? 'bottom-sheet' : undefined}
+          renderOption={isPhone ? (option) => (
+            <span className="phone-selector-option-label">{option.label ?? option.value}</span>
+          ) : undefined}
+          onChange={(value) => update({ provider: value as PushProvider })} />
         <div className="notification-credentials">
           <div className="console-col">
             <TextInput label={tokenLabel} type="password" autoComplete="off" isDisabled={Boolean(busy)}
               placeholder={usesSavedToken && token !== '' ? '留空保留已保存的 Token' : '粘贴推送服务提供的 Token'}
-              value={token ?? ''} onChange={(value) => { setToken(value || undefined); setNotice(null); }} />
+              value={token ?? ''} onChange={(value) => updateCredentials({ token: value || undefined })} />
             {usesSavedToken && (
               <div>
                 <Button label={token === '' ? '保留已保存的 Token' : '移除已保存的 Token'}
                   variant="ghost" size="sm" isDisabled={Boolean(busy)}
-                  onClick={() => { setToken(token === '' ? undefined : ''); setNotice(null); }} />
+                  onClick={() => updateCredentials({ token: token === '' ? undefined : '' })} />
               </div>
             )}
           </div>
           {wxpusher && <TextInput label="接收人 UID" autoComplete="off" placeholder="UID_…" isDisabled={Boolean(busy)}
-            value={draft.uid} onChange={(uid) => update({ uid })} />}
+            value={uid} onChange={(value) => updateCredentials({ uid: value })} />}
         </div>
         <a className="notification-doc-link" href={PROVIDER_DOCS[draft.provider]} target="_blank" rel="noreferrer">
           查看凭据获取方式 <ExternalLink size={13} aria-hidden="true" />
@@ -153,15 +170,17 @@ export default function NotificationsTab() {
               onChange={(on_failure) => update({ on_failure })} />
           </div>
         </div>
-        {invalidReason && <span className="console-muted" role="status">{invalidReason}</span>}
-        <div className="console-row">
-          <Button label="保存设置" variant="primary" isDisabled={Boolean(busy) || !dirty || !!invalidReason}
-            isLoading={busy === 'save'} onClick={() => void handleSave()} />
-          <Button label="发送测试消息" variant="secondary" icon={<Send size={16} />}
-            isDisabled={Boolean(busy) || dirty || !ready} isLoading={busy === 'test'} onClick={() => void handleTest()} />
+        <div className="notification-actions">
+          {notice ? <Banner status={notice.status} title={notice.text} collapsible={false} /> : (
+            actionHint && <span className="console-muted" role="status">{actionHint}</span>
+          )}
+          <div className="console-row notification-action-buttons">
+            <Button label="保存设置" variant="primary" isDisabled={Boolean(busy) || !dirty || !!invalidReason}
+              isLoading={busy === 'save'} onClick={() => void handleSave()} />
+            <Button label="发送测试消息" variant="secondary" icon={isPhone ? undefined : <Send size={16} />}
+              isDisabled={Boolean(busy) || dirty || !ready} isLoading={busy === 'test'} onClick={() => void handleTest()} />
+          </div>
         </div>
-        {!notice && dirty && ready && <span className="console-muted">保存后可用当前凭据发送测试消息。</span>}
-        {notice && <Banner status={notice.status} title={notice.text} collapsible={false} />}
       </div>
     </Card>
   );

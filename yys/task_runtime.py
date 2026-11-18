@@ -29,20 +29,23 @@ def _fixed_recognition_region(locator, image):
         padding = SINGLE_COLOR_SAMPLE_SIZE - 1 if params['samples'] <= 1 else 0
     else:
         return None
-    if locator.roi_offset != (0, 0, 0, 0):
+    if locator.roi_offset not in ((0, 0, 0, 0), [0, 0, 0, 0]):
         return None
     roi = locator.roi
     if not isinstance(roi, (list, tuple)) or len(roi) != 4 or any(type(v) is not int for v in roi):
         return None
+    if image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8:
+        return None
     x, y, width, height = roi
-    if (image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8
-            or x < 0 or y < 0 or width <= 0 or height <= 0
+    if not any(roi):
+        height, width = image.shape[:2]
+    if (x < 0 or y < 0 or width <= 0 or height <= 0
             or x + width > image.shape[1] or y + height > image.shape[0]):
         return None
     return x, y, width, height, padding
 
 
-def _recognition_snapshot(locator, image, region, name):
+def _recognition_snapshot(locator, image, region, name, digest):
     if type(locator) is JTemplateMatch:
         templates = tuple(locator.template) if isinstance(locator.template, list) else locator.template
         thresholds = tuple(locator.threshold) if isinstance(locator.threshold, list) else locator.threshold
@@ -54,10 +57,7 @@ def _recognition_snapshot(locator, image, region, name):
         config = locator.custom_recognition, dumps(locator.custom_recognition_param)
     else:
         return None
-    x, y, width, height, padding = region
-    # The first-color check may also read pixels beyond the template search region.
-    pixels = np.ascontiguousarray(image[y:y + height + padding, x:x + width + padding])
-    return name, image.shape, region, config, sha256(pixels).digest()
+    return name, image.shape, region, config, digest
 
 
 def _absolute_recognition_detail(detail, x, y):
@@ -97,7 +97,7 @@ def _absolute_recognition_detail(detail, x, y):
 
 
 class TaskRuntime(Runtime):
-    __slots__ = ('_recognizer', '_recognition_matches')
+    __slots__ = ('_recognizer', '_recognition_matches', '_observed_frame')
 
     def __init__(self, *, tasker, controller, resource, debug, trace, interaction=None):
         super().__init__(tasker=tasker, controller=controller, resource=resource,
@@ -105,6 +105,31 @@ class TaskRuntime(Runtime):
         # Borrow the bound tasker for recognition. Input and resource ownership stay here.
         self._recognizer = Runtime(tasker=tasker, controller=controller, resource=resource)
         self._recognition_matches = OrderedDict()
+        self._observed_frame = None
+
+    def observe_frame(self, image, task_name):
+        self.debug.observe(image, task_name)
+        previous = self._observed_frame
+        # A controller that republishes the same buffer still starts a fresh observation.
+        digest = (sha256(np.ascontiguousarray(image)).digest() if previous is not None and previous[0] is image
+                  else bytes.fromhex(self.debug.image_digest(image)))
+        self._observed_frame = (image, digest, {})
+
+    def _region_digest(self, image, region):
+        x, y, width, height, padding = region
+        # Include the first-color window, clipped to the actual screenshot.
+        bottom = min(y + height + padding, image.shape[0])
+        right = min(x + width + padding, image.shape[1])
+        observed = self._observed_frame
+        if observed is None or observed[0] is not image:
+            return sha256(np.ascontiguousarray(image[y:bottom, x:right])).digest()
+        if x == y == 0 and (bottom, right) == image.shape[:2]:
+            return observed[1]
+        digests = observed[2]
+        key = (x, y, right, bottom)
+        if key not in digests:
+            digests[key] = sha256(np.ascontiguousarray(image[y:bottom, x:right])).digest()
+        return digests[key]
 
     def _native_detail(self, locator, image, region):
         if region is not None:
@@ -125,7 +150,8 @@ class TaskRuntime(Runtime):
         name = locator_name(locator)
         detail = match_fixed_multi_color(image, locator, name)
         region = _fixed_recognition_region(locator, image) if name is not None and detail is None else None
-        snapshot = _recognition_snapshot(locator, image, region, name) if region is not None else None
+        snapshot = (_recognition_snapshot(locator, image, region, name, self._region_digest(image, region))
+                    if region is not None else None)
         if snapshot is not None:
             remembered = self._recognition_matches.pop(id(locator), None)
             if remembered is not None and remembered[0] == snapshot:

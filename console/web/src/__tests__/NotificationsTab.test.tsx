@@ -59,4 +59,33 @@ describe('设置 → 消息推送', () => {
     await screen.findByText('推送服务未受理（状态码 429）');
     expect(api.saveNotificationSettings).not.toHaveBeenCalled();
   });
+
+  it('preserves each provider draft while switching and saves the active credentials', async () => {
+    api.getNotificationSettings.mockResolvedValue(DEFAULT);
+    api.saveNotificationSettings.mockResolvedValue({ ...DEFAULT, provider: 'pushplus', has_token: true });
+    renderTab();
+    fireEvent.change(await screen.findByLabelText('WxPusher AppToken'), { target: { value: 'fixture-wx' } });
+    fireEvent.change(screen.getByLabelText('接收人 UID'), { target: { value: 'UID_fixture' } });
+
+    async function choose(name: string) {
+      fireEvent.click(screen.getByRole('combobox', { name: '推送服务' }));
+      fireEvent.click(await screen.findByRole('option', { name }));
+    }
+
+    await choose('pushplus（推送加）');
+    expect(screen.getByLabelText('pushplus Token')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('pushplus Token'), { target: { value: 'fixture-plus' } });
+    await choose('WxPusher');
+    expect(screen.getByLabelText('WxPusher AppToken')).toHaveValue('fixture-wx');
+    expect(screen.getByLabelText('接收人 UID')).toHaveValue('UID_fixture');
+
+    await choose('pushplus（推送加）');
+    expect(screen.getByLabelText('pushplus Token')).toHaveValue('fixture-plus');
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    await screen.findByText('推送设置已保存');
+    expect(api.saveNotificationSettings).toHaveBeenCalledExactlyOnceWith({
+      enabled: false, provider: 'pushplus', token: 'fixture-plus', uid: '', on_success: true, on_failure: true,
+    });
+    expect(screen.getByLabelText('pushplus Token')).toHaveValue('');
+  });
 });

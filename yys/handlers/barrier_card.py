@@ -1,13 +1,15 @@
 """Place the highest-star card in the selected inventory category with public fostering."""
 from dataclasses import dataclass, replace
+from operator import eq
 import re
 
 from maaplus import CONTINUE
 from .common import Handler, HandlerRun, Status, navigate
+from ..decisions import steady_box
 from ..navigation import Scene
 from ..persistence import Journal
 from ..settings import BARRIER_CARD_TYPES
-from ..steps import now, require_transition
+from ..steps import boxes, now, require_transition
 from ..ui import click, locator
 
 
@@ -110,12 +112,12 @@ def card_slot(tick):
     return None
 
 
-def wait_stable(s, read, label, timeout=5_000):
+def wait_stable(s, read, label, timeout=5_000, *, agrees=eq):
     started = now(s.tick)
     previous = None
     while now(s.tick) - started <= timeout:
         value = read(s.tick)
-        if value is not None and value == previous:
+        if value is not None and previous is not None and agrees(previous, value):
             return value
         previous = value
         yield CONTINUE
@@ -156,13 +158,14 @@ class BarrierCardHandler(Handler):
 
     def choose_card(self, s, run):
         for card_type in self.settings.card_types:
-            choice = yield from self.find_card(s, card_type)
+            first_item = '首项太鼓' if card_type == '太鼓' else '首项名称'
+            choice = yield from self.find_card(s, card_type, first_item)
             if choice is None:
                 continue
             run.card = choice
-            first_item = '首项太鼓' if card_type == '太鼓' else '首项名称'
             yield from require_transition(s, CARDS, first_item, lambda tick: (
-                card_slot(tick) == 'preview' and read_card(tick, '卡槽', card_type) == choice), timeout=4_000)
+                card_slot(tick) == 'preview' and read_card(tick, '卡槽', card_type) == choice),
+                timeout=4_000, first_target_stable=True)
             self.explain(s, f'已核对库存首张{choice.describe()}')
             return self.verify_public
 
@@ -170,7 +173,7 @@ class BarrierCardHandler(Handler):
         yield from navigate(s, self.navigator, Scene.COURTYARD)
         return self.finish(Status.SKIPPED, f'所选卡种均无库存（{"、".join(missing)}）', missing_card_types=missing)
 
-    def find_card(self, s, card_type):
+    def find_card(self, s, card_type, first_item):
         filter_selected = '已筛' + card_type
         if seen(s.tick, CARDS, '卡种菜单') or not seen(s.tick, CARDS, filter_selected):
             yield from require_transition(s, CARDS, '打开卡种', lambda tick: seen(tick, CARDS, '卡种菜单'),
@@ -202,9 +205,12 @@ class BarrierCardHandler(Handler):
         def first(tick):
             if not (seen(tick, CARDS, '星级降序') and seen(tick, CARDS, filter_selected)):
                 return None
-            return read_card(tick, '首项', card_type)
+            card = read_card(tick, '首项', card_type)
+            return (card, boxes(tick.match(locator(CARDS, first_item)))) if card else None
 
-        return (yield from wait_stable(s, first, f'{card_type}库存首项'))
+        card, _ = yield from wait_stable(s, first, f'{card_type}库存首项', agrees=lambda previous, current: (
+            previous[0] == current[0] and steady_box(previous[1], current[1]) is not None))
+        return card
 
     def verify_public(self, s, run):
         yield from require_transition(s, CARDS, '公开选项', is_public, timeout=4_000)

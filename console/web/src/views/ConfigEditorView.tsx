@@ -9,6 +9,7 @@ import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { RefreshCw } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import type { ConfigView, Device, SafetyWarning } from '../api/types';
 import { useBreakpoint } from '../hooks/useBreakpoint';
@@ -16,6 +17,7 @@ import { formatActionableError } from '../utils/labels';
 
 export interface ConfigEditorViewProps {
   devices: Device[];
+  selectedDeviceId?: string;
   barrierCardTypes?: string[];
   canAdmin?: boolean;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -67,20 +69,21 @@ function boolVal(obj: Record<string, unknown> | undefined, key: string, fallback
 }
 
 const BATTLE_SECTIONS = [
-  { value: 'solo', label: '单人御魂/觉醒' },
+  { value: 'solo', label: '单人副本' },
   { value: 'sougenbi', label: '业原火' },
   { value: 'spirit', label: '御灵' },
   { value: 'awakening', label: '觉醒' },
   { value: 'guild', label: '寮突破' },
   { value: 'exploration', label: '探索' },
-  { value: 'team', label: '组队' },
-  { value: 'digui', label: '地鬼' },
-  { value: 'secret', label: '秘闻' },
+  { value: 'team', label: '组队战斗' },
+  { value: 'digui', label: '地域鬼王' },
+  { value: 'secret', label: '秘闻副本' },
   { value: 'qiling', label: '契灵' },
 ];
 
 export function ConfigEditorView({
   devices,
+  selectedDeviceId,
   barrierCardTypes,
   canAdmin = true,
   onNotify,
@@ -88,7 +91,10 @@ export function ConfigEditorView({
   const { isPhone } = useBreakpoint();
   const [section, setSection] = useState<ConfigSection>('barrier');
   const [battleTask, setBattleTask] = useState(BATTLE_SECTIONS[0].value);
-  const [targetValue, setTargetValue] = useState('default');
+  const [targetValue, setTargetValue] = useState(() => {
+    const device = isPhone ? devices.find(({ id }) => id === selectedDeviceId) : undefined;
+    return device && device.config_file !== 'config.toml' ? `dev:${device.id}` : 'default';
+  });
   const [modeTab, setModeTab] = useState('form');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -252,7 +258,9 @@ export function ConfigEditorView({
         {isPhone ? (
           <div className="config-battle-count">
             <Selector label="战斗任务" size="sm" options={BATTLE_SECTIONS} value={battleTask}
-              onChange={setBattleTask} />
+              onChange={setBattleTask} presentation="bottom-sheet" hasSearch
+              searchPlaceholder="搜索战斗任务" emptySearchText="没有匹配的战斗任务"
+              renderOption={(option) => <span className="phone-selector-option-label">{option.label}</span>} />
             <NumberInput key={battleTask} isDisabled={readOnly} label="默认次数" units="次"
               controlClassName="config-battle-count-input"
               value={numVal(draft[battleTask], 'times', 0)} min={0} isIntegerOnly
@@ -289,12 +297,20 @@ export function ConfigEditorView({
               options={targetOptions}
               value={targetValue}
               onChange={setTargetValue}
+              presentation={isPhone ? 'bottom-sheet' : undefined}
+              hasSearch={isPhone && targetOptions.length > 3}
+              searchPlaceholder="搜索设备或配置文件"
+              emptySearchText="没有匹配的配置文件"
+              renderOption={isPhone ? (option) => <span className="phone-selector-option-label">{option.label}</span> : undefined}
             />
           </div>
           <Button
             label="重新加载"
             size="sm"
             variant="secondary"
+            icon={isPhone ? <RefreshCw size={16} /> : undefined}
+            isIconOnly={isPhone}
+            className={isPhone ? 'touch-target-btn' : undefined}
             isLoading={loading}
             onClick={() => void loadConfig(targetValue)}
           />

@@ -139,17 +139,11 @@ def press(s, group, key, timeout=30_000):
 
 def settle(s, group, keys, page, timeout=30_000):
     started = now(s.tick)
-    while True:
-        handled = False
-        for key in keys:
-            if click(s.tick, group, key):
-                handled = True
-                break
-        if handled:
-            yield CONTINUE
-            continue
-        if page(s.tick):
+    page_seen = False
+    while now(s.tick) - started <= timeout:
+        ready = not any(click(s.tick, group, key) for key in keys) and page(s.tick)
+        if ready and page_seen:
             return
-        if now(s.tick) - started > timeout:
-            raise TimeoutError('Reward did not return to a recognized page')
+        page_seen = ready
         yield CONTINUE
+    raise TimeoutError('Reward did not return to a recognized page')

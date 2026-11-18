@@ -88,6 +88,7 @@ import { QueuePanel } from '../components/QueuePanel';
 import { DEFAULT_UI_CONFIG } from '../guide/defaults';
 import { useBreakpoint } from '../hooks/useBreakpoint';
 import { encodeQrMatrix, renderQrPathD } from '../utils/qrSvg';
+import { DevicesDiscoveryView } from '../views/DevicesDiscoveryView';
 import { StrictMode } from 'react';
 
 function makeDevice(id: string, name: string, safeMode = false) {
@@ -379,6 +380,36 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(trigger).toHaveTextContent('关于');
   });
 
+  it('shows phone device status and opens scanning from the device list', async () => {
+    installViewportMock(320);
+    const devices = [
+      { ...makeDevice('d1', '主号'), pending_count: 2 },
+      { ...makeDevice('d2', '备用'), enabled: false },
+    ];
+    const props = { devices, onRefresh: vi.fn(), onNotify: vi.fn(), onOpenWorkspace: vi.fn() };
+    mocks.discoverDevices.mockResolvedValue({ groups: [] });
+    const view = (canAdmin: boolean) => (
+      <Theme theme={themes[defaultThemeSlug]} mode="light">
+        <DevicesDiscoveryView {...props} canAdmin={canAdmin} />
+      </Theme>
+    );
+    const { rerender } = render(view(true));
+    expect(screen.getByRole('article', { name: '主号' })).toHaveTextContent('待执行 2 项');
+    expect(screen.getByRole('article', { name: '备用' })).toHaveTextContent('已停用');
+
+    fireEvent.click(screen.getByRole('button', { name: '扫描设备' }));
+    const scan = within(await screen.findByRole('dialog', { name: '发现设备' }));
+    expect(await scan.findByText(/未发现在线设备/)).toBeInTheDocument();
+    expect(mocks.discoverDevices).toHaveBeenCalledExactlyOnceWith('adb');
+
+    rerender(view(false));
+    expect(screen.queryByRole('dialog', { name: '发现设备' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '扫描设备' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '管理 备用' })).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('article', { name: '备用' })).getByRole('button', { name: '进入工作台' }));
+    expect(props.onOpenWorkspace).toHaveBeenCalledExactlyOnceWith('d2');
+  });
+
   it('describes each mobile device status before selecting a different device', async () => {
     installViewportMock(320);
     const active = makeDevice('d1', '当前设备');
@@ -404,6 +435,51 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(sheet.getByRole('option', { name: /已配置设备/ })).toHaveTextContent('已停用');
     fireEvent.click(needsReview);
     expect(choose).toHaveBeenCalledExactlyOnceWith('d2');
+  });
+
+  it('distinguishes same-named devices and updates their progress while the picker is open', async () => {
+    installViewportMock(320);
+    const name = '每日主队长设备名称';
+    const first = makeDevice('d1', name);
+    const task: QueueItem = {
+      id: 'spirit-live', task: 'spirit', task_name: '御灵', status: 'paused', completed: 5, progress_target: 8,
+      times: 8, options: {}, result: null, error: '', report_path: '', created_at: '', started_at: '',
+      finished_at: '', schedule_id: '', attempt_id: 'current-attempt',
+    };
+    const second = {
+      ...makeDevice('d2', name), serial: '127.0.0.1:16416', pending_count: 1,
+      worker: { ...makeDevice('d2', name).worker, state: 'paused' as const, current_item: task },
+    };
+    const alias = makeDevice('d3', name);
+    mocks.snapshot.mockResolvedValue({ tasks: SAMPLE_TASKS, devices: [first, second, alias], presets: [],
+      schedules: EMPTY_SCHEDULES, queues: { d1: [], d2: [task], d3: [] } });
+    render(<App />);
+
+    const controls = await screen.findByTestId('controls-bar');
+    const trigger = within(controls).getByRole('combobox', { name: '切换设备' });
+    expect(trigger).toHaveTextContent('d1 · 每日主队长设备名称');
+    const events = mocks.connect.mock.calls.at(-1)?.[0];
+    expect(events).toBeDefined();
+    act(() => events?.onStatusChange(true));
+    fireEvent.click(trigger);
+    const picker = within(await screen.findByRole('listbox', { name: '切换设备' }));
+    expect(picker.getByRole('option', { name: /d3/ })).toHaveTextContent(name);
+    const other = () => picker.getByRole('option', { name: /127\.0\.0\.1:16416/ });
+    expect(other()).toHaveTextContent('御灵');
+    expect(other()).toHaveTextContent('5 / 8 次');
+    expect(other()).toHaveTextContent('待执行 1 项');
+
+    const updated = { ...task, completed: 6 };
+    act(() => {
+      events?.onEvent({ type: 'device_state', ...second.worker, current_item: updated });
+      events?.onEvent({ type: 'queue_updated', device_id: 'd2', items: [updated] });
+    });
+    expect(other()).toHaveTextContent('6 / 8 次');
+    expect(other()).not.toHaveTextContent('待执行');
+    fireEvent.click(other());
+    expect(trigger).toHaveTextContent('127.0.0.1:16416');
+    expect(controls).toHaveTextContent('6 / 8 次');
+    expect(within(controls).getByRole('button', { name: '继续' })).toBeInTheDocument();
   });
 
   it('keeps the selected device busy while another device finishes its start request', async () => {
@@ -491,7 +567,15 @@ describe('Mobile layout and LAN pairing flows', () => {
     fireEvent.click(refreshToggle);
     fireEvent.click(screen.getByRole('button', { name: '全屏查看' }));
     const fullscreen = within(await screen.findByTestId('screenshot-fullscreen-dialog'));
-    expect(fullscreen.getByRole('img', { name: /全屏游戏画面/ }).getAttribute('src')).not.toContain('preview=true');
+    const fullImage = fullscreen.getByRole('img', { name: /全屏游戏画面/ });
+    expect(fullImage.getAttribute('src')).not.toContain('preview=true');
+    Object.defineProperties(fullImage, { naturalWidth: { value: 1280 }, naturalHeight: { value: 720 } });
+    fireEvent.load(fullImage);
+    fireEvent.click(fullscreen.getByRole('button', { name: '原始尺寸' }));
+    expect(fullscreen.getByRole('region', { name: '可滚动的原尺寸画面' })).toContainElement(fullImage);
+    expect(fullImage).toHaveStyle({ width: '1280px', height: '720px' });
+    fireEvent.click(fullscreen.getByRole('button', { name: '适应屏幕' }));
+    expect(fullImage.style.width).toBe('');
     expect(screenshotCard.queryByRole('img', { name: /当前游戏画面/, hidden: true })).not.toBeInTheDocument();
     const fullscreenToggle = fullscreen.getByRole('switch', { name: '每 5 秒刷新' });
     expect(fullscreenToggle).toBeChecked();

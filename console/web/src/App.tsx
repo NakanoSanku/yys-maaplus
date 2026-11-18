@@ -1034,6 +1034,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
               >
                 <LazySettingsView
                   devices={devices}
+                  selectedDeviceId={selectedDevice?.id}
                   tasks={tasks}
                   uiConfig={uiConfig}
                   wsConnected={wsConnected}

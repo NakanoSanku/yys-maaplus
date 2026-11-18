@@ -129,7 +129,9 @@ describe('VirtualizedLogPane', () => {
     const base = makeEntries(100)[99];
     const entries = [
       { ...base, seq: 1, run_id: 'old', message: '同任务上次的错误' },
-      { ...base, seq: 2, run_id: 'chosen', message: '本次结算超时', fields: { traceback: 'diagnostic stack' } },
+      { ...base, seq: 2, run_id: 'chosen', message: '本次结算超时', fields: {
+        traceback: 'diagnostic stack', report_path: 'D:\\runs\\chosen\\failures\\本次故障\\summary.md',
+      } },
       { ...base, seq: 3, run_id: 'chosen', level: 'INFO', message: '开始挑战' },
     ];
     render(<Theme theme={themes[defaultThemeSlug]} mode="light">
@@ -138,12 +140,62 @@ describe('VirtualizedLogPane', () => {
     expect(screen.getByText('1 / 2 条')).toBeInTheDocument();
     expect(screen.queryByText('同任务上次的错误')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /本次结算超时/ }));
-    expect(within(screen.getByTestId('log-viewport')).getByRole('region', { name: '日志详情' })).toBeInTheDocument();
+    const detail = within(within(screen.getByTestId('log-viewport')).getByRole('region', { name: '日志详情' }));
+    expect(detail.queryByRole('img')).not.toBeInTheDocument();
+    fireEvent.click(detail.getByRole('button', { name: '查看故障截图' }));
+    const screenshot = detail.getByRole('img', { name: '故障截图' });
+    const image = new URL(screenshot.getAttribute('src')!, 'http://localhost');
+    expect(image.pathname).toBe('/api/devices/dev1/logs/failure-image');
+    expect(image.searchParams.get('run_id')).toBe('chosen');
+    expect(image.searchParams.get('report_id')).toBe('本次故障');
+    expect(detail.getByRole('link', { name: '查看原图' })).toHaveAttribute('href', screenshot.getAttribute('src'));
+    fireEvent.error(screenshot);
+    expect(detail.getByText('故障截图暂不可用')).toHaveAttribute('role', 'status');
     fireEvent.click(screen.getByRole('button', { name: '日志操作' }));
     const download = new URL(screen.getByRole('link', { name: '下载' }).getAttribute('href')!, 'http://localhost');
     expect(download.searchParams.get('run_id')).toBe('chosen');
     expect(download.searchParams.get('task')).toBe('solo');
     fireEvent.click(screen.getByRole('button', { name: '查看全部运行' }));
     expect(screen.getByText('同任务上次的错误')).toBeInTheDocument();
+  });
+
+  it('keeps phone history paged and leaves open details in place when live logs arrive', () => {
+    const history = (count: number) => (
+      <Theme theme={themes[defaultThemeSlug]} mode="light">
+        <VirtualizedLogPane deviceId="dev1" entries={makeEntries(count)} isPhone />
+      </Theme>
+    );
+    const { rerender } = render(history(485));
+    const page = () => screen.getAllByTestId('mobile-log-row');
+    expect(page()).toHaveLength(200);
+    expect(page()[0]).toHaveTextContent('Normal tick line 286');
+
+    fireEvent.click(screen.getByRole('button', { name: '更早日志' }));
+    expect(page()).toHaveLength(200);
+    expect(page()[0]).toHaveTextContent('Normal tick line 86');
+    fireEvent.click(screen.getByRole('button', { name: '更早日志' }));
+    expect(page()).toHaveLength(85);
+    expect(screen.getByRole('button', { name: '更早日志' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '较新日志' }));
+    expect(page()[0]).toHaveTextContent('Normal tick line 86');
+    fireEvent.click(screen.getByRole('button', { name: '回到最新' }));
+    expect(page()[0]).toHaveTextContent('Normal tick line 286');
+
+    fireEvent.click(screen.getByRole('button', { name: /ERR_TOKEN_300 failed/ }));
+    rerender(history(965));
+    expect(page()).toHaveLength(200);
+    expect(page()[0]).toHaveTextContent('Normal tick line 286');
+    expect(within(screen.getByRole('region', { name: '日志详情' })).getByText('ERR_TOKEN_300 failed')).toBeInTheDocument();
+    const newer = screen.getByRole('button', { name: '较新日志' });
+    fireEvent.click(newer);
+    expect(page()[0]).toHaveTextContent('Normal tick line 486');
+    fireEvent.click(newer);
+    fireEvent.click(newer);
+    expect(page()).toHaveLength(80);
+    expect(page()[0]).toHaveTextContent('Normal tick line 886');
+    fireEvent.click(screen.getByRole('button', { name: '回到最新' }));
+    expect(page()).toHaveLength(200);
+    expect(page().at(-1)).toHaveTextContent('Normal tick line 965');
+    expect(screen.queryByRole('region', { name: '日志详情' })).not.toBeInTheDocument();
   });
 });

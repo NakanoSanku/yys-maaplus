@@ -94,6 +94,15 @@ it('shows schedules for the current phone device and preselects it for new rules
   expect(screen.queryByRole('button', { name: '编辑 主机邮箱' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('radio', { name: '全部设备 2' }));
   expect(screen.getByRole('button', { name: '编辑 主机邮箱' })).toBeInTheDocument();
+  const search = screen.getByRole('textbox', { name: '搜索计划' });
+  fireEvent.change(search, { target: { value: '主机' } });
+  expect(screen.getByText('找到 1 条')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '编辑 备用机邮箱' })).not.toBeInTheDocument();
+  fireEvent.change(search, { target: { value: '领取邮箱' } });
+  expect(screen.getByText('找到 2 条')).toBeInTheDocument();
+  fireEvent.change(search, { target: { value: '找不到的计划' } });
+  expect(screen.getByText('没有匹配的计划')).toBeInTheDocument();
+  fireEvent.change(search, { target: { value: '' } });
   fireEvent.click(screen.getByRole('radio', { name: '当前设备 1' }));
   expect(screen.queryByRole('button', { name: '编辑 主机邮箱' })).not.toBeInTheDocument();
 
@@ -102,6 +111,39 @@ it('shows schedules for the current phone device and preselects it for new rules
   expect(dialog.getByRole('combobox', { name: '执行设备' })).toHaveTextContent('备用机');
   fireEvent.click(dialog.getByRole('button', { name: '保存计划' }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ device_id: 'd2' })));
+});
+
+it.each([
+  { type: 'task', label: '任务', query: '结界', name: '结界寄养', key: 'foster' },
+  { type: 'preset', label: '方案', query: '晚间', name: '晚间清理', key: 'evening' },
+])('filters the phone $type picker and saves the selected content', async ({ type, label, query, name, key }) => {
+  const matchMedia = window.matchMedia.bind(window);
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    ...matchMedia(media),
+    matches: media === '(max-width: 767px)' || media === '(max-width: 1023px)',
+  }));
+  const presets = [
+    { id: 'morning', name: '晨间例行', created_at: '', items: [{ task: 'mail' }] },
+    { id: 'evening', name: '晚间清理', created_at: '', items: [{ task: 'foster' }] },
+  ];
+  render(wrap(<SchedulesView {...props} presets={presets}
+    tasks={[...tasks, { ...tasks[0], key: 'foster', name: '结界寄养' }]} />));
+  fireEvent.click(screen.getByRole('button', { name: '新建计划' }));
+  const dialog = within(screen.getByTestId('schedule-dialog'));
+  if (type === 'preset') fireEvent.click(dialog.getByRole('radio', { name: '组合方案' }));
+  fireEvent.click(dialog.getByRole('button', { name: new RegExp(`^选择${label}`) }));
+
+  const search = await screen.findByPlaceholderText(`搜索${label}名称`);
+  fireEvent.change(search, { target: { value: '没有此内容' } });
+  expect(screen.getByText(`没有匹配的${label}`)).toBeInTheDocument();
+  fireEvent.change(search, { target: { value: query } });
+  const list = within(screen.getByRole('listbox', { name: `选择${label}` }));
+  expect(list.getAllByRole('option')).toHaveLength(1);
+  fireEvent.click(list.getByRole('option', { name }));
+  fireEvent.click(dialog.getByRole('button', { name: '保存计划' }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    target_type: type, target_key: key,
+  })));
 });
 
 it('does not erase unsaved foster choices when device progress or a fresh snapshot arrives', async () => {

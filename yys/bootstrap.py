@@ -361,6 +361,7 @@ def _build_app(settings, *, serial=None, debug_images='on_failure', trace=None,
         controller, address, adb_path = (connection_loader or connect_device)(settings, serial=serial)
         settings = resolve_package(settings, address, adb_path)
         debug = create_task_debug(trace, debug_images)
+        observe = debug.observe if isinstance(debug, FailureFrames) else None
         tasker = Tasker()
         resource = (resource_loader or load_resource)()
         navigator, interaction = create_navigator(settings), create_interaction()
@@ -369,11 +370,12 @@ def _build_app(settings, *, serial=None, debug_images='on_failure', trace=None,
                 raise RuntimeError('无法将资源和模拟器绑定到 MaaFramework')
             runtime = TaskRuntime(tasker=tasker, controller=controller, resource=resource,
                                   interaction=interaction, debug=debug, trace=trace)
+            observe = runtime.observe_frame
             app = App.from_runtime(runtime, navigator=navigator, trace=trace)
         else:
             app = App.from_maa(tasker=tasker, controller=controller, resource=resource,
                                navigator=navigator, interaction=interaction, trace=trace, debug=debug)
-        check_resolution = partial(resolution_guard, observe=debug.observe) if isinstance(debug, FailureFrames) else resolution_guard
+        check_resolution = partial(resolution_guard, observe=observe) if observe is not None else resolution_guard
         app.guard('截图尺寸', check_resolution, priority=2000, max_consecutive=1)
         register_guards(app, settings)
         return app, address, adb_path

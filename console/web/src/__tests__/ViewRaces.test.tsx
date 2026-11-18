@@ -56,11 +56,12 @@ describe('view request races', () => {
         solo: { times: 3 }, qiling: { times: 2 } },
     });
     mocks.saveConfig.mockResolvedValue({ saved: true, requires_confirmation: false, warnings: [] });
-    render(wrap(<ConfigEditorView devices={[device]} onNotify={vi.fn()} />));
+    render(wrap(<ConfigEditorView devices={[device]} selectedDeviceId={device.id} onNotify={vi.fn()} />));
 
     fireEvent.change(await screen.findByRole('combobox', { name: '选卡策略' }), {
       target: { value: 'taiko_only' },
     });
+    expect(mocks.getConfig).toHaveBeenCalledExactlyOnceWith({ device_id: 'd1' });
     fireEvent.click(screen.getByRole('button', { name: '战斗与悬赏' }));
     fireEvent.change(screen.getByRole('combobox', { name: '个人突破策略' }), {
       target: { value: 'off' },
@@ -84,7 +85,7 @@ describe('view request races', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
     await waitFor(() => expect(mocks.saveConfig).toHaveBeenCalledWith({
-      config_file: 'config.toml',
+      device_id: 'd1',
       patch: { foster: { strategy: 'taiko_only' }, personal: { strategy: 'off' },
         solo: { times: 5 }, qiling: { times: 6 } },
       confirmed: false,

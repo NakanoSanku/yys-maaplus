@@ -5,7 +5,7 @@ from enum import auto, Enum
 from maaplus import CONTINUE, DONE, NavigationState
 from .. import decisions as search
 from ..logic import explain
-from ..navigation import Scene
+from ..navigation import Scene, scene_is
 from ..steps import (
     EXPLORATION_PRESET_ENTRY,
     fight,
@@ -386,7 +386,7 @@ class GluttonFeed:
 # Exploration search execution; preserves the 2026-11-13 retry/stability policy.
 
 def step(tick, run, settings, navigator):
-    if navigator.detect(tick) is not Scene.EXPLORE_MAP:
+    if not scene_is(navigator, Scene.EXPLORE_MAP, tick):
         run.stable_since = None
         return CONTINUE
     if settings.stop_when_tickets_full and any_hit(tick, 'raid_ticket_full_dialog', ('突破满票', '结界挑战券满')):
@@ -501,7 +501,7 @@ class ExplorationHandler:
             raise TimeoutError(f'Exploration {run.phase.name} timed out; inspect screen before continuing')
         if (self.settings.preset_enabled and run.phase in (Phase.LOCK, Phase.SEARCH)
                 and run.suspended_seconds_at_preset != tick.context.excluded_seconds
-                and self.navigator.detect(tick) is Scene.EXPLORE_MAP):
+                and scene_is(self.navigator, Scene.EXPLORE_MAP, tick)):
             tick.state.pop('preset_application', None)
             run.enter(Phase.PRESET, tick)
         if run.phase in (Phase.BATTLE, Phase.RESULT):
@@ -540,7 +540,7 @@ class ExplorationHandler:
         return CONTINUE
 
     def _lock(self, tick, run):
-        if self.navigator.detect(tick) is not Scene.EXPLORE_MAP:
+        if not scene_is(self.navigator, Scene.EXPLORE_MAP, tick):
             return CONTINUE
         if self.settings.fodder != 'off' and tick.match(locator('explore_rotation', '未开启自动轮换')):
             if run.fodder is None or run.fodder.result is not FodderResult.EXHAUSTED:
@@ -563,7 +563,7 @@ class ExplorationHandler:
         return step(tick, run, self.settings, self.navigator)
 
     def _battle(self, tick, run, *, expired=False):
-        if not run.progress.entered and self.navigator.detect(tick) is not Scene.EXPLORE_MAP:
+        if not run.progress.entered and not scene_is(self.navigator, Scene.EXPLORE_MAP, tick):
             run.progress.entered = True
             run.misses = 0
         if run.progress.entered:

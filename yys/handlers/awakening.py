@@ -1,4 +1,5 @@
 """觉醒副本层数选择。"""
+from ..decisions import steady_box
 from ..steps import wait_for
 from ..ui import GROUPS
 from ..ui.screens.awakening.awakening_challenge import AwakeningChallengeUI
@@ -19,8 +20,24 @@ def floor_box(tick, label):
 
 def selected_floor(tick, label):
     row = floor_box(tick, label)
+    if row is None:
+        return False
     band = tick.match(AwakeningChallengeUI.选中层数色带).box
-    return bool(row and band and abs(row[1] + row[3] / 2 - band[1] - band[3] / 2) <= 18)
+    return bool(band and abs(row[1] + row[3] / 2 - band[1] - band[3] / 2) <= 18)
+
+
+def wait_for_scrolled_floor(session, label, page, timeout):
+    previous = ()
+
+    def settled(tick):
+        nonlocal previous
+        row = floor_box(tick, label) if tick.match(page) else None
+        current = (row,) if row else ()
+        target = steady_box(previous, current)
+        previous = current
+        return target is not None
+
+    return (yield from wait_for(session, settled, timeout))
 
 
 class AwakeningHandler(BattleHandler):
@@ -31,16 +48,20 @@ class AwakeningHandler(BattleHandler):
         yield from session.wait(page)
         if selected_floor(session.tick, label):
             return
-        data = GROUPS['觉醒副本'].DATA
-        swipe = data['层数列表下拉' if settings.difficulty <= 6 else '层数列表上拉']
-        for _ in range(2):
-            if floor_box(session.tick, label):
-                break
-            if not session.tick.swipe([tuple(swipe[:2]), tuple(swipe[2:4])], duration=swipe[4]):
-                raise RuntimeError('觉醒层数列表滑动失败')
-            yield
-            yield from session.sleep(1000)
-            yield from session.wait(page)
+        if floor_box(session.tick, label) is None:
+            data = GROUPS['觉醒副本'].DATA
+            swipe = data['层数列表下拉' if settings.difficulty <= 6 else '层数列表上拉']
+            for _ in range(2):
+                if not session.tick.swipe([tuple(swipe[:2]), tuple(swipe[2:4])], duration=swipe[4]):
+                    raise RuntimeError('觉醒层数列表滑动失败')
+                yield
+                if (yield from wait_for_scrolled_floor(session, label, page, 1000)):
+                    break
+                yield from session.wait(page)
+                if floor_box(session.tick, label) is not None:
+                    if not (yield from wait_for_scrolled_floor(session, label, page, 2500)):
+                        raise TimeoutError(f'觉醒列表「{label}」位置未稳定')
+                    break
         for _ in range(2):
             row = floor_box(session.tick, label)
             if row is None:
