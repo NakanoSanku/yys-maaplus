@@ -15,6 +15,8 @@ FIXTURES = ()
 class BattleReconnectDialogUI(UI):
     继续战斗 = JTemplateMatch(template=['游戏弹窗处理/继续战斗.png'], roi=(457, 259, 373, 106), threshold=[0.8])
     战斗断线 = JTemplateMatch(template=['游戏弹窗处理/战斗断线.png'], roi=(443, 256, 389, 110), threshold=[0.8])
+    战斗已结束 = JOCR(roi=(443, 277, 389, 43), expected=['^在您断线期间当前战斗已经'])
+    战斗已结束确认 = JOCR(roi=(571, 389, 138, 70), expected=['^确认$'])
 
 LOCATORS = BattleReconnectDialogUI.locators()
 
@@ -33,3 +35,5 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+FIXTURES += ('tests/fixtures/live/network_dialog/expected.json',)

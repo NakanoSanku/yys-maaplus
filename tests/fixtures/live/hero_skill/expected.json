@@ -1,0 +1,38 @@
+{
+  "hero_skill-164929_339227.png": {
+    "scene": null,
+    "review": "兵藏秘境第 2 关的队伍预设入口，比鬼兵演武低约 6 像素，使用同一预设图标。",
+    "locators": {
+      "hero_skill_challenge/队伍预设": {
+        "hit": true,
+        "box": [
+          906,
+          571,
+          39,
+          33
+        ]
+      }
+    },
+    "crop": [
+      898,
+      560,
+      62,
+      55
+    ]
+  },
+  "165238_524525.png": {
+    "scene": null,
+    "review": "兵藏秘境第二关实战胜利后选择局内祝福，游戏回执确认天下布武·刀降升至 Lv.2。",
+    "locators": {
+      "hero_skill_challenge/升级成功": {
+        "hit": true
+      }
+    },
+    "crop": [
+      448,
+      217,
+      408,
+      46
+    ]
+  }
+}

@@ -4,7 +4,9 @@ import random
 from dataclasses import dataclass, field
 from enum import auto, Enum
 from maaplus import CONTINUE, DONE
-from ..steps import now, region_box, withdraw, Withdrawal
+from ..logic import explain
+from ..navigation import Scene, navigate_six_paths, other_six_paths_lobby
+from ..steps import InputGate, now, region_box, withdraw_stable, Withdrawal
 from ..ui import any_hit, click, locator
 
 
@@ -114,12 +116,15 @@ def next_low_streak(low_streak):
 # ── 共用 ────────────────────────────────────────────────────────
 # Identical 六道 settlement/chest/prompt policies, with caller-owned recognition/input.
 
-def finish_rating(run, rating_ji):
+def finish_rating(run, rating_ji, tick=None):
     rating = settle(rating_ji, run.low_streak, already_low=run.round.low_recorded)
     run.settlements += 1
     run.low_streak = rating.low_streak
     run.stop_pending |= rating.stop
     run.completed += int(rating.counted)
+    if not rating.counted and tick is not None:
+        explain(tick, f'第 {run.settlements} 轮未获「极」评分，连续 {rating.low_streak} 轮',
+                level='WARNING', low_streak=rating.low_streak, settlements=run.settlements)
     run.reset_round()
 
 
@@ -128,9 +133,14 @@ def chest(tick, run, settings, hit, press, *, eligible=True):
         return False
     use = eligible and settings.double_chest and not run.round.abandoned
     press(tick, '双倍宝箱使用' if use else '双倍宝箱取消')
+    run.round.boss_entering = False
     run.round.boss_started = None
     run.round.boss_attempts = 0
     return True
+
+
+def in_battle(tick):
+    return any_hit(tick, 'battle', ('准备_检测在战斗场景', '自动战斗_战斗界面鬼火8'))
 
 
 # ── 运行状态 ────────────────────────────────────────────────────
@@ -157,6 +167,7 @@ class Round:
     skill_checked: bool = False
     midway_refresh: bool = False
     boss_attempts: int = 0
+    boss_entering: bool = False
     boss_started: float | None = None
     abandoned: bool = False       # 放弃试炼/放弃前行: double chest is cancelled
     low_recorded: bool = False
@@ -190,9 +201,12 @@ class Run:
     finish_reason: str = ''
     locks: dict = field(default_factory=lambda: {'small': False, 'elite': False, 'boss': False})
     round: Round = field(default_factory=Round)
+    gate: InputGate = field(default_factory=InputGate)
+    phase: str = 'RECOGNIZE_PAGE'
 
     def reset_round(self):
         self.round = Round()
+        self.gate.reset()
 
 
 # ── 各画面处理 ──────────────────────────────────────────────────
@@ -300,7 +314,7 @@ def settlement(tick, run):
     r.rating_ji = r.rating_ji or bool(hit(tick, '六道评分极'))
     if step(tick, success=('六道通关结算',), failure=(), intermediate=()) is not Outcome.SUCCESS:
         return False
-    finish_rating(run, r.rating_ji)
+    finish_rating(run, r.rating_ji, tick)
     return True
 
 
@@ -337,16 +351,23 @@ def reward(tick, run):
 def boss_timeout(tick, run, settings):
     """Auto.js: a boss battle running past the timeout is withdrawn and retried (max 2)."""
     r = run.round
+    if r.boss_entering and in_battle(tick):
+        r.boss_entering = False
+        r.boss_started = now(tick)
+        run.gate.reset()
     if not (settings.boss_timeout and r.boss_started is not None):
         return False
     if now(tick) - r.boss_started < settings.boss_timeout_ms:
         return False
     before = r.withdrawal
-    r.withdrawal = withdraw(tick, r.withdrawal)
+    r.withdrawal = withdraw_stable(tick, r.withdrawal, run.gate)
     if r.withdrawal is Withdrawal.RESULT:
         r.boss_attempts += 1
         r.boss_started = None
         r.withdrawal = Withdrawal.RETURN
+        run.gate.reset()
+        explain(tick, f'第 {run.settlements + 1} 轮首领战第 {r.boss_attempts} 次超时，已点击退出确认',
+                level='WARNING', attempts=r.boss_attempts)
     return r.withdrawal is not before
 
 
@@ -527,8 +548,9 @@ def boss(tick, run):
     if boss_action(r.level, r.boss_attempts) is BossAction.CHALLENGE:
         if lock(tick, run, 'boss', '首领阵容解锁', '首领阵容上锁'):
             return True
-        if (run.locks['boss'] or not hit(tick, '首领阵容解锁')) and press(tick, '首领挑战'):
-            r.boss_started = now(tick)
+        if (run.locks['boss'] or not hit(tick, '首领阵容解锁')) and hit(tick, '首领挑战'):
+            if run.gate.click(tick, GROUP, '首领挑战', limit=3):
+                r.boss_entering = True
             return True
         return False
     if r.level < BOSS_LEVEL and not r.level_verified:
@@ -563,9 +585,10 @@ def leave(tick):
 # ── 主循环 ──────────────────────────────────────────────────────
 
 class LiudaoHandler:
-    def __init__(self, spec, settings):
+    def __init__(self, spec, settings, navigator=None):
         self.spec = spec
         self.settings = settings
+        self.navigator = navigator
         self.last_run = None
 
     @property
@@ -579,6 +602,9 @@ class LiudaoHandler:
         run = tick.state['liudao']
         self.last_run = run
         if run.finishing:
+            run.phase = 'LEAVE'
+            if navigate_six_paths(tick, self.navigator, Scene.EXPLORE):
+                return self.progress(tick, False)
             left = leave(tick)
             if left is None:
                 return DONE
@@ -587,24 +613,33 @@ class LiudaoHandler:
             return self.finish(run, 'requested 极 clears reached')
         if run.stop_pending and run.round.opened is False and hit(tick, '攻略'):
             return self.finish(run, 'three low ratings in a row')
+        if self.navigator and other_six_paths_lobby(tick, Scene.LIUDAO):
+            run.phase = 'ENTRY'
+            navigate_six_paths(tick, self.navigator, Scene.LIUDAO)
+            return self.progress(tick, False)
         steps = (
-            lambda: overlays(tick, run, self.settings),
-            lambda: settlement(tick, run),
-            lambda: reward(tick, run),
-            lambda: boss_timeout(tick, run, self.settings),
-            lambda: entry(tick),
-            lambda: midway(tick, run) if run.stop_pending is False else False,
-            lambda: opening(tick, run) if run.stop_pending is False else False,
-            lambda: select_island(tick, run),
-            lambda: battle_island(tick, run),
-            lambda: rest_island(tick, run),
-            lambda: chaos_island(tick, run),
-            lambda: mystic_island(tick, run),
-            lambda: boss(tick, run),
+            ('OVERLAY', lambda: overlays(tick, run, self.settings)),
+            ('SETTLEMENT', lambda: settlement(tick, run)),
+            ('REWARD', lambda: reward(tick, run)),
+            ('BOSS_WITHDRAWAL', lambda: boss_timeout(tick, run, self.settings)),
+            ('ENTRY', lambda: self.navigator is None and entry(tick)),
+            ('MIDWAY', lambda: midway(tick, run) if run.stop_pending is False else False),
+            ('OPENING', lambda: opening(tick, run) if run.stop_pending is False else False),
+            ('SELECT_ISLAND', lambda: select_island(tick, run)),
+            ('BATTLE_ISLAND', lambda: battle_island(tick, run)),
+            ('REST_ISLAND', lambda: rest_island(tick, run)),
+            ('CHAOS_ISLAND', lambda: chaos_island(tick, run)),
+            ('MYSTIC_ISLAND', lambda: mystic_island(tick, run)),
+            ('BOSS', lambda: boss(tick, run)),
         )
-        for step in steps:
+        for phase, step in steps:
             if step():
+                run.phase = phase
                 return self.progress(tick, True)
+        if in_battle(tick):
+            run.phase = 'BOSS_BATTLE' if run.round.boss_started is not None else 'BATTLE'
+        elif navigate_six_paths(tick, self.navigator, Scene.LIUDAO):
+            run.phase = 'ENTRY'
         return self.progress(tick, False)
 
     def progress(self, tick, acted):

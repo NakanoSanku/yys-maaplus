@@ -13,6 +13,7 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Plus, Trash2 } from 'lucide-react';
 import { consoleApi } from '../api/client';
+import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } from '../components/BarrierCardPriorityField';
 import type {
   Device,
   QueuePreset,
@@ -102,6 +103,7 @@ export function SchedulesView({
   const [runAt, setRunAt] = useState(defaultOnceDatetime());
   const [targetType, setTargetType] = useState<'task' | 'preset'>('task');
   const [targetKey, setTargetKey] = useState(tasks[0]?.key ?? 'daily');
+  const [cardTypes, setCardTypes] = useState<string[] | null>(null);
   const [times, setTimes] = useState(1);
   const [autoStart, setAutoStart] = useState(true);
   const [cutIn, setCutIn] = useState(false);
@@ -143,6 +145,7 @@ export function SchedulesView({
     setRunAt(defaultOnceDatetime());
     setTargetType('task');
     setTargetKey(tasks[0]?.key ?? 'daily');
+    setCardTypes(null);
     setTimes(1);
     setAutoStart(true);
     setCutIn(false);
@@ -161,6 +164,7 @@ export function SchedulesView({
     setRunAt(rule.run_at || defaultOnceDatetime());
     setTargetType(rule.target_type);
     setTargetKey(rule.target_key);
+    setCardTypes(cardTypesFromOptions(rule.options));
     setTimes(rule.times ?? 1);
     setAutoStart(rule.auto_start);
     setCutIn(Boolean(rule.cut_in));
@@ -198,6 +202,9 @@ export function SchedulesView({
               ? Math.max(1, times)
               : 1
             : null,
+        ...(targetType === 'task' && chosenTask?.card_types
+          ? { options: barrierCardOptions(chosenTask.card_types, cardTypes) }
+          : {}),
         auto_start: autoStart,
         cut_in: cutIn,
         enabled,
@@ -363,9 +370,10 @@ export function SchedulesView({
         ) : (
           <div className="queue-list">
             {schedules.rules.map((rule) => {
+              const cardOrder = cardTypesFromOptions(rule.options)?.join(' → ');
               const targetLabel =
                 rule.target_type === 'task'
-                  ? `${taskByKey.get(rule.target_key)?.name ?? rule.target_key} × ${rule.times ?? 1}`
+                  ? `${taskByKey.get(rule.target_key)?.name ?? rule.target_key}${cardOrder ? ` · ${cardOrder}` : ''} × ${rule.times ?? 1}`
                   : `方案：${presetById.get(rule.target_key)?.name ?? rule.target_key}`;
 
               return (
@@ -547,6 +555,7 @@ export function SchedulesView({
                       value={targetKey}
                       onChange={setTargetKey}
                     />
+                    <BarrierCardPriorityField types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />
                     {selectedTask?.takes_times && (
                       <NumberInput
                         label="执行次数"

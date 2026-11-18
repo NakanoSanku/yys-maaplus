@@ -110,6 +110,15 @@ def test_api_rest_websocket_history_and_static_spa(tmp_path):
             pong_msg = ws.receive_json()
             assert pong_msg['type'] == 'pong'
 
+        svc.log_store.append(dev_id, level='ERROR', task='领取邮箱', message='other-task-error')
+        svc.log_store.append(dev_id, level='CRITICAL', task='单人御魂', message='critical-log-event')
+        filters = {'task': '单人御魂', 'level': 'WARNING,ERROR,CRITICAL'}
+        entries = client.get(f'/api/devices/{dev_id}/logs', params=filters).json()['entries']
+        assert [e['message'] for e in entries] == ['live-log-event', 'critical-log-event']
+        exported = client.get(f'/api/devices/{dev_id}/logs/download', params=filters).text
+        assert 'live-log-event' in exported and 'critical-log-event' in exported
+        assert 'hello-ws-log' not in exported and 'other-task-error' not in exported
+
 
 def test_built_frontend_served_by_fastapi(tmp_path):
     built_dist = Path(__file__).resolve().parents[1] / 'console/web/dist'

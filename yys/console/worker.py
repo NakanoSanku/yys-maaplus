@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from dataclasses import replace
 from functools import wraps
 from pathlib import Path
@@ -12,7 +12,8 @@ from maaplus import InstanceManager
 from maaplus.scheduler import Scheduler
 from ..bootstrap import _build_app, device_lease, resolve_device_identity
 from ..diagnostics import install_live_observer
-from ..persistence import Journal, journal_scope
+from ..persistence import Journal, initialize_device_state, journal_scope
+from ..progress import task_counts
 from ..settings import load as load_settings, Settings
 from ..tasks import CUT_IN_KEYS, find_task, INTERRUPT_PRIORITY, register_tasks, SCROLL
 from .config_store import prepare_task_settings, resolve_config_path, validate_toml_text
@@ -24,16 +25,25 @@ from .logs import (
     log_context,
     unbind_device_threads,
 )
-from .models import DeviceConfig, now_iso, QueueItem
-from .paths import initialize_device_state, validate_adb_path
+from .models import DeviceConfig, now_iso, QueueItem, queue_outcome
+from .paths import validate_adb_path
 from .pool import (
     encode_screenshot_png,
-    extract_report_path,
     ManagedAppProxy,
-    QueueProgressReader,
     SkipTaskInterrupt,
 )
 from .safety import require_config_approval
+
+
+def update_progress(item, handler):
+    # A guard can consume the tick before the task has observed anything.
+    if handler is None or (hasattr(handler, 'last_run') and handler.last_run is None):
+        return False
+    progress = task_counts(handler)
+    if progress == (item.completed, item.progress_target):
+        return False
+    item.completed, item.progress_target = progress
+    return True
 
 
 # ── 调度器包装 ──────────────────────────────────────────────────
@@ -55,7 +65,17 @@ class ConsoleScheduler(Scheduler):
     def _tick(self, task, execution):
         from maaplus import TaskResult
         with self._console_tick_scope(task.name) as allowed:
-            return super()._tick(task, execution) if allowed else TaskResult.CONTINUE
+            if not allowed:
+                return TaskResult.CONTINUE
+            try:
+                return super()._tick(task, execution)
+            except Exception:
+                # Stopping the native runtime can interrupt a screenshot or matcher in flight.
+                # The worker owns the terminal status for stop and skip requests.
+                with self._condition:
+                    if not self._stop_requested:
+                        raise
+                return TaskResult.CONTINUE
 
     def run(self, *, on_started=None, **kwargs):
         def started():
@@ -224,7 +244,7 @@ class DeviceWorker:
                     raise SkipTaskInterrupt()
             time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
 
-    def _settle_interrupt(self, *, final: bool = False) -> None:
+    def _settle_interrupt(self, *, final: bool = False, observed_task: str = '') -> None:
         """Record the cut-in task's outcome once it ends; at the end of the run, requeue it if it never ran."""
         from maaplus import TaskStatus
         with self._interrupt_lock:
@@ -236,7 +256,7 @@ class DeviceWorker:
             if status in (TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.CANCELLED):
                 failure = handle.failure
                 result = getattr(handler, 'result', None)
-                item.completed = int(getattr(handler, 'completed', 0) or 0)
+                update_progress(item, handler)
                 if result is not None and hasattr(result, 'json'):
                     item.result = result.json()
                 task_failed = getattr(getattr(result, 'status', None), 'name', '') == 'FAILED'
@@ -247,13 +267,18 @@ class DeviceWorker:
                 elif status is TaskStatus.CANCELLED:
                     item.status, item.error = 'cancelled', 'stopped by user'
                 else:
-                    item.status = 'done'
+                    item.status = queue_outcome('done', item.result)
+                if item.status == 'failed':
+                    item.report_path = handle.scheduler.trace.reports.paths.get(handle.task.name, '')
                 item.finished_at = now_iso()
                 self._interrupt = None
                 self._notify_item(self._device.id, item, finished=True)
             elif final:
                 item.status, item.started_at, item.run_id = 'pending', '', ''
+                item.completed, item.progress_target = 0, None
                 self._interrupt = None
+                self._notify_item(self._device.id, item)
+            elif observed_task == handle.task.name and update_progress(item, handler):
                 self._notify_item(self._device.id, item)
 
     def update_device(self, device: DeviceConfig) -> None:
@@ -468,7 +493,8 @@ class DeviceWorker:
             try:
                 identity = self._identity_resolver(device)
                 device = replace(device, identity=identity)
-                with device_lease(identity):
+                with ExitStack() as leases:
+                    leases.enter_context(device_lease(identity))
                     while True:
                         with self._lock:
                             if self._stop_requested:
@@ -477,7 +503,7 @@ class DeviceWorker:
                         item = self._pop_next_item(device.id)
                         if item is None:
                             break
-                        self._execute_item(device, item)
+                        self._execute_item(device, item, leases)
             except Exception as exc:
                 final_state = 'error'
                 final_error = str(exc)
@@ -545,12 +571,9 @@ class DeviceWorker:
                 try:
                     yield allowed
                 finally:
-                    reader = self._progress_reader
-                    progress = int(getattr(reader, 'completed', item.completed)) if reader is not None else item.completed
                     with self._lock:
                         self._in_tick = False
-                        changed = progress != item.completed
-                        item.completed = progress
+                        changed = update_progress(item, self._progress_reader)
                         paused = self._pause_requested and not self._stop_requested
                         if paused:
                             self._state = 'paused'
@@ -559,12 +582,12 @@ class DeviceWorker:
                         self._notify_item(self._device.id, item)
                         self._emit_state()
                     if self._interrupt is not None:
-                        self._settle_interrupt()
+                        self._settle_interrupt(observed_task=task_name)
 
         app.scheduler = ConsoleScheduler.wrap(app.scheduler, tick_scope=tick_scope, on_started=started)
         return app
 
-    def _execute_item(self, device: DeviceConfig, item: QueueItem) -> None:
+    def _execute_item(self, device: DeviceConfig, item: QueueItem, leases: ExitStack) -> None:
         with self._lock:
             item.status = 'running'
             item.started_at = item.started_at or now_iso()
@@ -572,25 +595,19 @@ class DeviceWorker:
             self._current_item = item
         self._notify_item(device.id, item)
 
-        try:
-            spec = find_task(item.task)
-        except ValueError as exc:
-            with self._lock:
-                item.status = 'failed'
-                item.error = str(exc)
-                item.finished_at = now_iso()
-            self._notify_item(device.id, item, finished=True)
-            return
-
+        task_name = item.task_name or item.task
         runs_root = self._workspace_dir / '.maaplus/runs'
-        trace = ConsoleTraceSession(runs_root, device_id=device.id, log_store=self._log_store, broadcaster=self._broadcaster, task_name=spec.name)
+        trace = ConsoleTraceSession(runs_root, device_id=device.id, log_store=self._log_store, task_name=task_name)
         with self._lock:
             item.run_id = trace.run_id
         registered_fleet = False
         app: Any = None
 
-        with log_context(device_id=device.id, task_name=spec.name, store=self._log_store):
+        with log_context(device_id=device.id, task_name=task_name, store=self._log_store):
             try:
+                spec = find_task(item.task)
+                task_name = spec.name
+                trace.write('task.started', task=task_name)
                 with self._lock:
                     if self._stop_requested or self._skip_requested:
                         raise SkipTaskInterrupt()
@@ -613,15 +630,21 @@ class DeviceWorker:
                     base_settings, _ = prepare_task_settings(settings, SCROLL, None)
                 effective_settings, overrides = prepare_task_settings(
                     base_settings, spec, item.times, device_serial=device.serial, safe_mode=device.safe_mode,
+                    options=item.options,
                 )
                 require_config_approval(config_path, raw_toml, settings, spec.key)
                 debug_images = 'hits' if device.safe_mode else 'on_failure'
                 app = self._build_device_app(device, effective_settings, debug_images=debug_images, trace=trace)
+                if device.identity == device.serial:
+                    connected_identity = self._identity_resolver(device)
+                    if connected_identity != device.identity:
+                        leases.enter_context(device_lease(connected_identity))
+                        device.identity = connected_identity
+                state_root = initialize_device_state(self._workspace_dir, device.identity)
                 task_app = self._instrument_app(app, item)
                 with self._lock:
                     self._active_app = app
                     self._active_config = (config_path, raw_toml, settings)
-                state_root = initialize_device_state(self._workspace_dir, device.identity)
                 with journal_scope(state_root):
                     tasks = register_tasks(task_app, effective_settings, overrides=overrides)
                 if device.safe_mode:
@@ -647,9 +670,10 @@ class DeviceWorker:
                         app.raise_for_failures()
 
                 if spec.key == 'scroll':
-                    from ..daily import ScrollQueue
+                    from ..handlers.scroll import ScrollQueue
 
-                    self._progress_reader = QueueProgressReader(item)
+                    with self._lock:
+                        item.progress_target = effective_settings.scroll.times
                     results = ScrollQueue(effective_settings.scroll).run(
                         ManagedAppProxy(app, run_managed), tasks, interval=effective_settings.device.interval_ms,
                     )
@@ -657,9 +681,8 @@ class DeviceWorker:
                         item.completed = results['completed_rounds']
                         item.result = results
                 elif spec.key == 'daily':
-                    from ..daily import DailyQueue
+                    from ..handlers.daily import DailyQueue
 
-                    self._progress_reader = QueueProgressReader(item)
                     results = DailyQueue(effective_settings.daily, journal=Journal('daily', root=state_root)).run(
                         ManagedAppProxy(app, run_managed), tasks, interval=effective_settings.device.interval_ms,
                     )
@@ -684,17 +707,12 @@ class DeviceWorker:
                         from maaplus import TaskFailedError
                         raise TaskFailedError(own_failures)
                     with self._lock:
-                        item.completed = int(getattr(handler, 'completed', item.completed))
+                        update_progress(item, handler)
                     result_obj = getattr(handler, 'result', None)
                     reason = getattr(getattr(handler, 'last_run', None), 'reason', '')
                     if result_obj is None and reason:
                         with self._lock:
                             item.result = {'reason': str(reason)}   # e.g. 寮突 already beaten today
-                    if reason and item.times and item.completed < item.times:
-                        self._log_store.append(
-                            device.id, level='WARNING', logger_name='yys.step', kind='step', event='task.short',
-                            task=item.task_name,
-                            message=f'「{item.task_name}」只完成 {item.completed}/{item.times} 次就停下：{reason}')
                     if result_obj is not None and hasattr(result_obj, 'json'):
                         with self._lock:
                             item.result = result_obj.json()
@@ -711,7 +729,9 @@ class DeviceWorker:
                         item.status = 'cancelled'
                         item.error = 'stopped by user'
                     else:
-                        item.status = 'done'
+                        item.status = queue_outcome('done', item.result)
+                        if item.status == 'done':
+                            self._last_error = ''
             except SkipTaskInterrupt:
                 with self._lock:
                     item.status = 'skipped' if self._skip_requested else 'cancelled'
@@ -728,17 +748,21 @@ class DeviceWorker:
                         item.status = 'failed'
                         item.error = str(exc)
                         self._last_error = str(exc)
-                report = extract_report_path(app)
-                if report:
+                if item.status == 'failed':
+                    report = trace.reports.for_exception(trace, task_name, exc)
                     with self._lock:
                         item.report_path = report
             finally:
                 with self._lock:
                     item.finished_at = now_iso()
                 try:
+                    reason = (item.result or {}).get('reason', '')
+                    if item.status in ('skipped', 'cancelled') and item.error:
+                        reason = item.error
                     trace.write(f'task.{"done" if item.status == "done" else item.status}',
-                                task=item.task_name, completed=item.completed,
-                                status=item.status, error=item.error)
+                                task=task_name, completed=item.completed, target=item.progress_target,
+                                status=item.status, error=item.error, report_path=item.report_path,
+                                reason=reason)
                 except Exception:
                     pass
                 with self._interrupt_lock:

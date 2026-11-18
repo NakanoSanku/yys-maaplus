@@ -9,7 +9,7 @@ SCREEN_ID = 'qiling_summon'
 SCREEN_NAME = '鸣契召唤页'
 SCENARIO = 'qiling'
 SCENARIO_NAME = '契灵'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/qiling/expected.json',)
 
 
 class QilingSummonUI(UI):
@@ -35,3 +35,10 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+class QilingSummonUI(QilingSummonUI):
+    # The max-count control sits next to the quantity, inside the legacy region0.
+    全部召唤 = JTemplateMatch(template=['副本/契灵/全部召唤.png'], roi=(721, 497, 141, 126), threshold=[0.8])
+
+
+LOCATORS = QilingSummonUI.locators()

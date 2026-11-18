@@ -1,0 +1,65 @@
+{
+  "162846_056254.png": {
+    "scene": null,
+    "review": "庭院左上当前悬赏入口为圆形封印徽章。按这处徽章实际打开悬赏封印页。",
+    "locators": {
+      "courtyard/悬赏封印入口": {
+        "hit": true,
+        "box": [
+          263,
+          111,
+          28,
+          32
+        ]
+      }
+    },
+    "crop": [
+      238,
+      87,
+      84,
+      83
+    ]
+  },
+  "bounty-open-7.png": {
+    "scene": "BOUNTY",
+    "review": "实际悬赏页。协作委托自身已满但好友未完成，其余三个委托仅金币和碎片；没有可领取奖励和可执行的勾玉任务。",
+    "locators": {
+      "bounty_list/悬赏封印界面": {
+        "hit": true
+      },
+      "bounty_list/悬赏领取": {
+        "hit": false
+      },
+      "bounty_list/勾协图色": {
+        "hit": false
+      },
+      "bounty_list/悬赏_自己进度已满": {
+        "hit": true
+      },
+      "courtyard/悬赏封印入口": {
+        "hit": false
+      }
+    }
+  },
+  "172345_660727.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 庭院。封印徽章光效覆盖边缘，内圈的封字实际仍在原位。",
+    "locators": {
+      "courtyard/悬赏封印入口": {
+        "hit": true,
+        "box": [
+          263,
+          111,
+          28,
+          32
+        ]
+      }
+    },
+    "crop": [
+      250,
+      99,
+      59,
+      59
+    ]
+  }
+}

@@ -8,7 +8,7 @@ from yys.decisions import mark_region, merge, onmyoji, formation
 from yys.settings import Settings, load
 from yys.diagnostics import validate_live_settings
 from yys.tasks import find_task
-from yys.daily import guild_day
+from yys.decisions import guild_day
 
 
 def test_all_team_readiness_combinations():
@@ -29,7 +29,7 @@ def test_all_digui_card_states_and_bounty_priority():
                         and (bounty if bounty_only else i not in known)]
             assert choose_digui(cards, selected, rejected, known, bounty_only=bounty_only) == (eligible[0] if eligible else None)
     for requested, available in product(range(1, 8), range(4)):
-        assert daily_target(requested, available) == (min(requested, 3) if available else 0)
+        assert daily_target(requested, available) == min(requested, available)
 
 
 def test_rest_distribution_rounding_boundaries_and_guild_reset():

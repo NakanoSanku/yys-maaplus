@@ -33,6 +33,20 @@
       "title": "自己的结界页",
       "scenario": "guild"
     },
+    "barrier_cards": {
+      "title": "结界卡配置",
+      "scenario": "guild",
+      "fixtures": ["tests/fixtures/live/barrier_cards/expected.json"]
+    },
+    "barrier_invite_edit": {
+      "title": "结界自动邀请人数",
+      "scenario": "guild",
+      "fixtures": ["tests/fixtures/live/barrier_cards/expected.json"]
+    },
+    "barrier_invites": {
+      "title": "结界自动邀请",
+      "scenario": "guild"
+    },
     "barrier_ranking": {
       "title": "结界排行榜",
       "scenario": "guild"
@@ -275,6 +289,7 @@
     },
     "foster_countdown": {
       "title": "寄养剩余时间弹窗",
+      "fixtures": ["tests/fixtures/live/foster/expected.json"],
       "scenario": "foster"
     },
     "foster_friends": {
@@ -311,6 +326,7 @@
     },
     "gallery": {
       "title": "图鉴大厅",
+      "fixtures": ["tests/fixtures/live/boss_scroll_share/expected.json"],
       "scenario": "daily"
     },
     "glutton": {
@@ -457,6 +473,9 @@
     },
     "jue_entry": {
       "title": "孔雀国·试炼入口",
+      "fixtures": [
+        "tests/fixtures/live/six_paths/expected.json"
+      ],
       "scenario": "liudao_jue"
     },
     "jue_island": {
@@ -533,6 +552,9 @@
     },
     "liudao_entry": {
       "title": "月之海·试炼入口",
+      "fixtures": [
+        "tests/fixtures/live/six_paths/expected.json"
+      ],
       "scenario": "liudao"
     },
     "liudao_island": {
@@ -651,6 +673,7 @@
     },
     "qiling_caught": {
       "title": "契灵捕获成功页",
+      "fixtures": ["tests/fixtures/live/qiling/expected.json"],
       "scenario": "qiling"
     },
     "qiling_challenge": {
@@ -659,6 +682,7 @@
     },
     "qiling_compass": {
       "title": "结契罗盘设置页",
+      "fixtures": ["tests/fixtures/live/qiling/expected.json"],
       "scenario": "qiling"
     },
     "qiling_friend_invite": {
@@ -667,6 +691,11 @@
     },
     "qiling_invitation_dialog": {
       "title": "契灵邀请弹窗",
+      "scenario": "qiling"
+    },
+    "qiling_search_settings": {
+      "title": "契灵搜索设置",
+      "fixtures": ["tests/fixtures/live/qiling_search_settings/expected.json"],
       "scenario": "qiling"
     },
     "qiling_map": {
@@ -682,6 +711,7 @@
     },
     "qiling_summon": {
       "title": "鸣契召唤页",
+      "fixtures": ["tests/fixtures/live/qiling/expected.json"],
       "scenario": "qiling"
     },
     "qiling_team_create": {
@@ -733,6 +763,7 @@
     },
     "share": {
       "title": "分享方式选择页",
+      "fixtures": ["tests/fixtures/live/boss_scroll_share/expected.json"],
       "scenario": "daily"
     },
     "shikigami_challenge": {
@@ -759,8 +790,18 @@
       "title": "每日一签页面",
       "scenario": "daily"
     },
+    "six_paths_picker": {
+      "title": "六道之门更替副本",
+      "fixtures": [
+        "tests/fixtures/live/six_paths/expected.json"
+      ],
+      "scenario": "liudao"
+    },
     "six_paths_selection": {
       "title": "六道之门副本选择页",
+      "fixtures": [
+        "tests/fixtures/live/six_paths/expected.json"
+      ],
       "scenario": "liudao"
     },
     "solo_challenge": {
@@ -896,6 +937,18 @@
     "time_result": {
       "title": "通关时间结算页",
       "scenario": "battle"
+    },
+    "town": {
+      "title": "町中",
+      "scenario": "courtyard"
+    },
+    "town_guide": {
+      "title": "町中设置提示",
+      "scenario": "courtyard"
+    },
+    "town_mode": {
+      "title": "町中模式设置",
+      "scenario": "courtyard"
     },
     "ultra_challenge": {
       "title": "超鬼王挑战页",

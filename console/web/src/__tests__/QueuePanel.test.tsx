@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Theme } from '@astryxdesign/core/theme';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultThemeSlug, themes } from '../../astryx-themes.js';
@@ -46,6 +46,12 @@ const SAMPLE_PRESETS: QueuePreset[] = [
     created_at: '',
   },
 ];
+
+const BARRIER_TASK: TaskCatalogEntry = {
+  key: 'barrier_card', name: '放置结界卡', scene: '结界卡配置', start_hint: '结界卡配置',
+  enabled_by_default: true, takes_times: false, category: 'routine',
+  card_types: ['太鼓', '斗鱼', '伞室内', '太阴符咒', '特殊变异'],
+};
 
 const SAMPLE_ITEMS: QueueItem[] = [
   {
@@ -99,14 +105,69 @@ const SAMPLE_ITEMS: QueueItem[] = [
 ];
 
 describe('QueuePanel', () => {
+  it('adds an ordered subset of barrier card types to the queue payload', async () => {
+    const enqueue = vi.fn();
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1"
+      items={[]} tasks={[BARRIER_TASK]} presets={[]} onEnqueue={enqueue} onReorder={vi.fn()} onRemove={vi.fn()}
+      onRetry={vi.fn()} onClearFinished={vi.fn()} onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
+    </Theme>);
+    fireEvent.click(screen.getByRole('button', { name: '添加任务' }));
+    fireEvent.click(await screen.findByRole('switch', { name: '使用设备默认优先级' }));
+    fireEvent.click(screen.getByRole('combobox', { name: '添加卡种' }));
+    fireEvent.click(await screen.findByRole('option', { name: '斗鱼' }));
+    fireEvent.click(screen.getByRole('button', { name: '上移 斗鱼' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入队列' }));
+    await waitFor(() => expect(enqueue).toHaveBeenCalledWith('barrier_card', 1, { card_types: ['斗鱼', '太鼓'] }));
+  });
+
+  it('restores an existing card order and keeps the remaining subset on save', async () => {
+    const update = vi.fn();
+    const card: QueueItem = {
+      ...SAMPLE_ITEMS[1], task: BARRIER_TASK.key, task_name: BARRIER_TASK.name, times: 1,
+      options: { card_types: ['太阴符咒', '斗鱼'] },
+    };
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1"
+      items={[card]} tasks={[BARRIER_TASK]} presets={[]} onEnqueue={vi.fn()} onReorder={vi.fn()} onRemove={vi.fn()}
+      onRetry={vi.fn()} onUpdate={update} onClearFinished={vi.fn()} onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
+    </Theme>);
+    expect(screen.getByText('太阴符咒 → 斗鱼')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '修改 放置结界卡' }));
+    fireEvent.click(screen.getByRole('button', { name: '移除 太阴符咒' }));
+    expect(screen.getByRole('button', { name: '移除 斗鱼' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(card.id,
+      { task: 'barrier_card', times: 1, options: { card_types: ['斗鱼'] } }));
+  });
+
+  it('shows the reason for a task skip and distinguishes a manual skip in the same plan', () => {
+    const row: QueueItem = {
+      ...SAMPLE_ITEMS[0], status: 'skipped', error: '', group_name: '一键日常',
+      result: { status: 'skipped', reason: '没有可祝福的好友' },
+    };
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1"
+      items={[row, { ...row, id: 'manual', error: 'skipped by user' }, { ...SAMPLE_ITEMS[0], id: 'failed' }]}
+      tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()} onReorder={vi.fn()} onRemove={vi.fn()}
+      onRetry={vi.fn()} onClearFinished={vi.fn()} onApplyPreset={vi.fn()} onSavePreset={vi.fn()}
+      onDeletePreset={vi.fn()} /></Theme>);
+    const automatic = within(screen.getByTestId('queue-item-q1'));
+    expect(automatic.getByText('已跳过')).toBeInTheDocument();
+    expect(automatic.getByText('没有可祝福的好友')).toHaveClass('console-muted');
+    const manual = within(screen.getByTestId('queue-item-manual'));
+    expect(manual.getByText('手动跳过')).toBeInTheDocument();
+    expect(manual.queryByText('没有可祝福的好友')).not.toBeInTheDocument();
+    expect(screen.queryByText('skipped by user')).not.toBeInTheDocument();
+    expect(screen.getByText('模板未找到')).toHaveClass('queue-row-error');
+  });
   it('prevents removal of a paused task and supports searching the grouped catalog', async () => {
     const remove = vi.fn();
     render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1"
-      items={[{ ...SAMPLE_ITEMS[0], status: 'paused' }]} tasks={SAMPLE_TASKS} presets={[]}
+      items={[{ ...SAMPLE_ITEMS[0], status: 'paused', times: 9, completed: 1, progress_target: 2 }]}
+      tasks={SAMPLE_TASKS} presets={[]}
       onEnqueue={vi.fn()} onReorder={vi.fn()} onRemove={remove} onRetry={vi.fn()}
       onClearFinished={vi.fn()} onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
     </Theme>);
     const button = screen.getByRole('button', { name: /移除/ });
+    expect(screen.getByText('1/2 次')).toBeInTheDocument();
     expect(button).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(button);
     expect(remove).not.toHaveBeenCalled();
@@ -116,7 +177,7 @@ describe('QueuePanel', () => {
     expect(screen.queryByRole('button', { name: /单人副本/ })).not.toBeInTheDocument();
     expect(screen.getByText('默认未启用')).toBeInTheDocument();
   });
-  it('renders rows, overflow presets, grouped task dialog, and dispatches actions', async () => {
+  it('renders rows and visible preset and task actions', async () => {
     const onEnqueue = vi.fn();
     const onReorder = vi.fn();
     const onRemove = vi.fn();
@@ -147,9 +208,9 @@ describe('QueuePanel', () => {
       </Theme>,
     );
 
-    expect(screen.getByText('共 3 项')).toBeInTheDocument();
+    expect(screen.getByText('2 项等待 · 1 项结束')).toBeInTheDocument();
     expect(screen.getByText('模板未找到')).toBeInTheDocument();
-    expect(screen.getByText('0/10 次')).toBeInTheDocument();
+    expect(screen.getByText('配置 10 次')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(onRetry).toHaveBeenCalledWith('q1');
@@ -164,8 +225,7 @@ describe('QueuePanel', () => {
     fireEvent.click(delButtons[0]);
     expect(onRemove).toHaveBeenCalledWith('q1');
 
-    fireEvent.click(screen.getByRole('button', { name: '队列更多操作' }));
-    fireEvent.click(await screen.findByText('应用方案'));
+    fireEvent.click(screen.getByRole('button', { name: '应用方案' }));
     fireEvent.click(await screen.findByRole('button', { name: '应用' }));
     expect(onApplyPreset).toHaveBeenCalledWith('preset-daily-oneclick');
 
@@ -173,6 +233,8 @@ describe('QueuePanel', () => {
     expect(await screen.findByText('黄金之河')).toBeInTheDocument();
     expect(screen.getByText('默认未启用')).toBeInTheDocument();
 
+    const picker = screen.getByTestId('add-task-dialog');
+    fireEvent.click(within(picker).getByRole('button', { name: /一键日常/ }));
     fireEvent.click(screen.getByRole('button', { name: '加入队列' }));
     expect(onEnqueue).toHaveBeenCalledWith('daily', 1, {});
   });
@@ -214,8 +276,7 @@ describe('QueuePanel', () => {
     expect(screen.getByTestId('queue-plan-b')).toHaveTextContent('方案：一键日常');
     expect(screen.getByTestId('queue-plan-b')).not.toHaveTextContent('轮');
 
-    fireEvent.click(screen.getByRole('button', { name: '队列更多操作' }));
-    fireEvent.click(await screen.findByText('应用方案'));
+    fireEvent.click(screen.getByRole('button', { name: '应用方案' }));
     const list = await screen.findByTestId('plan-items-plan-scroll');
     expect(list).toHaveTextContent('单人副本 ×20');
     expect(list).toHaveTextContent('黄金之河');
@@ -231,5 +292,25 @@ describe('QueuePanel', () => {
     fireEvent.change(screen.getByLabelText(/循环轮数/), { target: { value: '4' } });
     fireEvent.click(screen.getByRole('button', { name: '保存方案' }));
     expect(onSavePreset).toHaveBeenCalledWith('我的循环', expect.any(Array), 4);
+  });
+
+  it('only adds a visible search result and can request the configured count', async () => {
+    const onEnqueue = vi.fn();
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1"
+      items={[]} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={onEnqueue}
+      onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()} onClearFinished={vi.fn()}
+      onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} /></Theme>);
+    fireEvent.click(screen.getByRole('button', { name: '添加任务' }));
+    const search = await screen.findByRole('textbox', { name: '搜索任务' });
+    fireEvent.change(search, { target: { value: '无匹配结果' } });
+    const add = screen.getByRole('button', { name: '加入队列' });
+    expect(add).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(add);
+    expect(onEnqueue).not.toHaveBeenCalled();
+    fireEvent.change(search, { target: { value: 'solo' } });
+    expect(screen.getByRole('button', { name: /单人副本/ })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('switch', { name: '使用配置中的默认次数' }));
+    fireEvent.click(add);
+    expect(onEnqueue).toHaveBeenCalledWith('solo', null, {});
   });
 });

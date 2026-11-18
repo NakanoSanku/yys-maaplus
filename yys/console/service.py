@@ -6,13 +6,17 @@ from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from dataclasses import replace
+from functools import partial
+import logging
 import random
 import threading
 from typing import Any, Callable
 
 from ..bootstrap import ROOT, resolve_device_identity
-from ..settings import Settings
-from ..tasks import ACTIVITY_KEYS, ALL_TASKS, find_task
+from ..notifications import PushError, PushNotifications, TaskNotice, missing_barrier_card_types
+from ..persistence import device_state_root
+from ..settings import BARRIER_CARD_TYPES, Settings
+from ..tasks import ACTIVITY_KEYS, ALL_TASKS, NON_BATTLE_ONCE_KEYS, find_task, validate_task_options, validate_task_times
 from .config_store import (
     create_config_from_example,
     read_config_view,
@@ -27,12 +31,10 @@ from .config_store import (
 from .ui_config import load_ui_config, save_ui_config as persist_ui_config
 from .cleanup import CleanupManager
 from .paths import validate_adb_path, validate_device_id
-from .paths import device_state_root
 from .worker import serialized_lifecycle, serialized_config
 from .task_info import get_task_info
-from .config_store import NON_BATTLE_ONCE_KEYS
 from .discovery import discover_devices
-from .history import append_queue_history, scan_run_history
+from .history import append_queue_history, load_queue_history, scan_run_history
 from .logs import (
     DeviceLogStore,
     EventBroadcaster,
@@ -58,6 +60,7 @@ from .scheduler import ScheduleManager, same_instant
 # The first default preset wrapped the opaque composite task; it is replaced by the seeded plans.
 LEGACY_DEFAULT_PRESET = ('preset-daily-oneclick', [('daily', 1), ('foster', 1)])
 DEFAULT_PRESETS: list[dict[str, Any]] = []
+logger = logging.getLogger(__name__)
 
 
 class ConsoleService:
@@ -88,12 +91,18 @@ class ConsoleService:
         ensure_log_capture_installed()
         self.broadcaster = EventBroadcaster()
         self.log_store = DeviceLogStore(self.broadcaster)
+        self.notifications = PushNotifications(self.workspace_dir)
 
         self._devices: dict[str, DeviceConfig] = {}
         self._queues: dict[str, list[QueueItem]] = {}
         self._presets: dict[str, QueuePreset] = {}
         self._plan_runs: dict[str, dict[str, Any]] = {}
         self._plans_seeded = False
+        self._completions: dict[str, dict[str, Any]] = {}
+        self._queued_notices: set[str] = set()
+        self._history_errors: set[str] = set()
+        self._completion_dirty = False
+        self._completion_save_failed = False
         self._clock = clock or (lambda: datetime.now().astimezone())
         self._rng = random.Random()
 
@@ -109,10 +118,7 @@ class ConsoleService:
             on_item_finished=self._handle_item_finished,
             app_builder=app_builder,
             idle_capture_fn=idle_capture_fn,
-            identity_resolver=lambda device: resolve_device_identity(
-                device.serial, validate_adb_path(device.adb_path, self.workspace_dir),
-                runner=self._discovery_runner,
-            ),
+            identity_resolver=self._resolve_worker_identity,
         )
         self.pool.sync_devices(list(self._devices.values()))
 
@@ -124,9 +130,11 @@ class ConsoleService:
             clock=clock,
             foster_state_root=self._foster_state_root,
             is_delivered=self._occurrence_delivered,
+            on_poll=self._drain_completions,
         )
         self._emit_missed_notices()
         self.cleanup = CleanupManager(self.workspace_dir, on_finished=self._publish_cleanup)
+        self._drain_completions()
         if start_scheduler:
             self.scheduler.start_background(poll_seconds=scheduler_poll_seconds)
             # Pre-parse past run traces (hundreds of MB after live tests) so the first 时间轴 /
@@ -151,11 +159,28 @@ class ConsoleService:
         self.cleanup.stop_background()
         self.scheduler.stop_background()
         self.pool.close()
+        self.notifications.close()
 
     def _foster_state_root(self, device_id: str) -> Path | None:
         with self._lock:
             device = self._devices.get(device_id)
-            return device_state_root(self.workspace_dir, device.identity or device.serial) if device else None
+            identity = (device.identity or device.serial) if device else ''
+            return device_state_root(self.workspace_dir, identity) if identity else None
+
+    def _resolve_worker_identity(self, device: DeviceConfig) -> str:
+        identity = resolve_device_identity(device.serial, validate_adb_path(device.adb_path, self.workspace_dir),
+                                           runner=self._discovery_runner)
+        with self._lock:
+            current = self._devices.get(device.id)
+            if (current and current.serial == device.serial and current.adb_path == device.adb_path
+                    and current.identity != identity):
+                self._devices[device.id] = replace(current, identity=identity)
+                try:
+                    self._save_devices_locked()
+                except OSError:
+                    self._devices[device.id] = current
+                    raise
+        return identity
 
     def _emit_missed_notices(self) -> None:
         missed = self.scheduler.list_state().get('missed') or []
@@ -178,6 +203,21 @@ class ConsoleService:
         recovered = False
         interrupted: list[tuple[str, QueueItem]] = []
         with self._lock:
+            self._completions = dict(raw.get('completions') or {})
+            for completion in self._completions.values():
+                if completion['sending']:
+                    self._mark_push_unknown(completion)
+                    entry = completion['entry']
+                    self._report_push_error(entry, '上次发送中断，受理状态未知')
+                    recovered = True
+
+            known_history = None
+            if 'completions' not in raw:
+                # Earlier versions could commit the queue before writing its history.
+                try:
+                    known_history = {row.get('id') for row in load_queue_history(self.workspace_dir)}
+                except (OSError, ValueError):
+                    known_history = set()
             self._queues = {}
             for dev_id, raw_items in (raw.get('queues') or {}).items():
                 parsed: list[QueueItem] = []
@@ -189,12 +229,11 @@ class ConsoleService:
                         item.finished_at = item.finished_at or now_iso()
                         recovered = True
                         interrupted.append((dev_id, item))
-                        device = self._devices.get(dev_id)
-                        append_queue_history(self.workspace_dir, {
-                            **item.to_dict(), 'id': f'{item.id}-{item.attempt_id or "interrupted"}',
-                            'queue_item_id': item.id, 'device_id': dev_id,
-                            'device_name': device.name if device else dev_id,
-                        })
+                        self._record_completion_locked(dev_id, item, notify=False)
+                    elif (known_history is not None and item.attempt_id and item.status in TERMINAL_QUEUE_STATUSES
+                          and f'{item.id}-{item.attempt_id}' not in known_history):
+                        self._record_completion_locked(dev_id, item, notify=False)
+                        recovered = True
                     parsed.append(item)
                 self._queues[dev_id] = parsed
 
@@ -238,8 +277,11 @@ class ConsoleService:
             'presets': [preset.to_dict() for preset in self._presets.values()],
             'plan_runs': self._plan_runs,
             'plans_seeded': self._plans_seeded,
+            'completions': self._completions,
         }
         write_json(self._queues_path, payload)
+        self._completion_dirty = False
+        self._completion_save_failed = False
 
     def _seed_settings(self) -> Settings:
         """The first device's configuration decides what the seeded plans contain."""
@@ -264,6 +306,8 @@ class ConsoleService:
         return None
 
     def _handle_item_updated(self, device_id: str, item: QueueItem) -> None:
+        if item.status in TERMINAL_QUEUE_STATUSES:
+            return  # Terminal outcomes are committed by the finished callback.
         with self._lock:
             if not self._replace_item_locked(device_id, item):
                 return
@@ -273,35 +317,160 @@ class ConsoleService:
 
     def _handle_item_finished(self, device_id: str, item: QueueItem) -> None:
         with self._lock:
+            previous_items = list(self._queues.get(device_id, ()))
+            previous_run = deepcopy(self._plan_runs.get(item.group_id))
             if not self._replace_item_locked(device_id, item):
                 return
+            key = None
+            try:
+                key = self._record_completion_locked(device_id, item)
+                plan_note = self._advance_plan_locked(device_id, item)
+                self._save_queues_locked()
+            except Exception:
+                self._queues[device_id] = previous_items
+                if previous_run is not None:
+                    self._plan_runs[item.group_id] = previous_run
+                if key is not None:
+                    self._completions.pop(key, None)
+                raise
             device = self._devices.get(device_id)
-            if device and item.status == 'failed' and item.error:
+            device_name = device.name if device else device_id
+            if device and item.status in ('done', 'failed') and device.last_error != item.error:
                 device.last_error = item.error
-                self._save_devices_locked()
-            plan_note = self._advance_plan_locked(device_id, item)
-            self._save_queues_locked()
+                try:
+                    self._save_devices_locked()
+                except OSError:
+                    logger.warning('无法保存设备最近任务状态', exc_info=True)
             snapshot = [q.to_dict() for q in self._queues.get(device_id, [])]
         if plan_note:
             self.log_store.append(device_id, level=plan_note[0], logger_name='yys.console', kind='step',
                                   event='plan.round', task=plan_note[1], message=plan_note[2])
-        append_queue_history(
-            self.workspace_dir,
-            {
-                **item.to_dict(),
-                'id': f'{item.id}-{item.attempt_id}',
-                'queue_item_id': item.id,
-                'device_id': device_id,
-                'device_name': device.name if device else device_id,
-            },
-        )
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         self.broadcaster.publish({
             'type': 'task_finished',
             'device_id': device_id,
-            'device_name': device.name if device else device_id,
+            'device_name': device_name,
             'item': item.to_dict(),
         })
+        self._drain_completions()
+
+    @staticmethod
+    def _completion_notice(entry: dict[str, Any]) -> TaskNotice | None:
+        missing_cards = ()
+        if entry['task'] == 'barrier_card' and entry['status'] == 'skipped' and not entry['error']:
+            missing_cards = missing_barrier_card_types((entry['result'] or {}).get('details'))
+        if entry['status'] not in ('done', 'failed') and not missing_cards:
+            return None
+        return TaskNotice(task_name=entry['task_name'], status=entry['status'], finished_at=entry['finished_at'],
+                          completed=entry['completed'], target=entry['progress_target'],
+                          device_name=entry['device_name'], run_id=entry['run_id'], missing_card_types=missing_cards)
+
+    def _report_push_error(self, entry: dict[str, Any], reason: str) -> None:
+        self.log_store.append(entry['device_id'], level='WARNING', logger_name='yys.notifications',
+                              task=entry['task_name'], event='push.failed', message=f'消息推送失败 · {reason}')
+
+    def _record_completion_locked(self, device_id: str, item: QueueItem, *, notify: bool = True) -> str:
+        device = self._devices.get(device_id)
+        key = f'{item.id}-{item.attempt_id or "interrupted"}'
+        entry = {**item.to_dict(), 'id': key, 'queue_item_id': item.id, 'device_id': device_id,
+                 'device_name': device.name if device else device_id, 'finished_at': item.finished_at or now_iso()}
+        destination = ''
+        if notify and (notice := self._completion_notice(entry)):
+            try:
+                destination = self.notifications.destination_for(notice)
+            except PushError as error:
+                self._report_push_error(entry, str(error))
+        self._completions[key] = {
+            'entry': entry, 'history_pending': True, 'destination': destination, 'sending': False,
+        }
+        return key
+
+    def _drain_completions(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            for key, completion in list(self._completions.items()):
+                self._save_completion_history_locked(key, completion)
+                if (completion['destination'] and not completion['sending'] and key not in self._queued_notices):
+                    self._queue_push_locked(key, completion)
+            self._save_completion_progress_locked()
+
+    def _save_completion_history_locked(self, key: str, completion: dict[str, Any]) -> None:
+        if completion['history_pending']:
+            entry = completion['entry']
+            try:
+                append_queue_history(self.workspace_dir, entry)
+            except (OSError, ValueError):
+                if key not in self._history_errors:
+                    self._history_errors.add(key)
+                    self.log_store.append(entry['device_id'], level='WARNING', logger_name=__name__,
+                                          task=entry['task_name'], event='history.write_failed',
+                                          message='任务已结束，历史写入失败，稍后补写')
+            else:
+                self._history_errors.discard(key)
+                completion['history_pending'] = False
+                self._completion_dirty = True
+        if not completion['history_pending'] and not completion['destination']:
+            del self._completions[key]
+            self._completion_dirty = True
+
+    def _queue_push_locked(self, key: str, completion: dict[str, Any]) -> None:
+        entry = completion['entry']
+        notice = self._completion_notice(entry)
+        if notice is None:
+            self._settle_push(key, 'skipped')
+            return
+        self._queued_notices.add(key)
+        accepted = self.notifications.publish(
+            notice, partial(self._report_push_error, entry), destination=completion['destination'],
+            before_send=partial(self._begin_push, key), on_settled=partial(self._settle_push, key),
+        )
+        if not accepted:
+            self._queued_notices.discard(key)
+
+    def _begin_push(self, key: str) -> bool:
+        with self._lock:
+            completion = self._completions.get(key)
+            if self._closed or completion is None or completion['sending']:
+                return False
+            completion['sending'] = True
+            try:
+                self._save_queues_locked()
+            except OSError:
+                completion['sending'] = False
+                self._report_completion_save_failure()
+                return False
+            return True
+
+    def _settle_push(self, key: str, status: str) -> None:
+        with self._lock:
+            self._queued_notices.discard(key)
+            completion = self._completions.get(key)
+            if self._closed or completion is None or status == 'pending':
+                return
+            completion.update(destination='', sending=False)
+            if status == 'unknown':
+                self._mark_push_unknown(completion)
+            self._completion_dirty = True
+            self._save_completion_history_locked(key, completion)
+            self._save_completion_progress_locked()
+
+    @staticmethod
+    def _mark_push_unknown(completion: dict[str, Any]) -> None:
+        completion.update(destination='', sending=False, history_pending=True)
+        completion['entry']['push_status'] = 'unknown'
+
+    def _save_completion_progress_locked(self) -> None:
+        if self._completion_dirty:
+            try:
+                self._save_queues_locked()
+            except OSError:
+                self._report_completion_save_failure()
+
+    def _report_completion_save_failure(self) -> None:
+        if not self._completion_save_failed:
+            self._completion_save_failed = True
+            logger.warning('任务完成记录暂时无法保存，稍后重试', exc_info=True)
 
     def _replace_item_locked(self, device_id: str, item: QueueItem) -> bool:
         queue = self._queues.get(device_id, [])
@@ -309,7 +478,7 @@ class ConsoleService:
             if old.id == item.id:
                 if old.attempt_id != item.attempt_id:
                     return False
-                if old.status in TERMINAL_QUEUE_STATUSES and item.status not in TERMINAL_QUEUE_STATUSES:
+                if old.status in TERMINAL_QUEUE_STATUSES:
                     return False
                 queue[index] = QueueItem.from_dict(item.to_dict())
                 queue[index].rounds = old.rounds  # "finish this round" can change while a worker is active
@@ -341,6 +510,7 @@ class ConsoleService:
                 'category': category,
                 # Adding this "task" applies the plan of that id: its tasks are queued one by one.
                 'plan_id': plans.PLAN_FOR_TASK.get(spec.key, ''),
+                **({'card_types': list(BARRIER_CARD_TYPES)} if spec.key == 'barrier_card' else {}),
                 **get_task_info(spec.key),
             })
         return catalog
@@ -534,10 +704,8 @@ class ConsoleService:
             spec = find_task(task)
             if spec is None:
                 raise ValueError(f'未知任务: {task}')
-            if times is not None and (type(times) is not int or times < 1):
-                raise ValueError('times 必须 >= 1')
-            if options:
-                raise ValueError('Task options are not supported; use the validated config editor')
+            validate_task_times(spec.key, times)
+            options = validate_task_options(spec.key, options)
             with self._lock:
                 plan = self._presets.get(plans.PLAN_FOR_TASK.get(spec.key, ''))
             if plan is not None and plan.items:
@@ -545,7 +713,7 @@ class ConsoleService:
                 items += self._open_run(runs, plan, device_id, rounds=rounds, schedule_id=schedule_id,
                                         occurrence_id=occurrence_id)
             else:
-                items.append(self._make_item(spec, times, {}, schedule_id, occurrence_id))
+                items.append(self._make_item(spec, times, options, schedule_id, occurrence_id))
         return self._commit_items(device_id, items, runs, occurrence_id=occurrence_id, front=front)
 
     def _make_item(self, spec, times, options, schedule_id: str, occurrence_id: str, *,
@@ -578,7 +746,10 @@ class ConsoleService:
     def _open_run(self, runs: dict[str, dict[str, Any]], preset: QueuePreset, device_id: str, *,
                   rounds: int, schedule_id: str, occurrence_id: str) -> list[QueueItem]:
         """Start a plan run and return the queue items of its first round."""
-        run = plans.new_run(name=preset.name, items=self._flatten_plan_items(preset), rounds=rounds,
+        items = self._flatten_plan_items(preset)
+        for entry in items:
+            validate_task_times(find_task(entry['task']).key, entry.get('times'))
+        run = plans.new_run(name=preset.name, items=items, rounds=rounds,
                             rest=preset.rest, device_id=device_id, schedule_id=schedule_id, rng=self._rng)
         group_id = new_id('plan')
         runs[group_id] = run
@@ -653,6 +824,7 @@ class ConsoleService:
         target.attempt_id = ''
         target.run_id = ''
         target.completed = 0
+        target.progress_target = None
         target.result = None
         target.error = ''
         target.report_path = ''
@@ -667,8 +839,8 @@ class ConsoleService:
     def update_queue_item(self, device_id: str, item_id: str, patch: dict[str, Any]) -> list[dict[str, Any]]:
         """Edit an unclaimed item and its future loop slot, without changing global settings."""
         self._ensure_device(device_id)
-        if not patch or set(patch) - {'task', 'times'}:
-            raise ValueError('仅支持修改任务类型和执行次数')
+        if not patch or set(patch) - {'task', 'times', 'options'}:
+            raise ValueError('仅支持修改任务类型、执行次数和任务选项')
         with self._lock:
             queue = self._queues.get(device_id, [])
             target = next((q for q in queue if q.id == item_id), None)
@@ -680,10 +852,8 @@ class ConsoleService:
             if spec is None or spec.key in plans.PLAN_FOR_TASK:
                 raise ValueError('请选择单个任务；组合方案请通过添加任务加入')
             times = patch.get('times', target.times)
-            if times is not None and (type(times) is not int or times < 1):
-                raise ValueError('执行次数必须为正整数，或留空使用配置')
-            if spec.key in NON_BATTLE_ONCE_KEYS and times not in (None, 1):
-                raise ValueError('日常领取类任务每次执行一次')
+            validate_task_times(spec.key, times)
+            options = validate_task_options(spec.key, patch.get('options'))
             old_queue, old_runs = deepcopy(queue), deepcopy(self._plan_runs)
             if target.status in TERMINAL_QUEUE_STATUSES:
                 self._reset_queue_item(target)
@@ -691,6 +861,9 @@ class ConsoleService:
                 queue.append(target)
             if spec.key != target.task:
                 target.options = {}  # do not carry another task's scroll profile/rest into it
+            if 'options' in patch and spec.key == 'barrier_card':
+                target.options.pop('card_types', None)
+                target.options.update(options)
             target.task, target.task_name, target.times = spec.key, spec.name, times
             run = self._plan_runs.get(target.group_id)
             if run and 0 <= target.plan_index < len(run['items']):
@@ -874,13 +1047,12 @@ class ConsoleService:
             if spec is None:
                 raise ValueError(f'预设包含未知任务: {entry.get("task")}')
             raw_times = entry.get('times')
-            if raw_times is not None and (type(raw_times) is not int or raw_times < 1):
-                raise ValueError('Preset times must be a positive integer')
-            options = {key: value for key, value in dict(entry.get('options') or {}).items()
-                       if key != 'rest_s'}   # the per-round break is decided anew, not saved
-            # Only the marker that a 一键绘卷 task carries survives a round trip through the UI.
-            if options and options != {'profile': 'scroll'}:
-                raise ValueError('Task options are not supported; use the validated config editor')
+            validate_task_times(spec.key, raw_times)
+            options = entry.get('options')
+            if isinstance(options, dict):
+                options = {key: value for key, value in options.items() if key != 'rest_s'}
+            if options != {'profile': 'scroll'}:
+                options = validate_task_options(spec.key, options)
             normalized_items.append({
                 'task': spec.key,
                 'times': int(raw_times) if raw_times is not None else None,
@@ -1065,18 +1237,18 @@ class ConsoleService:
         for name in ('enabled', 'auto_start', 'cut_in'):
             if name in payload and type(payload[name]) is not bool:
                 raise ValueError(f'{name} must be boolean')
-        if payload.get('times') is not None and (type(payload['times']) is not int or payload['times'] < 1):
-            raise ValueError('Schedule times must be a positive integer')
-        if payload.get('options'):
-            raise ValueError('Task options are not supported; use the validated config editor')
+        validate_task_times('', payload.get('times'))
         rule_id = str(payload.get('id') or '').strip() or new_id('sched')
-        rule = ScheduleRule.from_dict({**payload, 'id': rule_id})
+        rule = ScheduleRule.from_dict({**payload, 'id': rule_id, 'options': {}})
         if rule.target_type == 'preset':
             with self._lock:
                 if rule.target_key not in self._presets:
                     raise ValueError(f'未知预设: {rule.target_key}')
-        elif find_task(rule.target_key) is None:
-            raise ValueError(f'未知任务: {rule.target_key}')
+            validate_task_options('', payload.get('options'))
+        else:
+            spec = find_task(rule.target_key)
+            validate_task_times(spec.key, rule.times)
+            rule.options = validate_task_options(spec.key, payload.get('options'))
         saved = self.scheduler.upsert_rule(rule)
         return saved.to_dict()
 

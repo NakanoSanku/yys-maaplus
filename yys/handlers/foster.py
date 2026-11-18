@@ -1,5 +1,6 @@
 """Task-local policies, state and execution for foster."""
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 import re
 from datetime import datetime, timezone
 import time
@@ -7,14 +8,17 @@ from maaplus import CONTINUE, TaskStatus
 from yys.handlers.common import Handler, HandlerRun, Status, navigate, press
 from yys.navigation import Scene
 from yys.persistence import FosterDeadline
-from yys.ui import GROUPS, locator
+from yys.ui import locator
 from yys.ui.ocr import remaining_text
-from yys.steps import stable, wait_for
+from yys.steps import now, stable, wait_for
+from yys.ui.screens.foster.foster_friends import FosterListUI, ROW_AREAS, ROW_CENTERS
 
 
 PRIORITY = ('太鼓76', '太鼓67', '斗鱼151', '太鼓59', '斗鱼143', '斗鱼134',
             '太鼓50', '斗鱼126', '斗鱼118', '斗鱼109', '斗鱼101', '斗鱼84', '斗鱼67', '太鼓42')
 CARDS = PRIORITY + ('斗鱼92',)
+REWARDS_BY_TYPE = {prefix: tuple(reward for reward in CARDS if reward.startswith(prefix))
+                   for prefix in ('太鼓', '斗鱼')}
 
 
 @dataclass(frozen=True)
@@ -67,6 +71,40 @@ def delay_seconds(readings):
 
 STRATEGY_TEXT = {'all_cards': '全部结界卡按收益排序', 'taiko_only': '优先太鼓', 'douyu_only': '优先斗鱼'}
 TAB_TEXT = ('好友', '跨区好友')
+TAB_AREAS = ((224, 95, 94, 61), (341, 94, 98, 61))
+TAB_MARKERS = (FosterListUI.好友选中, FosterListUI.跨区选中)
+ROW_MARKERS = (FosterListUI.首行选中, FosterListUI.第二行选中, FosterListUI.第三行选中, FosterListUI.第四行选中)
+
+
+def ready_list(tick):
+    return bool(tick.match(FosterListUI.列表已就绪) and tick.match(FosterListUI.列表标题))
+
+
+def active_tab(tick, tab):
+    return ready_list(tick) and bool(tick.match(TAB_MARKERS[tab]))
+
+
+def selected_slot(tick):
+    return next((slot for slot, marker in enumerate(ROW_MARKERS) if tick.match(marker)), None)
+
+
+def page_signature(tick):
+    # Ignore animated avatars and the selection border while checking for scroll movement.
+    names = (tick.image[172:595:3, 332:471:3, 1] < 105).tobytes()
+    scroll = (tick.image[163:592:3, 179:198:2, 1] < 104).tobytes()
+    return names, scroll
+
+
+def read_reward(tick):
+    if tick.match(locator('foster_card', '未配置')):
+        return '未配置'
+    if tick.match(locator('foster_card', '太鼓')):
+        rewards = REWARDS_BY_TYPE['太鼓']
+    elif tick.match(locator('foster_card', '斗鱼')):
+        rewards = REWARDS_BY_TYPE['斗鱼']
+    else:
+        rewards = CARDS
+    return next((key for key in rewards if tick.match(locator('foster_card', key))), None)
 
 
 def where(card):
@@ -76,6 +114,18 @@ def where(card):
 @dataclass
 class FosterRun(HandlerRun):
     chosen: Candidate | None = None
+    tab: int | None = None
+    page: int = 0
+    scanned_rows: int = 0
+    scan_ms: dict[str, float] = field(default_factory=dict)
+
+    @contextmanager
+    def measure(self, phase):
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            self.scan_ms[phase] = self.scan_ms.get(phase, 0) + (time.perf_counter() - started) * 1000
 
 
 class FosterHandler(Handler):
@@ -90,10 +140,10 @@ class FosterHandler(Handler):
         if self.deadline.read().get('reason') == 'placement intent: outcome unknown':
             raise RuntimeError('Previous foster placement outcome unknown; inspect before resuming')
         # No 智能放入: changing the account team is outside this flow's scope.
-        self.explain(s, '打开式神育成：如果已在寄养会显示剩余时间，否则显示好友结界列表')
         s.tick.click_area((1151, 58, 64, 57))
         yield CONTINUE
-        yield from s.wait_any(locator('foster_countdown', '剩余时间'), locator('guild', '进入结界2'))
+        yield from s.wait_any(locator('foster_countdown', '剩余时间'), FosterListUI.列表标题,
+                              locator('guild', '进入结界2'))
         if s.tick.match(locator('foster_countdown', '剩余时间')):
             return self.read_countdown
         return self.select_card
@@ -109,25 +159,27 @@ class FosterHandler(Handler):
         due = self.clock() + delay_seconds(readings)
         self.deadline.save(due, 'already fostering', readings=texts)
         at = datetime.fromtimestamp(due).strftime('%m-%d %H:%M')
-        self.explain(s, f'已在寄养中，剩余时间读数 {texts}；记下到期时间 {at}，这次不做操作')
+        self.explain(s, f'已在寄养，到期 {at}', readings=texts, next_due=due)
         yield from navigate(s, self.navigator, Scene.COURTYARD)
         return self.finish(reason='existing foster countdown read', next_due=due, readings=texts)
 
     def select_card(self, s, run):
         strategy = STRATEGY_TEXT.get(self.settings.strategy, self.settings.strategy)
-        self.explain(s, f'没有在寄养：扫描好友和跨区好友的结界卡（每类最多 {self.settings.max_pages} 页），'
-                        f'策略「{strategy}」')
-        candidates = yield from self.scan(s)
+        try:
+            candidates = yield from self.scan(s, run)
+        finally:
+            tab_ms, row_ms, page_ms = (round(run.scan_ms.get(phase, 0)) for phase in ('tab', 'row', 'page'))
+            self.explain(s, f'扫描 {run.scanned_rows} 行 · 页签 {tab_ms}ms · 详情 {row_ms}ms · 翻页 {page_ms}ms',
+                         rows=run.scanned_rows, tab_ms=tab_ms, row_ms=row_ms, page_ms=page_ms)
         ordered = rank(candidates, self.settings.strategy)
         if not ordered:
-            self.explain(s, f'没有可用的结界卡，{self.settings.retry_seconds // 60} 分钟后再试')
+            self.explain(s, f'未找到可确认的结界卡，{self.settings.retry_seconds // 60} 分钟后再试')
             self.deadline.save(self.clock() + self.settings.retry_seconds, 'no usable cards')
             yield from navigate(s, self.navigator, Scene.COURTYARD)
             return self.finish(Status.SKIPPED, 'no usable friend barriers')
         run.chosen = chosen = ordered[0]
-        found = '、'.join(card.reward for card in candidates)
-        self.explain(s, f'找到：{found}；按策略「{strategy}」选收益最高的 {chosen.reward}（{where(chosen)}）')
-        yield from self.select(s, chosen)
+        self.explain(s, f'选中 {chosen.reward}（{where(chosen)}）', strategy=strategy, candidates=len(candidates))
+        yield from self.select(s, run, chosen)
         yield from navigate(s, self.navigator, Scene.FOSTER_FRIEND)
         return self.confirm_placement
 
@@ -135,7 +187,7 @@ class FosterHandler(Handler):
         chosen = run.chosen
         yield from self.open_confirmation(s)
         self.deadline.save(self.clock() + 6 * 3600, 'placement intent: outcome unknown', candidate=chosen.__dict__)
-        self.explain(s, f'确认寄养到 {chosen.reward}；先记下"结果未知"，确认成功后才改为已寄养')
+        self.explain(s, '寄养已记录待确认', candidate=chosen.reward)
         yield from press(s, 'foster_placement', '结界卡确认')
         return self.settlement
 
@@ -147,7 +199,6 @@ class FosterHandler(Handler):
         yield from s.wait(locator('foster_success', '寄养成功_友'))
         due = self.clock() + 6 * 3600
         self.deadline.save(due, 'placement confirmed', candidate=chosen.__dict__)
-        self.explain(s, f'寄养成功，6 小时后（{datetime.fromtimestamp(due).strftime("%m-%d %H:%M")}）到期')
         yield from navigate(s, self.navigator, Scene.COURTYARD)
         return self.finish(reason='placement confirmed', next_due=due, candidate=chosen.__dict__)
 
@@ -155,7 +206,6 @@ class FosterHandler(Handler):
         # Live 2026-11-14: the friend foster page slides in (结界好友位 at x=1143, later 974);
         # a slot tap during the slide landed on the barrier behind it. Tap only once the page
         # has stopped moving, and retry a missed tap a bounded number of times.
-        self.explain(s, '进入好友结界：等寄养位面板停稳后点空位，打开确认框')
         for _ in range(3):
             if (yield from stable(s, locator('foster_friends', '结界好友位'), 5000)) is not None:
                 s.tick.click_area((174, 525, 79, 111))
@@ -175,61 +225,122 @@ class FosterHandler(Handler):
         raise TimeoutError('Foster confirmation did not open after three slot taps')
 
     def tab(self, s, tab):
-        if not s.tick.match(locator('guild', '进入结界2')):
-            raise RuntimeError('Friend barrier list absent')
-        s.tick.click_area((224, 95, 94, 61) if tab == 0 else (341, 94, 98, 61))
-        yield CONTINUE
-        yield from s.sleep(1200)
-        key = '结界卡好友界面' if tab == 0 else '跨区好友界面'
-        yield from s.wait(locator('寄养', key))
+        for _ in range(2):
+            if not (yield from wait_for(s, ready_list, 4_000)):
+                break
+            if active_tab(s.tick, tab):
+                return
+            if not s.tick.click_area(TAB_AREAS[tab]):
+                raise RuntimeError('寄养列表页签点击失败')
+            yield CONTINUE
+            if (yield from wait_for(s, lambda tick: active_tab(tick, tab), 2_500)):
+                yield from self.settled_page(s, tab)
+                return
+        raise TimeoutError(f'未确认寄养列表切换到「{TAB_TEXT[tab]}」')
 
-    def row(self, s, slot):
-        if not s.tick.match(locator('guild', '进入结界2')):
-            raise RuntimeError('Friend barrier list absent')
-        left, top, right, bottom = GROUPS['寄养'].DATA['结界卡点击矩形'][slot]
-        s.tick.click_area((left, top, right - left, bottom - top))
-        yield CONTINUE
-        yield from s.sleep(1000)
+    def row(self, s, tab, slot):
+        if not (yield from wait_for(s, lambda tick: active_tab(tick, tab), 4_000)):
+            raise TimeoutError(f'未确认「{TAB_TEXT[tab]}」列表')
+        selected = selected_slot(s.tick)
+        if selected == slot:
+            return read_reward(s.tick)
+        before = read_reward(s.tick)
+        if selected is None and before == '未配置':
+            return before
 
-    def scan(self, s):
+        saw_loading = False
+        previous = None
+
+        def refreshed(tick):
+            nonlocal saw_loading, previous
+            if not active_tab(tick, tab):
+                if tick.match(FosterListUI.列表标题) and not tick.match(FosterListUI.列表已就绪):
+                    saw_loading = True
+                previous = None
+                return False
+            # Equal rewards need a loading/ready round trip to prove the details were replaced.
+            reward = read_reward(tick) if selected_slot(tick) == slot else None
+            if not saw_loading and reward == before:
+                reward = None
+            confirmed = reward is not None and reward == previous
+            previous = reward
+            return confirmed
+
+        for _ in range(2):
+            if not (yield from wait_for(s, lambda tick: active_tab(tick, tab), 4_000)):
+                break
+            left, _, right, _ = ROW_AREAS[slot]
+            if not s.tick.click_area((left, ROW_CENTERS[slot] - 8, right - left, 16)):
+                raise RuntimeError('寄养列表好友点击失败')
+            yield CONTINUE
+            if (yield from wait_for(s, refreshed, 2_500)):
+                return previous
+            if active_tab(s.tick, tab) and selected_slot(s.tick) == slot:
+                return None
+        raise TimeoutError(f'未确认「{TAB_TEXT[tab]}」第 {slot + 1} 行结界卡')
+
+    @staticmethod
+    def settled_page(s, tab):
+        previous = None
+        started = now(s.tick)
+        while now(s.tick) - started <= 4_000:
+            content = page_signature(s.tick) if active_tab(s.tick, tab) else None
+            if content is not None and content == previous:
+                return content
+            previous = content
+            yield CONTINUE
+        raise TimeoutError(f'「{TAB_TEXT[tab]}」列表未停稳')
+
+    def next_page(self, s, tab):
+        before = page_signature(s.tick)
+        for _ in range(2):
+            if not active_tab(s.tick, tab):
+                raise RuntimeError('寄养翻页前页签已变化')
+            # Keep the existing four-row gesture so momentum cannot skip rows.
+            if not s.tick.swipe([(440, 560), (432, 143)], duration=2200):
+                raise RuntimeError('寄养列表滑动失败')
+            yield CONTINUE
+            if (yield from self.settled_page(s, tab)) != before:
+                return True
+        return False
+
+    def scan(self, s, run):
         candidates = []
         for tab in range(2):
-            self.explain(s, f'扫描{TAB_TEXT[tab]}的结界卡')
-            yield from self.tab(s, tab)
+            with run.measure('tab'):
+                yield from self.tab(s, tab)
+            run.tab = tab
             for page in range(self.settings.max_pages):
+                run.page = page
                 end = False
-                for slot in range(4):
-                    yield from self.row(s, slot)
-                    if s.tick.match(locator('foster_card', '未配置')):
-                        self.explain(s, f'{TAB_TEXT[tab]}第 {page + 1} 页第 {slot + 1} 个没有结界卡，后面不用再看')
+                for slot in range(len(ROW_AREAS)):
+                    run.scanned_rows += 1
+                    with run.measure('row'):
+                        reward = yield from self.row(s, tab, slot)
+                    if reward == '未配置':
                         end = True
                         break
-                    reward = next((key for key in CARDS if s.tick.match(locator('寄养', key))), None)
                     if reward:
                         card = Candidate(reward, tab, page, slot)
                         candidates.append(card)
                         if direct(card, self.settings.strategy):
-                            self.explain(s, f'{where(card)}是 {reward}，已是最高档，直接选它，不再往后扫')
                             return [card]
                 if end or page + 1 == self.settings.max_pages:
                     break
-                s.tick.swipe([(440, 560), (432, 143)], duration=2200)
-                yield CONTINUE
-                yield from s.sleep(1200)
+                with run.measure('page'):
+                    if not (yield from self.next_page(s, tab)):
+                        break
         return candidates
 
-    def select(self, s, card):
-        # Reset the list by closing/reopening, then replay only the chosen tab/page.
-        self.explain(s, f'重新打开列表回到 {where(card)}，并核对奖励仍是 {card.reward}（变了就不寄养）')
-        yield from navigate(s, self.navigator, Scene.FOSTER)
-        yield from navigate(s, self.navigator, Scene.FOSTER_LIST)
-        yield from self.tab(s, card.tab)
-        for _ in range(card.page):
-            s.tick.swipe([(440, 560), (432, 143)], duration=2200)
-            yield CONTINUE
-            yield from s.sleep(1200)
-        yield from self.row(s, card.slot)
-        if not s.tick.match(locator('寄养', card.reward)):
+    def select(self, s, run, card):
+        if (run.tab, run.page) != (card.tab, card.page):
+            yield from navigate(s, self.navigator, Scene.FOSTER)
+            yield from navigate(s, self.navigator, Scene.FOSTER_LIST)
+            yield from self.tab(s, card.tab)
+            for _ in range(card.page):
+                if not (yield from self.next_page(s, card.tab)):
+                    raise RuntimeError('寄养好友列表在到达目标前结束')
+        if (yield from self.row(s, card.tab, card.slot)) != card.reward:
             raise RuntimeError('Selected friend reward changed; placement refused')
 
 

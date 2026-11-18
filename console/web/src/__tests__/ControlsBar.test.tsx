@@ -3,7 +3,7 @@ import { Theme } from '@astryxdesign/core/theme';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultThemeSlug, themes } from '../../astryx-themes.js';
 import type { Device, WorkerState } from '../api/types';
-import { ControlsBar } from '../components/ControlsBar';
+import { ControlsBar, CurrentTaskProgress } from '../components/ControlsBar';
 
 function makeDevice(state: WorkerState, completed = 0, times: number | null = 10, safeMode = false): Device {
   return {
@@ -17,7 +17,7 @@ function makeDevice(state: WorkerState, completed = 0, times: number | null = 10
     identity: 'emulator-5554',
     last_error: '',
     queue_length: 1,
-    pending_count: state === 'idle' ? 1 : 0,
+    pending_count: state === 'idle' || state === 'error' ? 1 : 0,
     next_schedule_at: '',
     worker: {
       device_id: 'dev1',
@@ -33,6 +33,7 @@ function makeDevice(state: WorkerState, completed = 0, times: number | null = 10
               task: 'solo',
               task_name: '单人副本',
               times,
+              progress_target: times,
               options: {},
               status: state === 'paused' ? 'paused' : 'running',
               completed,
@@ -74,6 +75,17 @@ function renderBar(state: WorkerState, completed = 0, times: number | null = 10,
 }
 
 describe('ControlsBar', () => {
+  it.each([
+    [2, '2 / 2 次'],
+    [null, '已完成 2 次'],
+    [0, '已完成 2 次'],
+  ] as const)('shows the effective task target %s with an explicit request of nine', (target, expected) => {
+    const snapshot = makeDevice('running', 2, 9).worker;
+    snapshot.current_item!.progress_target = target;
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><CurrentTaskProgress snapshot={snapshot} /></Theme>);
+    expect(screen.getByText(expected, { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText('2 / 9 次')).not.toBeInTheDocument();
+  });
   it.each(['running', 'starting', 'error'] as const)('matches the primary action to %s', (state) => {
     const handlers = renderBar(state);
     const label = state === 'running' ? '暂停' : state === 'starting' ? '启动中…' : '开始';
@@ -99,6 +111,19 @@ describe('ControlsBar', () => {
 
     fireEvent.click(startBtn);
     expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves Start disabled when the queue has no next task', () => {
+    const device = makeDevice('idle');
+    const onStart = vi.fn();
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light">
+      <ControlsBar device={device} snapshot={device.worker} nextItem={null}
+        onStart={onStart} onPause={vi.fn()} onResume={vi.fn()} onStop={vi.fn()} onSkip={vi.fn()} />
+    </Theme>);
+    const start = screen.getByRole('button', { name: '开始' });
+    expect(start).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(start);
+    expect(onStart).not.toHaveBeenCalled();
   });
 
   it('shows plain pausing copy without tick jargon and keeps Stop enabled', () => {

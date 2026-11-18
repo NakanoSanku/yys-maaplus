@@ -75,5 +75,388 @@
         "count": 1
       }
     }
+  },
+  "163208_573971.png": {
+    "scene": null,
+    "review": "平安京契灵地图的火灵数量位于水柱下方，实拍已发现火灵 ×1。",
+    "locators": {
+      "OCR/qiling_count_1": {
+        "count": 1
+      }
+    },
+    "crop": [
+      409,
+      557,
+      81,
+      47
+    ]
+  },
+  "163505_288480.png": {
+    "scene": null,
+    "review": "火灵预设未保存全队御魂。游戏在点击同排换装后弹出未配置提示，没有显示全队换装的成功回执。",
+    "locators": {
+      "preset/预设御魂未保存": {
+        "hit": true
+      },
+      "preset/预设御魂已使用": {
+        "hit": false
+      }
+    },
+    "crop": [
+      389,
+      167,
+      389,
+      47
+    ]
+  },
+  "163759_568430.png": {
+    "scene": null,
+    "review": "小黑结契真实败局，队伍预设确认后进攻一次，游戏返回失败结算。",
+    "locators": {
+      "结算/settlements/失败结算通用": {
+        "hit": true,
+        "box": [
+          738,
+          401,
+          46,
+          30
+        ]
+      }
+    },
+    "crop": [
+      724,
+      390,
+      76,
+      55
+    ]
+  },
+  "annotated-contract-preset.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。契灵分组的镇墓兽预设名后有锁技能备注。御魂更换按钮位于同一行。",
+    "locators": {
+      "preset/结契预设队名": {
+        "hit": true
+      },
+      "preset/结契御魂快捷更换": {
+        "hit": true,
+        "box": [
+          886,
+          251,
+          29,
+          29
+        ]
+      }
+    },
+    "crop": [
+      602,
+      242,
+      323,
+      45
+    ]
+  },
+  "tomb-beast-available.png": {
+    "scene": null,
+    "locators": {
+      "OCR/qiling_count_0": {
+        "count": 1
+      },
+      "qiling_map/qiling_empty_0": {
+        "hit": false
+      }
+    },
+    "review": "MuMu 2026-11-18。探查获胜后，左侧镇墓兽实拍显示 ×1。",
+    "crop": [
+      192,
+      520,
+      100,
+      46
+    ]
+  },
+  "tomb-beast-captured.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18。镇墓兽实际捕获后出现的成功详情，右侧为契灵技能、加成与术印。",
+    "locators": {
+      "qiling_caught/捕获成功_图色": {
+        "box": [
+          749,
+          244,
+          25,
+          25
+        ],
+        "hit": true
+      }
+    },
+    "crop": [
+      725,
+      225,
+      100,
+      65
+    ]
+  },
+  "tomb-beast-reward.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18。镇墓兽捕获详情退出后的达摩奖励，点击场外后回到契灵地图。",
+    "locators": {
+      "结算/settlements/契灵达摩结算": {
+        "box": [
+          518,
+          586,
+          37,
+          24
+        ],
+        "hit": true
+      }
+    },
+    "crop": [
+      502,
+      564,
+      68,
+      62
+    ]
+  },
+  "tomb-beast-empty.png": {
+    "locators": {
+      "qiling_map/qiling_empty_0": {
+        "box": [
+          234,
+          538,
+          19,
+          20
+        ],
+        "hit": true
+      }
+    },
+    "review": "MuMu 2026-11-18。镇墓兽未发现时，头像底部出现独立的加号。此标志用于和读取不到数量的动画画面区分。",
+    "scene": null,
+    "crop": [
+      222,
+      530,
+      46,
+      34
+    ]
+  },
+  "qiling-main-rules-7.png": {
+    "scene": null,
+    "locators": {
+      "qiling_map/说明关闭": {
+        "box": [
+          1170,
+          56,
+          34,
+          35
+        ],
+        "hit": true
+      }
+    },
+    "review": "MuMu 2026-11-18。契灵之境的玩法说明覆盖地图，右上角粉色按钮关闭说明。",
+    "crop": [
+      1158,
+      46,
+      62,
+      59
+    ]
+  },
+  "qiling-fivefold-7.png": {
+    "scene": null,
+    "locators": {
+      "qiling_map/强力探查符标题": {
+        "box": [
+          570,
+          140,
+          140,
+          33
+        ],
+        "hit": true
+      }
+    },
+    "review": "MuMu 2026-11-18。强力探查符购买窗遮住地图，右下探查按钮依然可被识别。",
+    "crop": [
+      545,
+      124,
+      190,
+      64
+    ]
+  },
+  "fivefold-zero-stock.png": {
+    "locators": {
+      "qiling_map/强力探查符为零": {
+        "text": "0/200",
+        "hit": true
+      }
+    },
+    "scene": null,
+    "review": "MuMu 2026-11-18。六次五倍探查战斗后，强力探查符库存明确显示 0/200。",
+    "crop": [
+      650,
+      19,
+      99,
+      38
+    ]
+  },
+  "fivefold-enabled-check.png": {
+    "locators": {
+      "qiling_map/五倍已选": {
+        "box": [
+          892,
+          646,
+          33,
+          31
+        ],
+        "hit": true
+      }
+    },
+    "scene": null,
+    "review": "MuMu 2026-11-18。六张强力探查符耗尽后，五倍探查仍为蓝色勾选状态。",
+    "crop": [
+      883,
+      637,
+      50,
+      43
+    ]
+  },
+  "summon-five-tomb-beasts.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18。镇墓兽定向鸣契已选 5 只，实拍包含全部数量按钮和提交前的鸣契按钮。",
+    "locators": {
+      "qiling_summon/全部召唤": {
+        "box": [
+          767,
+          541,
+          40,
+          41
+        ],
+        "hit": true
+      },
+      "qiling_summon/鸣契召唤": {
+        "box": [
+          645,
+          625,
+          63,
+          32
+        ],
+        "hit": true
+      }
+    },
+    "crop": [
+      607,
+      525,
+      220,
+      142
+    ]
+  },
+  "tomb-beast-count-revealing.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18。定向鸣契后的发现动画会短暂显示 ×0，头像下方没有空位加号，下一帧组实际变为 ×5。",
+    "locators": {
+      "OCR/qiling_count_0": {
+        "count": 0
+      },
+      "qiling_map/qiling_empty_0": {
+        "hit": false
+      }
+    },
+    "crop": [
+      192,
+      520,
+      100,
+      46
+    ]
+  },
+  "tomb-beast-count-five.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18。花费 5 颗鸣契石后，地图镇墓兽稳定显示 ×5，以此开始连续结契。",
+    "locators": {
+      "OCR/qiling_count_0": {
+        "count": 5
+      },
+      "qiling_map/qiling_empty_0": {
+        "hit": false
+      }
+    },
+    "crop": [
+      192,
+      520,
+      100,
+      46
+    ]
+  },
+  "intermediate-compass-instruction.png": {
+    "scene": null,
+    "locators": {
+      "qiling_compass/连线三名": {
+        "box": [
+          560,
+          644,
+          165,
+          32
+        ],
+        "hit": true
+      }
+    },
+    "review": "MuMu 2026-11-18。选择中级式盘后出现一笔连线选择三名对阵式神的说明。",
+    "crop": [
+      553,
+      638,
+      182,
+      45
+    ]
+  },
+  "intermediate-compass-recommended.png": {
+    "scene": null,
+    "locators": {
+      "qiling_compass/连线推荐": {
+        "box": [
+          860,
+          239,
+          44,
+          27
+        ],
+        "hit": true
+      }
+    },
+    "review": "MuMu 2026-11-18。三式神连线画面右上头像旁的推荐标志，用于确认手势起点。",
+    "crop": [
+      858,
+      237,
+      48,
+      31
+    ]
+  },
+  "intermediate-capture-retry-button.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18。结契失败后出现实际再次结契按钮。",
+    "locators": {
+      "qiling_compass/再次结契": {
+        "hit": true,
+        "box": [
+          727,
+          608,
+          122,
+          37
+        ]
+      }
+    },
+    "crop": [
+      723,
+      603,
+      130,
+      45
+    ]
+  },
+  "intermediate-capture-attempt-count.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18。中级式盘结契失败后明确显示当前进度 1/5 次。",
+    "locators": {
+      "qiling_compass/连续结契次数": {
+        "hit": true,
+        "text": "1/5次"
+      }
+    },
+    "crop": [
+      826,
+      551,
+      73,
+      34
+    ]
   }
 }

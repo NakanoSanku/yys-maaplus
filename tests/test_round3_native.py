@@ -1,4 +1,5 @@
 """Native synthetic OCR and safety negatives; these are not live foster evidence."""
+import json
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -20,6 +21,47 @@ def test_native_foster_ocr_on_synthetic_countdown():
     pixels = np.asarray(canvas)[:, :, ::-1].copy()
     with image_runtime() as runtime:
         assert parse_remaining(remaining_text(Tick(runtime, pixels))) == 105
+
+
+@pytest.mark.native
+def test_native_foster_reads_the_real_countdown_from_the_share_followup():
+    path = Path('tests/fixtures/live/foster/remaining-time.png')
+    record = json.loads((path.parent / 'expected.json').read_text(encoding='utf-8'))[path.name]
+    frame = Image.new('RGB', (1280, 720))
+    with Image.open(path) as countdown:
+        frame.paste(countdown, tuple(record['crop'][:2]))
+    with image_runtime() as runtime:
+        pixels = np.asarray(frame)[:, :, ::-1].copy()
+        assert parse_remaining(remaining_text(Tick(runtime, pixels))) == 103
+
+
+@pytest.mark.native
+def test_foster_requires_a_loaded_detail_for_the_highlighted_row():
+    from yys.handlers.foster import active_tab, read_reward, selected_slot
+
+    folder = Path('tests/fixtures/live/foster')
+    records = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
+
+    def frame(*regions):
+        canvas = Image.new('RGB', (1280, 720))
+        for region in ('list-header', 'friend-tab', *regions):
+            name = region + '.png'
+            with Image.open(folder / name) as image:
+                canvas.paste(image, tuple(records[name]['crop'][:2]))
+        return Tick(runtime, np.asarray(canvas)[..., ::-1].copy())
+
+    with image_runtime() as runtime:
+        first = frame('selected-first', 'selected-douyu')
+        assert active_tab(first, 0) and not active_tab(first, 1)
+        assert selected_slot(first) == 0 and read_reward(first) == '斗鱼134'
+
+        loading = frame('selected-second', 'selected-douyu', 'list-loading')
+        assert selected_slot(loading) == 1 and read_reward(loading) == '斗鱼134'
+        assert not active_tab(loading, 0)
+
+        second = frame('selected-second', 'selected-taiko')
+        assert active_tab(second, 0)
+        assert selected_slot(second) == 1 and read_reward(second) == '太鼓76'
 
 
 def test_settlement_keywords_are_resolvable():
@@ -45,7 +87,8 @@ def test_settlement_keywords_are_resolvable():
 def test_real_agency_summon_and_feed_rows_are_never_free_claim_candidates():
     from yys.ui.ocr import OCR
     from yys.handlers.claims import claim_row
-    from yys.handlers.claims import FREE_ROWS
+    from yys.handlers.courtyard_bonus import CourtyardBonusHandler
+    from yys.handlers.signin import SigninHandler
     path = Path('tests/fixtures/live/round3_courtyard_agency/20261112T163000_486155.png')
     pixels = np.asarray(Image.open(path).convert('RGB'))[:, :, ::-1].copy()
     with image_runtime() as runtime:
@@ -53,5 +96,27 @@ def test_real_agency_summon_and_feed_rows_are_never_free_claim_candidates():
         observations = list(zip(hit.texts, hit.boxes))
         assert any('首抽' in text for text in hit.texts), hit.texts
         assert any('喂养' in text for text in hit.texts), hit.texts
-        for allowed in FREE_ROWS.values():
+        for allowed in (SigninHandler.allowed_rows, CourtyardBonusHandler.allowed_rows):
             assert claim_row(observations, observations, allowed) is None
+
+
+@pytest.mark.native
+def test_signed_in_row_requires_its_own_completion_stamp():
+    from yys.handlers.claims import claim_row, completed_row
+    from yys.handlers.signin import SigninHandler
+    from yys.steps import boxes
+    from yys.ui.screens.daily.agency import AgencyUI
+
+    path = Path('tests/fixtures/live/round3_courtyard_agency/signin-completed.png')
+    record = json.loads((path.parent / 'expected.json').read_text(encoding='utf-8'))[path.name]
+    frame = Image.new('RGB', (1280, 720))
+    with Image.open(path) as row:
+        frame.paste(row, tuple(record['crop'][:2]))
+    with image_runtime() as runtime:
+        tick = Tick(runtime, np.asarray(frame)[:, :, ::-1].copy())
+        hit = tick.match(AgencyUI.agency_rows)
+        labels = list(zip(hit.texts, hit.boxes))
+        stamps = boxes(tick.match(AgencyUI.事务已完成))
+        assert completed_row(labels, stamps, SigninHandler.allowed_rows) == '每日一签'
+        assert claim_row(labels, labels, SigninHandler.allowed_rows) is None
+        assert completed_row(labels, [(985, 558, 111, 74)], SigninHandler.allowed_rows) is None

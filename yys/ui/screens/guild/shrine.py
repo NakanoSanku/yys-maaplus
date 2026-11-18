@@ -32,3 +32,16 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+FIXTURES += ('tests/fixtures/live/merit_shop/expected.json',)
+
+
+class ShrineEntranceUI(UI):
+    功勋商店卡片 = JCustomRecognition(
+        roi=(637, 388, 240, 210), custom_recognition='LegacyColorTemplate',
+        custom_recognition_param={'templates': ['一键每日/每周商店/神社功勋商品入口.png'],
+                                  'thresholds': [0.9], 'tolerance': 14, 'samples': 25, 'ratio': 0.84},
+    )
+
+
+LOCATORS.update(ShrineEntranceUI.locators())

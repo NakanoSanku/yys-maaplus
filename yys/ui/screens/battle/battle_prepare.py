@@ -67,3 +67,13 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+
+class ExplorationFormationUI(UI):
+    探索站位蓝圈 = JTemplateMatch(
+        template=['live/exploration_formation_ring.png'], roi=(803, 320, 60, 88), threshold=[0.82]
+    )
+
+
+FIXTURES = ('tests/fixtures/live/exploration_combat/expected.json',)
+LOCATORS.update(ExplorationFormationUI.locators())

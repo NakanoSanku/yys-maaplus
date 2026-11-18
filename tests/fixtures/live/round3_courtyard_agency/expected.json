@@ -44,10 +44,10 @@
       }
     },
     "crop": [
-      260,
+      383,
       110,
-      980,
-      560
+      857,
+      502
     ]
   },
   "20261112T163000_486155.png": {
@@ -67,5 +67,86 @@
         "hit": true
       }
     }
+  },
+  "signin-completed.png": {
+    "scene": "COURTYARD_AGENCY",
+    "review": "2026-11-18 MuMu。每日一签行已领取 15 勾玉，右侧同一行盖了已完成印章。",
+    "locators": {
+      "agency/agency_rows": {
+        "hit": true
+      },
+      "agency/事务已完成": {
+        "hit": true,
+        "box": [
+          985,
+          431,
+          111,
+          74
+        ]
+      }
+    },
+    "crop": [
+      384,
+      425,
+      719,
+      86
+    ]
+  },
+  "permanent-jade-claim.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。庭院事务里永久勾玉卡与右侧完成按钮位于同排。卡片奖励格已经显示已领取，右侧按钮仍可领取本次事务奖励。",
+    "locators": {
+      "agency/agency_rows": {
+        "hit": true
+      }
+    },
+    "crop": [
+      380,
+      277,
+      727,
+      87
+    ]
+  },
+  "permanent-jade-reward.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。点击永久勾玉卡所在行的完成按钮后，实际奖励弹窗显示 5 勾玉。",
+    "locators": {
+      "reward_dialog/一键每日_获得奖励": {
+        "hit": true,
+        "box": [
+          641,
+          253,
+          50,
+          23
+        ]
+      }
+    },
+    "crop": [
+      510,
+      205,
+      263,
+      209
+    ]
+  },
+  "one-click-confirmed-receipt.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18。真实一键完成结果在处理稍后出现，领奖回执覆盖庭院事务。",
+    "locators": {
+      "reward_dialog/领取成功界面": {
+        "hit": true,
+        "box": [
+          302,
+          32,
+          25,
+          25
+        ]
+      }
+    },
+    "crop": [
+      294,
+      24,
+      175,
+      50
+    ]
   }
 }

@@ -45,9 +45,8 @@ export function classifyTaskGroup(task: TaskCatalogEntry): TaskGroupKey {
   return 'other';
 }
 
-export function getTaskStartHint(task?: Pick<TaskCatalogEntry, 'start_hint' | 'scene'> | null): string {
-  const hint = task?.start_hint || task?.scene || '';
-  return hint ? `请先进入：${hint}` : '请先把游戏停在对应界面';
+export function getTaskStartHint(task: Pick<TaskCatalogEntry, 'start_screen' | 'start_hint' | 'scene'>): string {
+  return task.start_screen || task.start_hint || task.scene;
 }
 
 export function formatActionableError(error: unknown, fallback = '操作未完成，请稍后重试。'): string {

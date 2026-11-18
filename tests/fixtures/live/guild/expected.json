@@ -2,6 +2,10 @@
   "20261112T154444_053166.png": {
     "scene": "GUILD_BREAKTHROUGH",
     "locators": {
+      "raid_target_dialog/个突寮突预设": {
+        "hit": true,
+        "box": [1208, 537, 38, 37]
+      },
       "进入突破界面/寮突一": {
         "hit": true,
         "box": [
@@ -97,5 +101,203 @@
       }
     },
     "review": "Round 2 2026-11-12 visual labels assigned before native box measurement."
+  },
+  "first-loss.png": {
+    "scene": null,
+    "crop": [
+      663,
+      128,
+      425,
+      108
+    ],
+    "review": "MuMu 2026-11-18, 142917_257318.png. First row on the guild board after returning from the first defeat. Only the left card has the broken-arrow corner.",
+    "locators": {
+      "GuildCells/failed_0": {
+        "hit": true,
+        "box": [
+          705,
+          142,
+          14,
+          28
+        ]
+      },
+      "GuildCells/defeated_0": {
+        "hit": false
+      },
+      "GuildCells/failed_1": {
+        "hit": false
+      },
+      "GuildCells/defeated_1": {
+        "hit": false
+      }
+    }
+  },
+  "after-wins-second-row.png": {
+    "scene": null,
+    "crop": [
+      667,
+      261,
+      424,
+      111
+    ],
+    "review": "MuMu 2026-11-18, 143301_216480.png. At 4/6 remaining, the left card in the second row still has the failure corner. A new available opponent occupies the right slot after two wins.",
+    "locators": {
+      "GuildCells/failed_2": {
+        "hit": true,
+        "box": [
+          702,
+          273,
+          14,
+          28
+        ]
+      },
+      "GuildCells/failed_3": {
+        "hit": false
+      },
+      "GuildCells/defeated_2": {
+        "hit": false
+      },
+      "GuildCells/defeated_3": {
+        "hit": false
+      }
+    }
+  },
+  "second-loss.png": {
+    "scene": null,
+    "crop": [
+      663,
+      128,
+      425,
+      108
+    ],
+    "review": "MuMu 2026-11-18, 143022_461138.png. Same guild board after the second defeat. Both first-row cards have the broken-arrow corner. Both previously unmarked opponents were actually fought.",
+    "locators": {
+      "GuildCells/failed_0": {
+        "hit": true,
+        "box": [
+          702,
+          138,
+          14,
+          28
+        ]
+      },
+      "GuildCells/defeated_0": {
+        "hit": false
+      },
+      "GuildCells/failed_1": {
+        "hit": true,
+        "box": [
+          1042,
+          141,
+          14,
+          28
+        ]
+      },
+      "GuildCells/defeated_1": {
+        "hit": false
+      }
+    }
+  },
+  "scrolled-mixed.png": {
+    "scene": null,
+    "crop": [
+      413,
+      131,
+      678,
+      519
+    ],
+    "review": "MuMu 2026-11-18, review-144001_645912.png. Scrolling exposes three full rows between two clipped rows. The full cards are bright/bright, bright/broken, broken/broken.",
+    "locators": {
+      "寮突/寮突_已突破": {
+        "hit": true,
+        "box": [
+          678,
+          470,
+          56,
+          54
+        ]
+      },
+      "guild_board/左列亮卡": {
+        "hit": true,
+        "box": [
+          418,
+          174,
+          20,
+          13
+        ]
+      },
+      "guild_board/右列亮卡": {
+        "hit": true,
+        "box": [
+          755,
+          174,
+          20,
+          13
+        ]
+      },
+      "guild_board/左列暗卡": {
+        "hit": true,
+        "box": [
+          418,
+          442,
+          20,
+          13
+        ]
+      },
+      "guild_board/右列暗卡": {
+        "hit": true,
+        "box": [
+          755,
+          307,
+          20,
+          13
+        ]
+      }
+    }
+  },
+  "scrolled-bottom.png": {
+    "scene": null,
+    "crop": [
+      413,
+      131,
+      678,
+      519
+    ],
+    "review": "MuMu 2026-11-18, 144057_814309.png. At the end of the list the top row is clipped. All six complete cards below it are dark with a red 破 seal.",
+    "locators": {
+      "寮突/寮突_已突破": {
+        "hit": true,
+        "box": [
+          678,
+          139,
+          56,
+          54
+        ]
+      },
+      "guild_board/左列亮卡": {
+        "hit": false
+      },
+      "guild_board/右列亮卡": {
+        "hit": false
+      },
+      "guild_board/左列暗卡": {
+        "hit": true,
+        "box": [
+          418,
+          246,
+          20,
+          13
+        ]
+      },
+      "guild_board/右列暗卡": {
+        "hit": true,
+        "box": [
+          755,
+          246,
+          20,
+          13
+        ]
+      }
+    }
   }
 }

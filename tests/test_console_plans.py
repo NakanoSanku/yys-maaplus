@@ -17,7 +17,9 @@ from .test_console_control_races import SAFE, build_service
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=timezone(timedelta(hours=8)))
 
 
-def fake_tasks(log, *, fail=(), reasons=None):
+def fake_tasks(log, *, fail=(), reasons=None, skipped=()):
+    from yys.handlers.common import HandlerResult, Status
+
     def register(app, settings, overrides=None):
         def make(key):
             def tick(_tick):
@@ -25,8 +27,9 @@ def fake_tasks(log, *, fail=(), reasons=None):
                 if key in fail:
                     raise RuntimeError(f'{key} broke')
                 return TaskResult.DONE
-            handler = SimpleNamespace(completed=1, last_run=SimpleNamespace(reason=(reasons or {}).get(key, '')),
-                                      settings=settings)
+            reason = (reasons or {}).get(key, '')
+            handler = SimpleNamespace(completed=int(key not in skipped), last_run=SimpleNamespace(reason=reason),
+                                      settings=settings, result=HandlerResult(Status.SKIPPED, reason) if key in skipped else None)
             return app.task(key, tick, retries=0), handler
         return {key: make(key) for key in ('signin', 'agency', 'digui', 'mail', 'exploration', 'personal',
                                            'guild', 'foster', 'solo')}
@@ -114,6 +117,24 @@ def test_plan_loops_round_after_round_in_place_and_stops_at_the_round_count(tmp_
         messages = [e['message'] for e in svc.query_logs('d1', limit=0)]
         assert '「一键绘卷」第 2/3 轮开始' in messages and '「一键绘卷」3 轮全部完成' in messages
         assert svc._plan_runs == {}
+    finally:
+        svc.close()
+
+
+def test_business_skip_preserves_its_reason_and_continues_the_next_item_and_round(tmp_path, monkeypatch):
+    log = []
+    reason = '一键完成未开启（[agency] one_click = false）'
+    svc = service(tmp_path, monkeypatch, log, skipped=('agency',), reasons={'agency': reason})
+    try:
+        svc.save_preset('两轮测试', [{'task': 'agency'}, {'task': 'mail'}], preset_id='skip-plan', rounds=2)
+        svc.apply_preset('d1', 'skip-plan')
+        run(svc)
+        assert log == ['agency', 'mail'] * 2
+        rows = svc.get_queue('d1')
+        assert [item['status'] for item in rows] == ['skipped', 'done'] * 2
+        assert [(item['error'], item['result']['reason']) for item in rows if item['task'] == 'agency'] == [('', reason)] * 2
+        history = [h for h in svc.list_history(device_id='d1') if h['task'] == 'agency']
+        assert [(h['outcome'], h['reason'], h['error']) for h in history] == [('skipped', reason, '')] * 2
     finally:
         svc.close()
 

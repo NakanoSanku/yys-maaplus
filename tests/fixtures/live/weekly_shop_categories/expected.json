@@ -1,0 +1,134 @@
+{
+  "categories-scrolled.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. The rail shows friendship and medals after scrolling; special and the active lantern are offscreen.",
+    "locators": {
+      "weekly_shop/分类_特殊": {
+        "hit": false
+      },
+      "weekly_shop/分类_友情页": {
+        "hit": true,
+        "box": [
+          1188,
+          136,
+          42,
+          40
+        ]
+      },
+      "weekly_shop/分类_勋章": {
+        "hit": true,
+        "box": [
+          1188,
+          240,
+          45,
+          37
+        ]
+      },
+      "weekly_shop/已选分类": {
+        "hit": false
+      }
+    },
+    "crop": [
+      1158,
+      84,
+      100,
+      517
+    ]
+  },
+  "special-selected.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. Special has the lit pink lantern. Friendship and medals are visible on dark lanterns.",
+    "locators": {
+      "weekly_shop/分类_特殊": {
+        "hit": true,
+        "box": [
+          1188,
+          98,
+          45,
+          34
+        ]
+      },
+      "weekly_shop/分类_友情页": {
+        "hit": true,
+        "box": [
+          1188,
+          295,
+          42,
+          40
+        ]
+      },
+      "weekly_shop/分类_勋章": {
+        "hit": true,
+        "box": [
+          1188,
+          399,
+          45,
+          37
+        ]
+      },
+      "weekly_shop/已选分类": {
+        "hit": true,
+        "box": [
+          1171,
+          116,
+          25,
+          25
+        ]
+      }
+    },
+    "crop": [
+      1158,
+      84,
+      100,
+      517
+    ]
+  },
+  "medal-selected.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. Medals has the lit pink lantern. Special and friendship are visible on dark lanterns.",
+    "locators": {
+      "weekly_shop/分类_特殊": {
+        "hit": true,
+        "box": [
+          1188,
+          98,
+          45,
+          34
+        ]
+      },
+      "weekly_shop/分类_友情页": {
+        "hit": true,
+        "box": [
+          1188,
+          295,
+          42,
+          40
+        ]
+      },
+      "weekly_shop/分类_勋章": {
+        "hit": true,
+        "box": [
+          1188,
+          399,
+          45,
+          37
+        ]
+      },
+      "weekly_shop/已选分类": {
+        "hit": true,
+        "box": [
+          1171,
+          420,
+          25,
+          25
+        ]
+      }
+    },
+    "crop": [
+      1158,
+      84,
+      100,
+      517
+    ]
+  }
+}

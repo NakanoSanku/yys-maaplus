@@ -1,1 +1,1 @@
-"""Gameplay only; guards and routing are installed at app construction."""
+"""Task entry modules named by task key, alongside shared gameplay helpers."""

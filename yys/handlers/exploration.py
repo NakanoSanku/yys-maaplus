@@ -4,12 +4,14 @@ from dataclasses import dataclass, field
 from enum import auto, Enum
 from maaplus import CONTINUE, DONE, NavigationState
 from .. import decisions as search
-from ..logic import explain, PhaseTeller
+from ..logic import explain
 from ..navigation import Scene
 from ..steps import (
+    EXPLORATION_PRESET_ENTRY,
     fight,
     lock_team_step,
     now,
+    optional_step,
     Outcome,
     resumed,
     round_boundary,
@@ -154,19 +156,49 @@ class Monster(Enum):
 @dataclass
 class BattleProgress:
     monster: Monster = Monster.SMALL
-    entered: bool = False  # map left after the click: the battle has started
+    entered: bool = False  # The chapter map disappeared after the attack.
+    prepare_observed: bool = False
+    combat_observed: bool = False
+    victory_animation_observed: bool = False
+    formation_since: float | None = None
+    formation_last_seen: float | None = None
     prepare: StableButton = field(default_factory=StableButton)
     auto: StableButton = field(default_factory=StableButton)
+
+    def observe(self, tick, wait_ms):
+        if self.combat_observed:
+            return
+        self.combat_observed = bool(tick.match(locator('battle', '准备_检测在战斗场景')))
+        if not self.prepare_observed:
+            self.prepare_observed = any_hit(tick, '准备', ('准备', '准备一'))
+        if self.combat_observed or self.prepare_observed or not tick.match(locator('battle_prepare', '探索站位蓝圈')):
+            self.formation_since = self.formation_last_seen = None
+            return
+        current = now(tick)
+        if self.formation_last_seen is None or current - self.formation_last_seen > wait_ms / 2:
+            self.formation_since = current
+        self.formation_last_seen = current
+
+    def timeout_reason(self, tick, wait_ms):
+        if self.victory_animation_observed:
+            evidence = '已看到胜利动画，等待最终结算超时'
+        elif self.combat_observed:
+            evidence = '已看到战斗鬼火，等待结算超时'
+        elif self.prepare_observed:
+            evidence = '已看到准备按钮，等待战斗鬼火或结算超时'
+        elif self.formation_since is not None and now(tick) - self.formation_since >= wait_ms:
+            evidence = '已离开章节地图，持续停在站位蓝圈，未看到准备、战斗鬼火或结算。可重新进入游戏后继续剩余章节'
+        elif self.entered:
+            evidence = '已离开章节地图，等待准备、战斗鬼火或结算超时'
+        else:
+            evidence = '点怪后章节地图仍可见，等待开战超时'
+        return f'探索进攻结果未知。{evidence}'
 
 
 def counts(monster, victory):
     if not victory:
         return (0, 0)
     return (1, 1 if monster is Monster.BOSS else 0)
-
-
-def battle_step(tick, progress, stable_ms):
-    fight(tick, progress, stable_ms)
 
 
 class ChestState(Enum):
@@ -224,6 +256,7 @@ def exit_step(tick, navigator):
 
 
 class Phase(Enum):
+    PRESET = auto()
     LOCK = auto()
     FODDER = auto()
     SEARCH = auto()
@@ -264,6 +297,8 @@ class ExploreRun:
     progress: BattleProgress = field(default_factory=BattleProgress)
     fodder: FodderReplacement | None = None
     yielded: bool = False
+    # Scheduler suspension time at the last verified deployment. A cut-in can change the party.
+    suspended_seconds_at_preset: float | None = None
     reason: str = ''          # why the run stopped short of `times`, in words for the user
 
     def enter(self, phase, tick):
@@ -376,7 +411,6 @@ def step(tick, run, settings, navigator):
     elif action is search.SearchAction.SWIPE:
         search.swipe(tick)
         run.swipes += 1
-        explain(tick, f'画面里没有怪，向右滑动继续找（第 {run.swipes}/4 次）')
         run.stable_since = None
     elif action is search.SearchAction.BOSS:
         click(tick, 'explore_map', '大怪')
@@ -416,9 +450,6 @@ MAX_CONSECUTIVE_MISSES = 5
 
 
 
-MONSTER_NAMES = {Monster.SMALL: '小怪', Monster.BOSS: '首领'}
-
-
 class ExplorationHandler:
     def __init__(self, spec, settings, navigator):
         self.spec = spec
@@ -427,20 +458,20 @@ class ExplorationHandler:
         # those transitions use the very same App graph, never a private graph.
         self.navigator = navigator
         self.last_run = None
-        self._tell = PhaseTeller(self._describe)
 
     @property
     def completed(self):
         return self.last_run.completed if self.last_run else 0
 
     def __call__(self, tick):
-        result = self._tick(tick)
-        self._tell(tick, tick.state['battle'])
-        return result
+        previous = getattr(tick.state.get('battle'), 'phase', None)
+        outcome = self._tick(tick)
+        run = tick.state['battle']
+        if run.phase is Phase.EXIT and previous is not Phase.EXIT and run.exit_reason is not ExitReason.BOSS:
+            explain(tick, self.exit_text(run), reason=run.exit_reason.name, completed=run.completed)
+        return outcome
 
     def exit_text(self, run):
-        if run.exit_reason is ExitReason.BOSS:
-            return '首领已击败，本章完成'
         if run.exit_reason is ExitReason.SEARCH_EXHAUSTED:
             return '向右滑了 4 次仍没找到怪，本章没有可打的了'
         if run.exit_reason is ExitReason.FAILURE:
@@ -449,63 +480,48 @@ class ExplorationHandler:
             return f'连续 {MAX_CONSECUTIVE_MISSES} 次点怪都没进入战斗'
         return '突破券已满，按设置停止探索'
 
-    def _describe(self, run, phase):
-        s = self.settings
-        # Each rule is spelled out the first time; later rounds only give the progress.
-        told = run.__dict__.setdefault('rules_told', set())
-        first = phase not in told
-        told.add(phase)
-        if phase is Phase.LOCK:
-            return '检查探索阵容：未上锁先锁上（防止误换式神），再开始找怪' if first else ''
-        if phase is Phase.FODDER:
-            return f'狗粮需要更换（fodder = {s.fodder}）：先换狗粮再继续'
-        if phase is Phase.SEARCH:
-            if first:
-                return (f'在地图上找怪（已打 {run.attacks} 场）：优先宝箱，其次首领，再次小怪；'
-                        '都没有就向右滑动，滑 4 次仍没有则退出本章')
-            return f'继续找怪（已打 {run.attacks} 场）'
-        if phase is Phase.BATTLE:
-            monster = MONSTER_NAMES.get(run.progress.monster, '怪')
-            if first:
-                return f'点了{monster}，等进入战斗（第 {run.attacks} 场）；地图 2 秒没变说明没点中（怪会走动）'
-            return f'点了{monster}，开始第 {run.attacks} 场'
-        if phase is Phase.RESULT:
-            return '战斗结算中，等回到地图后计数' if first else ''
-        if phase is Phase.CHEST:
-            return '看到宝箱，先去拾取'
-        if phase is Phase.EXIT:
-            return f'退出本章：{self.exit_text(run)}'
-        if phase is Phase.LIST_CHEST:
-            return (f'回到章节列表：有章节宝箱先领；再判断是否继续（通关 {run.completed}/{s.times} 章，'
-                    f'已进入 {run.entries} 次）')
-        if phase is Phase.ENTER:
-            return f'进入第 {s.chapter} 章（第 {run.entries + 1} 次进入）'
-        if phase is Phase.FINISHED:
-            tail = f'；没达到目标的原因：{run.reason}' if run.reason else ''
-            return f'探索结束：通关 {run.completed}/{s.times} 章，共战斗 {run.attacks} 场{tail}'
-        return ''
-
     def _tick(self, tick):
         if 'battle' not in tick.state:
             tick.state['battle'] = ExploreRun(since=now(tick))
         run = tick.state['battle']
         self.last_run = run
+        if 'network_resumed_from' in tick.state:
+            run.suspended_seconds_at_preset = None
+            run.progress.formation_since = run.progress.formation_last_seen = None
         resumed(run, tick)
         if tick.state.pop('recovered_to_home', False):
-            raise RuntimeError('Exploration interrupted; battle result unknown')
+            if run.phase not in (Phase.PRESET, Phase.LOCK, Phase.SEARCH, Phase.ENTER):
+                raise RuntimeError('Exploration interrupted; battle result unknown')
+            run.suspended_seconds_at_preset = None
+            run.enter(Phase.ENTER, tick)
         if run.phase is Phase.FINISHED:
             return DONE
-        limit = self.settings.battle_timeout_ms if run.phase is Phase.BATTLE else self.settings.wait_timeout_ms
-        if now(tick) - run.since > limit:
+        elapsed = now(tick) - run.since
+        if run.phase is not Phase.BATTLE and elapsed > self.settings.wait_timeout_ms:
             raise TimeoutError(f'Exploration {run.phase.name} timed out; inspect screen before continuing')
+        if (self.settings.preset_enabled and run.phase in (Phase.LOCK, Phase.SEARCH)
+                and run.suspended_seconds_at_preset != tick.context.excluded_seconds
+                and self.navigator.detect(tick) is Scene.EXPLORE_MAP):
+            tick.state.pop('preset_application', None)
+            run.enter(Phase.PRESET, tick)
         if run.phase in (Phase.BATTLE, Phase.RESULT):
-            result = settlement_step(tick, success=self.spec.success, failure=self.spec.failure)
+            expired = run.phase is Phase.BATTLE and elapsed > self.settings.battle_timeout_ms
+            result = settlement_step(tick, success=self.spec.success, failure=self.spec.failure,
+                                     intermediate=() if expired else ('胜利结算',))
             if result in (Outcome.SUCCESS, Outcome.FAILURE) and run.phase is Phase.BATTLE:
                 run.outcome = result
                 run.enter(Phase.RESULT, tick)
+            elif expired and result is Outcome.BLOCKED:
+                run.reason = '探索进攻结果未知。结算界面被弹窗遮挡，等待确认结果超时'
+                raise TimeoutError(run.reason)
+            elif expired:
+                return self._battle(tick, run, expired=True)
+            elif result is Outcome.INTERMEDIATE:
+                run.progress.victory_animation_observed = True
             if result is not Outcome.NONE:
                 return CONTINUE
         return {
+            Phase.PRESET: self._preset,
             Phase.LOCK: self._lock,
             Phase.FODDER: self._fodder,
             Phase.SEARCH: self._search,
@@ -516,6 +532,12 @@ class ExplorationHandler:
             Phase.LIST_CHEST: self._list_chest,
             Phase.ENTER: self._enter,
         }[run.phase](tick, run)
+
+    def _preset(self, tick, run):
+        if optional_step(tick, self.settings, entry=EXPLORATION_PRESET_ENTRY):
+            run.suspended_seconds_at_preset = tick.context.excluded_seconds
+            run.enter(Phase.LOCK, tick)
+        return CONTINUE
 
     def _lock(self, tick, run):
         if self.navigator.detect(tick) is not Scene.EXPLORE_MAP:
@@ -539,15 +561,17 @@ class ExplorationHandler:
     def _search(self, tick, run):
         return step(tick, run, self.settings, self.navigator)
 
-    def _battle(self, tick, run):
-        if run.progress.entered:
-            battle_step(tick, run.progress, self.settings.prepare_stable_ms)
-            return CONTINUE
-        if self.navigator.detect(tick) is not Scene.EXPLORE_MAP:
-            # Leaving the map is the legacy signal that the battle started.
+    def _battle(self, tick, run, *, expired=False):
+        if not run.progress.entered and self.navigator.detect(tick) is not Scene.EXPLORE_MAP:
             run.progress.entered = True
             run.misses = 0
-            battle_step(tick, run.progress, self.settings.prepare_stable_ms)
+        if run.progress.entered:
+            run.progress.observe(tick, self.settings.wait_timeout_ms)
+        if expired:
+            run.reason = run.progress.timeout_reason(tick, self.settings.wait_timeout_ms)
+            raise TimeoutError(run.reason)
+        if run.progress.entered:
+            fight(tick, run.progress, self.settings.prepare_stable_ms)
             return CONTINUE
         if run.stable_since is None:
             run.stable_since = now(tick)
@@ -556,8 +580,8 @@ class ExplorationHandler:
         if now(tick) - run.stable_since < (BOSS_RETRY_MS if is_boss else SMALL_MISS_MS):
             return CONTINUE
         run.misses += 1
-        explain(tick, f'点了怪但没进入战斗（第 {run.misses}/{MAX_CONSECUTIVE_MISSES} 次没点中），回地图重新找；'
-                      '这次不计入战斗场数')
+        if run.misses == 1:
+            explain(tick, '点怪后仍停在地图', level='WARNING', monster=run.progress.monster.value)
         if run.misses >= MAX_CONSECUTIVE_MISSES:
             run.exit_reason = ExitReason.START_NOT_CONFIRMED
             run.enter(Phase.EXIT, tick)
@@ -577,10 +601,6 @@ class ExplorationHandler:
         victories, chapters = counts(run.progress.monster, run.outcome is Outcome.SUCCESS)
         run.victories += victories
         run.completed += chapters
-        monster = MONSTER_NAMES.get(run.progress.monster, '怪')
-        won = '胜利' if run.outcome is Outcome.SUCCESS else '失败'
-        explain(tick, f'第 {run.attacks} 场（{monster}）{won}；累计胜 {run.victories} 场，'
-                      f'通关 {run.completed}/{self.settings.times} 章（只有打赢首领才算通关一章）')
         if run.outcome is Outcome.FAILURE:
             run.exit_reason = ExitReason.FAILURE
         elif run.progress.monster is Monster.BOSS:
@@ -616,14 +636,21 @@ class ExplorationHandler:
         return CONTINUE
 
     def _list_chest(self, tick, run):
-        if self.navigator.detect(tick) is not Scene.EXPLORE:
+        # The exit animation can expose the map marker before the chapter page finishes loading.
+        # Keep routing to the map within the same deadline and wait for it to stay visible.
+        if exit_step(tick, self.navigator) is not NavigationState.READY:
+            run.stable_since = None
+            return CONTINUE
+        current = now(tick)
+        if run.stable_since is None:
+            run.stable_since = current
+            return CONTINUE
+        if current - run.stable_since < 2000:
             return CONTINUE
         if tick.match(locator('explore', '宝箱')):
             run.chest_return = Phase.LIST_CHEST
             run.chest_state = ChestState.FIND
             run.enter(Phase.CHEST, tick)
-            return CONTINUE
-        if now(tick) - run.since < 2000:
             return CONTINUE
         tickets_full = self.settings.stop_when_tickets_full and any_hit(tick, 'raid_ticket_full_dialog', ('突破满票', '结界挑战券满'))
         if tickets_full:
@@ -652,6 +679,8 @@ class ExplorationHandler:
         if self.navigator.ensure(Scene.EXPLORE_MAP, tick) is NavigationState.READY:
             run.entries += 1
             run.swipes = 0
+            run.misses = run.unsteady = 0
+            run.small_boxes = ()
             run.enter(Phase.LOCK, tick)
         return CONTINUE
 

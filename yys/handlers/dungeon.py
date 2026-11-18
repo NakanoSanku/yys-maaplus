@@ -1,26 +1,23 @@
-"""副本共用：组队战斗生命周期、挑战准备、秘闻与英杰处理器。"""
+"""副本共用的挑战准备、战斗生命周期和结算。"""
 
 from dataclasses import dataclass
 from enum import auto, Enum
 from maaplus import CONTINUE
 from ..navigation import Scene
-from ..routes import secret_story
 from ..steps import (
     apply,
     auto_battle_step,
     lock_team_step,
-    Marking,
     now,
     Outcome,
     prepare_step,
-    region_box,
     share,
     stable,
     StableButton,
     step,
     switch_buffs,
 )
-from ..ui import any_hit, click, click_any, GROUPS, locator
+from ..ui import any_hit, click, click_any, locator
 from .common import CountedHandler, HandlerRun, navigate, Status
 
 
@@ -58,6 +55,9 @@ def fight(s, settings, *, page, start, success, max_misses=6,
     victory_seen = False
     while True:
         s.tick.state['battle_phase'] = phase.name
+        paused_at = s.tick.state.pop('network_resumed_from', None)
+        if paused_at is not None:
+            started += max(0, now(s.tick) - max(started, paused_at))
         limit = settings.wait_timeout_ms if phase is Phase.RESULT else settings.battle_timeout_ms
         if now(s.tick) - started > limit:
             raise TimeoutError(f'Battle {phase.name} timed out')
@@ -84,23 +84,27 @@ def fight(s, settings, *, page, start, success, max_misses=6,
         on_page = page(s.tick)
         if phase is Phase.RESULT:
             if on_page:
+                s.tick.state.pop('battle_ended_offline', None)
                 return result
             yield CONTINUE
             continue
-        if prepare_step(s.tick, prepare, settings.prepare_stable_ms):
+        if on_page and s.tick.state.pop('battle_ended_offline', False) and (result.entered or last_click is not None):
+            if not victory_seen:
+                result.entered = True
+                result.reason = '断线期间战斗已结束，返回挑战页后未见结算'
+                return result
+        if prepare_step(s.tick, prepare, settings.prepare_stable_ms) or auto_battle_step(s.tick, automatic):
             result.entered = True
             phase = Phase.BATTLE
-            yield CONTINUE
-            continue
-        if auto_battle_step(s.tick, automatic):
-            result.entered = True
-            phase = Phase.BATTLE
+            s.tick.state['battle_phase'] = phase.name
             yield CONTINUE
             continue
         if not on_page:
-            if any_hit(s.tick, 'battle', ('准备_检测在战斗场景',)) or any_hit(s.tick, 'battle', ('副本组队_检测在战斗场景',)):
+            if any_hit(s.tick, 'battle', (
+                    '准备_检测在战斗场景', '自动战斗_战斗界面鬼火8', '副本组队_检测在战斗场景')):
                 result.entered = True
                 phase = Phase.BATTLE
+                s.tick.state['battle_phase'] = phase.name
             yield CONTINUE
             continue
         if member:
@@ -150,76 +154,27 @@ def challenge(s, group, keys):
     return False
 
 
-# ── 秘闻/英杰专用钩子 ──────────────────────────────────────────
-# Phase-specific dialogs; global interruptions remain in guards.py.
-
-class SecretHook:
-    def __init__(self, marking):
-        self.marking = marking
-        self.stop_reason = ''
-
-    def run(self, s, phase):
-        if step(s.tick, success=(), failure=(), intermediate=('秘闻对话',)) is not Outcome.NONE:
-            yield CONTINUE
-            return Hook.HANDLED
-        if secret_story(s.tick):
-            yield from s.sleep(2000)
-            return Hook.HANDLED
-        if phase is Phase.BATTLE and self.marking.step(s.tick):
-            yield CONTINUE
-            return Hook.HANDLED
-        return Hook.NONE
-
-
 class HeroHook:
-    def __init__(self, key, settings):
-        self.skill = key == 'hero_skill'
+    """Shared challenge confirmation for the two hero dungeons."""
+
+    def __init__(self, group, settings):
+        self.group = group
         self.settings = settings
-        self.group = '英杰技能本' if self.skill else '英杰经验本'
         self.stop_reason = ''
 
     def run(self, s, phase):
-        group = self.group
-        if phase is Phase.BATTLE and (any_hit(s.tick, 'battle', ('准备_检测在战斗场景',))
-                or any_hit(s.tick, 'battle', ('副本组队_检测在战斗场景',))):
-            # Upgrade/ticket dialogs occur outside the running battle. Resume
-            # dialog checks when the battle marker disappears, even if a reward
-            # has not yet been observed.
+        if phase is Phase.BATTLE and any_hit(s.tick, 'battle',
+                ('准备_检测在战斗场景', '副本组队_检测在战斗场景')):
             return Hook.NONE
-        if self.skill:
-            if any_hit(s.tick, group, ('判断无门票', '技能满级')):
-                self.stop_reason = 'no ticket or skill at maximum'
-                click_any(s.tick, group, ('红叉', '取消'))
-                yield CONTINUE
-                return Hook.STOP
-            if any_hit(s.tick, group, ('确认重置', '技能确定', '梦墟确定')):
-                if not self.settings.upgrade_skill:
-                    raise RuntimeError('Skill upgrade/reset disabled; dialog left for review')
-                if click(s.tick, group, '确认重置'):
-                    yield CONTINUE
-                    return Hook.HANDLED
-                yield from s.sleep(1000)
-                if not any_hit(s.tick, group, ('技能确定', '梦墟确定')):
-                    return Hook.HANDLED
-                s.tick.click_area(region_box(GROUPS[group].DATA['技能选择区域']))
-                yield from s.sleep(800)
-                click_any(s.tick, group, ('技能确定', '梦墟确定'))
-                yield CONTINUE
-                return Hook.HANDLED
-        elif phase is Phase.START and self.settings.stop_at_max_level and any_hit(s.tick, group, ('御灵等级满',)):
-            self.stop_reason = '御灵等级满'
-            return Hook.STOP
-        if phase is Phase.START and any_hit(s.tick, group, ('开始挑战',)):
-            if not self.skill and self.settings.suppress_boost_reminder and click(s.tick, group, '未勾选'):
-                yield CONTINUE
-                return Hook.HANDLED
-            click(s.tick, group, '开始挑战')
+        action = yield from self.dialog(s, phase)
+        if action is not Hook.NONE:
+            return action
+        if phase is Phase.START and any_hit(s.tick, self.group, ('开始挑战',)):
+            click(s.tick, self.group, '开始挑战')
             yield CONTINUE
             return Hook.HANDLED
         return Hook.NONE
 
-
-# ── 秘闻与英杰 ─────────────────────────────────────────────────
 
 @dataclass
 class DungeonRun(HandlerRun):
@@ -232,6 +187,10 @@ class DungeonRun(HandlerRun):
 
 class DungeonHandler(CountedHandler):
     run_type = DungeonRun
+    allow_missing_lock = False
+    max_misses = 6
+    share_key = None
+    preset_entry = None
 
     def __init__(self, settings, navigator, spec):
         super().__init__(settings, navigator)
@@ -241,29 +200,34 @@ class DungeonHandler(CountedHandler):
         spec = self.spec
         config = self.settings
         if config.preset_enabled:
-            yield from apply(s, config.preset)
+            yield from apply(s, config.preset, entry=self.preset_entry)
         yield from lock(s, spec.group, spec.unlocked, spec.locked, config.wait_timeout_ms,
-                        allow_missing=spec.key == 'secret')
+                        allow_missing=self.allow_missing_lock)
         yield from switch_buffs(s, config.buffs, True, config.wait_timeout_ms)
         return self.battle
+
+    def challenge_page(self, tick):
+        spec = self.spec
+        return any_hit(tick, spec.group, spec.challenges + spec.locked)
+
+    def engage(self, s):
+        return challenge(s, self.spec.group, self.spec.challenges)
 
     def battle(self, s, run):
         spec, config = self.spec, self.settings
         if run.completed >= config.times:
             return self.cleanup
         s.tick.state['battle_attacks'] = run.attacks
-        marking = Marking(config.mark, config.mark_position)
-        hook = SecretHook(marking) if spec.key == 'secret' else HeroHook(spec.key, config)
+        hook = self.make_hook()
         result = yield from fight(
-            s, config, page=lambda tick: any_hit(tick, spec.group, spec.challenges + spec.locked),
-            start=lambda session: challenge(session, spec.group, spec.challenges),
+            s, config, page=self.challenge_page, start=self.engage,
             success=spec.success, hook=hook.run,
-            max_misses=4 if spec.key == 'hero_skill' else 6)
+            max_misses=self.max_misses)
         run.attacks += int(result.entered)
         run.clicks += result.attempts
         if result.outcome is not Outcome.SUCCESS:
             run.failed = result.outcome is Outcome.FAILURE or not hook.stop_reason
-            run.reason = hook.stop_reason or result.reason or 'battle failed'
+            run.reason = hook.stop_reason or result.reason or f'{spec.name}出现失败结算'
             return self.cleanup
         run.completed += 1
         yield from s.sleep(800)
@@ -272,8 +236,8 @@ class DungeonHandler(CountedHandler):
     def cleanup(self, s, run):
         spec, config = self.spec, self.settings
         yield from switch_buffs(s, config.buffs, False, config.wait_timeout_ms)
-        if spec.key == 'secret' and config.share_reward and run.completed and not run.failed:
-            yield from share(s, spec.group, '分享', config.wait_timeout_ms)
+        if self.share_key and config.share_reward and run.completed and not run.failed:
+            yield from share(s, spec.group, self.share_key, config.wait_timeout_ms)
         yield from navigate(s, self.navigator, Scene.EXPLORE, config.wait_timeout_ms)
         return self.finish(Status.FAILED if run.failed else Status.COMPLETED, run.reason,
                            completed=run.completed, attacks=run.attacks, challenge_clicks=run.clicks,

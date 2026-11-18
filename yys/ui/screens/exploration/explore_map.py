@@ -59,3 +59,11 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+class ExploreMapUI(ExploreMapUI):
+    队伍预设 = JTemplateMatch(
+        template=['阵容预设/个突寮突预设.png'], roi=(690, 625, 78, 71), threshold=[0.90]
+    )
+
+
+LOCATORS = ExploreMapUI.locators()

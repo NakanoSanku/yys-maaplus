@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from maaplus import CONTINUE
 from ..decisions import choose_digui, daily_target
 from ..navigation import Scene
-from ..steps import apply, boxes, Outcome, share, stable, wait_for
+from ..steps import DIGUI_PRESET_ENTRY, apply, boxes, now, Outcome, panel, share, stable, wait_for
 from ..ui import any_hit, click, locator
 from ..ui.digui import CARDS, marker
 from .common import CountedHandler, HandlerRun, navigate, Status
@@ -12,25 +12,72 @@ from .dungeon import challenge, fight, lock
 
 # ── 地鬼选择 ────────────────────────────────────────────────────
 
-def available(s):
-    for _ in range(3):
-        click(s.tick, 'digui_filter', '今日挑战')
-        yield from s.sleep(800)
-        count = min(3, len(boxes(s.tick.match(locator('digui_filter', '未选择')))))
-        if count:
-            return count
-        yield from s.sleep(600)
-    return 0
+def daily_slots(tick):
+    if not tick.match(locator('digui_filter', '今日挑战栏已展开')):
+        return None
+    remaining = len(boxes(tick.match(locator('digui_filter', '未选择'))))
+    locked = bool(tick.match(locator('digui_filter', '第三位需一万声望')))
+    return min(3, remaining), locked
 
 
-def hot_list(s):
-    for _ in range(5):
-        if any_hit(s.tick, 'digui_filter', ('热门',)):
-            return
-        if not click(s.tick, 'digui_filter', '热门一'):
-            click(s.tick, 'digui_filter', '筛选')
-        yield from s.sleep(800)
-    raise TimeoutError('Digui hot list not visible')
+def available(s, navigator, timeout):
+    next_click = 0
+
+    def read_slots(tick):
+        nonlocal next_click
+        slots = daily_slots(tick)
+        if slots is not None:
+            return slots
+        if now(tick) >= next_click:
+            if click(tick, 'digui_filter', '今日挑战'):
+                next_click = now(tick) + 2500
+            elif outside_digui(tick):
+                navigator.ensure(Scene.DIGUI, tick)
+
+    found = yield from wait_for_selection(s, read_slots, timeout)
+    if found is None:
+        raise TimeoutError('未确认地域鬼王今日挑战栏已展开，剩余挑战位未知')
+    return found
+
+
+def outside_digui(tick):
+    return (tick.match(locator('加成管理', '探索主界面加成'))
+            or tick.match(locator('庭院灯笼', '加成')))
+
+
+def wait_for_selection(s, observe, timeout):
+    started = now(s.tick)
+    while True:
+        current = now(s.tick)
+        paused_at = s.tick.state.pop('network_resumed_from', None)
+        if paused_at is not None:
+            started += max(0, current - max(started, paused_at))
+        if s.tick.state.pop('recovered_to_home', False):
+            started = current
+        if current - started > timeout:
+            return None
+        result = observe(s.tick)
+        if result:
+            return result
+        yield CONTINUE
+
+
+def hot_list(s, navigator, timeout):
+    next_click = 0
+
+    def open_list(tick):
+        nonlocal next_click
+        if tick.match(locator('digui_filter', '热门')):
+            return True
+        if now(tick) >= next_click:
+            if click(tick, 'digui_filter', '热门一') or click(tick, 'digui_filter', '筛选'):
+                next_click = now(tick) + 1500
+            elif outside_digui(tick):
+                navigator.ensure(Scene.DIGUI, tick)
+        return False
+
+    if not (yield from wait_for_selection(s, open_list, timeout)):
+        raise TimeoutError('等待地域鬼王热门列表超时')
 
 
 def scroll(s, lower):
@@ -60,7 +107,6 @@ class Selection:
         return choose_digui(cards, self.selected, self.rejected, self.bounties, bounty_only=bounty_only)
 
     def find(self, s):
-        yield from hot_list(s)
         if self.lower:
             yield from scroll(s, False)
             self.lower = False
@@ -115,10 +161,15 @@ def challenge_hour():
     return datetime.now(timezone(timedelta(hours=8))).hour >= 6
 
 
+def preset_challenge_page(tick):
+    return (not panel(tick) and tick.match(locator(*DIGUI_PRESET_ENTRY))
+            and tick.match(locator('digui_challenge', '地鬼挑战按钮')))
+
+
 @dataclass
 class DiguiRun(HandlerRun):
     remaining: int = 0
-    target: int = 0
+    progress_target: int | None = None
     selection: Selection | None = None
     card_index: int | None = None
     completed: int = 0
@@ -127,6 +178,7 @@ class DiguiRun(HandlerRun):
     preset_done: bool = False
     shared: bool = False
     failure: str = ''
+    limit_reason: str = ''
 
 
 class DiguiHandler(CountedHandler):
@@ -136,13 +188,17 @@ class DiguiHandler(CountedHandler):
         if not challenge_hour():
             return self.finish(Status.SKIPPED, '地域鬼王 06:00–24:00 only', completed=0)
         config = self.settings
-        run.remaining = yield from available(s)
-        run.target = daily_target(config.times, run.remaining)
+        run.remaining, locked = yield from available(s, self.navigator, config.wait_timeout_ms)
+        run.progress_target = daily_target(config.times, run.remaining)
+        if run.progress_target < config.times:
+            run.limit_reason = (f'今日剩余 {run.remaining} 个可挑战位' if run.remaining else '今日可用挑战位已用完')
+            if locked:
+                run.limit_reason += '，第三个挑战位需 10000 声望'
         run.selection = Selection(config.extreme)
         return self.prepare_challenge
 
     def prepare_challenge(self, s, run):
-        if run.completed >= run.target or run.remaining <= 0:
+        if run.completed >= run.progress_target or run.remaining <= 0:
             return self.cleanup
         config = self.settings
         chosen = yield from self.select(s, run.selection)
@@ -152,7 +208,11 @@ class DiguiHandler(CountedHandler):
         _, run.card_index = chosen
         yield from difficulty(s, config.extreme)
         if config.preset_enabled and not run.preset_done:
-            yield from apply(s, config.preset)
+            if not (yield from wait_for(s, preset_challenge_page, config.wait_timeout_ms)):
+                raise TimeoutError('未确认地域鬼王挑战页和队伍预设入口')
+            yield from apply(s, config.preset, entry=DIGUI_PRESET_ENTRY)
+            if not (yield from wait_for(s, preset_challenge_page, config.wait_timeout_ms)):
+                raise TimeoutError('预设出战后未确认返回地域鬼王挑战页')
             run.preset_done = True
         yield from lock(s, '地域鬼王', ('地鬼解锁',), ('地鬼上锁',), config.wait_timeout_ms)
         run.retries = 0
@@ -179,22 +239,29 @@ class DiguiHandler(CountedHandler):
 
     def refresh_cards(self, s, run):
         yield from navigate(s, self.navigator, Scene.DIGUI, self.settings.wait_timeout_ms)
-        if run.failure or run.completed >= run.target:
+        if run.failure:
+            return self.cleanup
+        if run.completed >= run.progress_target:
+            run.remaining = max(0, run.remaining - 1)
             return self.cleanup
         old_remaining = run.remaining
-        run.remaining = yield from available(s)
+        run.remaining, _ = yield from available(s, self.navigator, self.settings.wait_timeout_ms)
         if run.remaining >= old_remaining:
             run.selection.rejected.add(run.card_index)
         return self.prepare_challenge
 
     def cleanup(self, s, run):
         yield from navigate(s, self.navigator, Scene.COURTYARD, self.settings.wait_timeout_ms)
-        return self.finish(Status.FAILED if run.failure else Status.COMPLETED, run.failure,
+        status = Status.FAILED if run.failure else Status.COMPLETED
+        if run.progress_target == 0:
+            status = Status.SKIPPED
+        return self.finish(status, run.failure or run.limit_reason,
                            completed=run.completed, attacks=run.attacks,
-                           remaining=run.remaining, target=run.target)
+                           remaining=run.remaining, target=run.progress_target)
 
     def select(self, s, selection):
         for _ in range(5):
+            yield from hot_list(s, self.navigator, self.settings.wait_timeout_ms)
             chosen = yield from selection.find(s)
             if chosen is None:
                 continue
@@ -206,12 +273,30 @@ class DiguiHandler(CountedHandler):
                     continue
                 s.tick.state['digui_target'] = target
                 self.navigator.ensure(Scene.DIGUI_CHALLENGE, s.tick)
+                clicked_at = now(s.tick)
                 yield CONTINUE
-                if (yield from wait_for(s, lambda tick: any_hit(tick, 'digui_challenge',
-                        ('地鬼挑战按钮', '地鬼上锁', '地鬼解锁')), 3000)):
+
+                def response(tick):
+                    if tick.match(locator('digui_challenge', '地鬼挑战按钮')):
+                        return 'opened'
+                    hot = tick.match(locator('digui_filter', '热门'))
+                    if outside_digui(tick) or (not hot and tick.match(locator('digui_filter', '筛选'))
+                                               and tick.match(locator('digui_filter', '今日挑战'))):
+                        return 'outside'
+                    if now(tick) - clicked_at >= 3000 and hot and tick.match(target):
+                        return 'unchanged'
+
+                outcome = yield from wait_for_selection(s, response, self.settings.wait_timeout_ms)
+                if outcome == 'opened':
                     selection.selected.add(index)
                     if index in selection.bounties:
                         selection.bounty_checked = True
                     return chosen
-            selection.rejected.add(index)
+                if outcome == 'outside':
+                    selection.lower = False
+                    break
+                if outcome is None:
+                    raise TimeoutError('选中地域鬼王后未确认挑战页或返回热门列表')
+            else:
+                selection.rejected.add(index)
         return None

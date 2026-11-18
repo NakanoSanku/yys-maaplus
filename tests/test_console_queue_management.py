@@ -25,6 +25,20 @@ def finish(svc, status='done'):
     return item
 
 
+def test_once_only_task_rejected_before_queue_preset_or_schedule_is_saved(svc):
+    entry = {'task': 'barrier_card', 'times': 3, 'options': {'card_types': ['太鼓']}}
+    with pytest.raises(ValueError, match='每次执行一次'):
+        svc.enqueue_batch('d1', [{'task': 'solo', 'times': 2}, entry])
+    with pytest.raises(ValueError, match='每次执行一次'):
+        svc.save_preset('无效方案', [entry])
+    with pytest.raises(ValueError, match='每次执行一次'):
+        svc.upsert_schedule({'device_id': 'd1', 'name': '无效计划', 'kind': 'interval', 'interval_minutes': 10,
+                             'target_type': 'task', 'target_key': 'barrier_card', 'times': 3})
+    assert svc.get_queue('d1') == []
+    assert all(preset['name'] != '无效方案' for preset in svc.list_presets())
+    assert svc.list_schedules()['rules'] == []
+
+
 def test_edit_persists_and_preserves_duplicate_loop_slots(svc, tmp_path):
     first = svc.enqueue('d1', task='solo', times=2)
     second = svc.enqueue('d1', task='solo', times=5)
@@ -200,5 +214,54 @@ def test_worker_executes_edited_counts_in_each_round(tmp_path, monkeypatch):
         service.pool.get('d1').join(5)
         assert executed == [30, 2, 30, 2, 30, 2]
         assert all(q['status'] == 'done' for q in service.get_queue('d1'))
+    finally:
+        service.close()
+
+
+def test_worker_receives_saved_barrier_priorities_from_queue_plan_and_schedule(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from maaplus import TaskResult
+    from tests.test_console_control_races import build_service, SAFE
+    from yys.console.config_store import save_raw_toml
+    from yys.console.models import ScheduleRule
+
+    executed = []
+
+    def register(app, settings, overrides=None):
+        def tick(_tick):
+            executed.append(settings.barrier_card.card_types)
+            return TaskResult.DONE
+        return {'barrier_card': (app.task('放置结界卡', tick), SimpleNamespace(completed=1, result=None))}
+
+    service = build_service(tmp_path, monkeypatch, register=register)
+    try:
+        save_raw_toml(tmp_path / 'config.toml', SAFE + '\n[barrier_card]\ncard_types = ["太鼓", "斗鱼"]\n', confirmed=True)
+        with TestClient(create_app(service=service), base_url='http://127.0.0.1') as client:
+            available = next(task['card_types'] for task in client.get('/api/tasks').json()['tasks']
+                             if task['key'] == 'barrier_card')
+            assert available == ['太鼓', '斗鱼', '伞室内', '太阴符咒', '特殊变异']
+            base = '/api/devices/d1/queue'
+            for invalid in ([], ['太鼓', '太鼓'], ['太鼓', '不存在'], '太鼓'):
+                response = client.post(base, json={'task': 'barrier_card', 'options': {'card_types': invalid}})
+                assert response.status_code == 400
+            assert service.get_queue('d1') == []
+            initial = {'card_types': ['斗鱼', '太鼓']}
+            added = client.post(base, json={'task': 'barrier_card', 'times': 1, 'options': initial})
+            added.raise_for_status()
+            item = added.json()['item']
+            assert item['options'] == initial
+            updated = {'card_types': ['伞室内', '斗鱼']}
+            response = client.patch(f'{base}/{item["id"]}', json={'options': updated})
+            assert response.json()['items'][0]['options'] == updated
+
+        preset = service.save_preset('自选卡种', [{'task': 'barrier_card', 'times': 1, 'options': initial}])
+        service.apply_preset('d1', preset['id'])
+        rule = service.upsert_schedule({'device_id': 'd1', 'target_type': 'task', 'target_key': 'barrier_card',
+                                        'options': {'card_types': ['特殊变异', '太阴符咒']}, 'auto_start': False})
+        service._handle_schedule_trigger(ScheduleRule.from_dict(rule), 'barrier-schedule-test')
+        service.enqueue('d1', task='barrier_card', times=1)
+        service.start_device('d1')
+        service.pool.get('d1').join(5)
+        assert executed == [('伞室内', '斗鱼'), ('斗鱼', '太鼓'), ('特殊变异', '太阴符咒'), ('太鼓', '斗鱼')]
     finally:
         service.close()

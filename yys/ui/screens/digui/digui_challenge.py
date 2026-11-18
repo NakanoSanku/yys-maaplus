@@ -74,3 +74,4 @@ SETTLEMENTS = {}
 DATA = {('地域鬼王', '挑战按钮点击区域'): [1104, 505, 1207, 583], ('地域鬼王', '难度一级滑动目标'): [47, 234, 120, 344]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+FIXTURES = ('tests/fixtures/live/digui_preset/expected.json',)

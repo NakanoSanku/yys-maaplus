@@ -67,6 +67,9 @@ DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 
+FIXTURES = ('tests/fixtures/live/boss_scroll_share/expected.json',)
+
+
 # Hand-reviewed screenshot/OCR definitions. Kept by the importer.
 class GalleryUI(GalleryUI):
     gallery_boss_label = JTemplateMatch(
@@ -74,6 +77,9 @@ class GalleryUI(GalleryUI):
     )
     gallery_back = JTemplateMatch(
         template=['live/gallery_back.png'], roi=(0, 0, 90, 85), threshold=[0.9]
+    )
+    首领详情关闭 = JTemplateMatch(
+        template=['live/gallery_boss_detail_close.png'], roi=(1104, 76, 86, 82), threshold=[0.90]
     )
 
 LOCATORS = GalleryUI.locators()

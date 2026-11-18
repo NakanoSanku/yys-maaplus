@@ -11,17 +11,15 @@ from datetime import datetime, timedelta, timezone
 import random
 from typing import Any
 
-from ..decisions import rest_range, rest_rounds
-from ..daily import guild_day
+from ..decisions import guild_day, rest_range, rest_rounds
 from ..settings import Settings
 
 DAILY_PLAN_ID = 'plan-daily'
 SCROLL_PLAN_ID = 'plan-scroll'
 # Adding the old composite task now applies the plan of the same name.
 PLAN_FOR_TASK = {'daily': DAILY_PLAN_ID, 'scroll': SCROLL_PLAN_ID}
-# Internal item options. `profile: scroll` runs 探索/个突/寮突 the way 一键绘卷 did (stop when the
-# tickets are full, the scroll budgets); `rest_s` is the random break before a round.
-INTERNAL_OPTIONS = frozenset({'profile', 'rest_s'})
+# A plan keeps the scroll profile, its per-round break, and any card priorities.
+RETAINED_OPTIONS = frozenset({'profile', 'rest_s', 'card_types'})
 GUILD_ALREADY_BEATEN = 'guild target already defeated'
 BREAKING_STATUSES = ('failed', 'cancelled')
 TZ = timezone(timedelta(hours=8))
@@ -58,7 +56,7 @@ def seed_plans(settings: Settings) -> list[dict[str, Any]]:
 
 
 def clean_options(options: Any) -> dict[str, Any]:
-    return {key: value for key, value in dict(options or {}).items() if key in INTERNAL_OPTIONS}
+    return {key: value for key, value in dict(options or {}).items() if key in RETAINED_OPTIONS}
 
 
 def next_rest_gap(rng: random.Random) -> int:

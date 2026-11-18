@@ -136,10 +136,10 @@ describe('console protocol', () => {
       emit({ type: 'log', device_id: 'd1', entry: entry(2) });
       emit({ type: 'log', device_id: 'd1', entry: entry(3) });
     });
-    await screen.findByText('3 / 3 条');
+    await screen.findByText('3 条');
     expect(screen.getAllByTestId('virtualized-log-row')).toHaveLength(3);
     act(() => emit({ type: 'log_backlog', device_id: 'd1', entries: [entry(1, 'new-server')], replace: true }));
-    expect(screen.getByText('1 / 1 条')).toBeInTheDocument();
+    expect(screen.getByText('1 条')).toBeInTheDocument();
     expect(screen.getByText('new-server')).toBeInTheDocument();
     expect(screen.queryByText('line-3')).not.toBeInTheDocument();
   });

@@ -37,3 +37,11 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+FIXTURES = ('tests/fixtures/live/six_paths/expected.json',)
+
+
+class ObservedJueEntryUI(JueEntryUI):
+    孔雀国标题 = JTemplateMatch(template=['live/six_paths_peacock_lobby_title.png'], roi=(83, 12, 132, 57), threshold=[0.87])
+
+
+LOCATORS = ObservedJueEntryUI.locators()

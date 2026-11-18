@@ -7,17 +7,16 @@
 ```
 yys/                    Python 主程序
 ├─ tasks.py             任务清单：每个任务的名字、起始页、识别项，以及注册入口
-├─ handlers/            任务处理器，按玩法组织规则、运行状态和阶段：探索、突破、副本、六道、
-│                       暗域、活动、邮箱、签到、庭院事务、花合战、羁绊、商店、寄养、悬赏等
+├─ handlers/            每个任务键对应同名文件，含一键每日与一键绘卷的任务编排
 ├─ steps.py             各任务共用的小步骤：结算、准备、自动战斗、锁阵容、撤退、标记、预设、加成
 ├─ decisions.py         跨任务共用的纯判断规则（副本组队/休息、标记位置、探索找怪）
 ├─ navigation.py        场景识别与导航图
 ├─ routes.py            导航路线（庭院、邮箱、商店、寄养、好友…；副本；组队房间）
 ├─ guards.py            全局守卫与卡住恢复：断线、弹窗、意外购买、邀请
 ├─ persistence.py       任务记录（寄养到期等）与个突刷新冷却
-├─ daily.py             一键每日、一键绘卷（命令行组合任务）
 ├─ bootstrap.py         连接设备、创建 App、拟人点击参数
-├─ logic.py             日志里的【逻辑】说明
+├─ logic.py             任务阶段、决策和结果
+├─ narration.py         CLI、控制台和反馈共用的关键日志
 ├─ settings.py          配置项定义与校验
 ├─ ui/screens/          按任务场景分目录，一个文件一个画面（mail/、raid/、qiling/、battle/ 等）
 ├─ ui/legacy.py         旧任务分组的兼容索引，只引用页面定义
@@ -32,20 +31,23 @@ config.example.toml     配置模板（所有项及说明，默认最安全）
 config.live.toml        这台设备实际使用的配置
 ```
 
-任务规则、状态和阶段放在 `handlers/` 中对应的玩法模块。阶段所需的等待、导航和结算可复用共享步骤，跨任务的识别与决策逻辑集中在 `steps.py` 和 `decisions.py`。
+任务专用规则放在 `handlers/<任务键>.py`。相关任务复用同目录中的战斗生命周期、领奖和活动处理，通用操作与纯判断分别见 `steps.py` 和 `decisions.py`。[任务与文件索引](docs/tasks/README.md)
 
-优先少文件：同一个任务或同一类职责放在一个文件里，不再按几十行一个文件拆分。UI 仍然坚持一个文件对应一个游戏画面，不把整条任务线合成一个 UI 文件。WebUI 的队列编辑、循环设置与排序集中在 `QueuePanel.tsx`，模板选择集中在 `DeveloperWorkbench.tsx`。
+UI 按游戏画面分文件。WebUI 的队列编辑、循环设置与排序集中在 `QueuePanel.tsx`，模板选择集中在 `DeveloperWorkbench.tsx`。
 
 运行时数据都在 `.maaplus/`（不入库）：`console/` 设备与队列、`state/` 寄养到期时间和购买记录、`runs/` 每次运行的记录和失败截图。
 
 ## 安装
 
-需要 Python 3.10+、[uv](https://docs.astral.sh/uv/)、Node.js，以及放在同级目录的 MaaPlus 工作树（`../MaaPlus`）。
+需要 Python 3.10+、[uv](https://docs.astral.sh/uv/)、Node.js 24、[pnpm](https://pnpm.io/installation) 以及放在同级目录的 MaaPlus 工作树（`../MaaPlus`）。
 
 ```powershell
-uv sync --extra console
-cd console/web; npm install; npm run build; cd ../..
-uv run pytest -q
+uv sync --locked --extra console
+cd console/web
+pnpm install --frozen-lockfile
+pnpm build
+cd ../..
+uv run --locked --no-sync pytest -q
 ```
 
 ## 启动控制台
@@ -55,6 +57,8 @@ uv run yys console --host 127.0.0.1 --port 8765
 ```
 
 浏览器打开 http://127.0.0.1:8765 。首页从上到下是：设备状态与运行控制、任务队列、画面预览、定时计划、日志。功能细节见 [docs/CONSOLE.md](docs/CONSOLE.md)。
+
+在「设置 → 消息推送」配置 WxPusher 或 pushplus，即可在微信接收任务结果。支持在页面上发送测试消息。 [配置方式](docs/CONSOLE.md#消息推送设置--消息推送)
 
 ## 命令行
 
@@ -66,6 +70,8 @@ uv run yys capture --config config.live.toml          # 截一张图到 .maaplus
 uv run yys inspect --config config.live.toml --scene  # 识别当前画面
 uv run yys clean                     # 清理 .maaplus 下旧的调试截图和框架日志（保留失败报告）
 ```
+
+运行任务时，终端默认显示关键日志。任务返回的结构化结果在重定向标准输出时保留，也可以用 `--json` 在终端查看。失败行附现场报告路径。需要逐次核对识别与输入时，加 `--verbose` 将原始事件保存到本次运行的 `run.jsonl`。
 
 单人副本需要先手动停在挑战页；业原火、御灵、觉醒、探索、突破等会自己从庭院导航过去。
 

@@ -1,0 +1,68 @@
+{
+  "gift-shop-home.png": {
+    "scene": "SHOP_GIFT",
+    "review": "礼包屋全部页左上有返回箭头及庭院图标。商店旧返回匹配失效，庭院图标确实可见。",
+    "locators": {
+      "商店购买/返回庭院": {
+        "hit": true,
+        "box": [
+          94,
+          25,
+          36,
+          21
+        ]
+      },
+      "商店购买/返回": {
+        "hit": false
+      }
+    },
+    "crop": [
+      0,
+      0,
+      180,
+      90
+    ]
+  },
+  "event-shelf.png": {
+    "scene": "SHOP",
+    "review": "奇惠购物节页面的首格区域没有日常货架，右侧的日常页签可以点击。",
+    "locators": {
+      "shop_gifts/首格每日礼包": {
+        "hit": false
+      },
+      "shop_gifts/首格魂玉标价": {
+        "hit": false
+      },
+      "shop_gifts/免费礼包": {
+        "hit": false
+      }
+    },
+    "crop": [
+      146,
+      113,
+      207,
+      247
+    ]
+  },
+  "paid-daily-gift.png": {
+    "scene": "SHOP_GIFT",
+    "review": "日常货架首格是每日礼包，标价为六魂玉，首格没有免费领取按钮。",
+    "locators": {
+      "shop_gifts/首格每日礼包": {
+        "hit": true
+      },
+      "shop_gifts/首格魂玉标价": {
+        "hit": true
+      },
+      "shop_gifts/免费礼包": {
+        "hit": false
+      }
+    },
+    "crop": [
+      146,
+      113,
+      207,
+      247
+    ]
+  }
+}

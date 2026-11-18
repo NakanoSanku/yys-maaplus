@@ -11,6 +11,7 @@ import type {
   Device,
   LogEntry,
   PresetItemSpec,
+  QueueEdit,
   QueueItem,
   QueuePreset,
   TaskCatalogEntry,
@@ -19,6 +20,7 @@ import type {
 } from '../api/types';
 import { ControlsBar, CurrentTaskProgress } from '../components/ControlsBar';
 import { QueuePanel } from '../components/QueuePanel';
+import type { LogFocus } from '../components/VirtualizedLogPane';
 import { ContextualTip } from '../guide/ContextualTip';
 import type { TipId } from '../guide/defaults';
 import { useBreakpoint } from '../hooks/useBreakpoint';
@@ -64,7 +66,7 @@ export interface HomeViewProps {
   onReorderQueue: (deviceId: string, orderedIds: string[]) => Promise<void> | void;
   onRemoveQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
   onRetryQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
-  onUpdateQueueItem?: (deviceId: string, itemId: string, patch: { task: string; times: number | null }) => Promise<void> | void;
+  onUpdateQueueItem?: (deviceId: string, itemId: string, patch: QueueEdit) => Promise<void> | void;
   onRepeatQueue?: (deviceId: string, itemIds: string[], rounds: number) => Promise<void> | void;
   onEndQueueLoops?: (deviceId: string) => Promise<void> | void;
   onClearQueue: (deviceId: string, onlyFinished: boolean) => Promise<void> | void;
@@ -124,19 +126,27 @@ export function HomeView({
   const isPhone = isPhoneProp ?? breakpoint.isPhone;
   const [autoRefreshScreen, setAutoRefreshScreen] = useState(false);
   const [fullscreenShotOpen, setFullscreenShotOpen] = useState(false);
+  const [logFocus, setLogFocus] = useState<(LogFocus & { deviceId: string }) | undefined>();
+  const logsRef = useRef<HTMLDivElement>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef(false);
   const pressOriginRef = useRef<{ x: number; y: number } | null>(null);
 
-  const activeDeviceIdForRefresh = selectedDevice?.id ?? '';
+  const activeDeviceId = selectedDevice?.id ?? devices[0]?.id ?? '';
 
   useEffect(() => {
-    if (!autoRefreshScreen || !activeDeviceIdForRefresh) return;
+    if (!autoRefreshScreen || !activeDeviceId) return;
     const timer = setInterval(() => {
-      void onCaptureScreenshot(activeDeviceIdForRefresh);
+      void onCaptureScreenshot(activeDeviceId);
     }, 5000);
     return () => clearInterval(timer);
-  }, [autoRefreshScreen, activeDeviceIdForRefresh, onCaptureScreenshot]);
+  }, [autoRefreshScreen, activeDeviceId, onCaptureScreenshot]);
+
+  useEffect(() => {
+    if (isPhone || !logsOpen || logFocus?.deviceId !== activeDeviceId) return;
+    logsRef.current?.focus({ preventScroll: true });
+    logsRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [isPhone, logsOpen, logFocus, activeDeviceId]);
 
   useEffect(() => {
     return () => {
@@ -185,6 +195,16 @@ export function HomeView({
   };
   const queue = queuesByDevice[activeDevice.id] ?? [];
   const logs = logsByDevice[activeDevice.id] ?? [];
+  const nextItem = queue.find((entry) => entry.status === 'pending') ?? null;
+  const activeLogFocus = logFocus?.deviceId === activeDevice.id ? logFocus : undefined;
+  const openLogs = (task: string, problemsOnly: boolean) => {
+    setLogFocus({ task, problemsOnly, deviceId: activeDevice.id });
+    onLogsOpenChange(true);
+  };
+  const changeLogsOpen = (open: boolean) => {
+    if (!open) setLogFocus(undefined);
+    onLogsOpenChange(open);
+  };
   const cacheKey =
     screenshotVersions[activeDevice.id] ?? snapshot.last_screenshot_at ?? 'init';
   const showScreenshotImg =
@@ -254,6 +274,7 @@ export function HomeView({
       <ControlsBar
         device={activeDevice}
         snapshot={snapshot}
+        nextItem={nextItem}
         busy={isBusy}
         isPhone={isPhone}
         canAdmin={canAdmin}
@@ -262,6 +283,7 @@ export function HomeView({
         onResume={() => void onDeviceControl(activeDevice.id, 'resume')}
         onStop={() => void onDeviceControl(activeDevice.id, 'stop')}
         onSkip={() => void onDeviceControl(activeDevice.id, 'skip')}
+        onOpenLogs={openLogs}
         onToggleSafeMode={(next) => void onToggleSafeMode(activeDevice, next)}
       />
     </>
@@ -280,6 +302,7 @@ export function HomeView({
       onReorder={(orderedIds) => onReorderQueue(activeDevice.id, orderedIds)}
       onRemove={(itemId) => onRemoveQueueItem(activeDevice.id, itemId)}
       onRetry={(itemId) => onRetryQueueItem(activeDevice.id, itemId)}
+      onOpenLogs={openLogs}
       onUpdate={onUpdateQueueItem ? (itemId, patch) => onUpdateQueueItem(activeDevice.id, itemId, patch) : undefined}
       onRepeat={onRepeatQueue ? (ids, rounds) => onRepeatQueue(activeDevice.id, ids, rounds) : undefined}
       onEndLoops={onEndQueueLoops ? () => onEndQueueLoops(activeDevice.id) : undefined}
@@ -296,7 +319,7 @@ export function HomeView({
       <div className="panel-header-row">
         <div>
           <h3 className="panel-title">画面预览</h3>
-          <span className="console-muted">{lastUpdatedText}</span>
+          {showScreenshotImg && <span className="console-muted">{lastUpdatedText}</span>}
         </div>
         <div className="console-inline-gap">
           {autoRefreshScreen && <Badge label="自动刷新中" variant="info" />}
@@ -375,20 +398,19 @@ export function HomeView({
       {isPhone ? (
         <>
           <Card padding={3} variant="default" data-testid="current-task-card">
-            <CurrentTaskProgress snapshot={snapshot} deviceError={activeDevice.last_error} />
+            <CurrentTaskProgress snapshot={snapshot} deviceError={activeDevice.last_error} nextItem={nextItem} />
           </Card>
 
           {screenshotCard}
 
           {queuePanelElement}
 
-          {schedulesSection}
 
           <Card padding={3} variant="default" data-testid="mobile-logs-entry-card">
             <button
               type="button"
               className="mobile-logs-entry-btn"
-              onClick={() => onLogsOpenChange(true)}
+              onClick={() => changeLogsOpen(true)}
             >
               <span className="logs-collapsible-trigger">
                 <strong>查看日志</strong>
@@ -402,9 +424,11 @@ export function HomeView({
             <Suspense fallback={null}>
               <LazyMobileLogDrawer
                 isOpen={logsOpen}
-                onOpenChange={onLogsOpenChange}
+                onOpenChange={changeLogsOpen}
+                key={activeDevice.id}
                 deviceId={activeDevice.id}
                 entries={logs}
+                focus={activeLogFocus}
                 onClear={() => void onClearLogs(activeDevice.id)}
               />
             </Suspense>
@@ -417,48 +441,51 @@ export function HomeView({
             <div className="home-screen-col">{screenshotCard}</div>
           </div>
 
-          {schedulesSection}
-
-          <Card padding={3} variant="default" data-testid="logs-collapsible-card">
-            <Collapsible
-              trigger={
-                <div className="logs-collapsible-trigger">
-                  <strong>查看日志</strong>
-                  <Badge label={`${logs.length} 条`} variant="neutral" />
-                </div>
-              }
-              isOpen={logsOpen}
-              onOpenChange={onLogsOpenChange}
-            >
-              <div className="logs-collapsible-body">
-                {activeTipId === 'logs' && (
-                  <ContextualTip
-                    tipId="logs"
-                    uiConfig={uiConfig}
-                    dismissedTips={dismissedTips}
-                    onDismiss={onDismissTip}
-                  />
-                )}
-                {logsOpen && (
-                  <Suspense
-                    fallback={
-                      <div className="console-muted" style={{ padding: '16px 0' }}>
-                        正在加载日志面板…
-                      </div>
-                    }
-                  >
-                    <LazyLogPane
-                      deviceId={activeDevice.id}
-                      entries={logs}
-                      onClear={() => void onClearLogs(activeDevice.id)}
+          <div className="home-logs-section" ref={logsRef} tabIndex={-1} role="region" aria-label="任务日志">
+            <Card padding={4} variant="default" data-testid="logs-collapsible-card">
+              <Collapsible
+                trigger={
+                  <div className="logs-collapsible-trigger">
+                    <strong>查看日志</strong>
+                    {!logsOpen && <Badge label={`${logs.length} 条`} variant="neutral" />}
+                  </div>
+                }
+                isOpen={logsOpen}
+                onOpenChange={changeLogsOpen}
+              >
+                <div className="logs-collapsible-body">
+                  {activeTipId === 'logs' && (
+                    <ContextualTip
+                      tipId="logs"
+                      uiConfig={uiConfig}
+                      dismissedTips={dismissedTips}
+                      onDismiss={onDismissTip}
                     />
-                  </Suspense>
-                )}
-              </div>
-            </Collapsible>
-          </Card>
+                  )}
+                  {logsOpen && (
+                    <Suspense
+                      fallback={
+                        <div className="console-muted" style={{ padding: '16px 0' }}>
+                          正在加载日志面板…
+                        </div>
+                      }
+                    >
+                      <LazyLogPane
+                        key={activeDevice.id}
+                        deviceId={activeDevice.id}
+                        entries={logs}
+                        focus={activeLogFocus}
+                        onClear={() => void onClearLogs(activeDevice.id)}
+                      />
+                    </Suspense>
+                  )}
+                </div>
+              </Collapsible>
+            </Card>
+          </div>
         </>
       )}
+      {schedulesSection}
 
       {fullscreenShotOpen && showScreenshotImg && (
         <Suspense fallback={null}>

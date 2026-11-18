@@ -1,18 +1,21 @@
 """Task-local policies, state and execution for qiling."""
 from dataclasses import dataclass, field
 
-from maaplus import CONTINUE, NavigationState
+from maaplus import CONTINUE, NavigationState, path
+from yys.logic import explain
 from yys.ui import any_hit, click, click_any, GROUPS, locator
 from yys.steps import now
 from yys.steps import region_box, wait_for, require_transition, stable
 from yys.handlers.dungeon import Hook, Phase, fight
-from yys.ui.screens.qiling.qiling_map import QilingMapUI
+from yys.ui.screens.qiling.qiling_compass import QilingCompassUI
+from yys.ui.screens.qiling.qiling_map import QilingMapUI, map_overlay_open
+from yys.ui.screens.qiling.qiling_search_settings import search_settings_open
 from yys.navigation import Scene
 from yys.decisions import QilingMapAction, parse_qiling_count, qiling_map, qiling_map_action
 from yys.steps import Outcome
 from yys.handlers.common import CountedHandler, HandlerRun, Status, navigate
 from yys.handlers.dungeon import lock, challenge
-from yys.steps import apply
+from yys.steps import apply, CONTRACT_PRESET_ENTRY, INVESTIGATION_PRESET_ENTRY
 
 
 def operation(tick):
@@ -46,17 +49,39 @@ def summon(s, config):
     return True
 
 
+COMPASS_PORTRAITS = ((640, 145), (847, 292), (768, 535), (510, 535), (432, 291))
+COMPASS_PATH = path.linear(16)
+
+
+def compass_line(tick):
+    start = 0
+    if recommendation := tick.match(QilingCompassUI.连线推荐):
+        x, y, width, height = recommendation.box
+        center_x, center_y = x + width / 2, y + height / 2
+        start = min(range(len(COMPASS_PORTRAITS)), key=lambda index: (
+            (COMPASS_PORTRAITS[index][0] - center_x) ** 2 + (COMPASS_PORTRAITS[index][1] - center_y) ** 2))
+    return tuple(COMPASS_PORTRAITS[(start + offset) % len(COMPASS_PORTRAITS)] for offset in range(3))
+
+
 class CaptureHook:
     def __init__(self, config):
         self.config = config
         self.compass_since = None
+        self.compass_wait_reported = False
+        self.compass_selected = False
         self.intermediate_used = False
-        self.stop_reason = ''
+        self.line_submitted = False
+        self.retry_at_count = 0
+        self.captured = False
+        self.capture_failed = False
 
     def run(self, s, phase):
         if phase is Phase.START and operation(s.tick):
             return Hook.NONE
         if any_hit(s.tick, 'qiling_caught', ('捕获成功_图色',)):
+            if not self.captured:
+                explain(s.tick, f'捕获成功 · {self.config.target}')
+                self.captured = True
             for _ in range(3):
                 # Re-detect every click; a moving animation must not authorize stale input.
                 if not any_hit(s.tick, 'qiling_caught', ('捕获成功_图色',)):
@@ -65,21 +90,53 @@ class CaptureHook:
                 yield from s.sleep(1000)
             self.compass_since = None
             return Hook.HANDLED
-        if click(s.tick, 'qiling_challenge', '放弃结契'):
-            yield CONTINUE
-            return Hook.HANDLED
-        if not self.intermediate_used and any_hit(s.tick, 'qiling_compass', ('中级罗盘_图色',)):
+        if self.config.intermediate_compass and s.tick.match(QilingCompassUI.连线三名):
+            if not self.line_submitted and (yield from stable(s, QilingCompassUI.连线三名, 3000)):
+                if s.tick.swipe(compass_line(s.tick), duration=650, interpolation=COMPASS_PATH):
+                    self.line_submitted = True
+                    self.compass_selected = True
+                    self.intermediate_used = True
+                    explain(s.tick, '已输入中级式盘的三式神连线')
+                yield CONTINUE
+                return Hook.HANDLED
+            return Hook.NONE
+        if s.tick.match(locator('qiling_challenge', '放弃结契')):
+            return (yield from self.rejected(s))
+        if not self.compass_selected and any_hit(s.tick, 'qiling_compass', ('中级罗盘_图色',)):
             if self.compass_since is None:
                 self.compass_since = now(s.tick)
             elif now(s.tick) - self.compass_since >= 15000:
                 if not self.config.intermediate_compass:
-                    # 式盘 choice is left to the in-game 结契设置; the battle timeout still
-                    # bounds a capture that never resolves.
+                    if not self.compass_wait_reported:
+                        self.compass_wait_reported = True
+                        explain(s.tick, '等待选择式盘 · 自动使用中级式盘未开启')
                     return Hook.NONE
-                s.tick.click_area(region_box(GROUPS['契灵'].DATA['中级罗盘点击区域']))
-                self.intermediate_used = True
-                yield CONTINUE
-                return Hook.HANDLED
+                if s.tick.click_area(region_box(GROUPS['契灵'].DATA['中级罗盘点击区域'])):
+                    self.compass_selected = True
+                    self.intermediate_used = True
+                    yield CONTINUE
+                    return Hook.HANDLED
+        return Hook.NONE
+
+    def rejected(self, s):
+        if self.config.mode == 'single' and self.config.intermediate_compass and self.intermediate_used:
+            again = s.tick.match(QilingCompassUI.再次结契)
+            count = s.tick.match(QilingCompassUI.连续结契次数) if again else None
+            if count and count.text:
+                current, maximum = (int(part.strip().removesuffix('次')) for part in count.text.split('/'))
+                if current < maximum:
+                    if current > self.retry_at_count and again.click():
+                        self.retry_at_count = current
+                        self.compass_selected = self.line_submitted = False
+                        self.compass_since = None
+                        explain(s.tick, f'第 {current}/{maximum} 次结契失败，已点击再次结契')
+                        yield CONTINUE
+                        return Hook.HANDLED
+                    return Hook.NONE
+        if click(s.tick, 'qiling_challenge', '放弃结契'):
+            self.capture_failed = True
+            yield CONTINUE
+            return Hook.HANDLED
         return Hook.NONE
 
 
@@ -154,15 +211,24 @@ class Invite:
 # 平安京 portraits, left to right: 镇墓兽, 火灵, 茨球, 小黑 (legacy click regions).
 TARGET_REGIONS = ((220, 474, 272, 541), (429, 500, 474, 562), (677, 488, 717, 525), (939, 470, 982, 520))
 MAX_OPEN_ATTEMPTS = 3
+SEARCH_CARDS_EXHAUSTED = '强力探查符已用完，当前开启五倍探查'
 
 
 def on_map(tick):
-    return bool(tick.match(QilingMapUI.qiling_title)) and not operation(tick)
+    return (bool(tick.match(QilingMapUI.qiling_title)) and not search_settings_open(tick)
+            and not map_overlay_open(tick) and not operation(tick))
 
 
 def target_count(tick, index):
     hit = tick.match(getattr(QilingMapUI, f'qiling_count_{index}'))
     return parse_qiling_count(hit.text if hit else '')
+
+
+def confirmed_target_count(tick, index):
+    count = target_count(tick, index)
+    if count or tick.match(getattr(QilingMapUI, f'qiling_empty_{index}')):
+        return count
+    return None
 
 
 def start_search(s):
@@ -175,9 +241,10 @@ def start_search(s):
 class MapEntry:
     """Bring the flow to the target's 结契 page, using 探查 while it has not been found."""
 
-    def __init__(self, config, navigator):
+    def __init__(self, config, navigator, investigation=None):
         self.config = config
         self.navigator = navigator
+        self.investigation = investigation
         self.searches = 0
         self.search_attacks = 0
         self.stop_reason = ''
@@ -186,24 +253,26 @@ class MapEntry:
         in_heian, index = qiling_map(self.config.target)
         if not in_heian:
             self.stop_reason = '逢魔之原 targets need the new 地域 panel, which is not ported'
-            return False
+            return Status.NOT_PORTED
         started = now(s.tick)
         previous_count = None
         open_attempts = 0
+        search_preset_ready = False
         while now(s.tick) - started < self.config.wait_timeout_ms:
             if operation(s.tick):
-                return True
+                return None
             if summon_page(s.tick):
                 self.stop_reason = 'unexpected 召唤 page on the new map'
-                return False
+                return Status.FAILED
             if not on_map(s.tick):
                 self.navigator.ensure(Scene.CONTRACT_SELECT, s.tick)
                 previous_count = None
+                search_preset_ready = False
                 yield CONTINUE
                 continue
-            count = target_count(s.tick, index)
+            count = confirmed_target_count(s.tick, index)
             # Act on a count read the same way twice: the label can be mid-animation.
-            if count != previous_count:
+            if count is None or count != previous_count:
                 previous_count = count
                 yield CONTINUE
                 continue
@@ -211,21 +280,49 @@ class MapEntry:
             if action is QilingMapAction.CONTRACT:
                 if open_attempts >= MAX_OPEN_ATTEMPTS:
                     raise RuntimeError('Qiling target did not open its 结契 page')
+                if open_attempts == 0 and self.search_attacks:
+                    explain(s.tick, f'探查 {self.search_attacks} 次后找到「{self.config.target}」',
+                            available=count, searches=self.search_attacks)
                 s.tick.click_area(region_box(TARGET_REGIONS[index]))
                 open_attempts += 1
                 yield CONTINUE
                 yield from wait_for(s, operation, 5000)
                 continue
+            if s.tick.match(QilingMapUI.五倍已选) and s.tick.match(QilingMapUI.强力探查符为零):
+                self.stop_reason = SEARCH_CARDS_EXHAUSTED
+                return Status.SKIPPED
+            if self.investigation and self.investigation.preset_enabled and not search_preset_ready:
+                yield from apply(s, self.investigation.preset, entry=INVESTIGATION_PRESET_ENTRY)
+                if self.investigation.lock_team:
+                    yield from lock(s, '探查', ('探查解锁',), ('探查上锁',), self.config.wait_timeout_ms)
+                search_preset_ready = True
+                previous_count = None
+                started = now(s.tick)
+                yield CONTINUE
+                continue
+            if self.search_attacks and self.search_attacks % 5 == 0:
+                explain(s.tick, f'已探查 {self.search_attacks} 次，仍未发现「{self.config.target}」',
+                        searches=self.search_attacks)
             result = yield from fight(s, self.config, page=on_map, start=start_search,
-                                      success=('契灵达摩结算',), intermediate=('通用胜利结算',), max_misses=4)
+                                      success=('探查结算', '契灵达摩结算'),
+                                      intermediate=('通用胜利结算',), hook=self.search_card_prompt, max_misses=4)
             self.search_attacks += int(result.entered)
-            self.searches += 1
+            self.searches += int(result.entered)
             if result.outcome is not Outcome.SUCCESS:
+                if self.stop_reason == SEARCH_CARDS_EXHAUSTED:
+                    return Status.SKIPPED
                 self.stop_reason = result.reason or 'search battle failed'
-                return False
+                return Status.FAILED
             previous_count = None
             started = now(s.tick)
-        raise TimeoutError('Qiling map did not reach the target 结契 page')
+        raise TimeoutError(f'无法确认「{self.config.target}」的地图数量或进入结契页')
+
+    def search_card_prompt(self, s, phase):
+        if phase is Phase.START and s.tick.match(QilingMapUI.强力探查符标题):
+            self.stop_reason = SEARCH_CARDS_EXHAUSTED
+            yield CONTINUE
+            return Hook.STOP
+        return Hook.NONE
 
 
 @dataclass
@@ -233,7 +330,7 @@ class QilingRun(HandlerRun):
     completed: int = 0
     attacks: int = 0
     reason: str = ''
-    failed: bool = False
+    status: Status = Status.COMPLETED
     preset_done: bool = False
     summoned_at: float | None = None
     invitation: Invite = field(default_factory=Invite)
@@ -243,20 +340,33 @@ class QilingRun(HandlerRun):
 class QilingHandler(CountedHandler):
     run_type = QilingRun
 
+    def __init__(self, settings, navigator, investigation=None):
+        super().__init__(settings, navigator)
+        self.investigation = investigation
+
     def start(self, s, run):
-        config = self.settings
         if run.entry is None:
-            run.entry = MapEntry(config, self.navigator)
+            run.entry = MapEntry(self.settings, self.navigator, self.investigation)
             s.tick.state['team_finishing'] = False
-        if run.completed >= config.times:
+        if run.completed >= self.settings.times:
             return self.cleanup
-        if config.mode == 'member':
+        if self.settings.mode == 'member':
             return self.battle
-        entered = yield from run.entry.run(s)
-        run.attacks += run.entry.search_attacks
-        run.entry.search_attacks = 0
-        if not entered:
+        s.tick.state.pop('battle_phase', None)
+        yield CONTINUE
+        return self.find_target
+
+    def find_target(self, s, run):
+        try:
+            terminal = yield from run.entry.run(s)
+        finally:
+            if run.entry.search_attacks and self.investigation and self.investigation.preset_enabled:
+                run.preset_done = False
+            run.attacks += run.entry.search_attacks
+            run.entry.search_attacks = 0
+        if terminal is not None:
             run.reason = run.entry.stop_reason
+            run.status = terminal
             return self.cleanup
         return self.prepare_battle
 
@@ -272,7 +382,7 @@ class QilingHandler(CountedHandler):
                         return self.cleanup
             run.summoned_at = now(s.tick)
         if config.preset_enabled and not run.preset_done:
-            yield from apply(s, config.preset)
+            yield from apply(s, config.preset, entry=CONTRACT_PRESET_ENTRY)
             run.preset_done = True
         if config.mode == 'leader':
             yield from create(s, config)
@@ -295,18 +405,23 @@ class QilingHandler(CountedHandler):
             hook=capture.run, max_misses=4, member=config.mode == 'member')
         run.attacks += int(result.entered)
         if result.outcome is not Outcome.SUCCESS:
-            run.failed = True
-            run.reason = result.reason or 'battle failed'
+            run.status = Status.FAILED
+            run.reason = result.reason or f'「{config.target}」结契战败'
+            return self.cleanup
+        if config.mode == 'single' and not capture.captured:
+            run.status = Status.FAILED
+            run.reason = (f'「{config.target}」战斗获胜，游戏提示结契失败' if capture.capture_failed
+                          else f'「{config.target}」战斗已结算，未确认捕获成功')
             return self.cleanup
         run.completed += 1
         if capture.intermediate_used:
-            run.reason = 'intermediate compass settled; stop as legacy'
+            run.reason = '已使用中级式盘并结算'
             return self.cleanup
         return self.start
 
     def cleanup(self, s, run):
         s.tick.state['team_finishing'] = True
         yield from navigate(s, self.navigator, Scene.EXPLORE, self.settings.wait_timeout_ms)
-        return self.finish(Status.FAILED if run.failed else Status.COMPLETED, run.reason,
+        return self.finish(run.status, run.reason,
                            completed=run.completed, attacks=run.attacks, searches=run.entry.searches,
                            target=self.settings.times)

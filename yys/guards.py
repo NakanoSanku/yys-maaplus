@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from maaplus import DONE, GuardResult, script
+from .logic import explain
 from .steps import now
 from .ui import any_hit, click, click_any, GROUPS, locator
 from .ui.screens.daily.illustration_download_dialog import IllustrationDownloadDialogUI
@@ -31,7 +32,7 @@ GENERIC_CONFIRM_TASKS = frozenset((
 # the generic branch would buy it.
 OWN_CONFIRM_TASKS = frozenset((
     '组队战斗', '契灵', '英杰经验本', '英杰技能本', '地域鬼王', '秘闻副本', '六道椒图', '六道觉', '狭间暗域',
-    '探查', '斗技', '百鬼夜行', '超鬼王', '自动道馆', 'LBS现世', '每月活动', '黄金之河', '活动二阶段',
+    '探查', '斗技', '百鬼夜行', '超鬼王', '自动道馆', 'LBS现世', '每月活动', '黄金之河', '活动二阶段', '放置结界卡',
 ))
 
 # Purchase prompts and the only tasks allowed to see them. Anywhere else the run stops with the
@@ -130,6 +131,21 @@ class RecoveryGuard:
         disconnected = bool(tick.match(locator('server_disconnected_dialog', '断开游戏服务器')))
         if disconnected and policy.maintenance_check and self.is_maintenance():
             return GuardResult.ABORT
+        battle_disconnected = bool(tick.match(locator('battle_reconnect_dialog', '战斗断线')))
+        if battle_disconnected and tick.match(locator('battle_reconnect_dialog', '战斗已结束')):
+            first_seen = state.setdefault('battle_end_seen_at', current)
+            if current - first_seen > policy.recovery_timeout_ms:
+                return GuardResult.ABORT
+            if not state.get('battle_end_acknowledged') and click(tick, 'battle_reconnect_dialog', '战斗已结束确认'):
+                state['battle_end_acknowledged'] = True
+                state.pop('script', None)
+                state.pop('started', None)
+                tick.state['battle_ended_offline'] = True
+                explain(tick, '已确认游戏提示「断线期间战斗已结束」')
+            return GuardResult.HANDLED
+        if (first_seen := state.pop('battle_end_seen_at', None)) is not None:
+            state.pop('battle_end_acknowledged', None)
+            tick.state.setdefault('network_resumed_from', state.pop('network_at', first_seen))
         if 'script' in state:
             if current - state['started'] > policy.recovery_timeout_ms:
                 return GuardResult.ABORT
@@ -152,14 +168,14 @@ class RecoveryGuard:
             state.update(script=make_recovery(self.settings), started=current)
             return GuardResult.HANDLED
         network = any(tick.match(locator('监听游戏异常', key)) for key in ('正在连接', '过场插画'))
-        restart = bool(tick.match(locator('battle_reconnect_dialog', '战斗断线')))
+        restart = battle_disconnected
         if network:
             state.setdefault('network_at', current)
             restart |= current - state['network_at'] >= policy.network_timeout_ms
             if not restart:
                 return GuardResult.HANDLED
-        else:
-            state.pop('network_at', None)
+        elif (paused_at := state.pop('network_at', None)) is not None:
+            tick.state.setdefault('network_resumed_from', paused_at)
         if restart:
             if not policy.restart_on_disconnect or not policy.auto_login:
                 return GuardResult.ABORT

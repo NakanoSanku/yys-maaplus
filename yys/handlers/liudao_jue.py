@@ -3,10 +3,12 @@
 import re
 from dataclasses import dataclass, field
 from maaplus import CONTINUE, DONE
-from ..steps import InputGate, now, withdraw_stable, Withdrawal
+from ..logic import explain
+from ..navigation import Scene, navigate_six_paths, other_six_paths_lobby
+from ..steps import now, withdraw_stable, Withdrawal
 from ..ui import locator
 from ..ui.screens.liudao_jue.jue_shop import JueShopUI
-from .liudao import BossAction, chest, finish_rating, record_low, Round, Run
+from .liudao import BossAction, chest, finish_rating, in_battle, record_low, Round, Run
 
 
 # ── 判断规则 ────────────────────────────────────────────────────
@@ -70,7 +72,6 @@ class JueRound(Round):
     summon_confirmed: bool = False
     summon_since: float = 0
     reward_checked: bool = False
-    boss_entering: bool = False
     boss_confirmed: bool = False
     blessing_ticked: bool = False
     shop_verified: bool = False
@@ -84,7 +85,6 @@ class JueRound(Round):
 @dataclass
 class JueRun(Run):
     round: JueRound = field(default_factory=JueRound)
-    gate: InputGate = field(default_factory=InputGate)
     started: float | None = None
     phase_at: float = 0
     phase: str = ''
@@ -172,7 +172,7 @@ class Screens:
         elif effect.startswith('coins:'):
             r.coins += int(effect.split(':')[1])
         elif effect == 'rating':
-            finish_rating(self.run, r.rating_ji and not r.abandoned)
+            finish_rating(self.run, r.rating_ji and not r.abandoned, self.tick)
         if effect != 'rating':
             r.level_verified = r.boss_verified = r.shop_verified = False
         self.run.gate.reset()
@@ -253,7 +253,7 @@ class Screens:
                 r.rating_ji |= bool(self.hit('六道评分极'))
                 return self.transact('分享界面', 'rating')
             if r.abandoned and self.hit('攻略'):
-                finish_rating(self.run, False)
+                finish_rating(self.run, False, self.tick)
                 return True
         return False
 
@@ -286,12 +286,13 @@ class Screens:
             return self.owned('skills')
         return False
 
-    def entry(self):
-        if self.hit('六道之门入口'):
+    def entry(self, legacy_navigation=True):
+        if legacy_navigation and self.hit('六道之门入口'):
             self.press('六道之门入口')
             return self.owned('entry')
         if self.hit('攻略'):
-            for key in ('继续', '开启', '二次开启', '确定', '孔雀国'):
+            keys = ('继续', '开启', '二次开启', '确定')
+            for key in (*keys, '孔雀国') if legacy_navigation else keys:
                 if self.hit(key):
                     if self.press(key):
                         if key == '继续':
@@ -484,8 +485,8 @@ class Screens:
         r = self.r
         if not r.boss_entering and r.boss_started is None and r.withdrawal is Withdrawal.RETURN:
             return False
-        in_battle = bool(self.tick.match(locator('battle', '准备_检测在战斗场景')))
-        if r.boss_entering and in_battle:
+        active_battle = in_battle(self.tick)
+        if r.boss_entering and active_battle:
             r.boss_started = now(self.tick)
             r.boss_confirmed = True
             r.boss_entering = False
@@ -493,7 +494,7 @@ class Screens:
             return False
         if now(self.tick) - r.boss_started < self.settings.boss_timeout_ms:
             return False
-        if not in_battle and r.withdrawal is Withdrawal.RETURN:
+        if not active_battle and r.withdrawal is Withdrawal.RETURN:
             return False
         r.withdrawal = withdraw_stable(self.tick, r.withdrawal, self.run.gate)
         if r.withdrawal is Withdrawal.RESULT:
@@ -501,6 +502,8 @@ class Screens:
             r.boss_started = None
             r.boss_confirmed = False
             r.withdrawal = Withdrawal.RETURN
+            explain(self.tick, f'第 {self.run.settlements + 1} 轮首领战第 {r.boss_attempts} 次超时，已点击退出确认',
+                    level='WARNING', attempts=r.boss_attempts)
         return self.owned('withdraw')
 
     def leave(self):
@@ -514,8 +517,9 @@ class Screens:
 # ── 主循环 ──────────────────────────────────────────────────────
 
 class JueHandler:
-    def __init__(self, spec, settings):
+    def __init__(self, spec, settings, navigator=None):
         self.spec, self.settings, self.last_run = spec, settings, None
+        self.navigator = navigator
 
     @property
     def completed(self):
@@ -530,16 +534,27 @@ class JueHandler:
             raise TimeoutError(f'六道觉: {run.phase} did not advance')
         screen = Screens(tick, run, self.settings)
         if run.finishing:
+            if navigate_six_paths(tick, self.navigator, Scene.EXPLORE):
+                return CONTINUE
             return DONE if screen.leave() is None else CONTINUE
         if run.completed >= self.settings.times or (run.stop_pending and not run.round.abandoned):
             run.finishing = True
-            run.finish_reason = 'requested 极 clears reached' if run.completed >= self.settings.times else 'three low ratings'
+            run.finish_reason = ('requested 极 clears reached' if run.completed >= self.settings.times
+                                 else 'three low ratings in a row')
             run.phase_at = now(tick)
+            return CONTINUE
+        if self.navigator and other_six_paths_lobby(tick, Scene.LIUDAO_JUE):
+            navigate_six_paths(tick, self.navigator, Scene.LIUDAO_JUE)
+            screen.owned('entry')
             return CONTINUE
         # Failure settlement, resume skills, entry, islands, rewards, boss: source priority.
         for step in (screen.abandoned, screen.overlays, screen.pending, screen.settlement,
-                     screen.skills, screen.entry, screen.islands, screen.shops,
+                     screen.skills, lambda: screen.entry(self.navigator is None), screen.islands, screen.shops,
                      screen.battle_island, screen.rewards, screen.boss, screen.battle_timeout):
             if step():
-                break
+                return CONTINUE
+        if in_battle(tick):
+            screen.owned('BOSS_BATTLE' if run.round.boss_started is not None else 'BATTLE')
+        elif navigate_six_paths(tick, self.navigator, Scene.LIUDAO_JUE):
+            screen.owned('entry')
         return CONTINUE

@@ -1,0 +1,51 @@
+{
+  "sougenbi-selected.png": {
+    "scene": "PRESET",
+    "crop": [408, 147, 546, 61],
+    "review": "MuMu 2026-11-18 痴之阵。御魂组顶部显示第 3 队业原火，边框从 y=154 开始。",
+    "locators": {
+      "preset/预设滑块": {"hit": true},
+      "preset/选中小组边框": {"hit": true, "box": [418, 165, 25, 25]},
+      "preset/选中队伍边框": {"hit": true, "box": [536, 154, 17, 26]},
+      "preset/御魂快捷更换": {"hit": true, "box": [874, 163, 29, 29]}
+    }
+  },
+  "other-team-selected.png": {
+    "scene": null,
+    "crop": [530, 147, 384, 138],
+    "review": "同一面板，第二行日轮被选中，第一行业原火仍有独立的换装按钮。",
+    "locators": {
+      "preset/选中队伍边框": {"hit": true, "box": [536, 250, 17, 26]}
+    }
+  },
+  "secret-group-selected.png": {
+    "scene": null,
+    "crop": [408, 300, 116, 52],
+    "review": "同一面板只查看第四组。金边位于秘闻组，御魂组已变灰。",
+    "locators": {
+      "preset/选中小组边框": {"hit": true, "box": [416, 317, 25, 25]}
+    }
+  },
+  "contract-replacement.png": {
+    "scene": null,
+    "crop": [426, 280, 431, 197],
+    "review": "点击同一行业原火御魂快捷更换后出现契灵被其他阴阳师装备的提示。",
+    "locators": {
+      "preset_confirm/契灵替换": {"hit": true},
+      "preset_confirm/契灵替换确定": {"hit": true, "box": [667, 412, 172, 51]},
+      "preset_confirm/更换预设御魂": {"hit": false}
+    }
+  },
+  "gear-receipt.png": {
+    "scene": null,
+    "crop": [433, 165, 402, 99],
+    "review": "同屏显示全队正在使用预设御魂和阴阳术、替换阴阳师契灵成功。",
+    "locators": {"preset/预设御魂已使用": {"hit": true}}
+  },
+  "deploy-receipt.png": {
+    "scene": null,
+    "crop": [515, 166, 255, 100],
+    "review": "出战后回到痴之阵挑战页，设置成功出现在契灵替换提示下方。",
+    "locators": {"preset/预设出战成功": {"hit": true}}
+  }
+}

@@ -18,6 +18,12 @@ class AwakeningChallengeUI(UI):
     觉醒阵容解锁 = JTemplateMatch(template=['副本/觉醒副本/觉醒阵容解锁.png'], roi=(665, 620, 95, 100), threshold=[0.8])
     觉醒阵容上锁 = JTemplateMatch(template=['副本/觉醒副本/觉醒阵容上锁.png'], roi=(665, 620, 95, 100), threshold=[0.8])
     觉醒界面返回 = JTemplateMatch(template=['副本/觉醒副本/觉醒界面返回.png'], roi=(0, 0, 100, 85), threshold=[0.8])
+    层数列表 = JOCR(roi=(127, 90, 78, 600), expected=['^[壹贰叁肆伍陆柒捌玖拾]层$'], threshold=0.3)
+    选中层数色带 = JCustomRecognition(
+        roi=(187, 96, 34, 589), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={'first': '#812718', 'points': [(12, 0, '#812718'), (0, 12, '#812718'),
+                                  (12, 12, '#812718'), (6, 6, '#812718')], 'tolerance': 21},
+    )
 
 LOCATORS = AwakeningChallengeUI.locators()
 
@@ -62,6 +68,8 @@ DATA = {('觉醒副本', '层数列表上拉'): [160, 650, 160, 185, 450],
                         '6': [88, 619, 225, 686]}}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+FIXTURES += ('tests/fixtures/live/awakening_title/expected.json',)
 
 # BEGIN WORKBENCH CONFIGURATION
 WORKBENCH_CONFIG = {'觉醒挑战界面': {'click_area': None,

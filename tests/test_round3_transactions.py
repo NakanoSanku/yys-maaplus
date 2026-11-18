@@ -4,19 +4,43 @@ from datetime import datetime
 import pytest
 from maaplus import App, TaskStatus
 from yys.handlers.common import HandlerResult, Status
-from yys.handlers.shop import WeeklyShopHandler
+from yys.handlers.weekly_shop import purchase_summary, WeeklyShopHandler
 from yys.handlers.foster import schedule
 from yys.persistence import Journal, FosterDeadline
 from yys.navigation import create_navigator
 from yys.settings import Settings
+from yys.ui import locator
 from .fakes import FakeDevice, Frame, evidence
 
 
-def purchase_frames():
-    return [Frame('page', evidence(('每周商店', '特殊')), 'product'),
-            Frame('product', evidence(('每周商店', '特殊'), ('每周商店', '御灵门票')), 'all'),
-            Frame('all', evidence(('每周商店', '全买'), ('每周商店', '金币购买')), 'buy'),
-            Frame('buy', evidence(('每周商店', '全买'), ('每周商店', '金币购买')), 'reward'),
+def test_shop_summary_groups_unavailable_items_by_page_and_displays_their_game_names():
+    products = [{'page': '功勋商店', 'product': key, 'status': 'insufficient_funds'}
+                for key in ('功勋_经验手札', '功勋_碎片礼包')]
+    assert purchase_summary(products) == '本次购入 0 种，余额不足 功勋商店（经验手札·中、御行碎片礼包）'
+
+
+def purchase_frames(*, page='特殊', title='御灵境之钥', currency='金币购买', multiple=True):
+    product = {'特殊': '御灵门票', '勋章': '神秘符咒'}[page]
+    tab = (1188, 98, 45, 34) if page == '特殊' else (1188, 399, 45, 37)
+    category = evidence(('每周商店', '特殊'))
+    category[id(locator('weekly_shop', '分类_' + page))] = tab
+    selected = {id(locator('weekly_shop', '已选分类')): (1171, tab[1] + 18, 25, 25)}
+    dialog = {id(locator('shop_purchase_dialog', '商品标题')): {'text': title},
+              id(locator('shop_purchase_dialog', currency)): (604, 498, 35, 30)}
+    card = evidence(('每周商店', product))
+    all_dialog = dict(dialog)
+    if multiple:
+        card[id(locator('每周商店', product))] = (435, 420, 48, 38)
+        card[id(locator('weekly_shop', '剩余购买次数'))] = {'text': '剩余购买次数：2', 'box': (388, 347, 155, 24)}
+        count = id(locator('shop_purchase_dialog', '购买数量'))
+        dialog[id(locator('shop_purchase_dialog', '全买'))] = (790, 428, 36, 28)
+        all_dialog = dict(dialog)
+        all_dialog[count] = {'text': '1', 'box': (588, 429, 21, 25)}
+        dialog[count] = {'text': '2', 'box': (588, 429, 21, 25)}
+    return [Frame('page', category, 'product'),
+            Frame('product', category | selected | card, 'all' if multiple else 'buy'),
+            Frame('all', all_dialog, 'buy'),
+            Frame('buy', dialog, 'reward'),
             Frame('reward', evidence(('每周商店', '获得奖励')), 'grocery'),
             Frame('grocery', evidence(('每周商店', '特殊'), ('每周商店', '一键返回')), 'shop'),
             Frame('shop', evidence(('商店购买', '礼包屋'), ('商店购买', '返回')), 'home'),
@@ -43,7 +67,8 @@ def test_purchase_commits_only_after_reward_and_journals_before_buy(fake_clock, 
         app.run(interval=0, raise_on_failure=True)
         assert handler.result.details['products'][0]['status'] == 'purchased'
     assert list(journal.read().values()) == ['purchased']
-    assert len([action for action in device.actions if action[0] == 'buy']) == 1
+    assert [action for action in device.actions if action[0] in ('all', 'buy')] == [
+        ('all', (790, 428, 36, 28)), ('buy', (604, 498, 35, 30))]
 
 
 def test_purchase_missing_reward_retains_intent_and_does_not_repeat(fake_clock, tmp_path):
@@ -59,6 +84,235 @@ def test_purchase_missing_reward_retains_intent_and_does_not_repeat(fake_clock, 
             app.run(interval=0, raise_on_failure=True)
     assert list(journal.read().values()) == ['intent: outcome unknown']
     assert len([name for name, _ in device.actions if name == 'buy']) == 1
+
+
+@pytest.mark.parametrize('retry_works', [True, False])
+def test_missed_all_rechecks_dialog_quantity_before_spending(fake_clock, tmp_path, retry_works):
+    settings = Settings()
+    config = replace(settings.weekly_shop, pages=('特殊',), wait_timeout_ms=6500)
+    frames = purchase_frames()
+    frames[2].next_click = 'still_one'
+    frames.append(Frame('still_one', frames[2].hits, 'buy' if retry_works else None))
+    device = FakeDevice(frames, 'page', fake_clock)
+    journal = Journal('shop', tmp_path)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        app.task('shop', WeeklyShopHandler(config, app.navigator, journal)).submit()
+        if retry_works:
+            app.run(interval=0, raise_on_failure=True)
+        else:
+            with pytest.raises(RuntimeError, match='全买数量未确认'):
+                app.run(interval=0, raise_on_failure=True)
+    assert all(area == (790, 428, 36, 28) for scene, area in device.actions if scene == 'still_one')
+    assert any(scene == 'still_one' for scene, _ in device.actions)
+    assert sum(scene == 'buy' for scene, _ in device.actions) == int(retry_works)
+    assert list(journal.read().values()) == (['purchased'] if retry_works else [])
+
+
+def test_bulk_dialog_with_only_a_neighbouring_shelf_limit_never_spends(fake_clock, tmp_path):
+    settings = Settings()
+    config = replace(settings.weekly_shop, pages=('特殊',))
+    frames = purchase_frames()
+    # The product is in column two; this remaining count belongs to column one.
+    frames[1].hits[id(locator('weekly_shop', '剩余购买次数'))]['box'] = (168, 347, 153, 24)
+    device = FakeDevice(frames, 'page', fake_clock)
+    journal = Journal('shop', tmp_path)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        app.task('shop', WeeklyShopHandler(config, app.navigator, journal)).submit()
+        with pytest.raises(RuntimeError, match='剩余购买次数'):
+            app.run(interval=0, raise_on_failure=True)
+    assert [scene for scene, _ in device.actions] == ['page', 'product']
+    assert not journal.read()
+
+
+def test_single_medal_talisman_bought_after_title_and_currency_match(fake_clock, tmp_path):
+    settings = Settings()
+    config = replace(settings.weekly_shop, pages=('勋章',))
+    journal = Journal('shop', tmp_path)
+    frames = purchase_frames(page='勋章', title='神秘的符咒', currency='勋章购买', multiple=False)
+    device = FakeDevice(frames, 'page', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = WeeklyShopHandler(config, app.navigator, journal)
+        app.task('shop', handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert handler.result.details['products'][0] == {'page': '勋章', 'product': '神秘符咒', 'status': 'purchased'}
+    assert [action for action in device.actions if action[0] in ('all', 'buy')] == [('buy', (604, 498, 35, 30))]
+    assert list(journal.read().values()) == ['purchased']
+
+
+def test_soul_receipt_must_close_before_scanning_the_next_medal_product(fake_clock, tmp_path):
+    settings = Settings()
+    config = replace(settings.weekly_shop, pages=('勋章',))
+    journal = Journal('shop', tmp_path)
+    shelf = evidence(('每周商店', '特殊'), ('每周商店', '一键返回'))
+    shelf[id(locator('weekly_shop', '分类_勋章'))] = (1188, 399, 45, 37)
+    shelf[id(locator('weekly_shop', '已选分类'))] = (1171, 420, 25, 25)
+    currency = evidence(('shop_purchase_dialog', '勋章购买'))
+    title = id(locator('shop_purchase_dialog', '商品标题'))
+    # The shelf remains visible behind the soul details, including the next ticket card.
+    tickets = shelf | evidence(('每周商店', '式神挑战券'))
+    receipt = tickets | evidence(('reward_dialog', '购买成功'))
+    device = FakeDevice([
+        Frame('soul', shelf | evidence(('每周商店', '随机六星御魂')), 'buy_soul'),
+        Frame('buy_soul', currency | {title: {'text': '随机六星御魂'}}, 'receipt'),
+        Frame('receipt', receipt, 'receipt_still_open'),
+        Frame('receipt_still_open', receipt, 'transition'),
+        Frame('transition', after_captures=(2, 'tickets')),
+        Frame('tickets', tickets, 'buy_tickets'),
+        Frame('buy_tickets', currency | {title: {'text': '式神挑战券'}}, 'ticket_reward'),
+        Frame('ticket_reward', evidence(('每周商店', '获得奖励')), 'shelf'),
+        Frame('shelf', shelf, 'shop'),
+        Frame('shop', evidence(('商店购买', '礼包屋'), ('商店购买', '返回')), 'home'),
+        Frame('home', evidence(('庭院灯笼', '加成'))),
+    ], 'soul', fake_clock)
+    device_match = device.match
+    remaining = [locator('每周商店', product) for product in ('式神挑战券', '奉为达摩', '100体力')]
+
+    def match(marker, image, **kwargs):
+        if image['frame'] in ('receipt', 'receipt_still_open', 'transition'):
+            assert all(marker is not product for product in remaining), 'scanned before the shelf returned'
+        return device_match(marker, image, **kwargs)
+
+    device.match = match
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = WeeklyShopHandler(config, app.navigator, journal)
+        app.task('shop', handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+    purchased = [row['product'] for row in handler.result.details['products'] if row['status'] == 'purchased']
+    assert purchased == ['随机六星御魂', '式神挑战券']
+    assert [name for name, _ in device.actions] == [
+        'soul', 'buy_soul', 'receipt', 'receipt_still_open', 'tickets', 'buy_tickets', 'ticket_reward', 'shelf', 'shop']
+    for _, (x, y, width, height) in device.actions[2:4]:
+        # The detail's 强化 button is at the bottom right. Dismiss in the blank margin above it.
+        assert x >= 1030 and y + height < 465
+    assert {key.split('/')[-1]: value for key, value in journal.read().items()} == {
+        '随机六星御魂': 'purchased', '式神挑战券': 'purchased'}
+
+
+@pytest.mark.parametrize('title,currency', [
+    ('御灵境之钥碎片', '金币购买'),
+    ('御灵门票', '金币购买'),
+    ('御灵境之钥', '勋章购买'),
+])
+def test_weekly_purchase_rejects_wrong_title_or_currency(fake_clock, tmp_path, title, currency):
+    settings = Settings()
+    config = replace(settings.weekly_shop, pages=('特殊',), wait_timeout_ms=4000)
+    journal = Journal('shop', tmp_path)
+    device = FakeDevice(purchase_frames(title=title, currency=currency), 'page', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        app.task('shop', WeeklyShopHandler(config, app.navigator, journal)).submit()
+        with pytest.raises(RuntimeError, match='Purchase dialog did not confirm'):
+            app.run(interval=0, raise_on_failure=True)
+    assert [name for name, _ in device.actions] == ['page', 'product']
+    assert journal.read() == {}
+
+
+def test_weekly_reward_without_a_purchase_submission_is_not_committed(fake_clock, tmp_path):
+    settings = Settings()
+    config = replace(settings.weekly_shop, pages=('特殊',), wait_timeout_ms=4000)
+    journal = Journal('shop', tmp_path)
+    frames = purchase_frames()
+    next(frame for frame in frames if frame.name == 'product').next_click = 'reward'
+    device = FakeDevice(frames, 'page', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        app.task('shop', WeeklyShopHandler(config, app.navigator, journal)).submit()
+        with pytest.raises(RuntimeError, match='Purchase dialog did not confirm'):
+            app.run(interval=0, raise_on_failure=True)
+    assert [name for name, _ in device.actions] == ['page', 'product']
+    assert journal.read() == {}
+
+
+def test_weekly_product_must_belong_to_the_selected_category(fake_clock, tmp_path):
+    settings = Settings()
+    config = replace(settings.weekly_shop, pages=('特殊',), wait_timeout_ms=4000)
+    journal = Journal('shop', tmp_path)
+    other_tab_selected = evidence(('每周商店', '特殊'), ('每周商店', '御灵门票'))
+    other_tab_selected[id(locator('weekly_shop', '分类_特殊'))] = (1188, 98, 45, 34)
+    other_tab_selected[id(locator('weekly_shop', '已选分类'))] = (1171, 420, 25, 25)
+    device = FakeDevice([Frame('category_unchanged', other_tab_selected)], 'category_unchanged', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        app.task('shop', WeeklyShopHandler(config, app.navigator, journal)).submit()
+        with pytest.raises(RuntimeError, match='选中'):
+            app.run(interval=0, raise_on_failure=True)
+    assert device.actions and all(area == (1188, 98, 45, 34) for _, area in device.actions)
+    assert journal.read() == {}
+
+
+@pytest.mark.parametrize('title,currency,total,expected', [
+    ('功勋礼包', '功勋购买', 150, 'purchased'),
+    ('风铃', '功勋购买', 150, '要购买「功勋礼包」'),
+    ('功勋礼包', '勋章购买', 150, 'Purchase dialog did not confirm'),
+    ('功勋礼包', '功勋购买', 210, '总价'),
+])
+def test_merit_bulk_purchase_checks_card_dialog_budget_and_total(fake_clock, tmp_path, title, currency, total, expected):
+    from maaplus import script
+    from yys.navigation import Scene
+
+    shelf = evidence(('merit_shop', '货架标题')) | {id(locator('merit_shop', '余额')): {'text': '172'}}
+    dialog = evidence(('merit_shop', '弹窗后货架标题'), ('每周商店', currency))
+    dialog[id(locator('merit_shop', '购买标题'))] = {'text': title}
+    dialog[id(locator('每周商店', '全买'))] = (765, 453, 40, 33)
+    price, count = id(locator('merit_shop', '付款总价')), id(locator('shop_purchase_dialog', '购买数量'))
+    device = FakeDevice([
+        Frame('shelf', shelf, 'one'),
+        Frame('one', dialog | {price: {'text': '30'}, count: {'text': '1', 'box': (594, 457, 12, 21)}}, 'five'),
+        Frame('five', dialog | {price: {'text': str(total)}, count: {'text': '5', 'box': (589, 454, 22, 28)}}, 'reward'),
+        Frame('reward', evidence(('每周商店', '获得奖励')), 'shelf'),
+    ], 'shelf', fake_clock)
+    original = device.match
+
+    def match(marker, image, **kw):
+        if marker is locator('merit_shop', '商品名称') and image['frame'] == 'shelf':
+            return SimpleNamespace(texts=['功勋礼包', '本周剩余数量7', '30', '本周剩余数量5', '20'],
+                                   boxes=[(549, 169, 109, 31), (530, 298, 148, 24), (598, 335, 33, 26),
+                                          (756, 298, 147, 24), (822, 334, 35, 29)])
+        return original(marker, image, **kw)
+
+    device.match = match
+    journal = Journal('shop', tmp_path)
+    nav = SimpleNamespace(detect=lambda tick: Scene.MERIT_SHOP if tick.image['frame'] == 'shelf' else None)
+    handler = WeeklyShopHandler(replace(Settings().weekly_shop, wait_timeout_ms=4000), nav, journal)
+    logs = []
+    handler.explain = lambda s, msg, **kw: logs.append((msg, kw))
+
+    @script
+    def run(s):
+        assert (yield from handler.merit_product(s, '功勋_功勋礼包', 'day/功勋商店/功勋_功勋礼包')) == 'purchased'
+
+    with App.from_runtime(device) as app:
+        app.task('merit', run).submit()
+        if expected == 'purchased':
+            app.run(raise_on_failure=True)
+            assert list(journal.read().values()) == ['purchased']
+            assert [message for message, _ in logs] == ['购买待确认 · 功勋礼包 ×5，合计 150 功勋', '购买已确认 · 功勋礼包']
+            assert [f for _, f in logs] == [dict(page='功勋商店', product='功勋_功勋礼包', currency='功勋购买',
+                                               total_price=150, quantity=5)] * 2
+            assert [name for name, _ in device.actions] == ['shelf', 'one', 'five', 'reward']
+        else:
+            with pytest.raises(RuntimeError, match=expected):
+                app.run(raise_on_failure=True)
+            assert not journal.read() and not logs
+            assert all(name not in ('five', 'reward') for name, _ in device.actions)
+
+
+@pytest.mark.parametrize('stock,balance,expected', [
+    ('本周剩余数量7', '22', 'insufficient_funds'),
+    ('6级寮解锁', '172', 'locked'),
+    ('本周剩余数量0', '172', 'sold_out'),
+])
+def test_unavailable_merit_card_has_a_specific_outcome_before_opening_it(tmp_path, stock, balance, expected):
+    readings = {
+        id(locator('merit_shop', '货架标题')): True,
+        id(locator('merit_shop', '商品名称')): SimpleNamespace(
+            texts=['功勋礼包', stock, '30'], boxes=[(549, 169, 109, 31), (530, 298, 148, 24), (598, 335, 33, 26)]),
+        id(locator('merit_shop', '余额')): SimpleNamespace(texts=[balance], boxes=[(984, 13, 44, 31)]),
+    }
+    tick = SimpleNamespace(match=lambda marker: readings[id(marker)])
+    journal = Journal('shop', tmp_path)
+    handler = WeeklyShopHandler(Settings().weekly_shop, None, journal)
+    with pytest.raises(StopIteration) as end:
+        next(handler.merit_product(SimpleNamespace(tick=tick), '功勋_功勋礼包', 'id'))
+    assert end.value.value == expected
+    assert not journal.read()
 
 
 def test_foster_scheduler_uses_persisted_at_then_immediate_after(tmp_path, monkeypatch):
@@ -81,6 +335,75 @@ def test_foster_scheduler_uses_persisted_at_then_immediate_after(tmp_path, monke
     assert calls[0] == ('after', 0)
 
 
+def test_foster_direct_hit_reuses_the_verified_row_after_a_missed_tap(fake_clock, tmp_path):
+    from maaplus import script
+    from yys.handlers import foster
+
+    board = evidence(('foster_friends', '列表已就绪'), ('foster_friends', '列表标题'),
+                     ('foster_friends', '好友选中'))
+    row_one = evidence(('foster_friends', '首行选中'))
+    row_two = evidence(('foster_friends', '第二行选中'))
+    frames = [
+        Frame('first', board | row_one | evidence(('foster_card', '斗鱼134'))),
+        Frame('loading', row_two | evidence(('foster_card', '太鼓76')),
+              after_captures=(2, 'target')),
+        Frame('target', board | row_two | evidence(('foster_card', '太鼓67'))),
+    ]
+    device = FakeDevice(frames, 'first', fake_clock)
+    original_click = device.click_area
+
+    def click_area(area, **kwargs):
+        clicked = original_click(area, **kwargs)
+        if len(device.actions) == 2:
+            device.current, device.scene_captures = 'loading', 0
+        return clicked
+
+    device.click_area = click_area
+    handler = foster.FosterHandler(Settings().foster, object(), foster.FosterDeadline(tmp_path))
+
+    @script
+    def scan(s):
+        run = foster.FosterRun()
+        choices = yield from handler.scan(s, run)
+        assert choices == [foster.Candidate('太鼓67', 0, 0, 1)]
+        yield from handler.select(s, run, choices[0])
+
+    with App.from_runtime(device) as app:
+        app.task('scan', scan, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    # Both inputs target the second row. The default row, selected tab, and direct hit need no click.
+    assert device.actions == [('first', (324, 319, 289, 16))] * 2
+
+
+@pytest.mark.parametrize('changes_reward', [True, False], ids=['slow-detail', 'stale-detail'])
+def test_foster_highlight_alone_cannot_confirm_previous_rows_reward(fake_clock, tmp_path, changes_reward):
+    from maaplus import script
+    from yys.handlers import foster
+
+    board = evidence(('foster_friends', '列表已就绪'), ('foster_friends', '列表标题'),
+                     ('foster_friends', '好友选中'))
+    old = evidence(('foster_card', '太鼓76'))
+    row_two = evidence(('foster_friends', '第二行选中'))
+    frames = [
+        Frame('first', board | evidence(('foster_friends', '首行选中')) | old, next_click='stale'),
+        Frame('stale', board | row_two | old, after_captures=(3, 'fresh') if changes_reward else None),
+        Frame('fresh', board | row_two | evidence(('foster_card', '斗鱼134'))),
+    ]
+    device = FakeDevice(frames, 'first', fake_clock)
+    handler = foster.FosterHandler(Settings().foster, object(), foster.FosterDeadline(tmp_path))
+
+    @script
+    def read(s):
+        reward = yield from handler.row(s, 0, 1)
+        assert reward == ('斗鱼134' if changes_reward else None)
+
+    with App.from_runtime(device) as app:
+        app.task('read', read, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert len(device.actions) == 1
+
+
 def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monkeypatch):
     from yys.handlers.foster import FosterHandler
     from yys.handlers.foster import Candidate
@@ -92,11 +415,11 @@ def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monke
     chosen = Candidate('太鼓76', 0, 0, 0)
     deadline = FosterDeadline(tmp_path)
 
-    def scan(self, s):
+    def scan(self, s, run):
         yield CONTINUE
         return [chosen]
 
-    def select(self, s, card):
+    def select(self, s, run, card):
         assert card == chosen
         yield CONTINUE
 

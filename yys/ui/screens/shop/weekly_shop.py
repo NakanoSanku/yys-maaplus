@@ -122,3 +122,45 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+from dataclasses import replace
+
+FIXTURES += (
+    'tests/fixtures/live/weekly_shop_categories/expected.json',
+    'tests/fixtures/live/weekly_shop_stock/expected.json',
+)
+
+# The shop scrolls the lanterns vertically. The characters remain readable on
+# both lantern colours; only the pink rim identifies the current category.
+_CATEGORY_RAIL = (1160, 84, 95, 515)
+
+
+class WeeklyShopCategoryUI(UI):
+    分类_特殊 = replace(WeeklyShopUI.特殊, roi=_CATEGORY_RAIL)
+    分类_勋章 = replace(WeeklyShopUI.勋章, roi=_CATEGORY_RAIL)
+    分类_友情页 = replace(WeeklyShopUI.友情页, roi=_CATEGORY_RAIL)
+    已选分类 = JCustomRecognition(
+        roi=(1169, 84, 6, 515), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={
+            'first': '#D5828F', 'tolerance': 15,
+            'points': [[12, 0, '#FADEBB'], [72, 0, '#D8878D'], [4, 0, '#E49280']],
+        },
+    )
+
+
+LOCATORS.update(WeeklyShopCategoryUI.locators())
+
+
+class WeeklyShopStockUI(UI):
+    剩余购买次数 = JOCR(roi=(150, 85, 866, 500), expected=[r'剩余购买次数\s*[:：]\s*[1-9][0-9]*$'])
+    # Includes the sold-out stamp, dimmed key artwork and the 御灵境之钥 name.
+    御灵门票售罄 = JCustomRecognition(
+        roi=(137, 81, 876, 538), custom_recognition='LegacyColorTemplate',
+        custom_recognition_param={
+            'templates': ['一键每日/每周商店/御灵境之钥售罄.png'],
+            'thresholds': [0.92], 'tolerance': 15, 'samples': 25, 'ratio': 0.84,
+        },
+    )
+
+
+LOCATORS.update(WeeklyShopStockUI.locators())

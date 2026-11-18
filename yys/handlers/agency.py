@@ -3,9 +3,12 @@
 Off (the default), only an already shown reward summary is dismissed: 一键完成 also runs
 每日首抽免费 (summon), 宠物喂养 (gold/sushi) and 寮集体任务 (materials).
 """
+from dataclasses import dataclass
+
 from maaplus import CONTINUE
-from .common import Handler, Status, navigate
+from .common import Handler, HandlerRun, Status, navigate
 from ..navigation import Scene
+from ..routes import close_agency_reward
 from ..steps import now
 from ..steps import step, Outcome
 from ..ui import click, locator
@@ -13,32 +16,33 @@ from ..ui import click, locator
 MAX_CANCELS = 2   # Auto.js config.取消弹窗最大次数
 
 
+@dataclass
+class AgencyRun(HandlerRun):
+    awaiting_reward: bool = False
+
+
 class AgencyHandler(Handler):
+    run_type = AgencyRun
+
     def start(self, s, run):
         pending = bool(s.tick.match(locator('reward_dialog', '领取成功界面')))
         if not pending and not self.settings.one_click:
-            self.explain(s, '一键完成未开启（配置 [agency] one_click = false）：一键完成会一起做每日首抽免费、'
-                            '宠物喂养、寮集体任务，默认不点；直接返回庭院')
             yield from navigate(s, self.navigator, Scene.COURTYARD)
             return self.finish(Status.SKIPPED, '一键完成未开启（[agency] one_click = false）')
         return self.settlement if pending else self.claim
 
     def claim(self, s, run):
-        self.explain(s, '旧版做法：进入「日常」页签，看到「完成」标记就点「一键完成」；之后确认框点取消'
-                        f'（最多 {MAX_CANCELS} 次），关掉签到卡片、欧皇、领取成功界面，再回庭院')
         if not (yield from self.daily_tab(s)):
-            self.explain(s, '一直没认出「日常」页签或「一键完成」按钮，不点，返回庭院')
             yield from navigate(s, self.navigator, Scene.COURTYARD)
             return self.finish(Status.SKIPPED, '未识别到日常页签')
         if not (yield from self.wait_for(s, ('庭院事务完成', '领取成功界面'), 5_000)):
-            self.explain(s, '日常页签里没看到「完成」标记（今天的事务可能都做完了），不点一键完成')
             yield from navigate(s, self.navigator, Scene.COURTYARD)
             return self.finish(Status.SKIPPED, '没有可完成的事务')
         if not s.tick.match(locator('reward_dialog', '领取成功界面')):
-            self.explain(s, '看到「完成」标记，点「一键完成」')
-            click(s.tick, 'agency', '一键完成')
+            if not click(s.tick, 'agency', '一键完成'):
+                raise RuntimeError('未能点击庭院事务的一键完成按钮')
+            run.awaiting_reward = True
             yield CONTINUE
-            yield from s.sleep(5000)   # Auto.js waits 5 s for the claim result
         return self.settlement
 
     def settlement(self, s, run):
@@ -46,9 +50,18 @@ class AgencyHandler(Handler):
         cancels = 0
         reward = False
         while now(s.tick) - started <= self.settings.wait_timeout_ms:
+            if close_agency_reward(s.tick):
+                if not reward:
+                    self.explain(s, '已确认庭院事务领取成功')
+                reward = True
+                run.awaiting_reward = False
+                yield CONTINUE
+                continue
             if cancels < MAX_CANCELS and click(s.tick, 'agency_confirm', '一键完成取消'):
                 cancels += 1
-                self.explain(s, f'弹出确认框，按旧版点「取消」（第 {cancels}/{MAX_CANCELS} 次）')
+                started = now(s.tick)
+                if cancels == 1:
+                    self.explain(s, '已取消一键完成确认框')
                 yield CONTINUE
                 continue
             if step(s.tick, success=('通用达摩奖励',), failure=()) is not Outcome.NONE:
@@ -63,19 +76,19 @@ class AgencyHandler(Handler):
                 yield CONTINUE
                 continue
             handled = False
-            for key in ('庭院事务欧皇红叉', '签到界面红叉', '签到界面红叉一', '领取成功界面'):
+            for key in ('庭院事务欧皇红叉', '签到界面红叉', '签到界面红叉一'):
                 if click(s.tick, '庭院事务', key):
-                    reward |= key == '领取成功界面'
                     handled = True
                     break
             if handled:
                 yield CONTINUE
                 continue
-            if self.navigator.detect(s.tick) in (Scene.COURTYARD_AGENCY, Scene.COURTYARD) and now(s.tick) - started >= 5000:
+            if not run.awaiting_reward and self.navigator.detect(s.tick) in (
+                    Scene.COURTYARD_AGENCY, Scene.COURTYARD):
                 break
             yield CONTINUE
         else:
-            raise TimeoutError('Agency result unknown')
+            raise TimeoutError('庭院事务处理后未确认领取结果')
         yield from navigate(s, self.navigator, Scene.COURTYARD)
         if self.settings.one_click:
             return self.finish(Status.COMPLETED, '一键完成已执行' + (f'，确认框取消 {cancels} 次' if cancels else ''),

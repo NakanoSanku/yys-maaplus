@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { Theme } from '@astryxdesign/core/theme';
 import { describe, expect, it } from 'vitest';
 import { defaultThemeSlug, themes } from '../../astryx-themes.js';
@@ -47,7 +47,7 @@ describe('VirtualizedLogPane', () => {
       </Theme>,
     );
 
-    expect(screen.getByText('20000 / 20000 条')).toBeInTheDocument();
+    expect(screen.getByText('20000 条')).toBeInTheDocument();
     const initialRows = screen.getAllByTestId('virtualized-log-row');
     expect(initialRows.length).toBeGreaterThan(0);
     expect(initialRows.length).toBeLessThan(80);
@@ -102,5 +102,26 @@ describe('VirtualizedLogPane', () => {
     viewport.scrollTop = 105 * 24 - 360;
     fireEvent.scroll(viewport);
     expect(switchInput).toBeChecked();
+  });
+
+  it('applies the task shortcut to visible and downloadable warnings and opens full details', () => {
+    const entries = makeEntries(100);
+    entries.push({ ...entries[0], seq: 101, task: 'solo', level: 'WARNING', message: '等待中的识别提示' });
+    entries.push({ ...entries[0], seq: 102, task: 'mail', level: 'ERROR', message: '另一个任务的错误' });
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light">
+      <VirtualizedLogPane deviceId="dev1" entries={entries} focus={{ task: 'solo', problemsOnly: true }} />
+    </Theme>);
+    const problemToggle = screen.getByRole('button', { name: '仅看异常' });
+    expect(problemToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('2 / 102 条')).toBeInTheDocument();
+    expect(screen.queryByText('另一个任务的错误')).not.toBeInTheDocument();
+    const download = new URL(screen.getByRole('link', { name: '下载' }).getAttribute('href')!, 'http://localhost');
+    expect(download.searchParams.get('task')).toBe('solo');
+    expect(download.searchParams.get('level')).toBe('WARNING,ERROR,CRITICAL');
+    fireEvent.click(screen.getByRole('button', { name: /等待中的识别提示/ }));
+    const detail = screen.getByRole('region', { name: '日志详情' });
+    expect(within(detail).getByText('等待中的识别提示')).toBeInTheDocument();
+    fireEvent.click(within(detail).getByRole('button', { name: '收起详情' }));
+    expect(detail).not.toBeInTheDocument();
   });
 });

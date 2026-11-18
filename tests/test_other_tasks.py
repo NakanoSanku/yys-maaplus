@@ -9,7 +9,9 @@ from yys.navigation import create_navigator
 from yys.settings import Settings
 from yys.steps import StableButton, prepare_step
 from yys.tasks import REGISTRY, register_tasks
+from yys.ui import namespace
 from yys.ui.live import LiveUI
+from yys.ui.screens.awakening.awakening_challenge import AwakeningChallengeUI
 from .fakes import FakeDevice, Frame, evidence
 
 
@@ -22,23 +24,31 @@ def test_other_modes_setup_and_two_battles_offline(key,fake_clock):
     base=evidence(*[(spec.group,k) for k in (*spec.challenges,*spec.locked)])
     if key=='sougenbi':
         base.update(evidence(('业原火','业原火式神录'),('业原火','选择痴之阵')))
-        clicks=1
+        setup_clicks = (1, 1)
     elif key=='spirit':
-        base.update(evidence(('御灵','选择御灵三层'),('御灵','御灵三层_已选择')))
+        base.update(evidence(('御灵','选择御灵三层')))
         base[id(LiveUI.spirit_title)] = (158, 23, 57, 30)
-        clicks=2
+        setup_clicks = (2, 0)
     else:
         base.update(evidence(('觉醒副本','觉醒挑战界面')))
-        clicks=3  # two swipes and one level-area click
+        setup_clicks = (3, 0)  # scroll to the floor, then retry one missed selection
+        floor = {id(AwakeningChallengeUI.层数列表): {'box': (127, 628, 75, 38), 'text': '拾层'}}
+    ready = dict(base)
+    if key == 'spirit':
+        ready.update(evidence(('御灵', '御灵三层_已选择')))
+    elif key == 'awakening':
+        ready.update(floor | {id(AwakeningChallengeUI.选中层数色带): (187, 630, 25, 25)})
     frames=[]
-    for i in range(2):
+    for i, clicks in enumerate(setup_clicks):
         for j in range(clicks):
-            frames.append(Frame(f'setup{i}_{j}',dict(base), f'setup{i}_{j+1}' if j<clicks-1 else f'ready{i}'))
-        frames.append(Frame(f'ready{i}',dict(base),f'prepare{i}'))
+            hits = base | floor if key == 'awakening' and j else base
+            frames.append(Frame(f'setup{i}_{j}', dict(hits), f'setup{i}_{j+1}' if j<clicks-1 else f'ready{i}'))
+        frames.append(Frame(f'ready{i}',ready,f'prepare{i}'))
         frames.append(Frame(f'prepare{i}',evidence(('准备','准备')),f'battle{i}'))
         frames.append(Frame(f'battle{i}',evidence(('准备','检测在战斗场景')),after_captures=(2,f'result{i}')))
-        frames.append(Frame(f'result{i}',evidence(('结算','settlements/'+spec.success[0])), 'setup1_0' if i==0 else 'end'))
-    frames.append(Frame('end',dict(base)))
+        next_page = 'end' if i else ('setup1_0' if setup_clicks[1] else 'ready1')
+        frames.append(Frame(f'result{i}',evidence(('结算','settlements/'+spec.success[0])), next_page))
+    frames.append(Frame('end',ready))
     device=FakeDevice(frames,'setup0_0',fake_clock)
     with App.from_runtime(device,navigator=create_navigator(settings)) as app:
         register_guards(app,settings)
@@ -48,6 +58,11 @@ def test_other_modes_setup_and_two_battles_offline(key,fake_clock):
         assert handle.status is TaskStatus.DONE
         assert handler.completed==2
         assert device.current=='end'
+        if key == 'spirit':
+            floor_button = namespace('御灵').CLICK_AREAS['选择御灵三层']
+            assert [frame for frame, area in device.actions if area == floor_button] == ['setup0_0', 'setup0_1']
+        elif key == 'awakening':
+            assert [frame for frame, area in device.actions if area == (127, 628, 75, 38)] == ['setup0_1', 'setup0_2']
 
 
 @pytest.mark.parametrize('spec',REGISTRY)

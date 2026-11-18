@@ -73,3 +73,15 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+FIXTURES += ('tests/fixtures/live/shop_gift/expected.json',)
+
+
+class GiftShelfUI(UI):
+    首格每日礼包 = JTemplateMatch(template=['一键每日/商店/日常首格礼包标题.png'],
+                             roi=(160, 126, 172, 56), threshold=[0.93])
+    首格魂玉标价 = JTemplateMatch(template=['一键每日/商店/魂玉标价.png'],
+                             roi=(164, 293, 160, 42), threshold=[0.94])
+
+
+LOCATORS.update(GiftShelfUI.locators())

@@ -1,0 +1,173 @@
+{
+  "challenge-entry.png": {
+    "scene": null,
+    "crop": [
+      1060,
+      249,
+      194,
+      370
+    ],
+    "review": "MuMu 2026-11-18, Shaolin / 帚神 challenge before opening the picker. The separate preset icon is on the right above the challenge drum.",
+    "locators": {
+      "digui_challenge/地鬼预设": {
+        "hit": true,
+        "box": [
+          1189,
+          278,
+          35,
+          29
+        ]
+      },
+      "digui_challenge/地鬼挑战按钮": {
+        "hit": true,
+        "box": [
+          1104,
+          525,
+          105,
+          46
+        ]
+      },
+      "preset/地鬼预设滑块": {
+        "hit": false
+      }
+    }
+  },
+  "daily-before-team.png": {
+    "scene": null,
+    "crop": [
+      606,
+      139,
+      404,
+      255
+    ],
+    "review": "MuMu 2026-11-18, 日常 selected; first row 探索 still has the purple border. The target 地鬼 / 悬赏 appears on row three.",
+    "locators": {
+      "preset/地鬼选中小组边框": {
+        "hit": true,
+        "box": [
+          612,
+          261,
+          25,
+          25
+        ]
+      },
+      "preset/地鬼选中队伍边框": {
+        "hit": true,
+        "box": [
+          734,
+          147,
+          17,
+          26
+        ]
+      }
+    }
+  },
+  "selected-team.png": {
+    "scene": null,
+    "crop": [
+      605,
+      138,
+      613,
+      442
+    ],
+    "review": "MuMu 2026-11-18, after selecting the third daily team. The purple border and the adjacent gear shortcut share the third row. The dedicated deployment button and the underlying challenge button are both visible.",
+    "locators": {
+      "preset/地鬼选中小组边框": {
+        "hit": true,
+        "box": [
+          612,
+          261,
+          25,
+          25
+        ]
+      },
+      "preset/地鬼选中队伍边框": {
+        "hit": true,
+        "box": [
+          734,
+          340,
+          17,
+          26
+        ]
+      },
+      "preset/地鬼预设滑块": {
+        "hit": true,
+        "box": [
+          1125,
+          174,
+          25,
+          26
+        ]
+      },
+      "preset/地鬼出战": {
+        "hit": true,
+        "box": [
+          884,
+          483,
+          84,
+          29
+        ]
+      },
+      "digui_challenge/地鬼挑战按钮": {
+        "hit": true,
+        "box": [
+          1104,
+          525,
+          105,
+          46
+        ]
+      }
+    }
+  },
+  "soul-receipt.png": {
+    "scene": null,
+    "crop": [
+      420,
+      185,
+      440,
+      80
+    ],
+    "review": "Automatic run 48e57e72, full team using the selected preset souls and onmyojutsu in the open picker.",
+    "locators": {
+      "preset/预设御魂已使用": {
+        "hit": true
+      },
+      "preset/预设出战成功": {
+        "hit": false
+      }
+    }
+  },
+  "deploy-receipt.png": {
+    "scene": null,
+    "crop": [
+      420,
+      185,
+      440,
+      80
+    ],
+    "review": "Automatic run 48e57e72: 设置成功 after deployment, immediately before challenging Shaolin.",
+    "locators": {
+      "preset/预设御魂已使用": {
+        "hit": false
+      },
+      "preset/预设出战成功": {
+        "hit": true
+      }
+    }
+  },
+  "unloaded-challenge.png": {
+    "scene": null,
+    "crop": [
+      1060,
+      249,
+      194,
+      370
+    ],
+    "review": "Shaolin partial load before the network interruption: right pane has no usable challenge drum.",
+    "locators": {
+      "digui_challenge/地鬼挑战按钮": {
+        "hit": false
+      }
+    }
+  }
+}

@@ -32,6 +32,13 @@ QUEUE_STATUSES = (
 
 TERMINAL_QUEUE_STATUSES = {'done', 'failed', 'cancelled', 'skipped'}
 
+
+def queue_outcome(status: str, result: Any) -> str:
+    """A handler that skipped its work also returns DONE to the MaaPlus scheduler."""
+    if status == 'done' and isinstance(result, dict) and result.get('status') in ('skipped', 'not ported'):
+        return 'skipped'
+    return status
+
 SCHEDULE_KINDS = ('daily', 'interval', 'once')
 
 
@@ -62,8 +69,15 @@ def write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f'.{path.name}.{uuid.uuid4().hex[:8]}.tmp')
     encoded = json.dumps(payload, ensure_ascii=False, indent=2)
-    tmp_path.write_text(encoded + '\n', encoding='utf-8')
-    os.replace(tmp_path, path)
+    try:
+        tmp_path.write_text(encoded + '\n', encoding='utf-8')
+        os.replace(tmp_path, path)
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 @dataclass
@@ -121,6 +135,7 @@ class QueueItem:
     round: int = 0
     rounds: int = 0
     plan_index: int = -1  # stable position in the loop template, including duplicate tasks
+    progress_target: int | None = None  # confirmed count denominator, independent of requested times
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -129,14 +144,17 @@ class QueueItem:
     def from_dict(cls, raw: dict[str, Any]) -> QueueItem:
         raw_times = raw.get('times')
         times = int(raw_times) if raw_times is not None else None
+        details = (raw.get('result') or {}).get('details') or {}
+        target = raw.get('progress_target', details.get('target'))
         return cls(
             id=str(raw['id']),
             task=str(raw['task']),
             task_name=str(raw.get('task_name') or raw['task']),
             times=times,
             options=dict(raw.get('options') or {}),
-            status=str(raw.get('status') or 'pending'),
+            status=queue_outcome(str(raw.get('status') or 'pending'), raw.get('result')),
             completed=int(raw.get('completed') or 0),
+            progress_target=int(target) if target is not None else None,
             result=raw.get('result'),
             error=str(raw.get('error') or ''),
             report_path=str(raw.get('report_path') or ''),

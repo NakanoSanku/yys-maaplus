@@ -15,6 +15,20 @@ FIXTURES = ()
 class PresetUI(UI):
     出战 = JCustomRecognition(roi=(250, 250, 800, 450), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['阵容预设/出战.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
     预设滑块 = JTemplateMatch(template=['阵容预设/预设滑块.png'], roi=(753, 152, 519, 564), threshold=[0.85])
+    预设组名 = JOCR(roi=(412, 158, 104, 356), expected=['.+'])
+    预设队名 = JOCR(roi=(562, 157, 242, 319), expected=['.+'])
+    御魂快捷更换 = JTemplateMatch(template=['阵容预设/御魂快捷更换.png'], roi=(864, 158, 49, 317), threshold=[0.8])
+    选中队伍边框 = JTemplateMatch(template=['阵容预设/选中队伍边框.png'], roi=(526, 143, 31, 338), threshold=[0.9])
+    选中小组边框 = JCustomRecognition(
+        roi=(414, 151, 6, 366), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={
+            'first': '#f8d18d', 'tolerance': 12,
+            'points': [[30, 0, '#f8d89f'], [97, 0, '#f3c16d'], [0, 5, '#f8d18d']],
+        },
+    )
+    预设御魂已使用 = JOCR(roi=(420, 160, 440, 105), expected=['全队正在使用预设御魂和阴阳术'])
+    预设御魂未保存 = JOCR(roi=(222, 162, 836, 57), expected=['完成全队式神的御魂预设后'])
+    预设出战成功 = JOCR(roi=(515, 160, 250, 105), expected=['^设置成功$'])
 
 LOCATORS = PresetUI.locators()
 
@@ -41,3 +55,149 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+from dataclasses import replace
+
+FIXTURES += ('tests/fixtures/live/preset_switch/expected.json',
+             'tests/fixtures/live/exploration_preset/expected.json',
+             'tests/fixtures/live/hero_experience/expected.json',
+             'tests/fixtures/live/investigation/expected.json',
+             'tests/fixtures/live/raid_preset/expected.json',
+             'tests/fixtures/live/sougenbi_preset/expected.json',
+             'tests/fixtures/live/secret_preset/expected.json')
+
+
+# The chapter map opens a taller panel, further left and lower on the screen.
+class ExplorationPresetUI(UI):
+    探索预设组名 = replace(PresetUI.预设组名, roi=(365, 225, 109, 377))
+    探索预设队名 = replace(PresetUI.预设队名, roi=(515, 223, 237, 374))
+    探索选中队伍边框 = replace(PresetUI.选中队伍边框, roi=(477, 215, 49, 390))
+    探索御魂快捷更换 = replace(PresetUI.御魂快捷更换, roi=(817, 220, 49, 377), threshold=[0.86])
+    探索选中小组边框 = JCustomRecognition(
+        roi=(365, 227, 5, 374), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={
+            'first': '#dfb056', 'tolerance': 12,
+            'points': [[4, 0, '#f8d28e'], [15, 0, '#f8d89f'], [98, 0, '#f3c16d']],
+        },
+    )
+
+
+LOCATORS.update(ExplorationPresetUI.locators())
+
+
+# The breakthrough board opens the picker beside the right-hand board tabs.
+class RaidPresetUI(UI):
+    突破预设滑块 = replace(PresetUI.预设滑块, roi=(1146, 174, 35, 335))
+    突破预设组名 = replace(PresetUI.预设组名, roi=(638, 178, 104, 356))
+    突破预设队名 = replace(PresetUI.预设队名, roi=(788, 177, 242, 319))
+    突破选中队伍边框 = replace(PresetUI.选中队伍边框, roi=(755, 176, 27, 319))
+    突破选中小组边框 = replace(ExplorationPresetUI.探索选中小组边框, roi=(637, 178, 5, 360))
+    突破御魂快捷更换 = replace(PresetUI.御魂快捷更换, roi=(1090, 178, 49, 317), threshold=[0.86])
+
+
+LOCATORS.update(RaidPresetUI.locators())
+
+
+class DiguiPresetUI(UI):
+    地鬼预设滑块 = replace(PresetUI.预设滑块, roi=(1119, 158, 38, 320))
+    地鬼预设组名 = replace(PresetUI.预设组名, roi=(613, 148, 104, 374))
+    地鬼预设队名 = replace(PresetUI.预设队名, roi=(763, 148, 242, 319))
+    地鬼选中队伍边框 = replace(PresetUI.选中队伍边框, roi=(730, 141, 28, 334))
+    地鬼选中小组边框 = replace(ExplorationPresetUI.探索选中小组边框, roi=(611, 145, 5, 374))
+    地鬼御魂快捷更换 = replace(PresetUI.御魂快捷更换, roi=(1065, 149, 49, 319), threshold=[0.86])
+    地鬼出战 = replace(PresetUI.出战, roi=(850, 461, 152, 66))
+
+
+LOCATORS.update(DiguiPresetUI.locators())
+
+
+class InvestigationPresetUI(UI):
+    探查预设滑块 = replace(PresetUI.预设滑块, roi=(1107, 145, 39, 323))
+    探查预设组名 = replace(PresetUI.预设组名, roi=(597, 148, 109, 369))
+    探查预设队名 = replace(PresetUI.预设队名, roi=(749, 147, 242, 321))
+    探查选中队伍边框 = replace(PresetUI.选中队伍边框, roi=(710, 139, 31, 339))
+    探查选中小组边框 = replace(ExplorationPresetUI.探索选中小组边框, roi=(595, 148, 8, 371))
+    探查御魂快捷更换 = replace(PresetUI.御魂快捷更换, roi=(1050, 145, 45, 325))
+
+
+LOCATORS.update(InvestigationPresetUI.locators())
+
+
+class ContractPresetUI(UI):
+    结契预设滑块 = replace(PresetUI.预设滑块, roi=(933, 145, 39, 323))
+    结契预设组名 = replace(PresetUI.预设组名, roi=(425, 148, 108, 369))
+    结契预设队名 = replace(PresetUI.预设队名, roi=(575, 147, 242, 321))
+    结契选中队伍边框 = replace(PresetUI.选中队伍边框, roi=(537, 139, 32, 339))
+    结契选中小组边框 = replace(ExplorationPresetUI.探索选中小组边框, roi=(421, 148, 9, 371))
+    结契御魂快捷更换 = replace(PresetUI.御魂快捷更换, roi=(876, 145, 48, 324))
+
+
+LOCATORS.update(ContractPresetUI.locators())
+
+
+class HeroPresetUI(UI):
+    英杰预设滑块 = replace(PresetUI.预设滑块, roi=(1068, 143, 39, 323))
+    英杰预设组名 = replace(PresetUI.预设组名, roi=(558, 146, 109, 369))
+    英杰预设队名 = replace(PresetUI.预设队名, roi=(710, 145, 242, 321))
+    英杰选中队伍边框 = replace(PresetUI.选中队伍边框, roi=(672, 137, 31, 339))
+    英杰选中小组边框 = replace(ExplorationPresetUI.探索选中小组边框, roi=(556, 146, 8, 371))
+    英杰御魂快捷更换 = replace(PresetUI.御魂快捷更换, roi=(1011, 143, 45, 325))
+
+
+LOCATORS.update(HeroPresetUI.locators())
+
+
+class RosterPresetUI(UI):
+    式神录预设 = JOCR(roi=(326, 73, 98, 50), expected=['^预设$'])
+    式神录队伍预设 = JOCR(roi=(721, 81, 138, 43), expected=['^队伍预设$'])
+    式神录返回 = JTemplateMatch(template=['阵容预设/式神录返回.png'], roi=(7, 0, 72, 65), threshold=[0.9])
+    式神录预设组名 = JOCR(roi=(1085, 76, 155, 545), expected=['.+'])
+    式神录预设队名 = JOCR(roi=(578, 142, 270, 480), expected=['.+'])
+    式神录选中小组边框 = JCustomRecognition(
+        roi=(1088, 75, 5, 553), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={
+            'first': '#f9cf8d', 'tolerance': 12,
+            'points': [[25, 0, '#f8d89e'], [148, 0, '#f4c06b'], [0, 6, '#f9cf8d']],
+        },
+    )
+    式神录御魂快捷更换 = JTemplateMatch(
+        template=['阵容预设/式神录换装图标.png'], roi=(967, 140, 50, 491), threshold=[0.88],
+    )
+
+
+class ReadyPresetUI(UI):
+    备战预设灯笼 = JTemplateMatch(
+        template=['阵容预设/备战预设灯笼.png'], roi=(24, 627, 69, 93), threshold=[0.87],
+    )
+    备战预设滑块 = JTemplateMatch(
+        template=['阵容预设/备战预设滑块.png'], roi=(669, 246, 38, 368), threshold=[0.88],
+    )
+    备战预设组名 = JOCR(roi=(29, 238, 137, 451), expected=['.+'])
+    备战预设队名 = JOCR(roi=(261, 239, 309, 392), expected=['.+'])
+    备战选中小组边框 = JCustomRecognition(
+        roi=(36, 228, 5, 449), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={
+            'first': '#f8d18d', 'tolerance': 12,
+            'points': [[23, 0, '#f8d89f'], [123, 0, '#f3c16d'], [0, 5, '#f8d18d']],
+        },
+    )
+    备战选中队伍边框 = JTemplateMatch(
+        template=['阵容预设/备战选中队伍边框.png'], roi=(176, 221, 26, 409), threshold=[0.88],
+    )
+    备战预设出战 = JTemplateMatch(
+        template=['阵容预设/备战预设出战.png'], roi=(341, 630, 169, 77), threshold=[0.92],
+    )
+    备战预设已出战 = JTemplateMatch(
+        template=['阵容预设/备战预设出战标记.png'], roi=(602, 228, 53, 403), threshold=[0.9],
+    )
+    备战调整御魂 = JTemplateMatch(
+        template=['阵容预设/备战调整御魂.png'], roi=(984, 629, 109, 91), threshold=[0.89],
+    )
+    备战御魂页 = JOCR(roi=(94, 13, 95, 52), expected=['^御魂$'])
+    备战御魂返回 = JTemplateMatch(
+        template=['阵容预设/备战御魂返回.png'], roi=(7, 0, 76, 78), threshold=[0.90],
+    )
+
+
+LOCATORS.update(RosterPresetUI.locators())
+LOCATORS.update(ReadyPresetUI.locators())

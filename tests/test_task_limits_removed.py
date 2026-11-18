@@ -2,7 +2,7 @@
 from dataclasses import asdict, replace
 
 import pytest
-from maaplus import App, CONTINUE, ExecutionContext, Tick
+from maaplus import App, CONTINUE, ExecutionContext, TaskFailedError, Tick
 
 from tests.fakes import FakeDevice, Frame, evidence
 from tests.safe_config import SAFE_CONFIG
@@ -48,13 +48,16 @@ def test_large_targets_survive_console_preparation(key, safe_mode):
 
 @pytest.mark.parametrize('key', ['personal', 'guild'])
 def test_raid_keeps_attacking_past_old_caps_until_target_wins(key, fake_clock):
-    from yys.handlers.raid import RaidHandler
+    from .fakes import guild_card_row
+    from yys.handlers.guild import GuildHandler
+    from yys.handlers.personal import PersonalHandler
     from yys.handlers.raid import RaidRun
     from yys.handlers.raid import Phase
     page = (evidence(('个人突破', '达摩'), ('进入突破界面', '个人突破'), ('个人突破', '阵容上锁'))
-            if key == 'personal' else evidence(('进入突破界面', '寮突一'), ('寮突', '寮突一'), ('寮突', '寮突上锁')))
+            if key == 'personal' else evidence(('进入突破界面', '寮突一'), ('寮突', '寮突一'), ('寮突', '寮突上锁')) | guild_card_row())
     device = FakeDevice([Frame('board', page)], 'board', fake_clock)
-    handler = RaidHandler(find_task(key), replace(getattr(Settings(), key), times=30))
+    handler_type = PersonalHandler if key == 'personal' else GuildHandler
+    handler = handler_type(find_task(key), replace(getattr(Settings(), key), times=30))
     run = RaidRun(attacks=10000, completed=29)
     handler._board(Tick(device, device.screenshot(), ExecutionContext('raid')), run)
     assert run.phase is Phase.SELECT
@@ -91,7 +94,7 @@ def test_bounty_repeats_same_target_past_old_per_target_and_session_caps(kind, f
 
 
 def test_old_daily_read_only_result_does_not_skip_actual_gift_claim(fake_clock, tmp_path):
-    from yys.daily import DailyQueue
+    from yys.handlers.daily import DailyQueue
     from yys.handlers.shop import GiftHandler
     from yys.navigation import create_navigator
     from yys.persistence import Journal
@@ -101,10 +104,10 @@ def test_old_daily_read_only_result_does_not_skip_actual_gift_claim(fake_clock, 
     journal = Journal('daily', tmp_path)
     journal.write({'day': '2026-11-16', 'order': ['shop'], 'current': None,
                    'results': {'shop': {'status': 'read_only', 'reason': 'login gift inspected'}}})
-    frames = [Frame('gift', evidence(('shop_gifts', '免费礼包')), 'reward'),
-              Frame('reward', evidence(('reward_dialog', '商店购买_获得奖励')), 'daily'),
-              Frame('daily', evidence(('shop_gifts', '每日礼包')), 'back'),
-              Frame('back', evidence(('商店购买', '商店日常'), ('商店购买', '返回庭院')), 'home'),
+    frames = [Frame('gift', evidence(('shop_gifts', '免费礼包')), 'loading'),
+              Frame('loading', after_captures=(2, 'reward')),
+              Frame('reward', evidence(('reward_dialog', '商店购买_获得奖励')), 'back'),
+              Frame('back', evidence(('商店购买', '礼包屋'), ('商店购买', '返回庭院')), 'home'),
               Frame('home', evidence(('庭院灯笼', '加成')))]
     device = FakeDevice(frames, 'gift', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
@@ -112,10 +115,49 @@ def test_old_daily_read_only_result_does_not_skip_actual_gift_claim(fake_clock, 
         task = app.task('shop', handler)
         state = DailyQueue(config, journal).run(app, {'shop': (task, handler)}, interval=0, day='2026-11-16')
         assert state['results']['shop']['status'] == 'completed'
-        assert [name for name, _ in device.actions] == ['gift', 'reward', 'daily', 'back']
+        assert handler.result.details['claimed'] is True
+        assert [name for name, _ in device.actions] == ['gift', 'reward', 'back']
         actions = device.actions.copy()
         DailyQueue(config, journal).run(app, {'shop': (task, handler)}, interval=0, day='2026-11-16')
         assert device.actions == actions
+
+
+def test_free_gift_without_reward_stops_with_unknown_result(fake_clock):
+    from yys.handlers.shop import GiftHandler
+    from yys.navigation import create_navigator
+
+    settings = Settings()
+    handler = GiftHandler(replace(settings.shop, wait_timeout_ms=5000), create_navigator(settings))
+    device = FakeDevice([Frame('gift', evidence(('shop_gifts', '免费礼包')))], 'gift', fake_clock)
+    with App.from_runtime(device) as app:
+        app.task('shop', handler).submit()
+        with pytest.raises(TaskFailedError, match='领取结果未知'):
+            app.run(interval=0, raise_on_failure=True)
+    assert handler.completed == 0
+    assert handler.last_run.claimed is None
+    assert len(device.actions) == 1
+
+
+def test_gift_tab_must_open_before_reporting_no_free_gift(fake_clock):
+    from yys.handlers.shop import GiftHandler
+    from yys.navigation import Scene, create_navigator
+    from yys.ui import locator
+
+    settings = Settings()
+    shelf = evidence(('shop_gifts', '礼包屋'), ('shop_gifts', '首格每日礼包'), ('shop_gifts', '首格魂玉标价'))
+    shelf[id(locator('商店购买', '返回庭院'))] = home_icon = (94, 25, 36, 21)
+    frames = [Frame('event', evidence(('shop_gifts', '礼包屋'), ('shop_gifts', '商店日常')), 'loading'),
+              Frame('loading', after_captures=(2, 'paid_shelf')),
+              Frame('paid_shelf', shelf, 'home'),
+              Frame('home', evidence(('庭院灯笼', '加成')))]
+    device = FakeDevice(frames, 'event', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = GiftHandler(settings.shop, app.navigator)
+        app.task('shop', handler, context=Scene.SHOP_GIFT).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert handler.result.details['claimed'] is False
+    assert [frame for frame, _ in device.actions] == ['event', 'paid_shelf']
+    assert device.actions[-1][1] == home_icon
 
 
 def test_quick_action_accepts_target_above_old_form_limit():

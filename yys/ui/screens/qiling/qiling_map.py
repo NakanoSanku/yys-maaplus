@@ -5,6 +5,8 @@
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
+from ..common.reward_dialog import RewardDialogUI
+
 SCREEN_ID = 'qiling_map'
 SCREEN_NAME = '契灵之境地图'
 SCENARIO = 'qiling'
@@ -66,6 +68,10 @@ DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 
+def _empty_slot(roi):
+    return JTemplateMatch(template=['live/qiling_count_empty.png'], roi=roi, threshold=[0.88])
+
+
 # Hand-reviewed screenshot/OCR definitions. Kept by the importer.
 class QilingMapUI(QilingMapUI):
     qiling_title = JTemplateMatch(
@@ -75,11 +81,28 @@ class QilingMapUI(QilingMapUI):
         template=['live/qiling_search.png'], roi=(1120, 570, 140, 90), threshold=[0.85]
     )
     qiling_count_0 = JOCR(roi=(192, 520, 100, 40), expected=['.*'], threshold=0.3)
-    qiling_count_1 = JOCR(roi=(402, 520, 100, 40), expected=['.*'], threshold=0.3)
+    # 火灵的数量显示在水柱下方，比另外三个计数低一行。
+    qiling_count_1 = JOCR(roi=(405, 520, 94, 82), expected=[r'^[×xX]\s*\d+$'], threshold=0.3)
     qiling_count_2 = JOCR(roi=(652, 520, 100, 40), expected=['.*'], threshold=0.3)
     qiling_count_3 = JOCR(roi=(902, 520, 100, 40), expected=['.*'], threshold=0.3)
+    qiling_empty_0 = _empty_slot((222, 530, 46, 34))
+    qiling_empty_1 = _empty_slot((421, 530, 66, 72))
+    qiling_empty_2 = _empty_slot((677, 530, 46, 34))
+    qiling_empty_3 = _empty_slot((929, 518, 54, 44))
+    说明关闭 = JTemplateMatch(template=['live/qiling_rules_close.png'], roi=(1158, 46, 62, 59), threshold=[0.84])
+    强力探查符标题 = JTemplateMatch(template=['live/qiling_search_card_title.png'],
+                              roi=(545, 124, 190, 64), threshold=[0.9])
+    五倍已选 = JTemplateMatch(template=['live/qiling_fivefold_checked.png'],
+                         roi=(883, 637, 50, 43), threshold=[0.9])
+    强力探查符为零 = JOCR(roi=(650, 19, 99, 38), expected=[r'^0\s*/\s*200$'], threshold=0.75)
 
 LOCATORS = QilingMapUI.locators()
+
+
+def map_overlay_open(tick):
+    return bool(tick.match(QilingMapUI.qiling_title) and (
+        tick.match(QilingMapUI.说明关闭) or tick.match(QilingMapUI.强力探查符标题)
+        or tick.match(RewardDialogUI.每周商店_获得奖励)))
 
 
 def title_marker(label, *, task_key):

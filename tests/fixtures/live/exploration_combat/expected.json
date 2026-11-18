@@ -1,0 +1,143 @@
+{
+  "exploration-combat-orbs.png": {
+    "scene": null,
+    "review": "探索战斗进行中，底部鬼火显示 3/8，鬼火标识位于常规战斗识别区，窄自动战斗区域未命中。",
+    "locators": {
+      "battle/准备_检测在战斗场景": {
+        "hit": true
+      },
+      "battle/自动战斗_战斗界面鬼火8": {
+        "hit": false
+      }
+    },
+    "crop": [
+      191,
+      671,
+      517,
+      48
+    ]
+  },
+  "formation-without-combat-hud.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18 13:49:07, exploration run e0a2576c3f7c440ba9dbfd2923f0999e. Units stand beside the blue circle. The lower HUD and the right-hand ready drum are absent; this image alone does not establish the outcome.",
+    "locators": {
+      "battle_prepare/准备": {
+        "hit": false
+      },
+      "battle_prepare/准备一": {
+        "hit": false
+      },
+      "battle_prepare/探索站位蓝圈": {
+        "hit": true,
+        "box": [
+          814,
+          334,
+          32,
+          57
+        ]
+      }
+    },
+    "crop": [
+      673,
+      299,
+      607,
+      421
+    ]
+  },
+  "formation-still-visible-after-timeout.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18 13:51:29, the same attempt after timeout. The lineup and blue circle remain after more than two minutes. No combat health bars are visible in the cropped area.",
+    "locators": {
+      "battle/血条": {
+        "hit": false
+      },
+      "battle_prepare/探索站位蓝圈": {
+        "hit": true,
+        "box": [
+          815,
+          335,
+          32,
+          57
+        ]
+      }
+    },
+    "crop": [
+      460,
+      237,
+      530,
+      232
+    ]
+  },
+  "transient-formation-before-victory.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18 13:39:45, earlier in the same run. The same blue circle and absent controls also occur during a normal transition. At 13:39:49 the following capture showed the victory animation.",
+    "locators": {
+      "battle_prepare/准备": {
+        "hit": false
+      },
+      "battle_prepare/准备一": {
+        "hit": false
+      },
+      "battle_prepare/探索站位蓝圈": {
+        "hit": true,
+        "box": [
+          816,
+          335,
+          32,
+          57
+        ]
+      }
+    },
+    "crop": [
+      673,
+      299,
+      607,
+      421
+    ]
+  },
+  "active-combat-without-formation-ring.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18 13:39:02, an active combat frame with visible battle orbs. The lineup circle is absent from the same area of the arena.",
+    "locators": {
+      "battle_prepare/探索站位蓝圈": {
+        "hit": false
+      }
+    },
+    "crop": [
+      792,
+      309,
+      85,
+      110
+    ]
+  },
+  "formation-no-orbs.png": {
+    "scene": null,
+    "crop": [
+      191,
+      671,
+      517,
+      48
+    ],
+    "review": "同一张探索站位原图的鬼火区域，保持完整的底部识别范围。",
+    "locators": {
+      "battle/准备_检测在战斗场景": {
+        "hit": false
+      }
+    }
+  },
+  "transient-formation-orbs.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18 13:39:45, earlier in the same run. The same blue circle and absent controls also occur during a normal transition. At 13:39:49 the following capture showed the victory animation.",
+    "locators": {
+      "battle/准备_检测在战斗场景": {
+        "hit": false
+      }
+    },
+    "crop": [
+      191,
+      671,
+      517,
+      48
+    ]
+  }
+}

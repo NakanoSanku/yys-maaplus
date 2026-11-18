@@ -1,0 +1,86 @@
+{
+  "two-open.png": {
+    "scene": null,
+    "crop": [
+      141,
+      337,
+      342,
+      126
+    ],
+    "review": "Before the attempt: two unselected bosses and the third slot locked at 10000 reputation.",
+    "locators": {
+      "digui_filter/今日挑战栏已展开": {
+        "hit": true
+      },
+      "digui_filter/第三位需一万声望": {
+        "hit": true
+      },
+      "digui_filter/未选择": {
+        "hit": true
+      }
+    }
+  },
+  "after-shaolin.png": {
+    "scene": null,
+    "crop": [
+      141,
+      337,
+      342,
+      126
+    ],
+    "review": "First verified victory in run 48e57e72, Shaolin slot occupied by 帚神. Second boss still available.",
+    "locators": {
+      "digui_filter/今日挑战栏已展开": {
+        "hit": true
+      },
+      "digui_filter/第三位需一万声望": {
+        "hit": true
+      },
+      "digui_filter/未选择": {
+        "hit": true
+      }
+    }
+  },
+  "after-danxia.png": {
+    "scene": null,
+    "crop": [
+      141,
+      337,
+      342,
+      126
+    ],
+    "review": "After the second verified victory in run 48e57e72, Shaolin and Danxia portraits fill both unlocked slots.",
+    "locators": {
+      "digui_filter/今日挑战栏已展开": {
+        "hit": true
+      },
+      "digui_filter/第三位需一万声望": {
+        "hit": true
+      },
+      "digui_filter/未选择": {
+        "hit": false
+      }
+    }
+  },
+  "collapsed.png": {
+    "scene": null,
+    "crop": [
+      141,
+      337,
+      342,
+      126
+    ],
+    "review": "Same visit after Danxia, but the daily slot strip is closed. An empty marker search is inconclusive.",
+    "locators": {
+      "digui_filter/今日挑战栏已展开": {
+        "hit": false
+      },
+      "digui_filter/第三位需一万声望": {
+        "hit": false
+      },
+      "digui_filter/未选择": {
+        "hit": false
+      }
+    }
+  }
+}

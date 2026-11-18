@@ -29,10 +29,24 @@ DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 
+FIXTURES += ('tests/fixtures/live/hyakki/expected.json',)
+
+
+class HyakkiAdmissionUI(UI):
+    百鬼入口关闭 = JTemplateMatch(template=['live/hyakki_entry_close.png'], roi=(1035, 161, 105, 88), threshold=[0.82])
+    百鬼门票 = JOCR(roi=(927, 581, 94, 46), expected=[r'^[0-9]{1,6}$'], threshold=0.85, only_rec=True)
+
+
+LOCATORS.update(HyakkiAdmissionUI.locators())
+
 
 def title_marker(label, *, task_key):
-    """Configured literal title for this page; no task may supply a regex."""
+    """Configured literal title of the ghost selection screen."""
     import re
     return type(f'Round5_{task_key}_UI', (UI,), {
-        'title': JOCR(roi=(0, 0, 1280, 300), expected=[re.escape(label or '__title_required__')], threshold=0.85)
+        'title': JOCR(roi=(531, 2, 221, 76), expected=[re.escape(label or '__title_required__')], threshold=0.85)
     }).title
+
+
+def is_entry(tick):
+    return bool(tick.match(HyakkiAdmissionUI.百鬼入口关闭) and tick.match(HyakkiEntryUI.百鬼进入))

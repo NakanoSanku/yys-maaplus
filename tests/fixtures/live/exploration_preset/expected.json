@@ -1,0 +1,83 @@
+{
+  "explore-daily-team.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. The selected gold group is 日常. The purple first row is 探索, with its soul button on the same row. No 出战 button is shown below the list.",
+    "locators": {
+      "preset/探索预设组名": {
+        "hit": true
+      },
+      "preset/探索预设队名": {
+        "hit": true
+      },
+      "preset/探索选中小组边框": {
+        "hit": true,
+        "box": [
+          367,
+          342,
+          25,
+          25
+        ]
+      },
+      "preset/探索选中队伍边框": {
+        "hit": true,
+        "box": [
+          489,
+          227,
+          17,
+          26
+        ]
+      },
+      "preset/探索御魂快捷更换": {
+        "hit": true
+      },
+      "preset/预设滑块": {
+        "hit": true
+      },
+      "preset/出战": {
+        "hit": false
+      }
+    },
+    "crop": [
+      354,
+      219,
+      566,
+      394
+    ]
+  },
+  "explore-soul-confirm.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. The exploration confirmation says 即将为全队式神更换预设御魂 and shows a gold 确定 beside a red 取消.",
+    "locators": {
+      "preset_confirm/更换预设御魂": {
+        "hit": true
+      },
+      "preset_confirm/更换确定": {
+        "hit": true
+      }
+    },
+    "crop": [
+      389,
+      211,
+      500,
+      296
+    ]
+  },
+  "explore-souls-equipped.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. The toast 全队正在使用预设御魂和阴阳术 appears above the secondary success toast after rechecking the selected team.",
+    "locators": {
+      "preset/预设御魂已使用": {
+        "hit": true
+      },
+      "preset/预设出战成功": {
+        "hit": false
+      }
+    },
+    "crop": [
+      424,
+      164,
+      436,
+      103
+    ]
+  }
+}

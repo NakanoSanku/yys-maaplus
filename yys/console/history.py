@@ -1,6 +1,8 @@
 """Run history aggregation from `.maaplus/runs/` and persisted queue results."""
 from __future__ import annotations
 
+from collections import Counter
+from contextlib import suppress
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -8,11 +10,12 @@ from typing import Any
 import threading
 
 from ..bootstrap import ROOT
-from .models import read_json, write_json
+from .models import queue_outcome, read_json, write_json
 
 
 ALLOWED_ASSET_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp', '.txt', '.md', '.json'}
 _HISTORY_LOCK = threading.Lock()
+MAX_EVENT_BYTES = 1024 * 1024        # raw Maa notifications can contain much larger payloads
 
 
 def _duration_seconds(started_at: str, finished_at: str) -> int | None:
@@ -67,6 +70,23 @@ def _parse_run_jsonl(path: Path) -> dict[str, Any]:
     return {**info, 'counts': dict(info.get('counts') or {})}
 
 
+def trace_rows(path: Path, *, skip_notifications: bool = False):
+    with path.open('rb') as handle:
+        while raw := handle.readline(MAX_EVENT_BYTES + 1):
+            if len(raw) > MAX_EVENT_BYTES:
+                while raw and not raw.endswith(b'\n'):
+                    raw = handle.readline(MAX_EVENT_BYTES)
+                continue
+            if skip_notifications and (b'"event": "maa.' in raw[:200] or b'"event":"maa.' in raw[:200]):
+                continue
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and isinstance(row.get('event'), str):
+                yield row
+
+
 def _parse_run_jsonl_uncached(path: Path) -> dict[str, Any]:
     info: dict[str, Any] = {
         'task': '',
@@ -75,50 +95,47 @@ def _parse_run_jsonl_uncached(path: Path) -> dict[str, Any]:
         'started_at': '',
         'finished_at': '',
         'error': '',
+        'reason': '',
     }
-    if not path.is_file():
-        return info
-    try:
-        lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
-    except OSError:
-        return info
-    for raw_line in lines:
-        raw_line = raw_line.strip()
-        if not raw_line:
-            continue
-        try:
-            evt = json.loads(raw_line)
-        except json.JSONDecodeError:
-            continue
-        event_name = str(evt.get('event') or '')
-        ts = str(evt.get('ts') or evt.get('timestamp') or '')
-        if ts and not info['started_at']:
-            info['started_at'] = ts
-        if ts:
-            info['finished_at'] = ts
-        if evt.get('task') and not info['task']:
-            info['task'] = str(evt['task'])
-        if 'completed' in evt:
-            info['counts']['completed'] = evt['completed']
-        if event_name == 'task.done' or (event_name == 'task.tick' and evt.get('result') == 'DONE'):
-            info['outcome'] = 'done'
-        elif event_name in ('task.fail', 'task.failed'):
-            info['outcome'] = 'failed'
-            info['error'] = str(evt.get('reason') or evt.get('error') or info['error'])
-        elif event_name in ('task.cancelled', 'task.skipped'):
-            info['outcome'] = event_name.split('.', 1)[1]
+    key_terminal = False
+    with suppress(OSError):
+        for evt in trace_rows(path):
+            event_name = str(evt.get('event') or '')
+            ts = str(evt.get('ts') or evt.get('timestamp') or '')
+            if ts and not info['started_at']:
+                info['started_at'] = ts
+            task = str(evt.get('task') or '')
+            if task:
+                if not info['task']:
+                    info['task'] = task
+                elif task != info['task']:
+                    continue
+            if ts:
+                info['finished_at'] = ts
+            if evt.get('completed') is not None:
+                info['counts']['completed'] = evt['completed']
+            if event_name == 'task.tick' and evt.get('result') == 'DONE':
+                event_name = 'task.done'
+            if event_name in ('task.done', 'task.fail', 'task.failed', 'task.cancelled', 'task.skipped'):
+                if evt.get('retry_scheduled') or (key_terminal and not evt.get('key_log')):
+                    continue
+                key_terminal = bool(evt.get('key_log'))
+                info['outcome'] = 'failed' if event_name == 'task.fail' else event_name.split('.', 1)[1]
+                info['reason'] = str(evt.get('reason') or evt.get('error') or '')
+                info['error'] = info['reason'] if info['outcome'] == 'failed' else ''
     if info['outcome'] == 'unknown' and info['started_at']:
         info['outcome'] = 'recorded'
     return info
 
 
-def _collect_failures(run_dir: Path) -> list[dict[str, Any]]:
+def _collect_failures(run_dir: Path, report_dir: Path | None = None) -> list[dict[str, Any]]:
     failures_dir = run_dir / 'failures'
     if not failures_dir.is_dir():
         return []
     reports: list[dict[str, Any]] = []
-    for entry in sorted(failures_dir.iterdir()):
-        if not entry.is_dir() or not entry.resolve().is_relative_to(run_dir.resolve()):
+    report_dirs = sorted(p for p in failures_dir.iterdir() if p.is_dir() and p.resolve().is_relative_to(run_dir.resolve()))
+    for entry in report_dirs:
+        if report_dir is not None and entry != report_dir:
             continue
         if any(not (entry / name).resolve().is_relative_to(run_dir.resolve())
                for name in ('summary.json', 'summary.md', 'traceback.txt')):
@@ -143,17 +160,16 @@ def _collect_failures(run_dir: Path) -> list[dict[str, Any]]:
             'images': images,
         })
     run_images_dir = run_dir / 'images'
-    if reports and run_images_dir.is_dir():
-        extra_images = [
+    # Only a lone legacy report without its own evidence can borrow run-level pictures.
+    if (len(report_dirs) == 1 and reports and not reports[0]['images']
+            and isinstance(reports[0]['summary'], dict) and 'debug_paths' not in reports[0]['summary']
+            and not (report_dirs[0] / 'evidence.jsonl').is_file()
+            and run_images_dir.is_dir()):
+        reports[0]['images'] = [
             p.relative_to(run_dir).as_posix()
             for p in sorted(run_images_dir.rglob('*'))
             if p.is_file() and p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}
         ]
-        if extra_images:
-            seen = set(reports[0]['images'])
-            for img in extra_images:
-                if img not in seen:
-                    reports[0]['images'].append(img)
     return reports
 
 
@@ -167,8 +183,12 @@ def append_queue_history(workspace_dir: Path, entry: dict[str, Any], *, max_item
     path = workspace_dir / '.maaplus/console/history.json'
     with _HISTORY_LOCK:
         items = load_queue_history(workspace_dir)
-        items = [item for item in items if item.get('id') != entry.get('id')]
-        items.insert(0, entry)
+        for index, item in enumerate(items):
+            if item.get('id') == entry.get('id'):
+                items[index] = entry
+                break
+        else:
+            items.insert(0, entry)
         write_json(path, {'items': items[:max_items]})
 
 
@@ -177,42 +197,61 @@ def scan_run_history(workspace_dir: Path, *, limit: int | None = 100,
     """Combine persisted console queue runs with `.maaplus/runs/` trace reports."""
     records: list[dict[str, Any]] = []
     seen_run_dirs: set[str] = set()
+    queue_history = load_queue_history(workspace_dir)
+    run_counts = Counter(item.get('run_id') for item in queue_history)
+    roots = _run_roots(workspace_dir)
 
-    for q_item in load_queue_history(workspace_dir):
+    for q_item in queue_history:
         report_path = str(q_item.get('report_path') or '')
         failure_reports: list[dict[str, Any]] = []
-        run_id = ''
+        run_dir = None
+        report_dir = None
         queue_run_id = str(q_item.get('run_id') or '')
         if queue_run_id and Path(queue_run_id).name == queue_run_id:
-            for root in _run_roots(workspace_dir):
-                run_dir = (root / queue_run_id).resolve()
-                if run_dir.parent == root and run_dir.is_dir():
-                    run_id = queue_run_id
-                    seen_run_dirs.add(str(run_dir))
-                    failure_reports = _collect_failures(run_dir) if include_failures else []
+            for root in roots:
+                candidate = (root / queue_run_id).resolve()
+                if candidate.parent == root and candidate.is_dir():
+                    run_dir = candidate
+                    break
         if report_path:
-            rp = Path(report_path)
-            if rp.is_dir():
-                run_dir = rp.parent.parent if rp.parent.name == 'failures' else rp
-                if run_dir.is_dir() and any(run_dir.resolve().is_relative_to(root) for root in _run_roots(workspace_dir)):
-                    seen_run_dirs.add(str(run_dir.resolve()))
-                    run_id = run_dir.name
-                    failure_reports = _collect_failures(run_dir) if include_failures else []
+            path = Path(report_path).resolve()
+            if path.name == 'summary.md':
+                path = path.parent
+            candidate = path.parent.parent if path.parent.name == 'failures' else path
+            if path.is_dir() and candidate.parent in roots and run_dir in (None, candidate):
+                run_dir = candidate
+                report_dir = path if path != run_dir else None
+        if run_dir:
+            seen_run_dirs.add(str(run_dir))
+            if include_failures and (report_dir or q_item.get('status') == 'failed'):
+                failure_reports = _collect_failures(run_dir, report_dir)
+                if not report_dir:
+                    # Older queues have only a run_id. Cut-in tasks share it with the foreground task.
+                    own = [f for f in failure_reports if f['summary'].get('task') == q_item.get('task_name')]
+                    if own or len(failure_reports) != 1 or run_counts[queue_run_id] > 1:
+                        failure_reports = own
+                    if failure_reports and not report_path:
+                        summary = Path(failure_reports[-1]['report_dir']) / 'summary.md'
+                        if summary.is_file():
+                            report_path = str(summary)
         started_at = str(q_item.get('started_at') or '')
         finished_at = str(q_item.get('finished_at') or '')
+        result = q_item.get('result')
+        reason = result.get('reason', '') if isinstance(result, dict) else ''
         records.append({
             'id': q_item.get('id') or '',
             'source': 'queue',
-            'run_id': run_id,
+            'run_id': run_dir.name if run_dir else '',
             'device_id': q_item.get('device_id') or '',
             'device_name': q_item.get('device_name') or '',
             'task': q_item.get('task') or '',
             'task_name': q_item.get('task_name') or q_item.get('task') or '',
-            'outcome': q_item.get('status') or '',
+            'outcome': queue_outcome(q_item.get('status') or '', result),
             'completed': q_item.get('completed') or 0,
             'times': q_item.get('times'),
-            'result': q_item.get('result'),
+            'result': result,
             'error': q_item.get('error') or '',
+            'reason': q_item.get('error') or reason,
             'report_path': report_path,
             'schedule_id': q_item.get('schedule_id') or '',
             'started_at': started_at,
@@ -222,7 +261,7 @@ def scan_run_history(workspace_dir: Path, *, limit: int | None = 100,
             'failures': failure_reports,
         })
 
-    for runs_root in _run_roots(workspace_dir):
+    for runs_root in roots:
         if not runs_root.is_dir():
             continue
         for run_dir in sorted(runs_root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -252,6 +291,7 @@ def scan_run_history(workspace_dir: Path, *, limit: int | None = 100,
                 'times': None,
                 'result': None,
                 'error': parsed['error'],
+                'reason': parsed['reason'],
                 'report_path': failures[0]['report_dir'] if failures else '',
                 'schedule_id': '',
                 'started_at': parsed['started_at'],

@@ -107,10 +107,21 @@ def test_boss_gives_up_below_level_four_and_records_low_once(fake_clock):
 def test_boss_challenges_at_level_four_after_locking(fake_clock):
     run = run_with(opened=True, level=4)
     frames = [Frame('boss', evidence(('六道椒图', '首领界面'), ('六道椒图', '首领阵容上锁'),
-                                     ('六道椒图', '首领挑战')), 'battle')]
+                                     ('六道椒图', '首领挑战')), 'loading'),
+              Frame('loading', after_captures=(2, 'battle')),
+              Frame('battle', evidence(('battle', '准备_检测在战斗场景')))]
     device, tick = tick_on(fake_clock, frames)
     assert screens.boss(tick, run)
-    assert run.locks['boss'] and run.round.boss_started is not None
+    assert not device.actions
+    assert screens.boss(Tick(device, device.screenshot()), run)
+    assert run.locks['boss'] and run.round.boss_entering and run.round.boss_started is None
+    settings = Settings().liudao
+    for _ in range(2):
+        tick = Tick(device, device.screenshot())
+        assert not screens.boss_timeout(tick, run, settings)
+        assert run.round.boss_started is None
+    screens.boss_timeout(Tick(device, device.screenshot()), run, settings)
+    assert run.round.boss_started is not None and not run.round.boss_entering
 
 
 @pytest.mark.parametrize('abandoned,double,expected', [
@@ -185,8 +196,9 @@ def test_boss_reads_real_level_from_prep_before_giving_up(fake_clock):
     assert screens.midway(tick, run)                   # reads Lv.5, leaves 备战
     assert run.round.level == 5 and run.round.skill_checked
     tick = Tick(device, device.screenshot(), ExecutionContext('liudao'))
-    assert screens.boss(tick, run)                     # challenge
-    assert run.round.boss_started is not None and run.give_ups == 0
+    assert screens.boss(tick, run)                     # observe challenge twice
+    assert screens.boss(Tick(device, device.screenshot()), run)
+    assert run.round.boss_entering and run.give_ups == 0
     assert [name for name, _ in device.actions] == ['boss', 'prep', 'boss2']
 
 

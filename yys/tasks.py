@@ -1,7 +1,9 @@
 """Shared CLI/scheduler registry, with independent handlers for each gameplay family."""
 from __future__ import annotations
 from dataclasses import dataclass, replace
+from .logic import traced_handler
 from .navigation import Scene, SOLO_CHALLENGES
+from .settings import BarrierCardSettings
 from .ui import any_hit
 
 
@@ -68,6 +70,7 @@ ROUND3_REGISTRY = tuple(
         ('商店购买', 'shop', Scene.SHOP_GIFT, '商店购买'),
         ('每周商店', 'weekly_shop', Scene.WEEKLY_SHOP, '每周商店'),
         ('寄养', 'foster', Scene.FOSTER, '寄养'),
+        ('放置结界卡', 'barrier_card', Scene.BARRIER_CARDS, 'barrier_cards'),
         ('悬赏封印', 'bounty', Scene.BOUNTY, '悬赏封印'),
         ('插画', 'illustration', Scene.COURTYARD, '一键每日'),
         ('庭院加成', 'courtyard_bonus', Scene.COURTYARD, '一键每日'),
@@ -91,14 +94,61 @@ LIUDAO = BattleSpec('六道椒图', 'liudao', Scene.LIUDAO, '六道椒图', (), 
 ACTIVITY_REGISTRY = (
     BattleSpec('六道觉', 'liudao_jue', Scene.LIUDAO_JUE, '六道觉', (), (), (), (), (), preemptible=False),
     BattleSpec('狭间暗域', 'dark_domain', Scene.DARK_REALM, '狭间暗域', (), (), (), (), (), preemptible=False),
+    BattleSpec('探查', 'investigation', Scene.CONTRACT_SELECT, '探查', (), (), (), (), (), preemptible=False),
+    BattleSpec('斗技', 'duel', Scene.ACTIVITY, '斗技', (), (), (), (), (), preemptible=False),
+    BattleSpec('百鬼夜行', 'hyakki', Scene.HYAKKI, '准备', (), (), (), (), (), preemptible=False),
 ) + tuple(BattleSpec(name, key, Scene.ACTIVITY, group, (), (), (), (), (),
                      preemptible=False, enabled_by_default=key not in ('golden', 'event_phase2'))
           for name, key, group in (
-              ('探查', 'investigation', '探查'), ('斗技', 'duel', '斗技'), ('百鬼夜行', 'hyakki', '准备'),
               ('超鬼王', 'ultra', '超鬼王'), ('自动道馆', 'dojo', '寮突'), ('LBS现世', 'lbs', 'LBS现世'),
               ('每月活动', 'monthly', '活动'), ('黄金之河', 'golden', '活动二'), ('活动二阶段', 'event_phase2', '活动')))
 ACTIVITY_KEYS = tuple(spec.key for spec in ACTIVITY_REGISTRY)
 ALL_TASKS = REGISTRY + ROUND2_REGISTRY + ROUND3_REGISTRY + DUNGEON_REGISTRY + (DAILY, SCROLL, LIUDAO) + ACTIVITY_REGISTRY
+NON_BATTLE_ONCE_KEYS = frozenset({'daily', *(spec.key for spec in ROUND3_REGISTRY if spec.key != 'bounty')})
+BATTLE_OVERRIDE_KEYS = frozenset(
+    spec.key for spec in REGISTRY + ROUND2_REGISTRY + DUNGEON_REGISTRY + (LIUDAO,) + ACTIVITY_REGISTRY
+)
+
+
+def validate_task_times(task, times):
+    if times is not None and (type(times) is not int or times < 1):
+        raise ValueError('执行次数必须为正整数，或留空使用配置')
+    if task in NON_BATTLE_ONCE_KEYS and times not in (None, 1):
+        raise ValueError('日常类任务每次执行一次')
+
+
+def validate_task_options(task, options):
+    if options is None or options == {}:
+        return {}
+    if task != 'barrier_card' or not isinstance(options, dict) or set(options) != {'card_types'}:
+        raise ValueError('Task options are not supported; use the validated config editor')
+    card_settings = BarrierCardSettings(card_types=options['card_types'])
+    return {'card_types': list(card_settings.card_types)}
+
+
+def validate_task_run(settings, task, times):
+    validate_task_times(task, times)
+    if task in ACTIVITY_KEYS:
+        config = getattr(settings, task)
+        if not getattr(config, 'enabled', True):
+            raise ValueError(f'{task}: event disabled by default; set enabled=true explicitly')
+        if task in ('monthly', 'event_phase2') and not config.page_title.strip():
+            raise ValueError(f'{task}.page_title must be the current event title before connecting')
+
+
+def task_run_settings(settings, task, times, *, options=None):
+    """Apply validated per-run overrides without changing the stored profile."""
+    if task == 'scroll':
+        scroll = replace(settings.scroll, times=times or settings.scroll.times)
+        exploration = replace(settings.exploration, times=scroll.exploration_times, stop_when_tickets_full=True)
+        personal = replace(settings.personal, times=scroll.personal_times)
+        settings = replace(settings, scroll=scroll, exploration=exploration, personal=personal)
+    if task == 'bounty' and times is not None:
+        settings = replace(settings, bounty=replace(settings.bounty, times=times))
+    if task == 'barrier_card' and options and 'card_types' in options:
+        settings = replace(settings, barrier_card=replace(settings.barrier_card, card_types=options['card_types']))
+    overrides = {task: {'times': times}} if times is not None and task in BATTLE_OVERRIDE_KEYS else None
+    return settings, overrides
 
 
 def find_task(name):
@@ -110,20 +160,30 @@ def find_task(name):
 
 
 def register_tasks(app, settings, *, overrides=None):
-    from .handlers.battle import BattleHandler
-    result = {}
-    from yys.handlers.raid import RaidHandler
+    from .handlers.awakening import AwakeningHandler
     from .handlers.exploration import ExplorationHandler
+    from .handlers.guild import GuildHandler
+    from .handlers.personal import PersonalHandler
+    from .handlers.solo import SoloHandler
+    from .handlers.sougenbi import SougenbiHandler
+    from .handlers.spirit import SpiritHandler
+
+    handlers = {
+        'solo': SoloHandler, 'sougenbi': SougenbiHandler, 'spirit': SpiritHandler,
+        'awakening': AwakeningHandler, 'personal': PersonalHandler, 'guild': GuildHandler,
+        'exploration': ExplorationHandler,
+    }
+    result = {}
     for spec in REGISTRY + ROUND2_REGISTRY:
         config = getattr(settings, spec.key)
         if overrides and spec.key in overrides:
             config = replace(config, **overrides[spec.key])
-        handler_type = RaidHandler if spec.key in ('personal', 'guild') else BattleHandler
-        handler = ExplorationHandler(spec, config, app.navigator) if spec.key == 'exploration' else handler_type(spec, config)
+        args = (spec, config, app.navigator) if spec.key in ('exploration', 'spirit') else (spec, config)
+        handler = handlers[spec.key](*args)
         # Solo accepts an already-open supported challenge page, including a more specific
         # named scene such as AWAKENING. It has no automatic route to invent.
         context = None if spec.key == 'solo' else spec.scene
-        handle = app.task(spec.name, handler, context=context, priority=spec.priority,
+        handle = app.task(spec.name, traced_handler(handler), context=context, priority=spec.priority,
                           timeout=config.timeout_ms, navigation_timeout=config.wait_timeout_ms,
                           navigation_max_steps=100, retries=0)
         result[spec.key] = (handle, handler)
@@ -134,50 +194,75 @@ def register_tasks(app, settings, *, overrides=None):
     config = settings.liudao
     if overrides and 'liudao' in overrides:
         config = replace(config, **overrides['liudao'])
-    handler = LiudaoHandler(LIUDAO, config)
-    # No context: the user (or the explore bar entry) starts it on a 六道 page.
-    result['liudao'] = (app.task(LIUDAO.name, handler, timeout=config.timeout_ms, retries=0), handler)
+    handler = LiudaoHandler(LIUDAO, config, getattr(app, 'navigator', None))
+    # The handler routes from public pages and can also resume on a private round screen.
+    result['liudao'] = (app.task(LIUDAO.name, traced_handler(handler), timeout=config.timeout_ms, retries=0), handler)
+    result.update(register_activity_tasks(app, settings, overrides))
+    return result
+
+
+def register_activity_tasks(app, settings, overrides=None):
+    from .handlers.dark_domain import DarkDomainHandler
+    from .handlers.dojo import DojoHandler
+    from .handlers.duel import DuelHandler
+    from .handlers.event_phase2 import EventPhase2Handler
+    from .handlers.golden import GoldenHandler
+    from .handlers.hyakki import HyakkiHandler
+    from .handlers.investigation import InvestigationHandler
+    from .handlers.lbs import LBSHandler
     from .handlers.liudao_jue import JueHandler
-    from yys.handlers.dark_domain import DarkDomainHandler
-    from yys.handlers.activities import ManualHandler
+    from .handlers.monthly import MonthlyHandler
+    from .handlers.ultra import UltraHandler
+
+    handlers = {
+        'liudao_jue': JueHandler, 'dark_domain': DarkDomainHandler, 'investigation': InvestigationHandler,
+        'duel': DuelHandler, 'hyakki': HyakkiHandler, 'ultra': UltraHandler, 'dojo': DojoHandler,
+        'lbs': LBSHandler, 'monthly': MonthlyHandler, 'golden': GoldenHandler, 'event_phase2': EventPhase2Handler,
+    }
+    result = {}
     for spec in ACTIVITY_REGISTRY:
         config = getattr(settings, spec.key)
         if overrides and spec.key in overrides:
             config = replace(config, **overrides[spec.key])
-        cls = {'liudao_jue': JueHandler, 'dark_domain': DarkDomainHandler}.get(spec.key, ManualHandler)
-        handler = cls(spec, config)
-        # Manual entry / task-owned explore entry. No invented global scene or graph context.
-        result[spec.key] = (app.task(spec.name, handler, timeout=config.timeout_ms, retries=0), handler)
+        args = (spec, config, getattr(app, 'navigator', None)) if spec.key == 'liudao_jue' else (spec, config)
+        handler = handlers[spec.key](*args)
+        route = ({'context': spec.scene, 'navigation_timeout': config.wait_timeout_ms, 'navigation_max_steps': 100}
+                 if spec.scene in (Scene.CONTRACT_SELECT, Scene.HYAKKI)
+                 and getattr(app, 'navigator', None) is not None else {})
+        result[spec.key] = (app.task(spec.name, traced_handler(handler), timeout=config.timeout_ms,
+                                    retries=0, **route), handler)
     return result
 
 
 def register_daily_tasks(app, settings):
     from .handlers.agency import AgencyHandler
-    from .handlers.claims import MailHandler, FreeRowHandler
-    from .handlers.rewards import ShareHandler, FlowerHandler, BondHandler, IllustrationHandler
-    from .handlers.shop import GiftHandler, WeeklyShopHandler
-    from yys.handlers.foster import FosterHandler
-    from yys.handlers.bounty import BountyHandler
-    types = {'agency': AgencyHandler, 'mail': MailHandler, 'share': ShareHandler,
-             'flower': FlowerHandler, 'bond': BondHandler, 'shop': GiftHandler,
-             'weekly_shop': WeeklyShopHandler, 'foster': FosterHandler, 'bounty': BountyHandler,
-             'illustration': IllustrationHandler}
+    from .handlers.barrier_card import BarrierCardHandler
+    from .handlers.bond import BondHandler
+    from .handlers.bounty import BountyHandler
+    from .handlers.courtyard_bonus import CourtyardBonusHandler
+    from .handlers.flower import FlowerHandler
+    from .handlers.foster import FosterHandler
+    from .handlers.illustration import IllustrationHandler
+    from .handlers.mail import MailHandler
+    from .handlers.share import ShareHandler
+    from .handlers.shop import GiftHandler
+    from .handlers.signin import SigninHandler
+    from .handlers.weekly_shop import WeeklyShopHandler
+
+    handlers = {
+        'signin': SigninHandler, 'agency': AgencyHandler, 'mail': MailHandler, 'share': ShareHandler,
+        'flower': FlowerHandler, 'bond': BondHandler, 'shop': GiftHandler, 'weekly_shop': WeeklyShopHandler,
+        'foster': FosterHandler, 'barrier_card': BarrierCardHandler,
+        'bounty': BountyHandler, 'illustration': IllustrationHandler,
+        'courtyard_bonus': CourtyardBonusHandler,
+    }
+    contexts = {'illustration': None, 'bond': Scene.COURTYARD, 'courtyard_bonus': Scene.COURTYARD_AGENCY}
     result = {}
     for spec in ROUND3_REGISTRY:
         config = getattr(settings, spec.key)
-        if spec.key in ('signin', 'courtyard_bonus'):
-            handler = FreeRowHandler(config, app.navigator, spec.key)
-            context = Scene.COURTYARD_AGENCY
-        elif spec.key in types:
-            handler = types[spec.key](config, app.navigator)
-            context = spec.scene
-            if spec.key == 'illustration':
-                context = None
-            elif spec.key == 'bond':
-                context = Scene.COURTYARD
-        else:
-            raise ValueError(f'No handler implementation for {spec.key}')
-        handle = app.task(spec.name, handler, context=context, priority=50 if spec.key == 'foster' else 10,
+        handler = handlers[spec.key](config, app.navigator)
+        context = contexts.get(spec.key, spec.scene)
+        handle = app.task(spec.name, traced_handler(handler), context=context, priority=spec.priority,
                           timeout=config.timeout_ms, navigation_timeout=config.wait_timeout_ms,
                           navigation_max_steps=100, retries=0)
         result[spec.key] = (handle, handler)
@@ -185,22 +270,30 @@ def register_daily_tasks(app, settings):
 
 
 def register_dungeon_tasks(app, settings, overrides=None):
-    from .handlers.dungeon import DungeonHandler
     from .handlers.digui import DiguiHandler
-    from yys.handlers.team import TeamHandler
-    from yys.handlers.qiling import QilingHandler
-    types = {'digui': DiguiHandler, 'team': TeamHandler, 'qiling': QilingHandler}
+    from .handlers.hero_experience import HeroExperienceHandler
+    from .handlers.hero_skill import HeroSkillHandler
+    from .handlers.qiling import QilingHandler
+    from .handlers.secret import SecretHandler
+    from .handlers.team import TeamHandler
+
+    handlers = {'digui': DiguiHandler, 'team': TeamHandler}
+    dungeon_handlers = {'secret': SecretHandler, 'hero_experience': HeroExperienceHandler, 'hero_skill': HeroSkillHandler}
     result = {}
     for spec in DUNGEON_REGISTRY:
         config = getattr(settings, spec.key)
         if overrides and spec.key in overrides:
             config = replace(config, **overrides[spec.key])
-        handler = (types[spec.key](config, app.navigator) if spec.key in types
-                   else DungeonHandler(config, app.navigator, spec))
+        if spec.key == 'qiling':
+            handler = QilingHandler(config, app.navigator, settings.investigation)
+        elif spec.key in handlers:
+            handler = handlers[spec.key](config, app.navigator)
+        else:
+            handler = dungeon_handlers[spec.key](config, app.navigator, spec)
         context = spec.scene
         if spec.key == 'qiling' and config.mode == 'member':
             context = None  # waits for task-scoped invitation guard, no invented entry
-        handle = app.task(spec.name, handler, context=context, timeout=config.timeout_ms,
+        handle = app.task(spec.name, traced_handler(handler), context=context, timeout=config.timeout_ms,
                           navigation_timeout=config.wait_timeout_ms, navigation_max_steps=200, retries=0)
         result[spec.key] = (handle, handler)
     return result

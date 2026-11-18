@@ -1,17 +1,16 @@
-"""Four solo modes share the same explicit battle lifecycle, not boolean flags."""
+"""Shared lifecycle for solo battles."""
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass, field
 from enum import auto, Enum
-from maaplus import CONTINUE, DONE, script, YIELD
-from ..logic import PhaseTeller
+from maaplus import CONTINUE, DONE, script
 from ..steps import (
     auto_battle_step,
     lock_team_step,
     make_buff_script,
     now,
+    optional_step,
     Outcome,
     prepare_step,
     resumed,
@@ -19,7 +18,7 @@ from ..steps import (
     StableButton,
     step as settlement_step,
 )
-from ..ui import click, click_any, GROUPS, locator
+from ..ui import click, click_any, locator
 
 
 # ── 战斗准备 ────────────────────────────────────────────────────
@@ -31,44 +30,11 @@ def click_config(session, group, key, timeout):
     yield
 
 
-def make_setup(kind, settings):
-    @script(default_timeout=settings.wait_timeout_ms)
-    def setup(session):
-        if kind == 'sougenbi':
-            yield from click_config(session, '业原火', '选择' + settings.formation, settings.wait_timeout_ms)
-            yield from session.wait(locator('sougenbi_challenge', '业原火式神录'))
-        elif kind == 'spirit':
-            level = ('一', '二', '三')[settings.difficulty - 1]
-            # Source clicked twice without validating. Require its existing selected-color evidence.
-            for _ in range(2):
-                yield from click_config(session, '御灵', '选择御灵' + level + '层', settings.wait_timeout_ms)
-            yield from session.wait(locator('御灵', '御灵' + level + '层_已选择'))
-        elif kind == 'awakening':
-            data = GROUPS['觉醒副本'].DATA
-            top = settings.difficulty <= 6
-            swipe = data['层数列表下拉' if top else '层数列表上拉']
-            for _ in range(2):
-                yield from session.wait(locator('awakening_challenge', '觉醒挑战界面'))
-                if not session.tick.swipe([tuple(swipe[:2]), tuple(swipe[2:4])], duration=swipe[4]):
-                    raise RuntimeError('觉醒层数列表滑动失败')
-                yield
-                yield from session.sleep(1000)
-            x, y, right, bottom = data['层数顶部点击区域' if top else '层数底部点击区域'][str(settings.difficulty)]
-            if not session.tick.click_area((x, y, right-x, bottom-y)):
-                raise RuntimeError('觉醒层数点击失败')
-            yield
-            yield from session.wait(locator('awakening_challenge', '觉醒挑战界面'))
-            # Legacy has no selected-level locator. This confirmation verifies page only.
-    return setup
-
-
 # ── 主循环 ──────────────────────────────────────────────────────
-
-log = logging.getLogger(__name__)
-
 
 class Phase(Enum):
     CONFIGURE = auto()
+    PRESET = auto()
     LOCK = auto()
     BUFF = auto()
     SAFE = auto()
@@ -93,6 +59,8 @@ class BattleRun:
     error: str | None = None
     scripts: dict = field(default_factory=dict)
     yielded: bool = False
+    preset_applied: bool = False
+    suspended_seconds_at_preset: float = 0
     prepare: StableButton = field(default_factory=StableButton)
     auto: StableButton = field(default_factory=StableButton)
 
@@ -102,45 +70,19 @@ class BattleRun:
 
 
 class BattleHandler:
+    configure_challenge = None
+
     def __init__(self, spec, settings):
         self.spec = spec
         self.settings = settings
         self.last_run = None
-        self._tell = PhaseTeller(self._describe)
-
-    def _describe(self, run, phase):
-        s, name = self.settings, self.spec.name
-        if phase is Phase.CONFIGURE:
-            return f'{name}：确认挑战页的设置（第 {run.completed + 1}/{s.times} 次之前）'
-        if phase is Phase.LOCK:
-            return '锁定阵容（lock_team 开启时，防止误换式神）' if s.lock_team else ''
-        if phase is Phase.BUFF:
-            buffs = '、'.join(map(str, s.buffs)) if s.buffs else ''
-            return f'开启加成：{buffs}' if buffs else '没有配置加成，跳过'
-        if phase is Phase.START:
-            return f'点「挑战」开始第 {run.completed + 1}/{s.times} 次（丢点击或没票都不会重复点）'
-        if phase is Phase.STARTING:
-            return '等进入战斗：准备阶段按钮稳定后点「准备」'
-        if phase is Phase.BATTLE:
-            return '战斗中，保持自动战斗'
-        if phase is Phase.SETTLEMENT:
-            return f'胜利，点掉结算；完成 {run.completed + 1}/{s.times} 次后决定是否继续'
-        if phase is Phase.FAILED_SETTLEMENT:
-            return '检测到失败结算：之后不再挑战，收尾后报错'
-        if phase is Phase.CLEANUP:
-            return f'收尾：关闭开启过的加成（完成 {run.completed}/{s.times} 次）'
-        if phase is Phase.FINISHED:
-            return f'{name}结束：完成 {run.completed}/{s.times} 次'
-        return ''
 
     @property
     def completed(self):
         return self.last_run.completed if self.last_run else 0
 
     def __call__(self, tick):
-        result = self._tick(tick)
-        self._tell(tick, tick.state['battle'])
-        return result
+        return self._tick(tick)
 
     def _tick(self, tick):
         if 'battle' not in tick.state:
@@ -151,6 +93,8 @@ class BattleHandler:
         if tick.state.pop('recovered_to_home', False):
             # Preserve confirmed completions; interrupted battles have no trusted result.
             run.scripts.clear()
+            tick.state.pop('preset_application', None)
+            run.preset_applied = False
             run.enter(Phase.CONFIGURE, tick)
         if run.phase is Phase.FINISHED:
             return DONE
@@ -159,8 +103,17 @@ class BattleHandler:
         self._check_deadline(tick, run)
         if self._handle_result(tick, run):
             return CONTINUE
+        if tick.state.get('battle_ended_offline'):
+            if run.phase not in (Phase.STARTING, Phase.BATTLE):
+                tick.state.pop('battle_ended_offline')
+            elif self.spec.on_page(tick):
+                tick.state.pop('battle_ended_offline')
+                run.error = f'{self.spec.name}: 断线期间战斗已结束，返回挑战页后未见结算'
+                run.enter(Phase.CLEANUP, tick)
+                return CONTINUE
         handlers = {
             Phase.CONFIGURE: self._configure,
+            Phase.PRESET: self._preset,
             Phase.LOCK: self._lock,
             Phase.BUFF: self._buff,
             Phase.SAFE: self._safe,
@@ -195,10 +148,25 @@ class BattleHandler:
         return outcome is not Outcome.NONE
 
     def _configure(self, tick, run):
-        if self.spec.key == 'solo' and not self.spec.on_page(tick):
-            raise BattleFailed('单人副本需要先停在支持的挑战页；不自动导航或恢复入口')
-        handler = run.scripts.setdefault('setup', make_setup(self.spec.key, self.settings))
-        if handler(tick) is DONE:
+        if run.preset_applied and run.suspended_seconds_at_preset != tick.context.excluded_seconds:
+            # An intervening task can equip another preset while this one yields the screen.
+            tick.state.pop('preset_application', None)
+            run.preset_applied = False
+        if self.configure_challenge is not None:
+            setup = run.scripts.get('setup')
+            if setup is None:
+                setup = script(self.configure_challenge, default_timeout=self.settings.wait_timeout_ms)
+                run.scripts['setup'] = setup
+            if setup(tick) is not DONE:
+                return CONTINUE
+        needs_preset = getattr(self.settings, 'preset_enabled', False) and not run.preset_applied
+        run.enter(Phase.PRESET if needs_preset else Phase.LOCK, tick)
+        return CONTINUE
+
+    def _preset(self, tick, run, *, entry=None):
+        if optional_step(tick, self.settings, entry=entry):
+            run.preset_applied = True
+            run.suspended_seconds_at_preset = tick.context.excluded_seconds
             run.enter(Phase.LOCK, tick)
         return CONTINUE
 
@@ -247,7 +215,6 @@ class BattleHandler:
             return CONTINUE
         if run.phase is Phase.SETTLEMENT:
             run.completed += 1
-            log.info('%s 完成 %s/%s', self.spec.name, run.completed, self.settings.times)
         if run.error or run.completed >= self.settings.times:
             run.enter(Phase.CLEANUP, tick)
         else:

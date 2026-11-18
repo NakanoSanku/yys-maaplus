@@ -14,6 +14,7 @@ from yys.console import scheduler as scheduler_module
 from yys.console.models import read_json, write_json
 from yys.console.scheduler import UNDELIVERED_REASON
 from yys.console.service import ConsoleService
+from yys.persistence import FosterDeadline, device_state_root
 
 TZ = timezone(timedelta(hours=8))
 DUE = '2026-05-10T12:00:00+08:00'
@@ -185,7 +186,7 @@ def test_foster_hand_off_error_is_visible_instead_of_swallowed(tmp_path, now_box
         'rules': [], 'foster': {'auto_refoster': True, 'device_id': 'dev1', 'auto_start': False},
     })
     due = datetime(2026, 5, 10, 12, 0, tzinfo=TZ)
-    write_json(tmp_path / '.maaplus/state/foster.json', {'next_due': due.timestamp(), 'reason': 'placed'})
+    FosterDeadline(device_state_root(tmp_path, '127.0.0.1:16384')).save(due.timestamp(), 'placed')
     svc = _service(tmp_path, now_box)
     try:
         _due(now_box)

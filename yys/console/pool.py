@@ -47,30 +47,6 @@ class ManagedAppProxy:
         self._run_step_fn(interval, raise_on_failure)
 
 
-class QueueProgressReader:
-    def __init__(self, item: QueueItem) -> None:
-        self._item = item
-
-    @property
-    def completed(self) -> int:
-        return self._item.completed
-
-
-def extract_report_path(app: Any) -> str:
-    if app is None or not hasattr(app, 'failures'):
-        return ''
-    try:
-        failures = app.failures()
-    except Exception:
-        return ''
-    for failure in reversed(list(failures or ())):
-        summary = getattr(failure, 'summary', None) or failure
-        report_path = getattr(summary, 'report_path', None)
-        if report_path:
-            return str(report_path)
-    return ''
-
-
 class WorkerPool:
     """Coordinates one DeviceWorker per configured device using one shared InstanceManager."""
 

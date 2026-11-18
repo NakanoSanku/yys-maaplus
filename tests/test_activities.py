@@ -4,47 +4,69 @@ import ast
 from dataclasses import replace
 from itertools import product
 from pathlib import Path
+from types import SimpleNamespace
 import pytest
-from maaplus import App, ExecutionContext, Tick, TaskStatus, GuardResult
+from maaplus import App, ExecutionContext, Tick, TaskFailedError, TaskStatus, GuardResult
 from yys.settings import Settings, load
-from yys.tasks import register_tasks, find_task, ACTIVITY_KEYS
+from yys.tasks import register_tasks, register_activity_tasks, find_task, ACTIVITY_KEYS
 from yys.guards import register_guards, popup_guard
 from yys.navigation import create_navigator
+from yys.narration import StepNarrator
 from yys.ui import GROUPS, locator
 from yys.steps import expand
 from yys.steps import InputGate
 from yys.handlers import liudao_jue as jue
 import yys.handlers.dark_domain as dark
 from yys.handlers.liudao import BossAction, settle
-from yys.handlers.activities import count_return
 from yys.handlers.liudao_jue import JueRun
 from yys.handlers.liudao_jue import Screens as JueScreens
-from yys.handlers.activities import Screens
 from yys.handlers.activities import Run
-from yys.handlers.activities import SPECS
 from .fakes import FakeDevice, Frame, evidence, live
+
+
+MANUAL_KEYS = tuple(key for key in ACTIVITY_KEYS if key not in ('liudao_jue', 'dark_domain'))
+
+
+def manual_handler(key, config=None):
+    app = SimpleNamespace(task=lambda *args, **kwargs: None)
+    handler = register_activity_tasks(app, Settings())[key][1]
+    return handler if config is None else type(handler)(handler.spec, config)
 
 
 def result(name):
     return evidence(('结算', 'settlements/' + expand(name)[0]))
 
 
-def drive(key, make_frames, clock, **options):
+def drive(key, make_frames, clock, *, expect_failure=None, **options):
     settings = Settings()
     config = replace(getattr(settings, key), times=1, **options)
     if key in ('golden', 'event_phase2', 'monthly'):
         config = replace(config, enabled=True, page_title='测试活动')
     settings = replace(settings, **{key: config})
     device = FakeDevice([], 'start', clock)
-    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+    entries = []
+    narrator = StepNarrator(lambda **entry: entries.append(entry), clock=lambda: clock[0])
+    trace = device.trace = SimpleNamespace(write=lambda event, **fields: narrator.feed(event, fields))
+    with App.from_runtime(device, navigator=create_navigator(settings), trace=trace) as app:
         register_guards(app, settings)
         handle, handler = register_tasks(app, settings)[key]
         frames = make_frames(handler)
         device.frames = {f.name: f for f in frames}
         device.current = frames[0].name
         handle.submit()
-        app.run(interval=0, raise_on_failure=True)
-        assert handle.status is TaskStatus.DONE
+        if expect_failure:
+            with pytest.raises(TaskFailedError, match=expect_failure):
+                app.run(interval=0, raise_on_failure=True)
+            assert handle.status is TaskStatus.FAILED
+        else:
+            app.run(interval=0, raise_on_failure=True)
+            assert handle.status is TaskStatus.DONE
+    terminal = [e for e in entries if e['event'] in ('task.failed', 'task.done')]
+    assert [e['event'] for e in terminal] == ['task.failed' if expect_failure else 'task.done']
+    if expect_failure:
+        assert expect_failure in terminal[0]['fields']['reason']
+        assert terminal[0]['fields']['completed'] == handler.completed
+        assert terminal[0]['fields']['attacks'] == handler.last_run.attacks
     return device, handler
 
 
@@ -101,11 +123,19 @@ def test_dark_orders_all_modes_domains_and_snakes():
 
 
 def test_count_policy_all_combinations():
-    for key, active, victory, final, failed, summon in product(
-            SPECS, (False, True), (False, True), (False, True), (False, True), (False, True)):
-        expected = active and (final and summon if key == 'ultra' else final or victory if key == 'duel'
-                               else not failed and (victory or final))
-        assert count_return(key, active, victory, final, failed, summon) == expected
+    for key in MANUAL_KEYS:
+        handler = manual_handler(key)
+        for active, victory, final, failed, summon in product((False, True), repeat=5):
+            run = Run(active=active, victory_seen=victory, result_seen=final, failed=failed)
+            screen = handler.make_screens(None, run)
+            if not active:
+                assert not screen.results()
+            elif key == 'ultra':
+                assert screen.count_result(summon) == (final and summon)
+            elif key == 'duel':
+                assert screen.count_result() == (final or victory)
+            else:
+                assert screen.count_result() == (not failed and (victory or final))
 
 
 def test_gate_requires_same_box_two_times_and_three_seconds(fake_clock):
@@ -201,7 +231,8 @@ def test_jue_reward_duplicate_does_not_count_power_before_transition(fake_clock)
     assert len(d.actions) == 2
 
 
-def test_dark_fake_app_single_timed_target_and_home(fake_clock):
+@pytest.mark.parametrize('ending', ['victory', 'defeat', 'immediate_defeat'])
+def test_dark_fake_app_single_timed_target_and_home(fake_clock, ending):
     from yys.handlers.dark_domain import REPORT_DOMAINS as DOMAINS
     def frames(h):
         e = lambda *keys: evidence(*(('狭间暗域', k) for k in keys))
@@ -210,14 +241,15 @@ def test_dark_fake_app_single_timed_target_and_home(fake_clock):
         report[id(locator('狭间暗域', '当前图色'))] = (x1, y1, x2-x1, y2-y1)
         return [Frame('start', e('战报', '进攻中图色'), 'report'),
                 Frame('report', report, 'challenge'),
-                Frame('challenge', e('挑战', '狭间阵容上锁'), 'battle'),
-                Frame('battle', e('检测在战斗场景'), after_captures=(3, 'victory')),
-                Frame('victory', result('胜利结算'), 'map'),
+                Frame('challenge', e('挑战', '狭间阵容上锁'), 'settlement' if ending == 'immediate_defeat' else 'battle'),
+                Frame('battle', e('检测在战斗场景'), after_captures=(3, 'settlement')),
+                Frame('settlement', result('胜利结算' if ending == 'victory' else '失败结算通用'), 'map'),
                 Frame('map', e('战报', '进攻中图色', '返回庭院图色'), 'home'),
                 Frame('home', e('庭院加成'))]
-    d, h = drive('dark_domain', frames, fake_clock)
-    assert h.completed == h.last_run.attacks == 1
-    assert h.last_run.counts['精英'] == 1 and d.current == 'home'
+    reason = None if ending == 'victory' else 'failure / challenge period ended'
+    d, h = drive('dark_domain', frames, fake_clock, expect_failure=reason)
+    assert h.last_run.attacks == 1 and d.current == 'home'
+    assert h.last_run.counts['精英'] == h.completed == int(ending == 'victory')
 
 
 @pytest.mark.parametrize('key', ['investigation', 'duel', 'dojo', 'lbs', 'monthly', 'golden', 'event_phase2'])
@@ -236,6 +268,37 @@ def test_manual_tasks_fake_app_one_battle_each(key, fake_clock):
     d, h = drive(key, frames, fake_clock, **options)
     assert h.completed == 1 and h.last_run.attacks == 1
     assert [n for n, _ in d.actions].count('start') == 1
+
+
+@pytest.mark.parametrize('key', ['investigation', 'monthly'])
+def test_manual_defeat_finishes_the_return_before_reporting_task_failure(fake_clock, key):
+    def frames(h):
+        back = {**page(h), **evidence(('探查', '契灵返回'))} if key == 'investigation' else page(h)
+        return [Frame('start', page(h), 'defeat'), Frame('defeat', result('失败结算通用'), 'back'),
+                Frame('back', back, 'explore' if key == 'investigation' else None),
+                Frame('explore', evidence(('探查', '探索主界面加成'), ('探查', '契灵之境入口')))]
+    d, h = drive(key, frames, fake_clock, expect_failure='battle failed')
+    assert (h.completed, h.last_run.attacks) == (0, 1)
+    expected_page = 'explore' if key == 'investigation' else 'back'
+    assert d.current == expected_page
+    expected_inputs = ['start', 'defeat', 'back'] if key == 'investigation' else ['start', 'defeat']
+    assert [name for name, _ in d.actions] == expected_inputs
+
+
+def test_dojo_continues_after_defeat_and_finishes_at_the_requested_victory(fake_clock):
+    def frames(h):
+        return [Frame('start', page(h), 'defeat'), Frame('defeat', result('fail'), 'again'),
+                Frame('again', page(h), 'reward'), Frame('reward', result('reward'), 'done'),
+                Frame('done', page(h))]
+    d, h = drive('dojo', frames, fake_clock)
+    assert (h.completed, h.last_run.attacks) == (1, 2)
+    assert d.current == 'done' and h.last_run.reason == 'requested count reached'
+
+
+def test_lbs_no_remaining_attempts_finishes_without_an_attack(fake_clock):
+    d, h = drive('lbs', lambda h: [Frame('start', evidence(('LBS现世', '无次数')))], fake_clock)
+    assert not d.actions and (h.completed, h.last_run.attacks) == (0, 0)
+    assert h.last_run.reason == 'no attempts'
 
 
 def test_ultra_fake_app_keeps_same_boss_until_killed(fake_clock):
@@ -257,39 +320,63 @@ def test_ultra_fake_app_keeps_same_boss_until_killed(fake_clock):
 def test_hyakki_fake_app_pick_throw_no_beans_and_return(fake_clock):
     def frames(h):
         e = lambda *keys: evidence(*(('准备', k) for k in keys))
-        return [Frame('start', page(h), 'pick'),
-                Frame('pick', {**label(h), **e('百鬼开始')}, 'bet'),
-                Frame('bet', e('百鬼押中', '百鬼开始'), 'throw'),
-                Frame('throw', {}, 'empty'), Frame('empty', e('百鬼无豆'), after_captures=(3, 'end')),
-                Frame('end', e('百鬼结束'), 'back'), Frame('back', page(h))]
+        p = {**page(h), **evidence(('hyakki_entry', '百鬼入口关闭'))}
+        pick = {**label(h), **e('百鬼开始')}
+        hud = evidence(('hyakki_throw', '百鬼豆袋'))
+        count = id(locator('hyakki_throw', '百鬼豆数'))
+        return [
+            Frame('courtyard', evidence(('庭院灯笼', '加成'), ('courtyard', '町中招牌')), 'mode'),
+            Frame('mode', evidence(('town_mode', '町中模式标题'), ('town_mode', '町中模式关闭')), 'guide'),
+            Frame('guide', evidence(('town_guide', '町中设置路径'), ('town_guide', '町中提示继续')), 'town'),
+            Frame('town', evidence(('town', '町中返回'), ('town', '百鬼夜行招牌')), 'entry'),
+            Frame('entry', p, 'unanswered_pick'),
+            Frame('unanswered_pick', pick, 'pick'),
+            Frame('pick', pick, 'bet'),
+            Frame('bet', {**pick, **e('百鬼押中')}, 'loading'),
+            Frame('loading', after_captures=(13, 'throw')),
+            Frame('throw', {**hud, count: {'text': '250'}}, 'empty'),
+            Frame('empty', {**hud, count: {'text': '0'}}, after_captures=(8, 'end')),
+            Frame('end', e('百鬼结束'), 'back'),
+            Frame('back', p),
+        ]
     d, h = drive('hyakki', frames, fake_clock)
     assert h.completed == 1 and h.last_run.attacks == 1
-    assert not any(n == 'empty' for n, _ in d.actions)
+    assert [n for n, _ in d.actions] == [
+        'courtyard', 'mode', 'guide', 'town', 'entry', 'unanswered_pick', 'pick', 'bet', 'throw', 'end',
+    ]
 
 
-@pytest.mark.parametrize('key', list(SPECS))
+def test_hyakki_does_not_reenter_after_unconfirmed_start(fake_clock):
+    def frames(h):
+        p = {**page(h), **evidence(('hyakki_entry', '百鬼入口关闭'))}
+        bet = {**label(h), **evidence(('准备', '百鬼开始'), ('准备', '百鬼押中'))}
+        return [Frame('entry', p, 'bet'), Frame('bet', bet, 'back'), Frame('back', p)]
+
+    d, h = drive('hyakki', frames, fake_clock, expect_failure='返回入口时未见投豆界面或结算')
+    assert h.completed == h.last_run.attacks == 0
+    assert [n for n, _ in d.actions] == ['entry', 'bet']
+
+
+@pytest.mark.parametrize('key', MANUAL_KEYS)
 def test_generic_button_without_page_title_is_never_a_scene(key, fake_clock):
-    from yys.handlers.activities import ManualHandler
-    settings = getattr(Settings(), key)
-    h = ManualHandler(find_task(key), settings)
+    h = manual_handler(key)
     p = evidence((h.policy.group, h.policy.challenge[0]))
     d = FakeDevice([Frame('page', p)], 'page', fake_clock)
     ctx, r = ExecutionContext(find_task(key).name), Run()
     for _ in range(5):
-        s = Screens(ticks(d, ctx), r, settings, key, h.policy, h.title)
+        s = h.make_screens(ticks(d, ctx), r)
         assert not s.challenge()
     assert d.actions == []
 
 
 @pytest.mark.parametrize('key,option,frame', [('ultra', 'auto_summon', '召唤鬼王'), ('lbs', 'create_room', '创建')])
 def test_sensitive_switch_off_has_no_input(key, option, frame, fake_clock):
-    from yys.handlers.activities import ManualHandler
     settings = replace(getattr(Settings(), key), **{option: False})
-    h = ManualHandler(find_task(key), settings)
+    h = manual_handler(key, settings)
     p = {**label(h), **evidence((h.policy.group, frame))}
     d = FakeDevice([Frame('page', p)], 'page', fake_clock)
     r, ctx = Run(), ExecutionContext(find_task(key).name)
-    s = Screens(ticks(d, ctx), r, settings, key, h.policy, h.title)
+    s = h.make_screens(ticks(d, ctx), r)
     assert s.lobby()
     assert r.phase == 'LEAVE' and d.actions == []
 
@@ -320,7 +407,8 @@ def test_generated_locator_keys_used_by_new_steps_exist():
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('hit', 'press', 'transact'):
                 if node.args and isinstance(node.args[0], ast.Constant):
                     assert node.args[0].value in GROUPS[group].LOCATORS, (file, node.args[0].value)
-    for spec in SPECS.values():
+    for key in MANUAL_KEYS:
+        spec = manual_handler(key).policy
         for key in spec.challenge + spec.locked + spec.unlocked:
             locator(spec.group, key)
         for key in spec.success + spec.failure:
@@ -476,25 +564,94 @@ def test_victory_then_return_without_final_reward_is_success(key, fake_clock):
     assert h.completed == 1
 
 
-def test_investigation_visible_explore_entry_and_missed_click_retry(fake_clock):
+def test_investigation_routes_from_awakening_and_retries_a_missed_challenge(fake_clock):
     def frames(h):
-        entry = evidence(('探查', '契灵之境入口'), ('探查', '探索主界面加成'))
+        entry = evidence(('契灵', '契灵之境入口'), ('加成管理', '探索主界面加成'),
+                         ('探查', '契灵之境入口'), ('探查', '探索主界面加成'))
+        awakening = evidence(('觉醒副本', '觉醒挑战界面'), ('觉醒副本', '觉醒界面返回'))
         p = page(h)
-        return [Frame('start', entry, 'still_entry'), Frame('still_entry', entry, 'page'),
+        return [Frame('awakening', awakening, 'start'),
+                Frame('start', entry, 'still_entry'), Frame('still_entry', entry, 'page'),
                 Frame('page', p, 'miss'), Frame('miss', p, 'battle'),
                 Frame('battle', evidence(('准备', '检测在战斗场景')), after_captures=(2, 'win')),
                 Frame('win', result('胜利结算'), 'back'),
                 Frame('back', {**p, **evidence(('探查', '契灵返回'))}, 'explore'), Frame('explore', entry)]
     d, h = drive('investigation', frames, fake_clock)
-    assert h.completed == 1
-    assert [n for n, _ in d.actions][:4] == ['start', 'still_entry', 'page', 'miss']
+    assert h.completed == 1 and d.current == 'explore'
+    assert [n for n, _ in d.actions][:5] == ['awakening', 'start', 'still_entry', 'page', 'miss']
+
+
+def test_investigation_returns_to_explore_after_a_disconnect_without_a_result(fake_clock):
+    def frames(h):
+        p = page(h)
+        reconnect = 'battle_reconnect_dialog'
+        dialog = evidence((reconnect, '战斗断线'), (reconnect, '战斗已结束'), (reconnect, '战斗已结束确认'))
+        return [Frame('page', p, 'battle'),
+                Frame('battle', evidence(('准备', '检测在战斗场景')), after_captures=(2, 'offline')),
+                Frame('offline', dialog, 'back'),
+                Frame('back', {**p, **evidence(('探查', '契灵返回'))}, 'explore'),
+                Frame('explore', evidence(('探查', '契灵之境入口'), ('探查', '探索主界面加成')))]
+
+    d, h = drive('investigation', frames, fake_clock, expect_failure='返回挑战页后未见结算')
+    assert h.completed == 0 and h.last_run.attacks == 1 and d.current == 'explore'
+    assert [n for n, _ in d.actions] == ['page', 'offline', 'back']
+
+
+@pytest.mark.parametrize('key,entry', [
+    ('investigation', '探查契灵预设'), ('monthly', '活动预设'),
+    ('golden', '活动预设'), ('event_phase2', '活动预设'),
+])
+def test_activity_preset_finishes_off_page_before_starting_battle(key, entry, fake_clock):
+    config = replace(getattr(Settings(), key), preset_enabled=True, preset='日常/活动',
+                     page_title='本期活动')
+    if hasattr(config, 'enabled'):
+        config = replace(config, enabled=True)
+    handler = manual_handler(key, config)
+    challenge = page(handler)
+    button_only = evidence((handler.policy.group, handler.policy.challenge[0]))
+    entry_button = evidence(('预设阵容', entry))
+    panel = evidence(('preset', '预设滑块'), ('preset', '出战'))
+    prefix = '探查' if key == 'investigation' else ''
+    if prefix:
+        panel.update(evidence(('preset', prefix + '预设滑块')))
+    panel.update({
+        id(locator('preset', prefix + '预设组名')): {'box': (430, 168, 69, 30), 'text': '日常'},
+        id(locator('preset', prefix + '预设队名')): {'box': (595, 291, 95, 24), 'text': '活动'},
+        id(locator('preset', prefix + '选中小组边框')): (411, 163, 22, 22),
+        id(locator('preset', prefix + '选中队伍边框')): (534, 283, 17, 26),
+        id(locator('preset', prefix + '御魂快捷更换')): (872, 293, 29, 29),
+    })
+    frames = [
+        Frame('wrong_entry', {**challenge, **evidence(('预设阵容', '地鬼预设'))},
+              after_captures=(2, 'wrong_page')),
+        Frame('wrong_page', {**button_only, **entry_button}, after_captures=(2, 'challenge')),
+        Frame('challenge', {**challenge, **entry_button}, 'preset'),
+        Frame('preset', panel, 'confirm'),
+        Frame('confirm', evidence(('preset_confirm', '更换预设御魂'), ('preset_confirm', '更换确定')), 'applied'),
+        Frame('applied', panel, 'verified'),
+        Frame('verified', {**panel, **evidence(('preset', '预设御魂已使用'))}, 'deployed'),
+        Frame('deployed', evidence(('preset', '预设出战成功')), after_captures=(4, 'unrelated')),
+        Frame('unrelated', button_only, after_captures=(4, 'ready')),
+        Frame('ready', challenge, 'battle'),
+        Frame('battle'),
+    ]
+    device = FakeDevice(frames, frames[0].name, fake_clock)
+    context = ExecutionContext(handler.spec.name)
+    for _ in range(70):
+        handler(ticks(device, context))
+        if device.current == 'battle':
+            break
+    assert [name for name, _ in device.actions] == [
+        'challenge', 'preset', 'confirm', 'applied', 'verified', 'ready',
+    ]
+    assert device.current == 'battle' and handler.last_run.challenge_attempts == 1
 
 
 @pytest.mark.parametrize('key', ['monthly', 'duel', 'dojo', 'ultra', 'lbs'])
 def test_missed_challenges_stop_after_source_limit(key, fake_clock):
     d, h = drive(key, lambda h: [Frame('page', page(h))], fake_clock,
                  **({'mark': False} if key == 'lbs' else {}))
-    assert h.completed == 0 and len(d.actions) == SPECS[key].attempts
+    assert h.completed == 0 and len(d.actions) == h.policy.attempts
     assert 'bounded' in h.last_run.reason
 
 
@@ -532,16 +689,16 @@ def test_manual_screen_keys_are_all_generated_in_their_own_group():
         'golden': ('御魂满', '限购界面', '跳过', '跳过剧情', '跳过获得式神', '确认跳过'),
         'event_phase2': ('御魂满', '限购界面'),
     }
-    known = set()
     for task, keys in extras.items():
-        for key in keys + SPECS[task].challenge:
-            locator(SPECS[task].group, key)
-            known.add(key)
-    tree = ast.parse(Path('yys/handlers/activities.py').read_text(encoding='utf-8'))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('hit', 'press'):
-            if node.args and isinstance(node.args[0], ast.Constant):
-                assert node.args[0].value in known
+        policy = manual_handler(task).policy
+        known = set(keys + policy.challenge)
+        for key in known:
+            locator(policy.group, key)
+        tree = ast.parse(Path(f'yys/handlers/{task}.py').read_text(encoding='utf-8'))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('hit', 'press'):
+                if node.args and isinstance(node.args[0], ast.Constant):
+                    assert node.args[0].value in known
 
 
 @pytest.mark.parametrize('key', ['liudao_jue', 'dark_domain', 'monthly'])
@@ -549,7 +706,6 @@ def test_timed_withdrawal_uses_stable_return_and_confirm(key, fake_clock):
     from yys.steps import Withdrawal
     from yys.handlers.dark_domain import Run as DarkRun
     from yys.handlers.dark_domain import Screens as DarkScreens
-    from yys.handlers.activities import ManualHandler
     hits = evidence(('准备', '检测在战斗场景'), ('狭间暗域', '检测在战斗场景'), ('返回', '默认返回'))
     d = FakeDevice([Frame('battle', hits, 'confirm'),
                     Frame('confirm', evidence(('返回', '退出确认')), 'done'), Frame('done')], 'battle', fake_clock)
@@ -566,8 +722,8 @@ def test_timed_withdrawal_uses_stable_return_and_confirm(key, fake_clock):
     else:
         r = Run(phase='BATTLE', active=True, entered=True, battle_at=-100000)
         config = replace(Settings().monthly, timed_exit=True, timed_exit_ms=1000, page_title='测试活动')
-        h = ManualHandler(find_task(key), config)
-        call = lambda t: Screens(t, r, config, key, h.policy, h.title).battle()
+        h = manual_handler(key, config)
+        call = lambda t: h.make_screens(t, r).battle()
     for _ in range(20):
         call(ticks(d, ctx))
         if d.current == 'done':
@@ -604,14 +760,13 @@ def test_shared_settings_do_not_enable_unported_options():
 
 
 def test_battle_ticks_do_not_scan_page_title_or_reward_only_details(fake_clock):
-    from yys.handlers.activities import ManualHandler
     from yys.handlers.liudao_jue import CoinUI
     for key in ('duel', 'dojo', 'monthly', 'ultra'):
-        h = ManualHandler(find_task(key), getattr(Settings(), key))
+        h = manual_handler(key)
         r = Run(active=True, entered=True, phase='BATTLE')
         d = FakeDevice([Frame('battle', evidence(('准备', '检测在战斗场景')))], 'battle', fake_clock)
         t = ticks(d, ExecutionContext(find_task(key).name))
-        s = Screens(t, r, h.settings, key, h.policy, h.title)
+        s = h.make_screens(t, r)
         assert not s.overlays() and not s.results()
         s.battle()
         assert id(h.title) not in {marker for _, marker in d.matches}

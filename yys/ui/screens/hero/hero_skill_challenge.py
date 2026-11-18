@@ -9,10 +9,12 @@ SCREEN_ID = 'hero_skill_challenge'
 SCREEN_NAME = '英杰技能挑战页'
 SCENARIO = 'hero'
 SCENARIO_NAME = '英杰试炼'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/hero_skill/expected.json',)
 
 
 class HeroSkillChallengeUI(UI):
+    队伍预设 = JTemplateMatch(template=['live/hero_preset_badge.png'], roi=(893, 550, 72, 68), threshold=[0.9])
+    升级成功 = JOCR(roi=(448, 217, 408, 46), expected=[r'已升至\s*Lv\.?\s*\d+'])
     开始挑战 = JTemplateMatch(template=['副本/英杰试炼/经验本/开始挑战.png'], roi=(386, 258, 495, 284), threshold=[0.8])
     挑战 = JTemplateMatch(template=['副本/英杰试炼/技能本/技能挑战.png'], roi=(1092, 550, 167, 155), threshold=[0.8])
     式神录 = JTemplateMatch(template=['副本/英杰试炼/技能本/技能挑战.png'], roi=(1068, 527, 206, 181), threshold=[0.8])

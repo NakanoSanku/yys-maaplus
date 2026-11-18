@@ -1,0 +1,86 @@
+{
+  "wechat-and-moments.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。分享菜单上朋友圈在左，微信在右。只有右侧微信图标匹配分享入口。",
+    "locators": {
+      "share/绘卷微信按钮": {
+        "hit": true,
+        "box": [
+          473,
+          614,
+          57,
+          69
+        ]
+      }
+    },
+    "crop": [
+      380,
+      594,
+      160,
+      99
+    ]
+  },
+  "wechat-unavailable.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。点击微信后返回首领绘卷，游戏显示未安装相关应用。",
+    "locators": {
+      "share/分享客户端未安装": {
+        "hit": true,
+        "box": [
+          545,
+          225,
+          189,
+          30
+        ]
+      }
+    },
+    "crop": [
+      535,
+      212,
+      211,
+      55
+    ]
+  },
+  "boss-detail-close.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。从首领绘卷返回先到夜荒魂详情。关闭按钮位于右上侧。",
+    "locators": {
+      "gallery/首领详情关闭": {
+        "hit": true,
+        "box": [
+          1119,
+          91,
+          53,
+          51
+        ]
+      }
+    },
+    "crop": [
+      1108,
+      79,
+      77,
+      75
+    ]
+  },
+  "boss-detail-scroll.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。首领详情右下显示首领绘卷入口。这个图标与右上的关闭按钮共同确认详情页。",
+    "locators": {
+      "gallery/分享蓝票_式神绘卷": {
+        "hit": true,
+        "box": [
+          1155,
+          643,
+          25,
+          25
+        ]
+      }
+    },
+    "crop": [
+      1117,
+      597,
+      112,
+      106
+    ]
+  }
+}

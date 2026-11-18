@@ -9,7 +9,7 @@ SCREEN_ID = 'qiling_compass'
 SCREEN_NAME = '结契罗盘设置页'
 SCENARIO = 'qiling'
 SCENARIO_NAME = '契灵'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/qiling/expected.json',)
 
 
 class QilingCompassUI(UI):
@@ -40,3 +40,15 @@ SETTLEMENTS = {}
 DATA = {('契灵', '中级罗盘点击区域'): [618, 430, 705, 520]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+class QilingCompassUI(QilingCompassUI):
+    连线三名 = JTemplateMatch(template=['live/qiling_compass_three_shikigami.png'],
+                         roi=(532, 628, 232, 62), threshold=[0.9])
+    连线推荐 = JTemplateMatch(template=['live/qiling_compass_recommended.png'],
+                         roi=(398, 91, 535, 475), threshold=[0.9])
+    再次结契 = JTemplateMatch(template=['live/qiling_compass_try_again.png'],
+                         roi=(693, 594, 185, 68), threshold=[0.9])
+    连续结契次数 = JOCR(roi=(826, 551, 73, 34), expected=[r'^\d+\s*/\s*\d+\s*次?$'], threshold=0.70)
+
+
+LOCATORS = QilingCompassUI.locators()

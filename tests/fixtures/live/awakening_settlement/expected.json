@@ -19,5 +19,20 @@
       79,
       83
     ]
+  },
+  "awakening-ten-victory-5s.png": {
+    "scene": null,
+    "review": "2026-11-18 火麒麟十层，达摩结算，通关时间 00:05。",
+    "locators": {
+      "结算/settlements/觉醒副本结算": {
+        "hit": true
+      }
+    },
+    "crop": [
+      98,
+      546,
+      355,
+      79
+    ]
   }
 }

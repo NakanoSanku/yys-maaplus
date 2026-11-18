@@ -107,5 +107,6 @@ DATA = {}
 # Hand-reviewed screenshot/OCR definitions. Kept by the importer.
 class AgencyUI(AgencyUI):
     agency_rows = JOCR(roi=(380, 110, 730, 555), expected=['.*'], threshold=0.9)
+    事务已完成 = JTemplateMatch(template=['live/agency_completed_stamp.png'], roi=(966, 114, 144, 551), threshold=[0.9])
 
 LOCATORS = AgencyUI.locators()

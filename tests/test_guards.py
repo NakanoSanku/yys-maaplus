@@ -57,6 +57,21 @@ def test_maintenance_stops_reconnect():
     assert not device.actions
 
 
+def test_disconnected_battle_acknowledges_the_exact_dialog_once_without_restarting(fake_clock):
+    reconnect = 'battle_reconnect_dialog'
+    end = evidence((reconnect, '战斗断线'), (reconnect, '战斗已结束'), (reconnect, '战斗已结束确认'))
+    device = FakeDevice([
+        Frame('dialog', end, 'closing'), Frame('closing', end, after_captures=(1, 'challenge')),
+        Frame('challenge', evidence((reconnect, '战斗已结束确认'))),
+    ], 'dialog', fake_clock)
+    guard = RecoveryGuard(Settings(guards=GuardSettings(auto_login=False, restart_on_disconnect=False)))
+    context = ExecutionContext('御灵', started_monotonic=fake_clock[0])
+    decisions = [guard(Tick(device, device.screenshot(), context)) for _ in range(3)]
+    assert decisions == [GuardResult.HANDLED, GuardResult.HANDLED, GuardResult.IGNORE]
+    assert [action for action, _ in device.actions] == ['dialog']
+    assert context.state['battle_ended_offline']
+
+
 def test_soul_full_stops_before_settlement_click():
     tick, device = make_tick(('单人挑战','御魂满'), ('结算','settlements/单人副本结算'))
     assert fatal_guard(tick) is GuardResult.ABORT

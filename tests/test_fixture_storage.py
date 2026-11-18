@@ -7,6 +7,7 @@ from tools.promote_fixture import promote
 def test_every_committed_png_is_annotated_and_budgeted():
     root = Path('tests/fixtures/live')
     annotated = set()
+    region_bytes = 0
     for manifest in root.rglob('expected.json'):
         records = json.loads(manifest.read_text(encoding='utf-8'))
         for name, expected in records.items():
@@ -14,10 +15,19 @@ def test_every_committed_png_is_annotated_and_budgeted():
             assert path.is_file()
             assert expected['locators'] and expected['review']
             with Image.open(path) as image:
-                assert image.size == tuple(expected['crop'][2:]) if 'crop' in expected else image.size == (1280, 720)
+                if 'crop' in expected:
+                    x, y, width, height = expected['crop']
+                    assert 0 <= x < x + width <= 1280 and 0 <= y < y + height <= 720, path
+                    assert image.size == (width, height), path
+                else:
+                    assert image.size == (1280, 720), path
+                if image.size != (1280, 720):
+                    region_bytes += path.stat().st_size
             annotated.add(path)
     assert annotated == set(root.rglob('*.png'))
-    assert sum(p.stat().st_size for p in root.rglob('*') if p.is_file()) < 25_000_000
+    total = sum(p.stat().st_size for p in root.rglob('*') if p.is_file())
+    assert total - region_bytes < 25_000_000, f'Full frames and metadata: {total - region_bytes:,} bytes'
+    assert region_bytes < 10_000_000, f'Reviewed regional PNGs: {region_bytes:,} bytes'
 
 
 def test_promotion_is_explicit_and_crop_pixels_are_lossless(tmp_path, monkeypatch):

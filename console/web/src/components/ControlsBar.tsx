@@ -6,13 +6,14 @@ import { FeedbackButton } from './FeedbackButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { Pause, Play, Square } from 'lucide-react';
-import type { Device, WorkerSnapshot, WorkerState } from '../api/types';
+import { ListChecks, ListFilter, Pause, Play, Square } from 'lucide-react';
+import type { Device, QueueItem, WorkerSnapshot, WorkerState } from '../api/types';
 import { STATE_META, formatActionableError } from '../utils/labels';
 
 export interface ControlsBarProps {
   device: Device;
   snapshot: WorkerSnapshot;
+  nextItem?: QueueItem | null;
   busy?: boolean;
   isPhone?: boolean;
   canAdmin?: boolean;
@@ -21,6 +22,7 @@ export interface ControlsBarProps {
   onResume: () => void;
   onStop: () => void;
   onSkip: () => void;
+  onOpenLogs?: (task: string, problemsOnly: boolean) => void;
   onToggleSafeMode?: (next: boolean) => void;
 }
 
@@ -65,28 +67,34 @@ function getPrimaryAction(
 export interface CurrentTaskProgressProps {
   snapshot: WorkerSnapshot;
   deviceError?: string;
+  nextItem?: QueueItem | null;
 }
 
-export function CurrentTaskProgress({ snapshot, deviceError = '' }: CurrentTaskProgressProps) {
+export function CurrentTaskProgress({ snapshot, deviceError = '', nextItem }: CurrentTaskProgressProps) {
   const currentItem = snapshot.current_item;
-  const targetCount = currentItem?.times && currentItem.times > 0 ? currentItem.times : 1;
-  const completedCount = currentItem ? Math.min(targetCount, Math.max(0, currentItem.completed || 0)) : 0;
+  const target = currentItem?.progress_target;
   const errorText = snapshot.last_error || deviceError || '';
 
   return (
     <>
       <div className="controls-progress-row">
-        {currentItem ? (
+        {currentItem && target != null && target > 0 ? (
           <ProgressBar
             label={`当前任务：${currentItem.task_name}`}
-            value={completedCount}
-            max={targetCount}
+            value={currentItem.completed}
+            max={target}
             hasValueLabel
-            formatValueLabel={(val, max) => `${val} / ${max} 次`}
+            formatValueLabel={() => `${currentItem.completed} / ${target} 次`}
           />
+        ) : currentItem ? (
+          <div className="console-muted">
+            当前任务：{currentItem.task_name}
+            {currentItem.completed > 0 && ` · 已完成 ${currentItem.completed} 次`}
+          </div>
         ) : (
-          <div className="console-muted" data-testid="controls-no-active-task">
-            当前没有正在执行的任务，点队列右上角「添加任务」即可开始。
+          <div className="controls-next-task" data-testid="controls-no-active-task">
+            <ListChecks size={16} aria-hidden="true" />
+            {nextItem ? <span>下一项 <strong>{nextItem.task_name}</strong></span> : <span>队列暂无待运行任务</span>}
           </div>
         )}
       </div>
@@ -97,7 +105,7 @@ export function CurrentTaskProgress({ snapshot, deviceError = '' }: CurrentTaskP
             status="error"
             container="card"
             collapsible={false}
-            title="运行遇到问题"
+            title="最近记录的故障"
             description={formatActionableError(errorText)}
           />
         </div>
@@ -109,6 +117,7 @@ export function CurrentTaskProgress({ snapshot, deviceError = '' }: CurrentTaskP
 export function ControlsBar({
   device,
   snapshot,
+  nextItem,
   busy = false,
   isPhone = false,
   onStart,
@@ -116,6 +125,7 @@ export function ControlsBar({
   onResume,
   onStop,
   onSkip,
+  onOpenLogs,
 }: ControlsBarProps) {
   const state = snapshot.state ?? device.worker?.state ?? 'idle';
   const meta = STATE_META[state] ?? STATE_META.idle;
@@ -123,7 +133,10 @@ export function ControlsBar({
   const canStop = !busy && !isIdle && state !== 'stopping';
   const canSkip = !busy && (state === 'running' || state === 'paused');
 
-  const primary = getPrimaryAction(state, busy, { onStart, onPause, onResume });
+  const noPending = nextItem === null || (nextItem === undefined && device.pending_count === 0);
+  const primary = getPrimaryAction(state, busy || (isIdle && (noPending || !device.enabled)), { onStart, onPause, onResume });
+  const currentTask = snapshot.current_item?.task_name ?? '';
+  const hasError = Boolean(snapshot.last_error || device.last_error);
 
   return (
     <Card
@@ -175,12 +188,25 @@ export function ControlsBar({
               onClick={onStop}
             />
           )}
+          {!isPhone && onOpenLogs && (currentTask || hasError) && (
+            <Button
+              label={currentTask ? '任务日志' : '查看异常'}
+              variant="ghost"
+              size="md"
+              icon={<ListFilter size={16} />}
+              onClick={() => onOpenLogs(currentTask, !currentTask)}
+            />
+          )}
           <MoreMenu
             label="更多控制"
             variant={isPhone ? 'secondary' : 'ghost'}
             size={isPhone ? 'lg' : 'md'}
             className={isPhone ? 'touch-target-btn' : undefined}
             items={[
+              ...(isPhone && onOpenLogs && (currentTask || hasError) ? [{
+                label: currentTask ? '任务日志' : '查看异常',
+                onClick: () => onOpenLogs(currentTask, !currentTask),
+              }] : []),
               ...(isPhone
                 ? [
                     {
@@ -203,7 +229,7 @@ export function ControlsBar({
       </div>
 
       {!isPhone && (
-        <CurrentTaskProgress snapshot={snapshot} deviceError={device.last_error} />
+        <CurrentTaskProgress snapshot={snapshot} deviceError={device.last_error} nextItem={nextItem} />
       )}
     </Card>
   );

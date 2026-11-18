@@ -1,25 +1,68 @@
 from dataclasses import replace
+from types import SimpleNamespace
 import pytest
-from maaplus import App, DONE, GuardResult, Tick, script
+from maaplus import App, DONE, GuardResult, TaskFailedError, Tick, script
 from maaplus.task import ExecutionContext
 from yys.settings import Settings
-from yys.steps import apply, offset
+from yys.steps import apply, apply_preset_souls, offset, Outcome, preset_label
 from yys.handlers.qiling import summon
 from yys.handlers.qiling import CaptureHook
-from yys.handlers.dungeon import Phase
+from yys.handlers.dungeon import challenge, fight, Phase
 from yys.guards import register_guards
 from yys.guards import team_dialog_guard
+from yys.ui import locator
 from .fakes import FakeDevice, Frame, evidence
+
+
+def test_dungeon_does_not_retry_a_challenge_closed_by_the_disconnect_dialog(fake_clock):
+    group, key = '秘闻副本', '秘闻挑战'
+    page = evidence((group, key))
+    reconnect = 'battle_reconnect_dialog'
+    dialog = evidence((reconnect, '战斗断线'), (reconnect, '战斗已结束'), (reconnect, '战斗已结束确认'))
+    device = FakeDevice([Frame('challenge', page, 'offline'), Frame('offline', dialog, 'returned'),
+                         Frame('returned', page)], 'challenge', fake_clock)
+    settings = Settings()
+    results = []
+
+    @script
+    def run(s):
+        results.append((yield from fight(s, settings.secret, page=lambda tick: tick.match(locator(group, key)),
+                                        start=lambda session: challenge(session, group, (key,)),
+                                        success=('通用达摩奖励',))))
+        return DONE
+
+    with App.from_runtime(device) as app:
+        register_guards(app, settings)
+        app.task('秘闻副本', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    result, = results
+    assert result.outcome is Outcome.NONE and result.entered and result.attempts == 1
+    assert '返回挑战页后未见结算' in result.reason
+    assert [name for name, _ in device.actions] == ['challenge', 'offline']
+
+
+def test_dungeon_records_battle_on_the_first_frame_with_the_automatic_hud(fake_clock):
+    frame = Frame('battle', evidence(('battle', '自动战斗_战斗界面鬼火8')))
+    device = FakeDevice([frame], frame.name, fake_clock)
+    context = ExecutionContext('契灵探查')
+    session = SimpleNamespace(tick=Tick(device, device.screenshot(), context))
+    loop = fight(session, Settings().qiling, page=lambda _: False, start=None, success=())
+    next(loop)
+    assert context.state['battle_phase'] == 'BATTLE'
+    assert not device.actions
 
 
 def test_preset_group_soul_confirm_team_deploy_sequence(fake_clock):
     panel = evidence(('预设阵容', '预设滑块'))
     frames = [Frame('entry', evidence(('预设阵容', '地鬼预设')), 'panel'),
               Frame('panel', panel, 'top'), Frame('top', panel, 'group'),
-              Frame('group', panel, 'confirm'),
-              Frame('confirm', evidence(('预设阵容', '更换确定')), 'applied'),
-              Frame('applied', panel, 'team'),
-              Frame('team', {**panel, **evidence(('预设阵容', '出战'))}, 'done'), Frame('done')]
+              Frame('group', panel, 'rows'), Frame('rows', panel, 'team'),
+              Frame('team', panel, 'confirm'),
+              Frame('confirm', evidence(('预设阵容', '更换确定'), ('preset_confirm', '更换预设御魂')), 'applying'),
+              Frame('applying', panel, 'confirm', after_captures=(3, 'applied')),
+              Frame('applied', panel, 'verified'),
+              Frame('verified', {**panel, **evidence(('预设阵容', '出战'), ('preset', '预设御魂已使用'))}, 'done'),
+              Frame('done', evidence(('preset', '预设出战成功')))]
     device = FakeDevice(frames, 'entry', fake_clock)
     results = []
     @script
@@ -30,8 +73,164 @@ def test_preset_group_soul_confirm_team_deploy_sequence(fake_clock):
         app.task('preset', run).submit()
         app.run(interval=0, raise_on_failure=True)
     assert results == [True]
-    assert [name for name, _ in device.actions] == ['entry','panel','top','group','confirm','applied','team']
+    assert [name for name, _ in device.actions] == [
+        'entry', 'panel', 'top', 'group', 'rows', 'team', 'confirm', 'applied', 'verified',
+    ]
     assert offset((417, 167, 515, 206), (934,192,25,26)) == (427,177,98,39)
+
+
+def test_preset_contract_confirmation_can_lead_directly_to_gear_confirmation(fake_clock):
+    panel = evidence(('preset', '预设滑块'))
+    contract = panel | evidence(('preset_confirm', '契灵替换'), ('preset_confirm', '契灵替换确定'))
+    gear = panel | evidence(('preset_confirm', '更换预设御魂'), ('preset_confirm', '更换确定'))
+    received = panel | evidence(('preset', '预设御魂已使用'))
+    device = FakeDevice([Frame('picker', panel, 'contract'), Frame('contract', contract, 'gear'),
+                         Frame('gear', gear, 'received'), Frame('received', received)], 'picker', fake_clock)
+
+    @script
+    def run(s):
+        yield from apply_preset_souls(s, (874, 163, 29, 29), '御魂/业原火')
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('换装', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert [name for name, _ in device.actions] == ['picker', 'contract', 'gear']
+
+
+def test_stale_preset_toast_does_not_count_for_the_next_team(fake_clock):
+    panel = evidence(('preset', '预设滑块'))
+    toast = panel | evidence(('preset', '预设御魂已使用'))
+    device = FakeDevice([Frame('old_toast', toast, after_captures=(3, 'picker')),
+                         Frame('picker', panel, 'new_toast'), Frame('new_toast', toast)], 'old_toast', fake_clock)
+
+    @script
+    def run(s):
+        yield from apply_preset_souls(s, (874, 163, 29, 29), '御魂/业原火')
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('换装', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert device.actions == [('picker', (874, 163, 29, 29))]
+
+
+def test_preset_reports_missing_saved_souls_without_deploying(fake_clock):
+    panel = evidence(('preset', '预设滑块'), ('preset', '出战'))
+    rejected = panel | evidence(('preset', '预设御魂未保存'))
+    device = FakeDevice([Frame('picker', panel, 'rejected'), Frame('rejected', rejected)], 'picker', fake_clock)
+
+    @script
+    def run(s):
+        yield from apply_preset_souls(s, (886, 282, 29, 29), '契灵/火灵')
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('换装', run).submit()
+        with pytest.raises(TaskFailedError, match='尚未保存全队式神的预设御魂'):
+            app.run(interval=0, raise_on_failure=True)
+    assert device.actions == [('picker', (886, 282, 29, 29))]
+
+
+@pytest.mark.parametrize(('names', 'target', 'index'), [
+    (('【探查】', '【镇墓兽】因幡锁3瑰锁1'), '镇墓兽', 1),
+    (('【镇墓兽】一队', '【镇墓兽】'), '镇墓兽', 1),
+    (('【镇墓兽】一队', '2【镇墓兽】二队'), '镇墓兽', None),
+    (('【地鬼】/【悬赏】',), '地鬼', None),
+    (('【地鬼】/【悬赏】',), '地鬼悬赏', 0),
+])
+def test_named_presets_allow_unique_annotations_and_preserve_composite_names(names, target, index):
+    boxes = tuple((10, 50 * i, 90, 25) for i in range(len(names)))
+    tick = SimpleNamespace(match=lambda _: SimpleNamespace(texts=names, boxes=boxes))
+    assert preset_label(tick, '结契预设队名', target) == (boxes[index] if index is not None else None)
+
+
+def test_hero_skill_logs_a_confirmed_upgrade_once_across_repeated_frames(fake_clock):
+    from yys.handlers.hero_skill import SkillHook
+
+    receipt = '【天下布武·刀降】已升至Lv.2'
+    marker = locator('hero_skill_challenge', '升级成功')
+    device = FakeDevice([Frame('returned', {id(marker): {'text': receipt}})], 'returned', fake_clock)
+    written = []
+    device.trace = SimpleNamespace(write=lambda event, **fields: written.append((event, fields['message'])))
+    context = ExecutionContext('英杰技能本')
+    hook = SkillHook('英杰技能本', Settings().hero_skill)
+    for _ in range(2):
+        frame = SimpleNamespace(tick=Tick(device, device.screenshot(), context))
+        assert list(hook.dialog(frame, Phase.RESULT)) == []
+    assert written == [('logic.step', f'英杰技能升级 · {receipt}')]
+    assert not device.actions
+
+
+@pytest.mark.parametrize('deployed', [True, False])
+def test_secret_preparation_verifies_the_deployed_row_before_releasing_the_drum(fake_clock, deployed):
+    from yys.handlers.secret import deploy_ready_preset
+
+    lamp = evidence(('preset', '备战预设灯笼'))
+    picker = evidence(('preset', '备战预设滑块'), ('preset', '备战预设出战'))
+    picker.update({
+        id(locator('preset', '备战预设组名')): {'box': (55, 329, 88, 36), 'text': '【秘闻】'},
+        id(locator('preset', '备战预设队名')): {'box': (269, 481, 202, 25), 'text': '【山兔】[待测试]'},
+        id(locator('preset', '备战选中小组边框')): (36, 326, 25, 25),
+        id(locator('preset', '备战选中队伍边框')): (181, 470, 18, 29),
+        id(locator('preset', '备战预设已出战')): (610, 234, 40, 37),
+    })
+    confirmation = dict(picker)
+    if deployed:
+        confirmation[id(locator('preset', '备战预设已出战'))] = (610, 475, 40, 37)
+    frames = [Frame('prep', lamp, 'picker'), Frame('picker', picker, 'back'),
+              Frame('back', lamp, 'verify'), Frame('verify', confirmation, 'ready'), Frame('ready', lamp)]
+    device = FakeDevice(frames, 'prep', fake_clock)
+
+    @script
+    def run(s):
+        yield from deploy_ready_preset(s, '秘闻/山兔待测试')
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('备战出战', run).submit()
+        if deployed:
+            app.run(interval=0, raise_on_failure=True)
+        else:
+            with pytest.raises(TaskFailedError, match='未确认秘闻备战'):
+                app.run(interval=0, raise_on_failure=True)
+    clicks = [name for name, _ in device.actions]
+    assert clicks == ['prep', 'picker', 'back'] + (['verify'] if deployed else [])
+
+
+@pytest.mark.parametrize(('acknowledged', 'ocr_team', 'configured'), [
+    (True, '6【觉醒】5s', '日常/觉醒5s'),
+    (False, '6【觉醒】5s', '日常/觉醒5s'),
+    (True, '3【地鬼】/【悬赏】', '日常/【地鬼】/【悬赏】'),
+])
+def test_named_preset_needs_positive_soul_confirmation_before_deploy(fake_clock, acknowledged, ocr_team, configured):
+    config = replace(Settings().digui, preset_enabled=True, preset=configured)
+    panel = evidence(('preset', '预设滑块'), ('preset', '出战'))
+    panel.update({
+        id(locator('preset', '预设组名')): {'box': (430, 168, 69, 30), 'text': '【日常】'},
+        id(locator('preset', '预设队名')): {'box': (595, 291, 95, 24), 'text': ocr_team},
+        id(locator('preset', '选中小组边框')): (411, 163, 22, 22),
+        id(locator('preset', '选中队伍边框')): (534, 283, 17, 26),
+        id(locator('preset', '御魂快捷更换')): (872, 293, 29, 29),
+    })
+    verified = {**panel, **evidence(('preset', '预设御魂已使用'))} if acknowledged else panel
+    device = FakeDevice([Frame('panel', panel, 'verify'), Frame('verify', verified, 'done'),
+                         Frame('done', evidence(('preset', '预设出战成功')))], 'panel', fake_clock)
+
+    @script
+    def run(s):
+        yield from apply(s, config.preset)
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('预设', run).submit()
+        if acknowledged:
+            app.run(interval=0, raise_on_failure=True)
+        else:
+            with pytest.raises(TaskFailedError, match='未出现确认或成功提示'):
+                app.run(interval=0, raise_on_failure=True)
+    assert [scene for scene, _ in device.actions] == (['panel', 'verify'] if acknowledged else ['panel'])
+    assert device.actions[0] == ('panel', (872, 293, 29, 29))
 
 
 @pytest.mark.parametrize('enabled', [False, True])
@@ -57,9 +256,11 @@ def test_qiling_summon_setting_and_no_purchase(fake_clock, enabled):
         assert dict(device.actions)['purchase'] == (925,211,215,271)
 
 
-def test_qiling_intermediate_compass_waits_15_seconds_clicks_once(fake_clock):
-    device = FakeDevice([Frame('compass', evidence(('契灵','中级罗盘_图色')), 'same'),
-                         Frame('same', evidence(('契灵','中级罗盘_图色')))], 'compass', fake_clock)
+def test_qiling_intermediate_compass_waits_then_draws_one_line_from_recommended_portrait(fake_clock):
+    line = evidence(('qiling_compass', '连线三名'), ('qiling_compass', '连线推荐'))
+    line[id(locator('qiling_compass', '连线推荐'))] = (860, 239, 44, 27)
+    device = FakeDevice([Frame('compass', evidence(('契灵', '中级罗盘_图色')), 'line'),
+                         Frame('line', line, 'same'), Frame('same', line)], 'compass', fake_clock)
     capture = CaptureHook(replace(Settings().qiling, intermediate_compass=True))
     @script
     def run(s):
@@ -71,8 +272,35 @@ def test_qiling_intermediate_compass_waits_15_seconds_clicks_once(fake_clock):
         app.task('capture', run).submit()
         app.run(interval=0, raise_on_failure=True)
     assert capture.intermediate_used
-    assert len(device.actions) == 1
+    assert device.actions == [('compass', (618, 430, 87, 90)),
+                              ('line', ((847, 292), (768, 535), (510, 535)))]
     assert device.captures >= 31
+
+
+def test_qiling_retries_available_intermediate_capture_once_per_confirmed_attempt(fake_clock):
+    line = evidence(('qiling_compass', '连线三名'))
+    failed = evidence(('qiling_challenge', '放弃结契'), ('qiling_compass', '再次结契'))
+    counter = id(locator('qiling_compass', '连续结契次数'))
+    attempt_one = {**failed, counter: {'box': (829, 557, 55, 23), 'text': '1/5次'}}
+    last_attempt = {**failed, counter: {'box': (829, 557, 55, 23), 'text': '5/5次'}}
+    frames = [Frame('line', line, 'retry'), Frame('retry', attempt_one, 'unanswered'),
+              Frame('unanswered', attempt_one, after_captures=(4, 'next_line')),
+              Frame('next_line', line, 'last_attempt'), Frame('last_attempt', last_attempt, 'exit'), Frame('exit')]
+    device = FakeDevice(frames, 'line', fake_clock)
+    capture = CaptureHook(replace(Settings().qiling, intermediate_compass=True))
+
+    @script
+    def run(s):
+        for _ in range(30):
+            yield from capture.run(s, Phase.BATTLE)
+            yield
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('capture', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert [frame for frame, _ in device.actions] == ['line', 'retry', 'next_line', 'last_attempt']
+    assert capture.capture_failed
 
 
 def test_qiling_compass_left_to_game_settings_by_default(fake_clock):

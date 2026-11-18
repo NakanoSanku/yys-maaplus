@@ -1,0 +1,71 @@
+{
+  "spirit-settling.png": {
+    "scene": null,
+    "review": "御灵战后返回挑战页，出现正在连接遮挡。此时保留进度并等待连接恢复。",
+    "locators": {
+      "监听游戏异常/正在连接": {
+        "hit": true
+      }
+    },
+    "crop": [
+      478,
+      296,
+      348,
+      128
+    ]
+  },
+  "spirit-battle-ended-offline.png": {
+    "scene": null,
+    "review": "暗白藏主第三层断线，游戏明确提示断线期间战斗已结束，同时显示单独的确认按钮。",
+    "crop": [
+      443,
+      256,
+      389,
+      203
+    ],
+    "locators": {
+      "battle_reconnect_dialog/战斗断线": {
+        "hit": true
+      },
+      "battle_reconnect_dialog/战斗已结束": {
+        "hit": true
+      },
+      "battle_reconnect_dialog/战斗已结束确认": {
+        "hit": true
+      }
+    }
+  },
+  "spirit-return-without-result-title.png": {
+    "scene": null,
+    "review": "关闭断线结束弹窗后直接回到挑战页。普通画面不能命中战斗结束提示或确认按钮。",
+    "crop": [
+      443,
+      256,
+      389,
+      110
+    ],
+    "locators": {
+      "battle_reconnect_dialog/战斗断线": {
+        "hit": false
+      },
+      "battle_reconnect_dialog/战斗已结束": {
+        "hit": false
+      }
+    }
+  },
+  "spirit-return-without-result-button.png": {
+    "scene": null,
+    "review": "关闭断线结束弹窗后直接回到挑战页。普通画面不能命中战斗结束提示或确认按钮。",
+    "crop": [
+      571,
+      389,
+      138,
+      70
+    ],
+    "locators": {
+      "battle_reconnect_dialog/战斗已结束确认": {
+        "hit": false
+      }
+    }
+  }
+}

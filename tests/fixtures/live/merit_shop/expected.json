@@ -1,0 +1,242 @@
+{
+  "shelf-top.png": {
+    "scene": null,
+    "crop": [
+      268,
+      0,
+      969,
+      620
+    ],
+    "review": "Visible shelf. Seven packs remain at 30 merit each, with 172 merit available. The shrine tab remains visible behind the shelf.",
+    "locators": {
+      "merit_shop/货架标题": {
+        "hit": true,
+        "box": [
+          519,
+          52,
+          190,
+          28
+        ]
+      },
+      "merit_shop/弹窗后货架标题": {
+        "hit": false
+      },
+      "shrine/功勋商店": {
+        "hit": true
+      },
+      "shrine/功勋商店卡片": {
+        "hit": false
+      },
+      "merit_shop/余额": {
+        "hit": true,
+        "text": "172"
+      },
+      "shop_purchase_dialog/功勋购买": {
+        "hit": false
+      }
+    }
+  },
+  "wind-bell.png": {
+    "scene": null,
+    "crop": [
+      268,
+      0,
+      969,
+      620
+    ],
+    "review": "Unrelated 风铃 dialog opened by another shrine tap. Quantity 10, price 40 and balance 172. OCR reads the final character as 鈴.",
+    "locators": {
+      "merit_shop/货架标题": {
+        "hit": false
+      },
+      "merit_shop/弹窗后货架标题": {
+        "hit": true,
+        "box": [
+          519,
+          52,
+          190,
+          28
+        ]
+      },
+      "merit_shop/购买标题": {
+        "hit": true,
+        "text": "风鈴"
+      },
+      "merit_shop/付款总价": {
+        "hit": true,
+        "text": "40"
+      },
+      "shop_purchase_dialog/功勋购买": {
+        "hit": true
+      },
+      "shrine/功勋商店卡片": {
+        "hit": false
+      },
+      "shrine/功勋商店": {
+        "hit": true
+      }
+    }
+  },
+  "gift-one.png": {
+    "scene": null,
+    "crop": [
+      445,
+      41,
+      628,
+      566
+    ],
+    "review": "功勋礼包 dialog, initial quantity 1 costs 30. Its art and vertical placement differ from the 风铃 dialog.",
+    "locators": {
+      "merit_shop/货架标题": {
+        "hit": false
+      },
+      "merit_shop/弹窗后货架标题": {
+        "hit": true
+      },
+      "merit_shop/购买标题": {
+        "hit": true,
+        "text": "功勋礼包"
+      },
+      "merit_shop/付款总价": {
+        "hit": true,
+        "text": "30"
+      },
+      "shop_purchase_dialog/功勋购买": {
+        "hit": true
+      }
+    }
+  },
+  "gift-five.png": {
+    "scene": null,
+    "crop": [
+      445,
+      41,
+      628,
+      566
+    ],
+    "review": "Same target after pressing all. The game limits quantity to 5 and the price is 150.",
+    "locators": {
+      "merit_shop/货架标题": {
+        "hit": false
+      },
+      "merit_shop/弹窗后货架标题": {
+        "hit": true
+      },
+      "merit_shop/购买标题": {
+        "hit": true,
+        "text": "功勋礼包"
+      },
+      "merit_shop/付款总价": {
+        "hit": true,
+        "text": "150"
+      },
+      "shop_purchase_dialog/功勋购买": {
+        "hit": true
+      }
+    }
+  },
+  "shelf-middle.png": {
+    "scene": null,
+    "crop": [
+      268,
+      0,
+      800,
+      616
+    ],
+    "review": "Middle shelf with 奉为达摩, 随机六星御魂, 神秘的符咒 and 御行碎片礼包.",
+    "locators": {
+      "merit_shop/货架标题": {
+        "hit": true
+      },
+      "merit_shop/弹窗后货架标题": {
+        "hit": false
+      },
+      "shop_purchase_dialog/功勋购买": {
+        "hit": false
+      },
+      "merit_shop/余额": {
+        "hit": true,
+        "text": "172"
+      }
+    }
+  },
+  "shelf-bottom.png": {
+    "scene": null,
+    "crop": [
+      268,
+      0,
+      800,
+      616
+    ],
+    "review": "Bottom shelf with 神秘的符咒, 御行碎片礼包 and a dimmed 皮肤券 requiring a level six guild.",
+    "locators": {
+      "merit_shop/货架标题": {
+        "hit": true
+      },
+      "merit_shop/弹窗后货架标题": {
+        "hit": false
+      },
+      "shop_purchase_dialog/功勋购买": {
+        "hit": false
+      },
+      "merit_shop/余额": {
+        "hit": true,
+        "text": "172"
+      }
+    }
+  },
+  "shrine.png": {
+    "scene": null,
+    "crop": [
+      637,
+      388,
+      240,
+      208
+    ],
+    "review": "Shrine after closing the shelf with the pink X. The 功勋商店 guild card is visible at the bottom.",
+    "locators": {
+      "shrine/功勋商店卡片": {
+        "hit": true,
+        "box": [
+          685,
+          470,
+          134,
+          79
+        ]
+      }
+    }
+  },
+  "shrine-tab.png": {
+    "scene": null,
+    "crop": [
+      1152,
+      346,
+      84,
+      136
+    ],
+    "review": "Shrine after closing the shelf with the pink X. The 功勋商店 guild card is visible at the bottom.",
+    "locators": {
+      "shrine/功勋商店": {
+        "hit": true
+      }
+    }
+  },
+  "shrine-header.png": {
+    "scene": null,
+    "crop": [
+      490,
+      43,
+      250,
+      45
+    ],
+    "review": "Shrine after closing the shelf with the pink X. The 功勋商店 guild card is visible at the bottom.",
+    "locators": {
+      "merit_shop/货架标题": {
+        "hit": false
+      },
+      "merit_shop/弹窗后货架标题": {
+        "hit": false
+      }
+    }
+  }
+}

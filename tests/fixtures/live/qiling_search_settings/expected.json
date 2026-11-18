@@ -1,0 +1,65 @@
+{
+  "settings-title.png": {
+    "scene": "CONTRACT_SEARCH_SETTINGS",
+    "review": "2026-11-18 MuMu。搜索设置浮层遮住地图。标题用于区分设置与可操作的探查地图。",
+    "locators": {
+      "qiling_search_settings/搜索设置标题": {
+        "hit": true,
+        "box": [
+          536,
+          125,
+          212,
+          59
+        ]
+      }
+    },
+    "crop": [
+      522,
+      116,
+      241,
+      78
+    ]
+  },
+  "settings-cancel.png": {
+    "scene": "CONTRACT_SEARCH_SETTINGS",
+    "review": "2026-11-18 MuMu。退出未保存的搜索设置使用左侧取消按钮。",
+    "locators": {
+      "qiling_search_settings/搜索设置取消": {
+        "hit": true,
+        "box": [
+          506,
+          446,
+          94,
+          40
+        ]
+      }
+    },
+    "crop": [
+      491,
+      438,
+      121,
+      58
+    ]
+  },
+  "search-priority-rules.png": {
+    "scene": "CONTRACT_SEARCH_SETTINGS",
+    "review": "2026-11-18 MuMu。优先搜索规则覆盖在设置之上，全选或全不选代表没有指定条件。",
+    "locators": {
+      "qiling_search_settings/搜索规则标题": {
+        "hit": true,
+        "box": [
+          234,
+          319,
+          93,
+          29
+        ]
+      }
+    },
+    "crop": [
+      220,
+      307,
+      123,
+      52
+    ]
+  }
+}

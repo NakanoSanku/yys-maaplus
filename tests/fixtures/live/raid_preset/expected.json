@@ -1,0 +1,110 @@
+{
+  "personal-selected-team.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. Personal board. The right-hand picker shows highlighted 日常 and slot 2 个突; gear and deploy are both visible.",
+    "locators": {
+      "preset/突破预设滑块": {
+        "hit": true,
+        "box": [
+          1150,
+          202,
+          25,
+          26
+        ]
+      },
+      "preset/突破预设组名": {
+        "hit": true,
+        "box": [
+          655,
+          187,
+          71,
+          33
+        ],
+        "text": "【日常】"
+      },
+      "preset/突破预设队名": {
+        "hit": true,
+        "box": [
+          800,
+          183,
+          92,
+          24
+        ],
+        "text": "2【个突】"
+      },
+      "preset/突破选中小组边框": {
+        "hit": true,
+        "box": [
+          639,
+          188,
+          25,
+          25
+        ]
+      },
+      "preset/突破选中队伍边框": {
+        "hit": true,
+        "box": [
+          760,
+          176,
+          17,
+          26
+        ]
+      },
+      "preset/突破御魂快捷更换": {
+        "hit": true,
+        "box": [
+          1098,
+          185,
+          29,
+          29
+        ]
+      },
+      "preset/出战": {
+        "hit": true,
+        "box": [
+          910,
+          511,
+          84,
+          29
+        ]
+      }
+    },
+    "crop": [
+      632,
+      174,
+      551,
+      379
+    ]
+  },
+  "guild-six-paths-group.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. Guild board before the group click. The seventh row 六道 is gold, and the third row 日常 is unselected.",
+    "crop": [633, 175, 118, 365],
+    "locators": {
+      "preset/突破选中小组边框": {"hit": true, "box": [638, 491, 25, 25]}
+    }
+  },
+  "guild-daily-group.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. Same guild picker after clicking 日常. The third row is now gold and the seventh row 六道 is unselected.",
+    "crop": [633, 175, 118, 365],
+    "locators": {
+      "preset/突破选中小组边框": {"hit": true, "box": [638, 289, 25, 25]}
+    }
+  },
+  "personal-picker-closed.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. The picker has just closed. The board margin is visible at the previous slider position.",
+    "locators": {
+      "preset/突破预设滑块": {
+        "hit": false
+      }
+    },
+    "crop": [
+      1145,
+      174,
+      39,
+      335
+    ]
+  }
+}

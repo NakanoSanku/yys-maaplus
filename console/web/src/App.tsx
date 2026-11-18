@@ -17,6 +17,7 @@ import type {
   Device,
   LogEntry,
   PresetItemSpec,
+  QueueEdit,
   QueueItem,
   QueuePreset,
   SchedulesState,
@@ -403,11 +404,16 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
           }
 
           case 'task_finished':
+            if (event.item.status === 'done' || event.item.status === 'failed') {
+              setDevices((prev) => prev.map((device) => device.id === event.device_id
+                ? { ...device, last_error: event.item.error }
+                : device));
+            }
             if (event.item.status === 'done') {
               notify(`${event.device_name}：「${event.item.task_name}」已完成`);
             } else if (event.item.status === 'failed') {
               notify(
-                `${event.device_name}：「${event.item.task_name}」失败：${formatActionableError(event.item.error, '请查看日志或记录详情')}`,
+                `${event.device_name}：「${event.item.task_name}」失败：${formatActionableError(event.item.error, '请查看任务日志')}`,
                 true,
               );
             }
@@ -581,7 +587,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     });
   };
 
-  const handleUpdateQueueItem = async (deviceId: string, itemId: string, patch: { task: string; times: number | null }) => {
+  const handleUpdateQueueItem = async (deviceId: string, itemId: string, patch: QueueEdit) => {
     setBusyDeviceId(deviceId);
     try {
       const res = await consoleApi.updateQueueItem(deviceId, itemId, patch);

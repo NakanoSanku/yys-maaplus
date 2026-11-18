@@ -2,9 +2,14 @@
 from yys.ui.screens.courtyard.skin_promotion import SkinPromotionUI
 from yys.ui.screens.spirit.spirit_challenge import SpiritChallengeUI
 from enum import Enum
-from maaplus import GraphNavigator
+from maaplus import GraphNavigator, NavigationState
+from .logic import scene_observed
 from .ui import GROUPS, any_hit, click, click_any, locator
 from .ui.screens.courtyard.skin_promotion import close_skin_promotion
+from .ui.screens.liudao.liudao_entry import ObservedLiudaoEntryUI
+from .ui.screens.liudao.six_paths_picker import SixPathsPickerUI
+from .ui.screens.liudao.six_paths_selection import ObservedSixPathsSelectionUI
+from .ui.screens.liudao_jue.jue_entry import ObservedJueEntryUI
 
 
 class Scene(Enum):
@@ -25,12 +30,17 @@ class Scene(Enum):
     EXPLORE_EXIT_CONFIRM = '确认退出探索'
     # TODO: remaining names are not registered without reviewed live markers.
     MAIL = '邮箱'
+    TOWN = '町中'
+    TOWN_MODE = '町中模式设置'
+    TOWN_GUIDE = '町中设置提示'
+    HYAKKI = '百鬼夜行入口'
     SHOP = '商店'
     WEEKLY_SHOP = '每周商店'
     COURTYARD_AGENCY = '庭院事务'
     BOUNTY = '悬赏封印'
     GUILD = '阴阳寮'
     BARRIER = '结界'
+    BARRIER_CARDS = '结界卡配置'
     FOSTER = '好友寄养'
     FOSTER_TIME = '寄养剩余时间'
     FOSTER_LIST = '寄养好友列表'
@@ -41,9 +51,11 @@ class Scene(Enum):
     GUILD_INFO = '寮信息'
     SHRINE = '神社'
     MERIT_SHOP = '功勋商店'
+    MERIT_SHOP_DIALOG = '功勋商品详情'
     BOUNTY_LOCATION = '悬赏发现地点'
     BOUNTY_FRAGMENT = '悬赏式神碎片挑战'
     GALLERY = '图鉴'
+    GALLERY_DETAIL = '首领图鉴详情'
     PAINTING = '首领绘卷'
     SHARE = '绘卷分享'
     FRIENDS = '好友'
@@ -53,9 +65,9 @@ class Scene(Enum):
     PRESET = '预设阵容'
     SOUL_CLEANUP = '清理御魂'
     SECRET = '秘闻副本'
-    LIUDAO = '月之海'  # 六道之门; entered by the task itself, not a graph scene
-    LIUDAO_JUE = '孔雀国'  # metadata only; task-owned screens, no generic graph classifier
-    SIX_PATHS = '六道'
+    LIUDAO = '月之海'
+    LIUDAO_JUE = '孔雀国'
+    SIX_PATHS = '六道之门'
     CONTRACT = '契灵'
     DARK_REALM = '狭间暗域'
     ACTIVITY = '活动'
@@ -67,6 +79,8 @@ class Scene(Enum):
     HERO_EXPERIENCE = '英杰经验挑战'
     HERO_SKILL = '英杰技能挑战'
     CONTRACT_SELECT = '契灵选择'
+    CONTRACT_SEARCH_SETTINGS = '契灵搜索设置'
+    CONTRACT_MAP_OVERLAY = '契灵地图弹窗'
     CONTRACT_SUMMON = '契灵召唤'
     CONTRACT_TEAM = '契灵队伍'
     TEAM_SELECT = '组队副本选择'
@@ -80,9 +94,47 @@ LANTERNS = ('初语谧景', '笔墨山河图色', '庭院灯笼', '狐栖归处'
             '暖春翠庭', '望月幽庭', '雪夜华庭', '枫色秋庭', '远洋航海', '织梦莲庭',
             '缘结之庭', '琼夜淬光', '云景庭院', '治武兵道', '茨球灯笼', '茨球氪金')
 
+SIX_PATHS_LOBBIES = {
+    Scene.LIUDAO: ObservedLiudaoEntryUI.月之海标题,
+    Scene.LIUDAO_JUE: ObservedJueEntryUI.孔雀国标题,
+}
+
+
+def six_paths_hub(tick):
+    return bool(tick.match(ObservedSixPathsSelectionUI.六道标题) or tick.match(SixPathsPickerUI.更替标题))
+
+
+def six_paths_lobby(tick, title):
+    # The same realm title also appears on the active island map.
+    return bool(tick.match(title) and tick.match(ObservedLiudaoEntryUI.六道玩法详情))
+
+
+def other_six_paths_lobby(tick, target):
+    return six_paths_hub(tick) or any(
+        six_paths_lobby(tick, marker) for scene, marker in SIX_PATHS_LOBBIES.items() if scene is not target
+    )
+
+
+def navigate_six_paths(tick, navigator, target):
+    """Route only from known public pages, allowing private encounters to resume in place."""
+    if navigator is None:
+        return False
+    scene = navigator.detect(tick)
+    return (scene is not None and scene is not target
+            and navigator.ensure(target, tick) is NavigationState.WAITING)
+
+
+class SceneNavigator(GraphNavigator[Scene]):
+    def detect(self, tick):
+        scene = super().detect(tick)
+        if scene is not None and scene is not tick.state.get('last_observed_scene'):
+            tick.state['last_observed_scene'] = scene
+            scene_observed(tick, scene.value)
+        return scene
+
 
 def create_navigator(settings):
-    navigator = GraphNavigator[Scene]()
+    navigator = SceneNavigator()
     from .routes import register_scenes, register_links
     register_scenes(navigator)
     from .routes import register_dungeon_scenes as dungeon_scenes, register_dungeon_links as dungeon_links

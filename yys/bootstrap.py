@@ -12,6 +12,7 @@ import subprocess
 import threading
 from contextlib import contextmanager, ExitStack
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from maa.controller import AdbController
 from maa.define import MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
@@ -21,8 +22,10 @@ from maa.toolkit import Toolkit
 from maaplus import App, ClickConfig, GuardResult, InteractionConfig, point, SwipeConfig, timing
 from maaplus.dev import TraceSession
 from .guards import register_guards
+from .narration import TaskTraceSession
 from .navigation import create_navigator
 from .recognition import register
+from .task_runtime import TaskRuntime
 
 
 # ── 拟人点击与滑动 ──────────────────────────────────────────────
@@ -76,7 +79,9 @@ def load_resource(path=RESOURCE):
     return resource
 
 
-def resolution_guard(tick):
+def resolution_guard(tick, *, observe=None):
+    if observe is not None:
+        observe(tick.image, tick.context.task_name)
     if tick.image.shape[:2] != (720, 1280):
         raise ValueError(f'资源需要 1280x720 横屏截图，当前 {tick.image.shape}')
     return GuardResult.IGNORE
@@ -229,26 +234,37 @@ def device_lease(identity=None):
 
 
 @contextmanager
-def create_app(settings, *, serial=None, debug_images='on_failure', trace=None):
+def create_app(settings, *, serial=None, debug_images='on_failure', trace=None, workspace_dir=None):
+    from .persistence import initialize_device_state, journal_scope
+
+    workspace = Path(workspace_dir or Path.cwd()).resolve()
     explicit = serial or settings.device.serial
     adb_path = shutil.which(settings.device.adb_path) or settings.device.adb_path
-    with ExitStack() as stack:
+    with ExitStack() as leases, ExitStack() as stack:
         if explicit:
             identity = resolve_device_identity(explicit, adb_path)
-            stack.enter_context(device_lease(identity))
+            leases.enter_context(device_lease(identity))
             app = stack.enter_context(
                 _create_app(settings, serial=serial, debug_images=debug_images, trace=trace)
             )
+            if identity == explicit:
+                # A TCP address may only expose its real identity after ADB connects.
+                connected_identity = resolve_device_identity(explicit, adb_path)
+                if connected_identity != identity:
+                    leases.enter_context(device_lease(connected_identity))
+                    identity = connected_identity
+            stack.enter_context(journal_scope(initialize_device_state(workspace, identity)))
             yield app
             return
-        stack.enter_context(device_lease())
+        leases.enter_context(device_lease())
         app, resolved_address, resolved_adb = _build_app(
             settings, serial=serial, debug_images=debug_images, trace=trace,
         )
         stack.enter_context(app)
         identity = resolve_device_identity(resolved_address, resolved_adb)
         if identity:
-            stack.enter_context(device_lease(identity))
+            leases.enter_context(device_lease(identity))
+        stack.enter_context(journal_scope(initialize_device_state(workspace, identity)))
         yield app
 
 
@@ -260,24 +276,33 @@ def _create_app(settings, *, serial=None, debug_images='on_failure', trace=None)
 
 
 def _build_app(settings, *, serial=None, debug_images='on_failure', trace=None):
+    from .failure_images import FailureFrames, create_task_debug
     owned_trace = trace is None
-    active_trace = trace or TraceSession(ROOT / '.maaplus/runs')
+    if owned_trace:
+        runs = ROOT / '.maaplus/runs'
+        trace = (TaskTraceSession(runs, emit=lambda **entry: None) if debug_images == 'on_failure'
+                 else TraceSession(runs))
     try:
         Toolkit.init_option(str(ROOT / '.maaplus/native'), {'save_on_error': True})
         controller, address, adb_path = connect_device(settings, serial=serial)
         settings = resolve_package(settings, address, adb_path)
-        app = App.from_maa(tasker=Tasker(), controller=controller, resource=load_resource(),
-                           navigator=create_navigator(settings), interaction=create_interaction(),
-                           # A debug PNG per recognition costs ~65 ms (measured 15 ms -> 80 ms per
-                           # match), turning a ~1 s tick into ~5 s; moving exploration monsters
-                           # need fast ticks. Ordinary runs buffer recognitions in memory and
-                           # render them only into failure reports.
-                           trace=active_trace, debug=active_trace.create_debug(
-                               max_images=200, save=debug_images))
-        app.guard('截图尺寸', resolution_guard, priority=2000, max_consecutive=1)
+        debug = create_task_debug(trace, debug_images)
+        tasker, resource = Tasker(), load_resource()
+        navigator, interaction = create_navigator(settings), create_interaction()
+        if isinstance(debug, FailureFrames) and isinstance(trace, TaskTraceSession) and not trace.verbose:
+            if not tasker.bind(resource, controller) or getattr(tasker, 'inited', True) is False:
+                raise RuntimeError('无法将资源和模拟器绑定到 MaaFramework')
+            runtime = TaskRuntime(tasker=tasker, controller=controller, resource=resource,
+                                  interaction=interaction, debug=debug, trace=trace)
+            app = App.from_runtime(runtime, navigator=navigator, trace=trace)
+        else:
+            app = App.from_maa(tasker=tasker, controller=controller, resource=resource,
+                               navigator=navigator, interaction=interaction, trace=trace, debug=debug)
+        check_resolution = partial(resolution_guard, observe=debug.observe) if isinstance(debug, FailureFrames) else resolution_guard
+        app.guard('截图尺寸', check_resolution, priority=2000, max_consecutive=1)
         register_guards(app, settings)
         return app, address, adb_path
     except BaseException:
         if owned_trace:
-            active_trace.close()
+            trace.close()
         raise

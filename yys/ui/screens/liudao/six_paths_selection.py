@@ -35,3 +35,13 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+FIXTURES = ('tests/fixtures/live/six_paths/expected.json',)
+
+
+class ObservedSixPathsSelectionUI(SixPathsSelectionUI):
+    六道标题 = JTemplateMatch(template=['live/six_paths_title.png'], roi=(86, 12, 154, 57), threshold=[0.88])
+    月之海 = JTemplateMatch(template=['live/six_paths_moon_banner.png'], roi=(340, 117, 48, 178), threshold=[0.86])
+    更替副本 = JTemplateMatch(template=['六道椒图/六道副本进入.png'], roi=(399, 210, 43, 85), threshold=[0.84])
+
+
+LOCATORS = ObservedSixPathsSelectionUI.locators()

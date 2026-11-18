@@ -10,7 +10,7 @@
 |---|---|---|
 | `六道觉.js` | ported+offline-only | `handlers/liudao_jue.py`。孔雀国开局/续跑、备战技能实读、三阶段岛序、轰雷优先奖励/力量二级菜单、神秘/绽放离开、混沌精英、宁息购买/刷新/召唤、首领首次+2次重试、极评分/低评分3次停止、放弃、双倍宝箱、万相赐福取消。共用椒图 Run/Round 基础状态、评分规则/提交、宝箱策略、准备/退出步骤。**插队寄养、卡住重启、平均耗时日志未移植**；金币OCR和技能缺失时停止，见下表。 |
 | `狭间暗域.js` | ported+offline-only | `handlers/dark_domain.py`（规则、状态和执行）。进攻阶段等待、战报/四区域/四种次序、6/4/2配额与备用区域、封印/已击破、前往/换区确认、阵容锁、挑战重试、分类型计时主动退出、蛇魔20槽/当前区域优先且自然结算、奖励上限取消、结算/返庭院。默认12次实际挑战预算；旧JSON自定义目标队列/配额不开放TOML覆盖。 |
-| `探查.js` | ported+offline-only | `round5/*`、`handlers/activities.py`：探索入口、契灵之境标题+探查按钮、预设、锁队、提醒、4次重试、失败停止、去重结算、返回探索。复用已存在的新版契灵标题资源。 |
+| `探查.js` | ported+offline-only | `round5/*`、`handlers/investigation.py`：探索入口、契灵之境标题+探查按钮、预设、锁队、提醒、4次重试、失败停止、去重结算、返回探索。复用已存在的新版契灵标题资源。 |
 | `斗技.js` | ported+offline-only | 匹配页标题+挑战、名仕/休战停止、晋升关闭、自动上阵、准备/自动战斗、可选血条标记；斗技专用结算胜负均计次；4次挑战重试。 |
 | `百鬼夜行.js` | ported+offline-only | 标题+进入、随机三选一鬼王、押中/开始、固定范围砸豆、无豆等结束、回入口计一轮；6次入口重试。没有邀请好友。 |
 | `超鬼王.js` | ported+offline-only | 召唤（开关保护）、挑战/准备、疲劳满停止、结算消失两帧后判击杀；仍有挑战则同一鬼王重打，重新出现召唤才计击杀。战斗场次与击杀数分别记录，不再设置额外进攻上限。 |
@@ -20,6 +20,8 @@
 | `黄金之河.js` | ported+offline-only，disabled by default | 源实际使用 `活动二.json`：跳过剧情/获得式神动画、主支线/遭遇/挑战、准备、结算、限购停止。manifest 注释行的 loader 实为 `活动1`，本轮按用户指定的 `黄金之河.js` 移植。**活动专用，可能已过期**。 |
 | `活动二阶段.js` | ported+offline-only，disabled by default | 源实际使用 `活动.json`：锁队/首领挑战意图、准备/结算/限购。缺失的首领键以现有挑战变体+明确活动标题处理；预设引用错误修复；清魂 not ported。**活动专用，可能已过期**。 |
 | `对弈竞猜.js` | **not ported (external network + betting; user decision)** | legacy manifest 已注释；读取外部 RSS 下注方向并下注。未注册、未实现任何网络获取或下注代码。迁移时已有的静态资源不代表玩法实现。 |
+
+2026-11-18 MuMu 实测补充了百鬼夜行经町中的双向导航、投豆控件和倒计时识别。 [实测记录](LIVE_TEST.md#2026-11-18-百鬼夜行与邮箱衔接)
 
 ### Round 5 默认值与风险开关
 
@@ -128,7 +130,7 @@ Qiling `auto_summon=true`、`intermediate_compass=true`、技能 `upgrade_skill=
 | `src/yys/秘闻副本.js:536–552` | 只在 竞速结算/通用达摩奖励 计数；未出现则不计数，继续点挑战，连续未计数 6 次停止 | 战斗中见到胜利结算（中间结算）后回到挑战页即按胜利计数；仍没有任何胜利画面才报错 | 2026-11-13 实机：秘闻首次通关只有胜利画面，随即回到挑战页，旧版会少计且重复挑战下一层。 |
 | `src/yys/契灵.js:38–69` | 平安京/逢魔之原 左右切图按钮识别当前地图，点目标位 | 新版契灵之境（2026-11-13 实机）：没有切图按钮，地域在「地域」面板切换；OCR 读目标头像下的「×N」，N>0 点目标进结契页，N=0 时「探查」（6 体力/场，胜利有概率发现）直到发现目标或战败；逢魔之原目标明确停止 | 游戏改版。已验证账号只解锁平安京，逢魔之原入口与「地域」面板切换 **not ported** |
 | `src/yys/契灵.js`（无对应） | 目标未出现时用鸣契石「全部召唤/鸣契召唤」 | 用探查代替召唤找目标，已取消额外探查次数上限；旧召唤分支保留（`auto_summon`） | 新玩法；探查消耗体力而不是鸣契石 |
-| `src/yys/契灵.js:655–700` | 低级罗盘停滞 15 秒后自动点中级罗盘，默认开 | `intermediate_compass` 默认 false：不点任何罗盘，式盘按游戏内「结契设置」；显式 true 恢复旧行为 | 用户 2026-11-13 决定 |
+| `src/yys/契灵.js:655–700` | 低级罗盘停滞 15 秒后自动点中级罗盘，默认开 | 式盘默认由游戏内「结契设置」决定。显式开启 `intermediate_compass` 后，等待 15 秒选中级式盘，完成三式神连线。单人模式按游戏显示的连续结契次数重试。 | 2026-11-18 MuMu 实测第三次连线成功，确认捕获后退出 |
 | `src/tasks/商店购买.js:107–123` | 点礼包屋最多 3 次、间隔 5 秒，找不到日常页签即失败 | 点一次礼包屋，之后只滑动右侧页签列表直到看到日常（受导航超时约束） | 2026-11-13 实机：活动页签把日常挤出可见区 |
 | `src/yys/一键每日.js:810–850` | 插画下载弹窗：勾选 30 天不再提示后点下载 | 全局守卫 `插画下载`：勾选一次后点取消，从不下载 | 用户 2026-11-13 决定 |
 | `src/yys/六道椒图.js`（主循环/插队寄养） | 阻塞式子函数循环；整轮结算后可插队寄养 | 每 tick 一步按旧优先级派发；新增 `stuck_timeout_ms`（5 分钟无动作停止）；不插队寄养（寄养仍是独立定时任务） | 框架模型；插队需跨任务恢复，未移植 |
@@ -149,7 +151,7 @@ Qiling `auto_summon=true`、`intermediate_compass=true`、技能 `upgrade_skill=
 
 | 文件 | 状态 / 职责 |
 |---|---|
-| `yys/settings.py`, `tasks.py`, `cli.py`, `diagnostics.py`, `daily.py`, `scroll.py` | ported+offline-only：严格设置/显式键、唯一注册表、命令计数、live预算/阶段证据、每日及绘卷队列 |
+| `yys/settings.py`, `tasks.py`, `cli.py`, `diagnostics.py`, `handlers/daily.py`, `handlers/scroll.py` | ported+offline-only：严格设置/显式键、唯一注册表、命令计数、live预算/阶段证据、每日及绘卷队列 |
 | `yys/navigation.py`, `routes.py` | ported+offline-only：所有新入口/退出图边、稳定观察、受配置保护的建房导航 |
 | `yys/guards.py`, `team_guards.py` | ported+offline-only：任务专属社会弹窗全局守卫，保留原世界守卫，御魂满停止 |
 | `yys/handlers/` 下的 `dungeon.py`、`digui.py`、`team.py`、`qiling.py` | ported+offline-only：处理器按阶段推进，各玩法复用单场战斗与结算逻辑 |
@@ -170,12 +172,12 @@ Qiling `auto_summon=true`、`intermediate_compass=true`、技能 `upgrade_skill=
 
 | 来源 / 子流程 | 最终状态 | 实现及未覆盖行为 |
 |---|---|---|
-| 一键每日 / getDailyRestartState / goNextDailyFlow | ported+offline-only | `daily.py` 普通 App handle 顺序队列、TOML 开关/顺序、逐项持久化结果、中国日期恢复；完成项不重复。中断的资源流程保守停止待核对，不能保证远端恰好执行一次。 |
-| 每日一签/签到 | ported+offline-only（子集）；独立入口 not ported | `handlers/claims.py` 精确 OCR 免费行与同行按钮；召唤/喂养/集体任务行被拒绝。没有可证明的独立签到入口和完整抽签交互；未见到目标行会跳过。 |
-| 领取邮箱 | ported+live-verified（无可领取分支）；领取链 ported+offline-only | `handlers/claims.py` 领取、确认、奖励、返回；从不已读或删除，不启用插画设置。新 mail close ROI 实机通过。 |
+| 一键每日 / getDailyRestartState / goNextDailyFlow | ported+offline-only | `handlers/daily.py` 普通 App handle 顺序队列、TOML 开关/顺序、逐项持久化结果、中国日期恢复；完成项不重复。中断的资源流程保守停止待核对，不能保证远端恰好执行一次。 |
+| 每日一签/签到 | ported+offline-only（子集）；独立入口 not ported | `handlers/signin.py` 复用免费行 OCR 免费行与同行按钮；召唤/喂养/集体任务行被拒绝。没有可证明的独立签到入口和完整抽签交互；未见到目标行会跳过。 |
+| 领取邮箱 | ported+live-verified（无可领取分支）；领取链 ported+offline-only | `handlers/mail.py` 领取、确认、奖励、返回；从不已读或删除，不启用插画设置。新 mail close ROI 实机通过。 |
 | 庭院事务 | 完整批量流程 not ported（已禁用）；已有奖励关闭 ported+live-verified | `handlers/agency.py` 检查/关闭现有摘要。旧 完成 标志不足以证明免费安全，事故后完全禁止一键完成；其他免费行待逐项识别，不能将事故中自动签到视作验收。 |
-| 庭院加成补给/永久勾玉卡 | ported+offline-only（免费行子集） | `FreeRowHandler` 独立任务；精确行名白名单，无 buff 切换。未识别时跳过。 |
-| 分享蓝票/截图分享 | ported+offline-only | `handlers/rewards.py` 图鉴→绘卷→游戏内微信二维码、关闭、奖励、返回；不发送给联系人。已显示截图分享由奖励脚本关闭。 |
+| 庭院加成补给/永久勾玉卡 | ported+offline-only（免费行子集） | `handlers/courtyard_bonus.py` 独立任务；精确行名白名单，无 buff 切换。未识别时跳过。 |
+| 分享蓝票/截图分享 | ported+offline-only | `handlers/share.py` 图鉴→绘卷→游戏内微信二维码、关闭、奖励、返回；不发送给联系人。已显示截图分享由奖励脚本关闭。 |
 | 羁绊提升 | ported+offline-only（已有弹窗） | 独立 `bond` 任务；只处理已有奖励弹窗。 |
 | 吉闻祝福 | not ported | 旧流程填写并提交文字；no-chat 边界下未实现发送逻辑，返回明确 skipped。 |
 | 插画/下载/启用 | 已有奖励弹窗 ported+offline-only；下载/启用 not ported | `illustration` 只处理已有截图分享/奖励，启用会改设置故不点击；下载与引导弹窗无新证据。 |
@@ -200,7 +202,7 @@ Qiling `auto_summon=true`、`intermediate_compass=true`、技能 `upgrade_skill=
 
 | Auto.js 来源 | 新模块与行为 |
 |---|---|
-| `个突新.js`、`个人突破.json` | `handlers/raid.py` 纯九格策略；`handlers/raid.py` 按格限定识别 ROI；`handlers/raid.py` 只执行选敌、战斗、结算、刷新。每目标普通失败三次跳过，重复结算不多计。 |
+| `个突新.js`、`个人突破.json` | `handlers/personal.py` 纯九格策略；`handlers/raid.py` 按格限定识别 ROI；`handlers/raid.py` 只执行选敌、战斗、结算、刷新。每目标普通失败三次跳过，重复结算不多计。 |
 | 个突刷新 / 保级 / 降级 | `state.py` 把五分钟刷新截止时间原子写入 `.maaplus/state/personal.json`，确认刷新前写入，进程中断最多造成保守多等；不写配置。策略 `auto/off/keep/drop`，默认 auto（同旧版「是否保级」默认开启）：每个棋盘用 jb55–jb60 模板计数，≥4 个同级才算，优先级 57/58→keep、56/55→普通、59/60→drop、都不足→普通；刷新或九胜自动换盘后重新识别（旧版只在手动刷新后重识别，此处有意放宽）。keep 剩第九格时先故意输四次，再正式攻击，正式失败六次刷新；drop 故意输九次后刷新。 |
 | `寮突.js` | 同一执行器复用战斗/结算；独立八格视口策略：失败立即跳过、扫描到已破则结束、全失败则滑动，最多四次滑动；没有个人刷新、保级或降级。 |
 | `进入突破界面.js` | GraphNavigator：Explore → 结界突破 → 个人 / 阴阳寮标签，两个突破页均可返回 Explore。旧代码中的阴阳寮是突破页标签；没有猜测庭院寮大厅捷径。 |
@@ -299,36 +301,36 @@ Fixture 原 140 PNG / 172.49 MiB 降为 30 张实际断言的标注 PNG / 16.80 
 
 | 旧文件 | 新模块 / 计划 |
 |---|---|
-| `src/yys/LBS现世.js` | ported+offline-only: round5/* + handlers/activities.py；边界见Round 5 Deviations |
-| `src/yys/一键每日.js` | ported+offline-only: yys/daily.py + handlers/*；普通 App 任务顺序队列、逐项结果、恢复；各子流程限制见 Round 3 表 |
-| `src/yys/一键绘卷.js` | ported+offline-only: scroll.py，复用探索/个突/寮突 App tasks；YOLO/自动贪吃鬼/被顶重放未移植 |
-| `src/yys/业原火.js` | ported+live-verified（有限路径）: yys/handlers/battle.py (sougenbi) |
-| `src/yys/个突新.js` | ported+live-verified（有限路径）: yys/handlers/raid.py + state.py |
+| `src/yys/LBS现世.js` | ported+offline-only: round5/* + handlers/lbs.py；边界见Round 5 Deviations |
+| `src/yys/一键每日.js` | ported+offline-only: yys/handlers/daily.py + handlers/*；普通 App 任务顺序队列、逐项结果、恢复；各子流程限制见 Round 3 表 |
+| `src/yys/一键绘卷.js` | ported+offline-only: handlers/scroll.py，复用探索/个突/寮突 App tasks；YOLO/自动贪吃鬼/被顶重放未移植 |
+| `src/yys/业原火.js` | ported+live-verified（有限路径）: yys/handlers/sougenbi.py |
+| `src/yys/个突新.js` | ported+live-verified（有限路径）: yys/handlers/personal.py + handlers/raid.py |
 | `src/yys/六道椒图.js` | ported+live-verified（5局「极」）：yys/liudao/* + handlers/liudao.py；未验证分支见LIVE_TEST |
 | `src/yys/六道觉.js` | ported+offline-only: handlers/liudao_jue.py + liudao/jue_{state,screens}.py + handlers/liudao_jue.py；实际金币/技能读数失败停止；寄养/卡住重启未移植 |
-| `src/yys/单人战斗.js` | ported+live-verified（有限路径）: yys/handlers/battle.py + yys/tasks.py (solo) |
+| `src/yys/单人战斗.js` | ported+live-verified（有限路径）: yys/handlers/solo.py |
 | `src/yys/地域鬼王.js` | ported+offline-only: handlers/digui.py + ui/digui.py；daily 默认启用，边界见 Deviations |
 | `src/yys/契灵.js` | ported+offline-only: handlers/qiling.py；单人/队长/队友、召唤、捕获；插队未移植 |
-| `src/yys/寮突.js` | ported+live-verified（有限路径）: yys/handlers/raid.py:guild + handlers/raid.py（独立八格视口） |
+| `src/yys/寮突.js` | ported+live-verified（有限路径）: yys/handlers/guild.py + handlers/raid.py（独立八格视口） |
 | `src/yys/对弈竞猜.js` | not ported (external network + betting; user decision) |
-| `src/yys/御灵.js` | ported+live-verified（有限路径）: yys/handlers/battle.py (spirit) |
-| `src/yys/探查.js` | ported+offline-only: round5/* + handlers/activities.py；边界见Round 5 Deviations |
+| `src/yys/御灵.js` | ported+live-verified（有限路径）: yys/handlers/spirit.py |
+| `src/yys/探查.js` | ported+offline-only: round5/* + handlers/investigation.py；边界见Round 5 Deviations |
 | `src/yys/探索新.js` | ported+live-verified（有限路径）: yys/handlers/exploration.py + exploration/* |
 | `src/yys/探索核心.js` | ported+live-verified（有限路径）: yys/exploration/{search,battle,chest,exit,entry}.py + handlers/exploration.py |
 | `src/yys/探索达摩.js` | not ported（YOLO/探索达摩明确排除） |
-| `src/yys/斗技.js` | ported+offline-only: round5/* + handlers/activities.py；边界见Round 5 Deviations |
-| `src/yys/活动.js` | ported+offline-only: round5/* + handlers/activities.py；边界见Round 5 Deviations |
+| `src/yys/斗技.js` | ported+offline-only: round5/* + handlers/duel.py；边界见Round 5 Deviations |
+| `src/yys/活动.js` | ported+offline-only: round5/* + handlers/monthly.py；边界见Round 5 Deviations |
 | `src/yys/活动二阶段.js` | ported+offline-only: round5/*；disabled by default，活动专用/可能过期，旧首领资源缺失 |
 | `src/yys/测试.js` | not ported（旧临时调试入口不迁移） |
 | `src/yys/狭间暗域.js` | ported+offline-only: handlers/dark_domain.py（规则、状态和执行）；默认12实际进攻预算，6/4/2配额和可选蛇魔 |
-| `src/yys/百鬼夜行.js` | ported+offline-only: round5/* + handlers/activities.py；边界见Round 5 Deviations |
-| `src/yys/秘闻副本.js` | ported+offline-only: handlers/dungeon.py；挑战、剧情、标记、预设、可选分享 |
+| `src/yys/百鬼夜行.js` | ported+offline-only: round5/* + handlers/hyakki.py；边界见Round 5 Deviations |
+| `src/yys/秘闻副本.js` | ported+offline-only: handlers/secret.py；挑战、剧情、标记、预设、可选分享 |
 | `src/yys/组队战斗.js` | ported+offline-only: handlers/team.py + routes.py + guards.py；清理御魂未移植 |
-| `src/yys/自动道馆.js` | ported+offline-only: round5/* + handlers/activities.py；边界见Round 5 Deviations |
-| `src/yys/英杰技能本.js` | ported+offline-only: handlers/dungeon.py；升级/重置默认开启；清理御魂未移植 |
-| `src/yys/英杰经验本.js` | ported+offline-only: handlers/dungeon.py；清理御魂、寄养插队未移植 |
-| `src/yys/觉醒副本.js` | ported+live-verified（有限路径）: yys/handlers/battle.py (awakening) |
-| `src/yys/超鬼王.js` | ported+offline-only: round5/* + handlers/activities.py；边界见Round 5 Deviations |
+| `src/yys/自动道馆.js` | ported+offline-only: round5/* + handlers/dojo.py；边界见Round 5 Deviations |
+| `src/yys/英杰技能本.js` | ported+offline-only: handlers/hero_skill.py；升级/重置默认开启；清理御魂未移植 |
+| `src/yys/英杰经验本.js` | ported+offline-only: handlers/hero_experience.py；清理御魂、寄养插队未移植 |
+| `src/yys/觉醒副本.js` | ported+live-verified（有限路径）: yys/handlers/awakening.py |
+| `src/yys/超鬼王.js` | ported+offline-only: round5/* + handlers/ultra.py；边界见Round 5 Deviations |
 | `src/yys/黄金之河.js` | ported+offline-only: round5/*；disabled by default，活动专用/可能过期 |
 | `src/tasks/从探索回庭院.js` | ported+live-verified（有限路径）: yys/navigation.py |
 | `src/tasks/准备.js` | ported+offline-only: yys/steps.py:prepare_step |
@@ -347,7 +349,7 @@ Fixture 原 140 PNG / 172.49 MiB 降为 30 张实际断言的标注 PNG / 16.80 
 | `src/tasks/探索添加狗粮.js` | ported+offline-only（核心 helper）: yys/handlers/exploration.py（默认关闭，仅离线测试） |
 | `src/tasks/探索贪吃鬼.js` | ported+offline-only（核心 helper）: yys/handlers/exploration.py（进食核心离线 helper；无自动入口/清仓触发） |
 | `src/tasks/检测在庭院.js` | ported+live-verified（有限路径）: yys/navigation.py（灯笼识别） |
-| `src/tasks/每周商店.js` | ported+offline-only: handlers/shop.py:WeeklyShopHandler；购买意图日志防重复；未实机打开弹窗 |
+| `src/tasks/每周商店.js` | ported+offline-only: handlers/weekly_shop.py:WeeklyShopHandler；购买意图日志防重复；未实机打开弹窗 |
 | `src/tasks/清理御魂.js` | not ported（本轮御魂满停止；自动清理不在三轮玩法范围内，需独立策略） |
 | `src/tasks/监听游戏异常.js` | ported+offline-only: yys/guards.py（去除通知推送） |
 | `src/tasks/结算.js` | ported+live-verified（有限路径）: yys/steps.py |
@@ -429,4 +431,4 @@ Fixture 原 140 PNG / 172.49 MiB 降为 30 张实际断言的标注 PNG / 16.80 
 | `src/utils/lanzou.js / versionCheck*` | not ported（版本检查、下载代码不迁移） |
 | `activation / licence（相关代码）` | not ported（激活/授权代码明确排除） |
 | `src/yolo/**` | not ported（YOLO 检测明确不在三轮范围） |
-| `notification/push（相关代码）` | not ported（通知推送明确排除） |
+| `notification/push（相关代码）` | 通过共享终态通知支持 WxPusher 与 pushplus。 [配置方式](CONSOLE.md#消息推送设置--消息推送) |

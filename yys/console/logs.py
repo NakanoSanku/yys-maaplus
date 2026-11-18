@@ -12,19 +12,14 @@ import threading
 from typing import Any
 import uuid
 
-from maaplus.dev import TraceSession
-
-from .narration import StepNarrator, decision_name
+from ..logic import FailureReports
+from ..narration import TaskTraceSession, diagnostic_record
 
 
 _LOG_CONTEXT = threading.local()
 _THREAD_ROUTES_LOCK = threading.Lock()
 _THREAD_ROUTES: dict[int, tuple[str, str, 'DeviceLogStore']] = {}
 _LOGGER_NAMES = ('maaplus', 'yys')
-# English bookkeeping from the framework; the step log says the same thing in plain words.
-_NARRATED_PREFIXES = ('task requested', 'task started', 'task completed', 'task tick failed',
-                      'task failed', 'failure report task=', 'scheduler started', 'scheduler stopped',
-                      'scheduler stop requested', 'task trigger due')
 
 
 def _safe_json_value(value: Any) -> Any:
@@ -174,7 +169,7 @@ class DeviceLogStore:
         task: str = '',
         search: str = '',
     ) -> list[dict[str, Any]]:
-        level_upper = level.strip().upper()
+        levels = {value for part in level.split(',') if (value := part.strip().upper())}
         task_filter = task.strip()
         needle = search.strip().lower()
         with self._lock:
@@ -183,7 +178,7 @@ class DeviceLogStore:
         for entry in buf:
             if entry['seq'] <= after_seq:
                 continue
-            if level_upper and entry['level'] != level_upper:
+            if levels and entry['level'] not in levels:
                 continue
             if task_filter and entry['task'] != task_filter:
                 continue
@@ -268,15 +263,16 @@ class _ThreadContextLogHandler(logging.Handler):
         if not device_id or store is None:
             return
         try:
-            if record.name.startswith('maaplus') and str(record.msg).startswith(_NARRATED_PREFIXES):
+            if not diagnostic_record(record):
                 return
-            if record.name == 'yys.logic':
-                return  # the same line arrives through the trace as 【逻辑】
             message = record.getMessage()
-            if record.exc_info and not record.exc_text:
-                message = f'{message}\n{logging.Formatter().formatException(record.exc_info)}'
-            elif record.exc_text:
-                message = f'{message}\n{record.exc_text}'
+            fields = {}
+            if record.exc_info and record.exc_info[1] is not None:
+                error = record.exc_info[1]
+                cause = f'{type(error).__name__}: {error}'
+                if cause not in message:
+                    message += f' · {cause}'
+                fields['traceback'] = record.exc_text or logging.Formatter().formatException(record.exc_info)
             store.append(
                 device_id,
                 level=record.levelname,
@@ -284,6 +280,7 @@ class _ThreadContextLogHandler(logging.Handler):
                 task=task_name,
                 message=message,
                 kind='log',
+                fields=fields,
             )
         except Exception:
             pass
@@ -298,29 +295,16 @@ def ensure_log_capture_installed() -> _ThreadContextLogHandler:
     global _INSTALLED_HANDLER
     with _HANDLER_LOCK:
         if _INSTALLED_HANDLER is None:
-            _INSTALLED_HANDLER = _ThreadContextLogHandler(level=logging.INFO)
+            _INSTALLED_HANDLER = _ThreadContextLogHandler(level=logging.WARNING)
         for name in _LOGGER_NAMES:
             target = logging.getLogger(name)
             if _INSTALLED_HANDLER not in target.handlers:
                 target.addHandler(_INSTALLED_HANDLER)
-            if target.level == logging.NOTSET or target.level > logging.INFO:
-                target.setLevel(logging.INFO)
         return _INSTALLED_HANDLER
 
 
-def _format_trace_message(event: str, fields: dict[str, Any]) -> str:
-    task_label = str(fields.get('task') or fields.get('name') or '')
-    detail = str(fields.get('reason') or fields.get('error') or fields.get('status') or '')
-    parts = [event]
-    if task_label:
-        parts.append(f'task={task_label}')
-    if detail:
-        parts.append(detail)
-    return ' '.join(parts)
-
-
-class ConsoleTraceSession(TraceSession):
-    """TraceSession subclass forwarding task.* and guard.* events to device streams."""
+class ConsoleTraceSession(TaskTraceSession):
+    """Forward the same entries written to disk to the device's live log."""
 
     def __init__(
         self,
@@ -328,39 +312,15 @@ class ConsoleTraceSession(TraceSession):
         *,
         device_id: str,
         log_store: DeviceLogStore,
-        broadcaster: EventBroadcaster,
         task_name: str = '',
     ) -> None:
-        super().__init__(root)
         self._device_id = device_id
         self._log_store = log_store
-        self._broadcaster = broadcaster
-        self._default_task = task_name
-        self._narrator = StepNarrator(self._step)
-
-    def write(self, event: str, **fields: Any) -> None:
-        super().write(event, **fields)
-        # The log pane shows steps (see narration.py); raw per-tick events stay in run.jsonl.
-        self._narrator.feed(event, fields)
-        if not (event.startswith('task.') or event.startswith('guard.')) or is_routine_trace(event, fields):
-            return
-        self._broadcaster.publish({
-            'type': 'trace',
-            'device_id': self._device_id,
-            'event': event,
-            'task': str(fields.get('task') or self._default_task or ''),
-            'fields': _safe_json_value(fields),
-        })
+        self.reports = FailureReports(self._step)
+        super().__init__(root, emit=self.reports, task_name=task_name)
 
     def _step(self, *, level: str, task: str, message: str, event: str, fields: dict[str, Any]) -> None:
         self._log_store.append(
-            self._device_id, level=level, logger_name='yys.step', task=task or self._default_task,
+            self._device_id, level=level, logger_name='yys.step', task=task,
             message=message, kind='step', event=event, fields=fields,
         )
-
-
-def is_routine_trace(event: str, fields: dict) -> bool:
-    """Per-tick bookkeeping that the live log pane should not show."""
-    if event == 'task.tick':
-        return True
-    return event == 'guard.checked' and decision_name(fields.get('decision')) == 'IGNORE'

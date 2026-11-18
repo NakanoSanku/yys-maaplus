@@ -1,0 +1,4 @@
+allowBuilds:
+  # These packages ship their build output. Both hooks print the setup hint.
+  '@astryxdesign/cli': false
+  '@astryxdesign/core': false

@@ -61,6 +61,31 @@ def test_specific_awakening_title_precedes_shared_spirit_challenge(runtime):
     assert create_navigator(Settings()).detect(tick) is Scene.AWAKENING
 
 
+def test_awakening_title_rejects_the_same_glyph_outside_the_title(runtime):
+    from dataclasses import replace
+    from maaplus import Tick
+    from yys.ui import locator
+
+    folder = Path('tests/fixtures/live/awakening_title')
+    marker = locator('觉醒副本', '觉醒挑战界面')
+    # Both crops start at (120, 0) in the emulator. Replay the real challenge and preparation first.
+    canvas = Image.new('RGB', (1280, 720))
+    with Image.open(folder / 'fire-kirin-10-challenge.png') as challenge:
+        canvas.paste(challenge, (120, 0))
+    tick = Tick(runtime, np.asarray(canvas)[:, :, ::-1].copy())
+    assert tick.match(marker).box == (248, 25, 35, 34)
+    glyph = canvas.crop((248, 25, 283, 59))
+    with Image.open(folder / 'fire-kirin-10-preparation.png') as preparation:
+        canvas.paste(preparation, (120, 0))
+    assert not Tick(runtime, np.asarray(canvas)[:, :, ::-1].copy()).match(marker)
+
+    # A controlled relocation of the real 料 glyph distinguishes the two search regions.
+    canvas.paste(glyph, (145, 25))
+    tick = Tick(runtime, np.asarray(canvas)[:, :, ::-1].copy())
+    assert tick.match(replace(marker, roi=(120, 0, 300, 90))).box == (145, 25, 35, 34)
+    assert not tick.match(marker)
+
+
 def test_sougenbi_title_rejects_shared_shikigami_icon(runtime):
     from maaplus import Tick
     from yys.navigation import Scene, create_navigator
@@ -75,12 +100,113 @@ def test_sougenbi_title_rejects_shared_shikigami_icon(runtime):
             assert create_navigator(Settings()).detect(tick) is expected
 
 
+@pytest.mark.parametrize(('path', 'sougenbi_page', 'badge'), [
+    ('sougenbi/20261112T151527_839954.png', True, False),  # 特权 tooltip covers the team badge
+    ('spirit/20261112T151707_094120.png', False, True),
+    ('awakening_cleanup/20261112T151952_268451.png', False, True),
+])
+def test_sougenbi_preset_requires_its_title_and_an_uncovered_badge(runtime, path, sougenbi_page, badge):
+    from dataclasses import replace
+    from maaplus import CONTINUE, Tick
+    from yys.handlers.battle import BattleRun, Phase
+    from yys.handlers.sougenbi import PRESET_ENTRY, SougenbiHandler
+    from yys.settings import Settings
+    from yys.tasks import find_task
+    from yys.ui import locator
+
+    with Image.open(Path('tests/fixtures/live', path)) as original:
+        tick = Tick(runtime, np.asarray(original.convert('RGB'))[:, :, ::-1].copy())
+    handler = SougenbiHandler(find_task('sougenbi'), replace(Settings().sougenbi, preset_enabled=True))
+    assert handler.spec.on_page(tick) is sougenbi_page
+    assert bool(tick.match(locator(*PRESET_ENTRY))) is badge
+    tick.state['battle'] = run = BattleRun(phase=Phase.PRESET)
+    assert handler(tick) is CONTINUE
+    assert 'preset_application' not in tick.state
+    assert run.phase is Phase.PRESET and not run.preset_applied
+    # Even a previous gear/deployment receipt must return to the originating page.
+    tick.state['preset_application'] = {'done': True}
+    assert handler(tick) is CONTINUE
+    assert run.preset_applied is sougenbi_page
+    assert run.phase is (Phase.LOCK if sougenbi_page else Phase.PRESET)
+
+
 def test_solo_supports_verified_awakening_challenge(runtime):
     from maaplus import Tick
     from yys.tasks import find_task
     path = Path('tests/fixtures/live/awakening_cleanup/20261112T151952_268451.png')
     image = np.asarray(Image.open(path).convert('RGB'))[:, :, ::-1].copy()
     assert find_task('solo').on_page(Tick(runtime, image))
+
+
+def test_sougenbi_preset_selection_uses_the_named_rows(runtime):
+    from maaplus import Tick
+    from yys.steps import preset_label, preset_row_marker
+
+    folder = Path('tests/fixtures/live/sougenbi_preset')
+    manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
+    for name in ('sougenbi-selected.png', 'other-team-selected.png', 'secret-group-selected.png'):
+        expectation = manifest[name]
+        with Image.open(folder / name) as picker:
+            frame = Image.new('RGB', (1280, 720))
+            frame.paste(picker, tuple(expectation['crop'][:2]))
+        tick = Tick(runtime, np.asarray(frame)[..., ::-1].copy())
+        if name != 'other-team-selected.png':
+            group_name = '秘闻' if name == 'secret-group-selected.png' else '御魂'
+            group = preset_label(tick, '预设组名', group_name)
+            assert group and preset_row_marker(tick, '选中小组边框', group)
+        if name != 'secret-group-selected.png':
+            team = preset_label(tick, '预设队名', '业原火')
+            assert team
+            assert bool(preset_row_marker(tick, '选中队伍边框', team)) == (name == 'sougenbi-selected.png')
+            assert preset_row_marker(tick, '御魂快捷更换', team) == (874, 163, 29, 29)
+
+
+def test_digui_counts_only_open_challenge_slots(runtime):
+    from maaplus import Tick
+    from yys.handlers.digui import daily_slots
+
+    folder = Path('tests/fixtures/live/digui_slots')
+    manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
+    cases = {'two-open.png': (2, True), 'after-shaolin.png': (1, True),
+             'after-danxia.png': (0, True), 'collapsed.png': None}
+    for name, expected in cases.items():
+        with Image.open(folder / name) as slots:
+            frame = Image.new('RGB', (1280, 720))
+            frame.paste(slots, tuple(manifest[name]['crop'][:2]))
+        tick = Tick(runtime, np.asarray(frame)[..., ::-1].copy())
+        assert daily_slots(tick) == expected, name
+
+
+def test_secret_matches_the_five_equipped_portraits_despite_different_order():
+    from yys.handlers.secret import portrait_crop, same_prepared_team
+
+    folder = Path('tests/fixtures/live/secret_preset')
+    manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
+    samples = []
+    for path in ('verified-deployed.png', 'equipped-roster.png'):
+        frame = Image.new('L', (1280, 720))
+        with Image.open(folder / path) as image:
+            frame.paste(image.convert('L'), tuple(manifest[path]['crop'][:2]))
+        samples.append(np.asarray(frame, dtype=np.float32))
+    preview, equipped = samples
+    portraits = tuple(portrait_crop(preview, x, 547, 60) for x in (315, 391, 467, 544, 621))
+    assert same_prepared_team(portraits, equipped)
+    assert not same_prepared_team((*portraits[:-1], portraits[0]), equipped)
+
+
+def test_investigation_preset_binds_the_team_name_to_the_same_row_as_its_soul_button(runtime):
+    from maaplus import Tick
+    from yys.steps import preset_label, preset_row_marker
+
+    path = Path('tests/fixtures/live/investigation/investigation-team-picker-7.png')
+    image = np.asarray(Image.open(path).convert('RGB'))[:, :, ::-1].copy()
+    tick = Tick(runtime, image)
+    group = preset_label(tick, '探查预设组名', '契灵')
+    team = preset_label(tick, '探查预设队名', '探查')
+    assert group and team
+    assert preset_row_marker(tick, '探查选中小组边框', group)
+    assert preset_row_marker(tick, '探查选中队伍边框', team)
+    assert preset_row_marker(tick, '探查御魂快捷更换', team) == (1058, 155, 29, 29)
 
 
 def test_spirit_selected_three_on_all_captured_screens(runtime):
@@ -98,6 +224,23 @@ def test_spirit_selected_three_on_all_captured_screens(runtime):
             assert create_navigator(Settings()).detect(tick) is Scene.SPIRIT, path
         if path.name == '20261112T151707_094120.png':
             assert not hit  # visibly selected floor one
+
+
+def test_guild_preset_click_changes_the_highlight_to_the_requested_group(runtime):
+    from maaplus import Tick
+    from yys.steps import preset_label, preset_row_marker
+
+    folder = Path('tests/fixtures/live/raid_preset')
+    manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
+    for name, selected in [('guild-six-paths-group.png', '六道'), ('guild-daily-group.png', '日常')]:
+        frame = Image.new('RGB', (1280, 720))
+        with Image.open(folder / name) as region:
+            frame.paste(region, tuple(manifest[name]['crop'][:2]))
+        tick = Tick(runtime, np.asarray(frame)[:, :, ::-1].copy())
+        for group in ('六道', '日常'):
+            label = preset_label(tick, '突破预设组名', group)
+            assert label, (name, group)
+            assert bool(preset_row_marker(tick, '突破选中小组边框', label)) == (group == selected)
 
 
 def test_reviewed_fixture_sets(runtime):
@@ -131,18 +274,159 @@ def test_reviewed_fixture_sets(runtime):
                     marker, expected = cropped_expectation(marker, expected, fixture.expected['crop'])
                 expected = dict(expected)
                 count = expected.pop('count', None)
+                text = expected.pop('text', None)
                 result = tick.match(marker)
+                if text is not None:
+                    assert result.text == text, (fixture.path, reference)
                 if count is not None:
                     # OCR noise on empty slots is expected; only the parsed count is asserted.
                     assert parse_qiling_count(result.text if result else '') == count, (fixture.path, reference)
                 assert_expected(result, expected, box_tolerance=2)
 
 
+def test_exploration_preset_matches_names_and_gear_in_the_same_row(runtime):
+    from maaplus import Tick
+    from yys.steps import preset_label, preset_row_marker
+
+    path = Path('tests/fixtures/live/exploration_preset/explore-daily-team.png')
+    manifest = json.loads((path.parent / 'expected.json').read_text(encoding='utf-8'))
+    x, y, _, _ = manifest[path.name]['crop']
+    canvas = Image.new('RGB', (1280, 720))
+    with Image.open(path) as region:
+        canvas.paste(region, (x, y))
+    tick = Tick(runtime, np.asarray(canvas)[:, :, ::-1].copy())
+    group = preset_label(tick, '探索预设组名', '日常')
+    assert group and preset_row_marker(tick, '探索选中小组边框', group)
+    selected = preset_label(tick, '探索预设队名', '探索')
+    next_team = preset_label(tick, '探索预设队名', '个突')
+    assert selected and next_team
+    assert preset_row_marker(tick, '探索选中队伍边框', selected)
+    assert not preset_row_marker(tick, '探索选中队伍边框', next_team)
+    assert preset_row_marker(tick, '探索御魂快捷更换', selected) == (827, 237, 29, 29)
+    assert preset_row_marker(tick, '探索御魂快捷更换', next_team) == (827, 334, 29, 29)
+
+
+def test_digui_resolves_full_team_name_and_distinguishes_popup_from_challenge(runtime):
+    from maaplus import Tick
+    from yys.handlers.digui import preset_challenge_page
+    from yys.steps import preset_label, preset_name, preset_row_marker
+    from yys.ui import locator
+    root = Path('tests/fixtures/live/digui_preset')
+    records = json.loads((root / 'expected.json').read_text(encoding='utf-8'))
+    canvas = Image.new('RGB', (1280, 720))
+
+    def overlay(name):
+        with Image.open(root / name) as crop:
+            canvas.paste(crop, tuple(records[name]['crop'][:2]))
+        return Tick(runtime, np.asarray(canvas)[:, :, ::-1].copy())
+
+    assert preset_challenge_page(overlay('challenge-entry.png'))
+    wanted = preset_name('【地鬼】/【悬赏】')
+    before = overlay('daily-before-team.png')
+    target = preset_label(before, '地鬼预设队名', wanted)
+    assert target and not preset_row_marker(before, '地鬼选中队伍边框', target)
+    tick = overlay('selected-team.png')
+    group = preset_label(tick, '地鬼预设组名', '日常')
+    target = preset_label(tick, '地鬼预设队名', wanted)
+    assert group and preset_row_marker(tick, '地鬼选中小组边框', group)
+    assert target and preset_row_marker(tick, '地鬼选中队伍边框', target) == (734, 340, 17, 26)
+    assert preset_row_marker(tick, '地鬼御魂快捷更换', target) == (1072, 350, 29, 29)
+    assert tick.match(locator('digui_challenge', '地鬼挑战按钮'))
+    assert not preset_challenge_page(tick)
+
+
+def test_merit_route_separates_the_shrine_shelf_and_purchase_overlay(runtime):
+    from types import SimpleNamespace
+    from maaplus import MatchResult, NavigationState, Tick
+    from yys.navigation import Scene, create_navigator
+    from yys.settings import Settings
+
+    folder = Path('tests/fixtures/live/merit_shop')
+    manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
+    nav = create_navigator(Settings())
+    actions = []
+
+    def record(area, **kwargs):
+        actions.append(tuple(area))
+        return True
+
+    def match(marker, pixels):
+        return MatchResult(runtime.match(marker, pixels).detail, record)
+
+    for name, scene, expected_actions in (
+        ('shrine', Scene.SHRINE, [(685, 470, 134, 79)]),
+        ('shelf-top', Scene.MERIT_SHOP, []),
+        ('wind-bell', Scene.MERIT_SHOP_DIALOG, [(237, 115, 20, 16)]),
+        ('gift-one', Scene.MERIT_SHOP_DIALOG, [(237, 115, 20, 16)]),
+        ('gift-five', Scene.MERIT_SHOP_DIALOG, [(237, 115, 20, 16)]),
+    ):
+        file = name + '.png'
+        canvas = Image.new('RGB', (1280, 720))
+        with Image.open(folder / file) as region:
+            canvas.paste(region, tuple(manifest[file]['crop'][:2]))
+        tick = Tick(SimpleNamespace(match=match, click_area=record), np.asarray(canvas)[:, :, ::-1].copy())
+        actions.clear()
+        assert nav.detect(tick) is scene, file
+        state = nav.ensure(Scene.MERIT_SHOP, tick)
+        assert state is (NavigationState.READY if scene is Scene.MERIT_SHOP else NavigationState.WAITING)
+        assert actions == expected_actions
+
+
+def test_merit_stock_prices_and_lock_labels_belong_to_the_same_card(runtime):
+    from maaplus import Tick
+    from yys.handlers.weekly_shop import dialog_quantity, merit_amount, merit_card, text_boxes
+    from yys.ui import locator
+
+    folder = Path('tests/fixtures/live/merit_shop')
+    manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
+
+    def observed(name):
+        canvas = Image.new('RGB', (1280, 720))
+        with Image.open(folder / name) as image:
+            canvas.paste(image, tuple(manifest[name]['crop'][:2]))
+        return Tick(runtime, np.asarray(canvas)[:, :, ::-1].copy())
+
+    for frame, products in (
+        ('shelf-top.png', [('功勋礼包', 7, 30, False), ('经验手札·中', 2, None, False)]),
+        ('shelf-middle.png', [('奉为达摩', 1, 110, False), ('随机六星御魂', 2, 200, False)]),
+        ('shelf-bottom.png', [('神秘的符咒', 2, 120, False), ('御行碎片礼包', 1, 200, False),
+                              ('皮肤券', None, 10, True)]),
+    ):
+        tick = observed(frame)
+        labels = list(text_boxes(tick.match(locator('merit_shop', '商品名称'))))
+        assert merit_amount(tick, '余额') == 172
+        for title, stock, price, locked in products:
+            card = merit_card(labels, title)
+            assert (card.stock, card.price, card.locked) == (stock, price, locked), title
+        if frame == 'shelf-top.png':
+            assert merit_card(labels, '御行碎片礼包') is None
+    for frame, quantity, total in [('gift-one.png', 1, 30), ('gift-five.png', 5, 150), ('wind-bell.png', 10, 40)]:
+        tick = observed(frame)
+        assert dialog_quantity(tick, tick.match(locator('每周商店', '全买'))) == quantity
+        assert merit_amount(tick, '付款总价') == total
+
+
+def test_shelf_limits_belong_to_the_recognized_product_cards(runtime):
+    from maaplus import Tick
+    from yys.handlers.weekly_shop import shelf_limit
+    from yys.ui import locator
+
+    path = Path('tests/fixtures/live/weekly_shop_stock/medal-shelf.png')
+    record = json.loads((path.parent / 'expected.json').read_text(encoding='utf-8'))[path.name]
+    canvas = Image.new('RGB', (1280, 720))
+    with Image.open(path) as shelf:
+        canvas.paste(shelf, tuple(record['crop'][:2]))
+    tick = Tick(runtime, np.asarray(canvas)[:, :, ::-1].copy())
+    expected = {'神秘符咒': 1, '御行达摩': 1, '随机六星御魂': 1, '式神挑战券': 10, '奉为达摩': 2, '100体力': 1}
+    for product, limit in expected.items():
+        assert shelf_limit(tick, tick.match(locator('每周商店', product)).box) == limit, product
+
+
 def test_matrix_stamp_placement_in_every_cell_native(runtime):
     from maaplus import Tick
     from yys.handlers.raid import Cell
-    from yys.handlers.raid import PERSONAL_AREAS
-    from yys.handlers.raid import GUILD_STATUS_AREAS
+    from yys.ui.screens.raid.personal_board import PERSONAL_AREAS
+    from yys.ui.screens.raid.guild_board import GuildCells, GUILD_STATUS_AREAS
     from yys.handlers.raid import read_cells
     for is_guild, areas in ((False, PERSONAL_AREAS), (True, GUILD_STATUS_AREAS)):
         for expected, filename in ((Cell.DEFEATED, '突破/已突破.png'), (Cell.FAILED, '突破/寮突/寮突失败.png')):
@@ -151,14 +435,57 @@ def test_matrix_stamp_placement_in_every_cell_native(runtime):
                 for x, y, width, height in areas:
                     canvas.paste(stamp, (x + 10, y + 10))
             pixels = np.asarray(canvas)[:, :, ::-1].copy()
-            assert read_cells(Tick(runtime, pixels), guild=is_guild) == (expected,) * len(areas)
+            tick = Tick(runtime, pixels)
+            if is_guild:
+                # The legacy matrix locators remain exported for the recognition workbench.
+                assert all(tick.match(getattr(GuildCells, f'{expected.value}_{index}')) for index in range(8))
+            else:
+                assert read_cells(tick) == (expected,) * len(areas)
+
+
+def test_scrolled_guild_boards_bind_stamps_and_clicks_to_full_cards(runtime):
+    from dataclasses import replace
+    from maaplus import Tick
+    from yys.handlers.guild import guild
+    from yys.handlers.raid import Action, Cell, read_guild_board
+    from yys.ui import locator
+
+    folder = Path('tests/fixtures/live/guild')
+    manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
+    mixed = (Cell.AVAILABLE,) * 3 + (Cell.DEFEATED,) * 3
+    for name, expected_cells in [('scrolled-mixed.png', mixed), ('scrolled-bottom.png', (Cell.DEFEATED,) * 6)]:
+        frame = Image.new('RGB', (1280, 720))
+        with Image.open(folder / name) as region:
+            frame.paste(region, tuple(manifest[name]['crop'][:2]))
+        tick = Tick(runtime, np.asarray(frame)[:, :, ::-1].copy())
+        cells, areas = read_guild_board(tick)
+        assert cells == expected_cells
+        decision = guild(cells)
+        if name == 'scrolled-mixed.png':
+            assert decision.action is Action.ATTACK and decision.target == 0
+            assert areas[0] == (514, 199, 190, 64)
+        else:
+            assert decision.action is Action.STOP and decision.target is None
+
+    # A real seal outside the list was accepted by the original full-frame locator.
+    # The scoped locator must still find it inside the board, and ignore it in the margin.
+    x, y, w, h = 678, 470, 56, 54
+    with Image.open(folder / 'scrolled-mixed.png') as region:
+        dx, dy = manifest['scrolled-mixed.png']['crop'][:2]
+        seal = region.crop((x-dx, y-dy, x-dx+w, y-dy+h))
+    frame = Image.new('RGB', (1280, 720))
+    frame.paste(seal, (220, 320))
+    tick = Tick(runtime, np.asarray(frame)[:, :, ::-1].copy())
+    marker = locator('寮突', '寮突_已突破')
+    assert tick.match(replace(marker, roi=(0, 0, 1280, 720))).box == (220, 320, w, h)
+    assert not tick.match(marker)
 
 
 def test_personal_board_levels_select_keep_strategy(runtime):
     from maaplus import Tick
-    from yys.handlers.raid import LEVEL_PRIORITY
+    from yys.handlers.personal import LEVEL_PRIORITY
     from yys.handlers.raid import Strategy
-    from yys.handlers.raid import level_strategy
+    from yys.handlers.personal import level_strategy
     from yys.ui import locator
     # Live board 2026-11-12: seven 57 级 and two 58 级 opponents.
     path = Path('tests/fixtures/live/personal/20261112T154418_080256.png')

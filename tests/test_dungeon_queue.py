@@ -4,8 +4,8 @@ from yys.settings import Settings, ScrollSettings, DailySettings
 from yys.navigation import create_navigator
 from yys.tasks import register_tasks
 from yys.guards import register_guards
-from yys.daily import ScrollQueue
-from yys.daily import DailyQueue
+from yys.handlers.scroll import ScrollQueue
+from yys.handlers.daily import DailyQueue
 from yys.persistence import Journal
 from yys.persistence import RefreshCooldown
 from .fakes import Frame, FakeDevice, evidence
@@ -60,18 +60,21 @@ def test_scroll_random_rest_runs_as_guarded_app_script(fake_clock):
 
 def test_daily_digui_no_slots_is_real_flow_and_journal_resume(fake_clock, monkeypatch, tmp_path):
     monkeypatch.setattr('yys.handlers.digui.challenge_hour',lambda: True)
-    home = evidence(('地域鬼王','筛选'), ('地域鬼王','今日挑战'))
-    frames = [Frame('home',home,'empty'), Frame('empty',home,after_captures=(12,'exit')),
-              Frame('exit',evidence(('地域鬼王','筛选'), ('地域鬼王','返回庭院')),'courtyard'),
-              Frame('courtyard',evidence(('庭院灯笼','加成')))]
+    home = evidence(('地域鬼王', '筛选'), ('地域鬼王', '今日挑战'))
+    full = home | evidence(('digui_filter', '今日挑战栏已展开'), ('digui_filter', '第三位需一万声望'),
+                           ('地域鬼王', '返回庭院'))
+    frames = [Frame('home', home, 'full'), Frame('full', full, 'courtyard'),
+              Frame('courtyard', evidence(('庭院灯笼', '加成')))]
     device = FakeDevice(frames,'home',fake_clock)
     settings = Settings()
     queue = DailyQueue(DailySettings(order=('digui',)),Journal('daily',tmp_path))
     with App.from_runtime(device,navigator=create_navigator(settings)) as app:
         tasks = register_tasks(app,settings)
         state = queue.run(app,tasks,interval=0,day='2026-11-13')
-        assert state['results']['digui']['status'] == 'completed'
-        assert state['results']['digui']['details']['completed'] == 0
+        outcome = state['results']['digui']
+        assert outcome['status'] == 'skipped'
+        assert outcome['reason'] == '今日可用挑战位已用完，第三个挑战位需 10000 声望'
+        assert outcome['details'] == {'completed': 0, 'target': 0, 'remaining': 0, 'attacks': 0}
         before = device.actions.copy()
         queue.run(app,tasks,interval=0,day='2026-11-13')
         assert device.actions == before

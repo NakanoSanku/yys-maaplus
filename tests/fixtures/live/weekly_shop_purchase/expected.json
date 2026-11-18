@@ -1,0 +1,157 @@
+{
+  "medals-single-amulet.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. Confirmed the displayed title 神秘的符咒, medal price, and quantity controls.",
+    "locators": {
+      "shop_purchase_dialog/商品标题": {
+        "hit": true,
+        "box": [
+          568,
+          192,
+          142,
+          37
+        ],
+        "text": "神秘的符咒"
+      },
+      "shop_purchase_dialog/全买": {
+        "hit": false
+      },
+      "shop_purchase_dialog/勋章购买": {
+        "hit": true,
+        "box": [
+          599,
+          509,
+          28,
+          27
+        ]
+      }
+    },
+    "crop": [
+      414,
+      147,
+      452,
+      430
+    ]
+  },
+  "medals-multiple-challenges.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. Confirmed the displayed title 式神挑战券, medal price, and quantity controls.",
+    "locators": {
+      "shop_purchase_dialog/商品标题": {
+        "hit": true,
+        "box": [
+          566,
+          160,
+          143,
+          38
+        ],
+        "text": "式神挑战券"
+      },
+      "shop_purchase_dialog/全买": {
+        "hit": true,
+        "box": [
+          765,
+          439,
+          40,
+          33
+        ]
+      },
+      "shop_purchase_dialog/勋章购买": {
+        "hit": true,
+        "box": [
+          607,
+          539,
+          28,
+          27
+        ]
+      },
+      "shop_purchase_dialog/购买数量": {
+        "hit": true,
+        "box": [
+          594,
+          444,
+          12,
+          22
+        ],
+        "text": "1"
+      }
+    },
+    "crop": [
+      414,
+      147,
+      452,
+      430
+    ]
+  },
+  "medals-six-star-soul-receipt.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18, 132514_556628. The gold 购买成功 title and the soul name 出世螺 are visible on a darkened medal shelf after purchasing 随机六星御魂. The title persists in consecutive captures and disappears when the shelf returns.",
+    "locators": {
+      "reward_dialog/购买成功": {
+        "hit": true,
+        "box": [
+          731,
+          44,
+          45,
+          39
+        ]
+      }
+    },
+    "crop": [
+      493,
+      42,
+      307,
+      153
+    ]
+  },
+  "medals-daruma-quantity-two.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. After pressing 全买, the 奉为达摩 purchase dialog shows quantity 2 and a total price of 200 medals.",
+    "locators": {
+      "shop_purchase_dialog/商品标题": {
+        "hit": true,
+        "box": [
+          583,
+          150,
+          110,
+          20
+        ],
+        "text": "奉为达摩"
+      },
+      "shop_purchase_dialog/全买": {
+        "hit": true,
+        "box": [
+          765,
+          466,
+          40,
+          33
+        ]
+      },
+      "shop_purchase_dialog/购买数量": {
+        "hit": true,
+        "box": [
+          588,
+          468,
+          25,
+          30
+        ],
+        "text": "2"
+      },
+      "shop_purchase_dialog/勋章购买": {
+        "hit": true,
+        "box": [
+          599,
+          566,
+          28,
+          27
+        ]
+      }
+    },
+    "crop": [
+      480,
+      140,
+      350,
+      470
+    ]
+  }
+}

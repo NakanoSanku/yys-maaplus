@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ResponsiveConfirm } from '../components/ResponsiveConfirm';
+import { BarrierCardPriorityField, cardTypesFromOptions } from '../components/BarrierCardPriorityField';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -14,6 +15,7 @@ import { formatActionableError } from '../utils/labels';
 
 export interface ConfigEditorViewProps {
   devices: Device[];
+  barrierCardTypes?: string[];
   canAdmin?: boolean;
   onNotify: (msg: string, isError?: boolean) => void;
 }
@@ -64,6 +66,7 @@ const BATTLE_SECTIONS = [
 
 export function ConfigEditorView({
   devices,
+  barrierCardTypes,
   canAdmin = true,
   onNotify,
 }: ConfigEditorViewProps) {
@@ -317,6 +320,17 @@ export function ConfigEditorView({
               </div>
             </div>
           </Card>
+
+          {Boolean(barrierCardTypes?.length) && (
+            <Card padding={4}>
+              <div className="console-col" style={{ gap: 12 }}>
+                <strong>放置结界卡</strong>
+                <BarrierCardPriorityField types={barrierCardTypes} allowDefault={false} disabled={!canAdmin}
+                  value={cardTypesFromOptions(draft.barrier_card)}
+                  onChange={(value) => setField('barrier_card', 'card_types', value)} />
+              </div>
+            </Card>
+          )}
 
           <Card padding={4}>
             <div className="console-col" style={{ gap: 12 }}>

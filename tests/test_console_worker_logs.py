@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 import threading
@@ -15,8 +16,12 @@ import pytest
 from yys import bootstrap
 from yys.console import worker as worker_mod
 from yys.console.logs import ConsoleTraceSession, DeviceLogStore, EventBroadcaster, log_context
-from yys.console.models import write_json
+from yys.console.models import QueueItem, write_json
 from yys.console.service import ConsoleService
+from yys.handlers.dark_domain import Run as DomainRun, Target
+from yys.handlers.digui import DiguiRun
+from yys.handlers.raid import RaidRun
+from yys.progress import task_counts
 
 
 class _FakeRuntime:
@@ -49,6 +54,25 @@ def _wait_until(predicate, timeout=5.0):
     return False
 
 
+@pytest.mark.parametrize(('run', 'expected'), [
+    (RaidRun(completed=2, target=7), (2, 9)),
+    (DomainRun(completed=2, targets=[Target(None, '精英')]), (2, None)),
+    (DiguiRun(completed=1, remaining=1, progress_target=2), (1, 2)),
+])
+def test_console_task_counts_follow_the_confirmed_run(run, expected):
+    handler = SimpleNamespace(completed=0, settings=SimpleNamespace(times=9), last_run=run)
+    assert task_counts(handler) == expected
+
+
+def test_old_queue_rows_recover_only_recorded_targets_and_reset_on_replay():
+    raw = dict(id='item', task='digui', times=9, completed=2, status='done')
+    assert QueueItem.from_dict(raw).progress_target is None
+    item = QueueItem.from_dict({**raw, 'result': {'details': {'target': 2}}})
+    assert item.progress_target == 2
+    ConsoleService._reset_queue_item(item)
+    assert (item.completed, item.progress_target, item.times) == (0, None, 9)
+
+
 def test_worker_pausing_paused_stop_skip_and_screenshot_sync(tmp_path, monkeypatch):
     monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
     (tmp_path / 'config.toml').write_text(
@@ -70,16 +94,17 @@ def test_worker_pausing_paused_stop_skip_and_screenshot_sync(tmp_path, monkeypat
         result_map = {}
 
         def make_pair(key, total_ticks):
-            handler = SimpleNamespace(completed=0, result=None)
+            run = SimpleNamespace(completed=0, target=7, progress_target=total_ticks)
+            handler = SimpleNamespace(completed=0, last_run=run, result=None)
             handlers[key] = handler
 
             def on_tick(tick):
-                yys_logger.info('running tick for %s step=%s', key, handler.completed + 1)
-                if key == 'solo' and handler.completed == 0:
+                yys_logger.info('running tick for %s step=%s', key, run.completed + 1)
+                if key == 'solo' and run.completed == 0:
                     entered_tick.set()
                     release_tick.wait(timeout=3.0)
-                handler.completed += 1
-                if handler.completed >= total_ticks:
+                run.completed += 1
+                if run.completed >= total_ticks:
                     return TaskResult.DONE
                 return TaskResult.CONTINUE
 
@@ -106,7 +131,7 @@ def test_worker_pausing_paused_stop_skip_and_screenshot_sync(tmp_path, monkeypat
             'serial': '127.0.0.1:16384',
             'identity': 'ID_1',
         })
-        svc.enqueue(dev['id'], task='solo', times=2)
+        svc.enqueue(dev['id'], task='solo', times=3)
         svc.enqueue(dev['id'], task='awakening', times=2)
 
         svc.start_device(dev['id'])
@@ -126,6 +151,8 @@ def test_worker_pausing_paused_stop_skip_and_screenshot_sync(tmp_path, monkeypat
         # Release the tick: worker settles cleanly into `paused`
         release_tick.set()
         assert _wait_until(lambda: svc.pool.get(dev['id']).status_snapshot()['state'] == 'paused')
+        current = svc.pool.get(dev['id']).status_snapshot()['current_item']
+        assert (current['completed'], current['progress_target'], current['times']) == (1, 2, 3)
 
         # Between ticks while paused: screenshot must capture cleanly via existing controller
         cap = svc.capture_screenshot(dev['id'])
@@ -139,12 +166,13 @@ def test_worker_pausing_paused_stop_skip_and_screenshot_sync(tmp_path, monkeypat
         assert _wait_until(lambda: svc.pool.get(dev['id']).status_snapshot()['state'] == 'idle')
         queue = {q['task']: q for q in svc.get_queue(dev['id'])}
         assert queue['solo']['status'] == 'done'
-        assert queue['solo']['completed'] == 2
+        assert (queue['solo']['completed'], queue['solo']['progress_target']) == (2, 2)
         assert queue['awakening']['status'] == 'done'
 
         # Verify logs were captured for dev1 with task name
         logs = svc.query_logs(dev['id'], limit=100)
-        assert any('running tick for solo' in entry['message'] for entry in logs)
+        assert not any('running tick for solo' in entry['message'] for entry in logs)
+        assert any(entry['event'] == 'task.done' for entry in logs)
     finally:
         release_tick.set()
         svc.close()
@@ -167,7 +195,7 @@ def test_worker_stop_leaves_pending_and_skip_advances(tmp_path, monkeypatch):
         def solo_tick(tick):
             solo_entered.set()
             release_solo.wait(timeout=2.0)
-            return TaskResult.CONTINUE
+            raise RuntimeError('native recognition interrupted')
 
         def spirit_tick(tick):
             return TaskResult.DONE
@@ -199,6 +227,9 @@ def test_worker_stop_leaves_pending_and_skip_advances(tmp_path, monkeypatch):
         assert _wait_until(lambda: svc.pool.get('d1').status_snapshot()['state'] == 'idle')
         items = {q['id']: q for q in svc.get_queue('d1')}
         assert items[q1['id']]['status'] == 'skipped'
+        assert items[q1['id']]['error'] == 'skipped by user'
+        history = next(h for h in svc.list_history(device_id='d1') if h['task'] == 'solo')
+        assert (history['outcome'], history['reason']) == ('skipped', 'skipped by user')
         assert items[q2['id']]['status'] == 'done'
 
         # Test stop: stopping active task leaves remaining pending items intact
@@ -215,6 +246,25 @@ def test_worker_stop_leaves_pending_and_skip_advances(tmp_path, monkeypatch):
         items2 = {q['id']: q for q in svc.get_queue('d1')}
         assert items2[q3['id']]['status'] == 'cancelled'
         assert items2[q4['id']]['status'] == 'pending'
+        for row, event in ((items[q1['id']], 'task.skipped'), (items2[q3['id']], 'task.cancelled')):
+            run = tmp_path / '.maaplus/runs' / row['run_id']
+            records = [json.loads(line) for line in (run / 'run.jsonl').read_text(encoding='utf-8').splitlines()]
+            assert [r['event'] for r in records if r['event'] in ('task.failed', 'task.cancelled', 'task.skipped')] == [event]
+            assert not list((run / 'failures').glob('*/summary.md'))
+
+        failure = svc.enqueue('d1', task='solo', times=5)
+        svc.start_device('d1')
+        assert _wait_until(lambda: svc.pool.get('d1').status_snapshot()['state'] == 'idle')
+        assert 'native recognition interrupted' in svc.list_devices()[0]['last_error']
+
+        svc.enqueue('d1', task='spirit', times=1)
+        svc.start_device('d1')
+        assert _wait_until(lambda: svc.pool.get('d1').status_snapshot()['state'] == 'idle')
+        device = svc.list_devices()[0]
+        assert device['last_error'] == device['worker']['last_error'] == ''
+        failed = next(row for row in svc.get_queue('d1') if row['id'] == failure['id'])
+        assert failed['status'] == 'failed'
+        assert Path(failed['report_path']).is_file()
     finally:
         release_solo.set()
         svc.close()
@@ -227,7 +277,6 @@ def test_log_ring_buffer_isolation_trace_forwarding_and_nonblocking_ws(tmp_path)
         tmp_path / '.maaplus/runs',
         device_id='dev-a',
         log_store=store,
-        broadcaster=broadcaster,
         task_name='单人御魂',
     )
     try:
@@ -245,7 +294,7 @@ def test_log_ring_buffer_isolation_trace_forwarding_and_nonblocking_ws(tmp_path)
         trace.write('guard.handled', task='单人御魂', guard='悬赏协作')
         trace.write('other.internal', foo='ignored')
         latest = store.query('dev-a', limit=10)
-        assert any(e['event'] == 'task.started' and e['message'] == '开始任务「单人御魂」' for e in latest)
+        assert any(e['event'] == 'task.started' and e['message'] == '开始任务' for e in latest)
         assert any(e['event'] == 'guard.handled' and '悬赏协作' in e['message'] for e in latest)
         assert not any(e['event'] == 'other.internal' for e in latest)
 
@@ -280,7 +329,7 @@ def test_concurrent_multi_device_workers_and_safe_mode(tmp_path, monkeypatch):
 
     def fake_register_tasks(app, settings, overrides=None):
         def solo_tick(tick):
-            yys_logger.info('multi tick on %s', settings.device.serial)
+            yys_logger.warning('device warning on %s', settings.device.serial)
             if overrides['solo']['times'] == 1:
                 both_running.wait()
             else:
@@ -334,13 +383,3 @@ def test_concurrent_multi_device_workers_and_safe_mode(tmp_path, monkeypatch):
         assert observed == ['solo']
     finally:
         svc.close()
-
-
-def test_routine_per_tick_trace_events_do_not_reach_the_live_log():
-    # Live 2026-11-14: 412 lines for a one-minute task, almost all guard.checked IGNORE.
-    from yys.console.logs import is_routine_trace
-    assert is_routine_trace('task.tick', {'task': 'x'})
-    assert is_routine_trace('guard.checked', {'guard': 'g', 'decision': 'IGNORE'})
-    assert not is_routine_trace('guard.checked', {'guard': 'g', 'decision': 'HANDLED'})
-    assert not is_routine_trace('task.started', {'task': 'x'})
-    assert not is_routine_trace('task.failed', {'task': 'x'})

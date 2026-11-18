@@ -10,8 +10,9 @@ import { GuideSettingsTab } from './GuideSettingsTab';
 
 const LazyLanAccessTab = lazy(() => import('./LanAccessTab'));
 const LazyStorageTab = lazy(() => import('./StorageTab'));
+const LazyNotificationsTab = lazy(() => import('./NotificationsTab'));
 
-export type SettingsTabKey = 'devices' | 'config' | 'guide' | 'lan' | 'storage' | 'about';
+export type SettingsTabKey = 'devices' | 'config' | 'guide' | 'notifications' | 'lan' | 'storage' | 'about';
 
 export interface SettingsViewProps {
   initialTab?: SettingsTabKey;
@@ -48,8 +49,10 @@ export function SettingsView({
   onResetTips,
   onNotify,
 }: SettingsViewProps) {
-  const resolvedInitial: SettingsTabKey =
-    remote && initialTab === 'lan' ? 'devices' : initialTab;
+  const canConfigureNotifications = canAdmin && !remote;
+  const tabUnavailable = (remote && initialTab === 'lan')
+    || (!canConfigureNotifications && initialTab === 'notifications');
+  const resolvedInitial = tabUnavailable ? 'devices' : initialTab;
   const [tab, setTab] = useState<SettingsTabKey>(resolvedInitial);
 
   return (
@@ -57,7 +60,6 @@ export function SettingsView({
       <div className="console-section-header">
         <div>
           <h2 className="console-title">设置</h2>
-          <p className="console-subtitle">管理模拟器设备、运行参数、常用卡片与新手引导</p>
         </div>
       </div>
 
@@ -69,6 +71,7 @@ export function SettingsView({
       >
         <Tab value="devices" label="设备" />
         <Tab value="config" label="配置" />
+        {canConfigureNotifications && <Tab value="notifications" label="消息推送" />}
         <Tab value="guide" label="引导与提示" />
         {!remote && <Tab value="lan" label="手机访问" />}
         <Tab value="storage" label="存储" />
@@ -86,7 +89,8 @@ export function SettingsView({
       )}
 
       {tab === 'config' && (
-        <ConfigEditorView devices={devices} canAdmin={canAdmin} onNotify={onNotify} />
+        <ConfigEditorView devices={devices} canAdmin={canAdmin} onNotify={onNotify}
+          barrierCardTypes={tasks.find((task) => task.key === 'barrier_card')?.card_types} />
       )}
 
       {tab === 'guide' && (
@@ -99,6 +103,12 @@ export function SettingsView({
           onResetTips={onResetTips}
           onNotify={onNotify}
         />
+      )}
+
+      {tab === 'notifications' && canConfigureNotifications && (
+        <Suspense fallback={<Card padding={4}><span className="console-muted">正在加载消息推送设置…</span></Card>}>
+          <LazyNotificationsTab />
+        </Suspense>
       )}
 
       {tab === 'lan' && !remote && (
@@ -132,7 +142,7 @@ export function SettingsView({
             <p className="console-muted">
               {remote
                 ? '当前通过局域网配对访问电脑端控制台，支持操控任务与查看画面日志；本机敏感配置请在电脑上操作。'
-                : '本控制台运行在你的电脑本地（127.0.0.1），只通过本地 ADB 与模拟器通信，不会把账号或配置上传到任何外部服务器。'}
+                : '控制台通过本地 ADB 操作模拟器。启用消息推送后，任务摘要会发送给所选的推送服务。'}
             </p>
             <div className="about-info-grid">
               <div className="about-info-row">

@@ -70,6 +70,7 @@ def current_domain(box, regions):
 
 @dataclass
 class Run:
+    progress_target = None  # times limits attacks across domains.
     phase: str = 'WAIT_ATTACK'
     since: float | None = None
     completed: int = 0
@@ -151,14 +152,14 @@ class Screens:
             return False
         result = settlement(self.tick, r.gate, success=('狭间暗域结算', '通用达摩奖励', 'reward'),
                       failure=('失败结算通用',), intermediate=('胜利结算',))
+        if r.phase == 'ENTER_BATTLE' and result in (Outcome.FAILURE, Outcome.SUCCESS, Outcome.INTERMEDIATE):
+            r.attacks += 1
+            self.enter('BATTLE')
         if result is Outcome.FAILURE:
             r.failed = True
             self.finish('failure / challenge period ended')
             return True
         if result in (Outcome.SUCCESS, Outcome.INTERMEDIATE):
-            if r.phase == 'ENTER_BATTLE':
-                r.attacks += 1
-                self.enter('BATTLE')
             r.victory_seen = True
             r.battle_started = None
             return True
@@ -356,7 +357,11 @@ class DarkDomainHandler:
         if screen.settlements() or screen.overlays():
             return CONTINUE
         if r.phase == 'RETURN':
-            return DONE if screen.leave() else CONTINUE
+            if not screen.leave():
+                return CONTINUE
+            if r.failed:
+                raise RuntimeError(r.reason)
+            return DONE
         method = {'WAIT_ATTACK': 'wait_attack', 'OPEN_REPORT': 'open_report', 'SELECT': 'select',
                   'ACTION': 'action', 'MOVE': 'move', 'ENTER_BATTLE': 'enter_battle', 'BATTLE': 'battle'}[r.phase]
         getattr(screen, method)()

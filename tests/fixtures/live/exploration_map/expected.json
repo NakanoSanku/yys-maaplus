@@ -2,6 +2,10 @@
   "20261112T155330_066213.png": {
     "scene": "EXPLORE_MAP",
     "locators": {
+      "explore_map/队伍预设": {
+        "hit": true,
+        "box": [712, 645, 38, 37]
+      },
       "探索/探索界面": {
         "hit": true,
         "box": [

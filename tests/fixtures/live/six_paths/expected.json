@@ -1,0 +1,365 @@
+{
+  "moon-hub.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。月之海挂在更替按钮左侧。进入月之海与打开更替浮层是两个不同操作。",
+    "locators": {
+      "six_paths_selection/月之海": {
+        "hit": true,
+        "box": [
+          350,
+          169,
+          26,
+          83
+        ]
+      },
+      "six_paths_selection/更替副本": {
+        "hit": true,
+        "box": [
+          409,
+          252,
+          22,
+          25
+        ]
+      },
+      "six_paths_selection/孔雀国": {
+        "hit": false
+      }
+    },
+    "crop": [
+      340,
+      117,
+      105,
+      188
+    ]
+  },
+  "peacock-hub.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。已从更替浮层选中孔雀国。更替按钮仍在右侧，左侧显示孔雀国。",
+    "locators": {
+      "six_paths_selection/孔雀国": {
+        "hit": true,
+        "box": [
+          348,
+          223,
+          29,
+          32
+        ]
+      },
+      "six_paths_selection/更替副本": {
+        "hit": true,
+        "box": [
+          409,
+          244,
+          22,
+          25
+        ]
+      },
+      "six_paths_selection/月之海": {
+        "hit": false
+      }
+    },
+    "crop": [
+      340,
+      117,
+      105,
+      188
+    ]
+  },
+  "realm-picker.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。更替浮层的中央六道之门标记。",
+    "locators": {
+      "six_paths_picker/更替标题": {
+        "hit": true,
+        "box": [
+          580,
+          270,
+          89,
+          161
+        ]
+      }
+    },
+    "crop": [
+      570,
+      258,
+      108,
+      181
+    ]
+  },
+  "moon-lobby.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。月之海试炼开启前的左上标题。",
+    "locators": {
+      "liudao_entry/月之海标题": {
+        "hit": true,
+        "box": [
+          105,
+          22,
+          92,
+          36
+        ]
+      },
+      "jue_entry/孔雀国标题": {
+        "hit": false
+      }
+    },
+    "crop": [
+      88,
+      12,
+      133,
+      58
+    ]
+  },
+  "peacock-lobby.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。孔雀国试炼开启前已选觉，左上标题显示孔雀国。",
+    "locators": {
+      "liudao_entry/月之海标题": {
+        "hit": false
+      },
+      "jue_entry/孔雀国标题": {
+        "hit": true,
+        "box": [
+          100,
+          23,
+          98,
+          34
+        ]
+      }
+    },
+    "crop": [
+      83,
+      12,
+      137,
+      57
+    ]
+  },
+  "moon-lobby-rules.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。月之海入口的玩法详情文字用于区分入口和已经付费的岛屿地图。",
+    "locators": {
+      "liudao_entry/六道玩法详情": {
+        "hit": true,
+        "box": [
+          981,
+          675,
+          86,
+          25
+        ]
+      }
+    },
+    "crop": [
+      966,
+      660,
+      128,
+      52
+    ]
+  },
+  "peacock-lobby-rules.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。孔雀国入口的玩法详情文字采用不同配色。",
+    "locators": {
+      "liudao_entry/六道玩法详情": {
+        "hit": true,
+        "box": [
+          990,
+          674,
+          85,
+          31
+        ]
+      }
+    },
+    "crop": [
+      966,
+      660,
+      128,
+      52
+    ]
+  },
+  "moon-active-map.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。已消耗体力的月之海选岛页面仍有月之海标题，但同一区域没有玩法详情。",
+    "locators": {
+      "liudao_entry/六道玩法详情": {
+        "hit": false
+      }
+    },
+    "crop": [
+      966,
+      660,
+      128,
+      52
+    ]
+  },
+  "moon-active-battle.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。已开启的月之海鏖战岛，战斗画面出现实际鬼火 HUD。",
+    "locators": {
+      "battle/准备_检测在战斗场景": {
+        "hit": true,
+        "box": [
+          272,
+          693,
+          15,
+          19
+        ]
+      }
+    },
+    "crop": [
+      191,
+      671,
+      517,
+      48
+    ]
+  },
+  "realm-picker-moon.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。当前选中孔雀国时，更替浮层顶部的月之海图标。",
+    "locators": {
+      "six_paths_picker/月之海图标": {
+        "hit": true,
+        "box": [
+          603,
+          151,
+          54,
+          56
+        ]
+      }
+    },
+    "crop": [
+      582,
+      124,
+      93,
+      99
+    ]
+  },
+  "realm-picker-peacock.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。当前选中月之海时，更替浮层左侧的孔雀国图标。",
+    "locators": {
+      "six_paths_picker/孔雀国图标": {
+        "hit": true,
+        "box": [
+          435,
+          246,
+          55,
+          57
+        ]
+      }
+    },
+    "crop": [
+      417,
+      215,
+      91,
+      105
+    ]
+  },
+  "moon-rating.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。首轮结算显示极评分 14439。此时浮层下仍能识别评分徽章。",
+    "locators": {
+      "六道椒图/六道评分极": {
+        "hit": true,
+        "box": [
+          212,
+          188,
+          44,
+          42
+        ]
+      }
+    },
+    "crop": [
+      96,
+      128,
+      198,
+      210
+    ]
+  },
+  "moon-double-chest.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。极评分之后，弹窗询问是否消耗一个万相赐福取得双倍掉落。",
+    "locators": {
+      "六道椒图/双倍宝箱使用": {
+        "hit": true,
+        "box": [
+          574,
+          229,
+          51,
+          33
+        ]
+      }
+    },
+    "crop": [
+      560,
+      224,
+      78,
+      43
+    ]
+  },
+  "moon-ordinary-reward.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。双倍奖励库存已耗尽，第三轮直接出现普通获得奖励弹窗。消耗双倍宝箱的确认区域未出现。",
+    "locators": {
+      "liudao_result/结算获得奖励": {
+        "hit": true,
+        "box": [
+          641,
+          162,
+          50,
+          23
+        ]
+      },
+      "liudao_double_chest/双倍宝箱使用": {
+        "hit": false
+      }
+    },
+    "crop": [
+      510,
+      108,
+      268,
+      157
+    ]
+  },
+  "moon-ordinary-rating.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。第三轮收取普通掉落后显示完整评分，极评分 14437。",
+    "locators": {
+      "liudao_result/六道评分极": {
+        "hit": true,
+        "box": [
+          212,
+          188,
+          44,
+          42
+        ]
+      }
+    },
+    "crop": [
+      95,
+      120,
+      205,
+      218
+    ]
+  },
+  "explore-six-paths-shortcut.png": {
+    "scene": null,
+    "locators": {
+      "explore/六道快捷入口": {
+        "hit": true,
+        "box": [
+          913,
+          685,
+          79,
+          21
+        ]
+      }
+    },
+    "review": "MuMu 2026-11-18。从地域鬼王返回探索，地图中心不在六道之门。固定底栏的六道之门文字仍可识别并打开入口。",
+    "crop": [
+      913,
+      685,
+      79,
+      21
+    ]
+  }
+}

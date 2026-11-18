@@ -31,3 +31,5 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+FIXTURES += ('tests/fixtures/live/hyakki/expected.json',)

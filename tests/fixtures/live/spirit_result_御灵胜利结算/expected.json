@@ -1,6 +1,13 @@
 {
-  "20261112T152650_226782.png": {
+  "20261112T152650_226782-time.png": {
     "scene": null,
+    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned. Round 2: region-only positive regression; full-scene negatives covered by retained full frames.",
+    "crop": [
+      165,
+      539,
+      70,
+      54
+    ],
     "locators": {
       "结算/settlements/御灵胜利结算": {
         "hit": true,
@@ -10,7 +17,19 @@
           46,
           30
         ]
-      },
+      }
+    }
+  },
+  "20261112T152650_226782-banner.png": {
+    "scene": null,
+    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned. Round 2: region-only positive regression; full-scene negatives covered by retained full frames.",
+    "crop": [
+      432,
+      141,
+      92,
+      90
+    ],
+    "locators": {
       "结算/settlements/通用胜利结算": {
         "hit": true,
         "box": [
@@ -20,13 +39,48 @@
           66
         ]
       }
+    }
+  },
+  "spirit-stage-3-victory-10s-time.png": {
+    "scene": null,
+    "review": "暗白藏主三层实战显示 10 秒，取通关时间的原样像素。",
+    "locators": {
+      "结算/settlements/御灵胜利结算": {
+        "hit": true,
+        "box": [
+          177,
+          551,
+          46,
+          30
+        ]
+      }
     },
-    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned. Round 2: region-only positive regression; full-scene negatives covered by retained full frames.",
     "crop": [
-      147,
-      123,
-      395,
-      488
+      165,
+      539,
+      70,
+      54
+    ]
+  },
+  "spirit-stage-3-victory-10s-reward.png": {
+    "scene": null,
+    "review": "同一场暗白藏主三层第二页达摩奖励。",
+    "locators": {
+      "结算/settlements/通用达摩奖励": {
+        "hit": true,
+        "box": [
+          518,
+          586,
+          37,
+          24
+        ]
+      }
+    },
+    "crop": [
+      506,
+      574,
+      61,
+      48
     ]
   }
 }

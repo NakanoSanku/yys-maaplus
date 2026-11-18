@@ -9,7 +9,7 @@ SCREEN_ID = 'bounty_list'
 SCREEN_NAME = '悬赏封印任务列表'
 SCENARIO = 'bounty'
 SCENARIO_NAME = '悬赏封印'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/bounty/expected.json',)
 
 
 class BountyListUI(UI):

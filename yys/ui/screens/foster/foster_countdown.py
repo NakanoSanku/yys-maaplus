@@ -69,6 +69,9 @@ DATA = {('寄养', '已寄养通知截图区域'): [432, 111, 849, 598]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 
+FIXTURES = ('tests/fixtures/live/foster/expected.json',)
+
+
 # Hand-reviewed screenshot/OCR definitions. Kept by the importer.
 class FosterCountdownUI(FosterCountdownUI):
     foster_time = JOCR(roi=(450, 380, 370, 85), expected=['.*'], threshold=0.85)

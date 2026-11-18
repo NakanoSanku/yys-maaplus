@@ -1,44 +1,120 @@
-"""Task logic, said in words: what a task is doing now and why, for the person checking a run.
-
-The step log (narration.py) shows what happened: clicks, waits, outcomes. That is not enough
-to judge whether a task does the right thing in the game; this adds the reasoning: which phase
-the task is in and the rule it follows there, and each decision with the facts behind it.
-
-Lines go to the run trace (event `logic.step`), so they appear in the console's log pane, in
-run.jsonl and in a feedback bundle; on the CLI they are logged on `yys.logic`.
-"""
-from __future__ import annotations
-
+"""Structured task decisions, phase changes and confirmed outcomes."""
+from functools import wraps
 import logging
-from typing import Any
+
+from maaplus import DONE, TaskFailedError
+
+from .progress import task_counts
+
 
 logger = logging.getLogger('yys.logic')
+_COUNTERS = ('attacks', 'victories', 'settlements', 'give_ups')
 
 
-def explain(tick: Any, message: str, **fields: Any) -> None:
-    """Record one line of task logic. Never fails the task: it is commentary only."""
+class FailureReports:
+    """Associate each task in a shared run with its latest failure report."""
+
+    def __init__(self, emit):
+        self.emit = emit
+        self.paths = {}
+
+    def __call__(self, *, event, task, fields, **entry):
+        if event == 'task.started':
+            self.paths.pop(task, None)
+        elif event == 'task.failed' and fields.get('report_path'):
+            self.paths[task] = str(fields['report_path'])
+        self.emit(event=event, task=task, fields=fields, **entry)
+
+    def for_exception(self, trace, task, error):
+        if isinstance(error, TaskFailedError):
+            for failure in error.failures:
+                if report := self.paths.get(failure.task_name):
+                    return report
+        if report := self.paths.get(task):
+            return report
+        # Startup and orchestration failures happen outside the MaaPlus scheduler.
+        try:
+            return str(trace.failure_report(task, error, attempts=1))
+        except OSError:
+            logger.warning('未能保存「%s」的失败报告', task, exc_info=True)
+            return ''
+
+
+def _write(tick, event, **fields):
     trace = getattr(getattr(tick, 'runtime', None), 'trace', None)
-    logger.info('%s', message)
     if trace is None:
         return
     try:
-        trace.write('logic.step', message=message, **fields)
-    except Exception:  # noqa: BLE001 - a broken trace must not break the task
-        logger.debug('logic trace write failed', exc_info=True)
+        context = getattr(tick, 'context', None)
+        trace.write(event, task=getattr(context, 'task_name', ''), **fields)
+    except Exception:
+        logger.debug('task trace write failed', exc_info=True)
 
 
-class PhaseTeller:
-    """Says each phase of a run once, when the run enters it (state machines with `run.phase`)."""
+def explain(tick, message, **fields):
+    """Record the evidence behind an important decision."""
+    _write(tick, 'logic.step', message=message, **fields)
 
-    def __init__(self, describe):
-        self._describe = describe
-        self._told: dict[int, Any] = {}
 
-    def __call__(self, tick: Any, run: Any) -> None:
-        phase = getattr(run, 'phase', None)
-        if self._told.get(id(run), object()) is phase:
-            return
-        self._told = {id(run): phase}       # one live run per handler
-        text = self._describe(run, phase)
-        if text:
-            explain(tick, text, phase=getattr(phase, 'name', str(phase)))
+def countdown(tick, seconds):
+    _write(tick, 'task.countdown', remaining_seconds=seconds)
+
+
+def scene_observed(tick, scene):
+    _write(tick, 'navigation.scene', scene=scene)
+
+
+def preset_observed(tick, step):
+    _write(tick, 'preset.observed', step=step)
+
+
+def _outcome(handler, run, progress):
+    result = getattr(handler, 'result', None)
+    status = getattr(getattr(result, 'status', None), 'value', 'completed')
+    reason = (getattr(result, 'reason', '') or getattr(run, 'reason', '')
+              or getattr(run, 'finish_reason', ''))
+    details = getattr(result, 'details', {})
+    progress = {**progress, **{key: details[key] for key in _COUNTERS if key in details}}
+    return {'status': {'completed': 'done', 'not ported': 'skipped', 'interrupted': 'cancelled'}.get(status, status),
+            'reason': reason, **progress}
+
+
+def _observe(tick, handler, state, outcome):
+    run = getattr(handler, 'last_run', None)
+    phase = getattr(run, 'phase', None)
+    name = getattr(phase, 'name', None) or getattr(phase, '__name__', None) or phase
+    if name in ('battle', 'find_target') and (battle_phase := tick.state.get('battle_phase')):
+        name = f'{name}.{battle_phase}'
+    if name and name not in ('FINISHED', 'DONE') and name != state.get('phase'):
+        state['phase'] = name
+        _write(tick, 'task.phase', phase=name)
+    completed, target = task_counts(handler)
+    progress = {'completed': completed, 'target': target,
+                **{key: getattr(run, key) for key in _COUNTERS if hasattr(run, key)}}
+    if outcome is DONE:
+        # The scheduler still checks its own deadline before accepting DONE.
+        _write(tick, 'task.outcome', **_outcome(handler, run, progress))
+    elif run is not None and progress != state.get('progress'):
+        state['progress'] = progress
+        _write(tick, 'task.progress', **progress)
+
+
+def traced_handler(handler):
+    """Observe a task through the same registration path for CLI and console runs."""
+    key = object()
+
+    @wraps(handler)
+    def run(tick):
+        if getattr(getattr(tick, 'runtime', None), 'trace', None) is None:
+            return handler(tick)
+        outcome = None
+        try:
+            outcome = handler(tick)
+            return outcome
+        finally:
+            try:
+                _observe(tick, handler, tick.state.setdefault(key, {}), outcome)
+            except Exception:
+                logger.debug('task observation failed', exc_info=True)
+
+    return run

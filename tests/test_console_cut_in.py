@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 from maaplus import App, TaskResult
@@ -33,16 +34,18 @@ def rule(target, *, cut_in, times=None, target_type='task'):
 class Scenario:
     """A fake main task that plays rounds, and a fake 寄养. `order` records who had the screen."""
 
-    def __init__(self, *, rounds=6, boundary=TaskResult.YIELD, foster_error=None):
+    def __init__(self, *, rounds=6, boundary=TaskResult.YIELD, foster_error=None, spirit_rounds=1):
         self.order: list[str] = []
         self.rounds = rounds
         self.boundary = boundary
         self.foster_error = foster_error
         self.reached_round_two = threading.Event()
         self.go_on = threading.Event()
+        self.spirit_rounds = spirit_rounds
+        self.finish_spirit = threading.Event()
         self.main = SimpleNamespace(completed=0, result=None)
         self.foster = SimpleNamespace(completed=0, result=None)
-        self.spirit = SimpleNamespace(completed=1, result=None, settings=Counted())
+        self.spirit = SimpleNamespace(completed=0, result=None, settings=Counted())
         self.mail = SimpleNamespace(completed=1, result=None)
 
     def register(self, app, settings, overrides=None):
@@ -53,6 +56,12 @@ class Scenario:
                 if key == 'exploration' and self.main.completed == 2:
                     self.reached_round_two.set()
                     assert self.go_on.wait(timeout=5.0)
+                if key == 'spirit':
+                    if self.spirit_rounds > 1 and self.spirit.completed == 1:
+                        assert self.finish_spirit.wait(timeout=5.0)
+                    self.spirit.completed += 1
+                    if self.spirit.completed < self.spirit_rounds:
+                        return TaskResult.CONTINUE
                 if key != 'exploration' or self.main.completed >= self.rounds:
                     return TaskResult.DONE
                 return self.boundary
@@ -145,6 +154,24 @@ def test_same_occurrence_is_not_run_twice(console):
     assert scenario.order.count('foster') == 1
 
 
+def test_foster_business_skip_has_a_reason_and_resumes_the_host(console):
+    from yys.handlers.common import HandlerResult, Status
+    scenario = Scenario()
+    scenario.foster.result = HandlerResult(Status.SKIPPED, 'no usable friend barriers')
+    svc = console(scenario)
+    svc.enqueue('d1', task='exploration', times=6)
+    svc.start_device('d1')
+    assert scenario.reached_round_two.wait(timeout=5)
+    svc._handle_foster_trigger(FOSTER, 'due', 'foster@1')
+    scenario.go_on.set()
+    assert idle(svc)
+    items = by_task(svc)
+    assert items['exploration']['status'] == 'done' and items['exploration']['completed'] == 6
+    assert (items['foster']['status'], items['foster']['error']) == ('skipped', '')
+    history = next(h for h in svc.list_history(device_id='d1') if h['task'] == 'foster')
+    assert (history['outcome'], history['reason']) == ('skipped', 'no usable friend barriers')
+
+
 def test_a_task_that_never_yields_is_not_cut_and_foster_runs_right_after_it(console):
     scenario = Scenario(boundary=TaskResult.CONTINUE)      # e.g. 单人副本: no way back to its page
     svc = console(scenario)
@@ -184,6 +211,18 @@ def test_failed_cut_in_is_reported_on_its_own_item_and_the_task_still_finishes(c
     assert items['foster']['status'] == 'failed' and '没有可寄养的好友' in items['foster']['error']
     assert items['exploration']['status'] == 'done' and items['exploration']['completed'] == 6
     assert scenario.order == ['exploration'] * 2 + ['foster'] + ['exploration'] * 4
+    report = Path(items['foster']['report_path'])
+    assert report.is_file() and 'in foster_tick' in report.with_name('traceback.txt').read_text(encoding='utf-8')
+    assert list(report.parent.parent.glob('*/summary.md')) == [report]
+    history = {h['task']: h for h in svc.list_history(device_id='d1')}
+    assert not history['exploration']['failures']
+    assert [f['summary']['task'] for f in history['foster']['failures']] == ['寄养']
+    from yys.console.history import append_queue_history, load_queue_history
+    for entry in load_queue_history(svc.workspace_dir):
+        append_queue_history(svc.workspace_dir, {**entry, 'report_path': '', 'status': 'failed'})
+    historical = {h['task']: h for h in svc.list_history(device_id='d1')}
+    assert Path(historical['foster']['report_path']) == report
+    assert not historical['exploration']['failures'] and not historical['exploration']['report_path']
 
 
 def test_foster_outranks_every_task_and_round_tasks_can_hand_over():
@@ -248,16 +287,23 @@ def start_exploration(console, scenario):
 
 
 def test_a_schedule_marked_cut_in_runs_inside_the_running_task_with_its_own_count(console):
-    scenario = Scenario()
+    scenario = Scenario(spirit_rounds=2)
     svc = start_exploration(console, scenario)
     svc._handle_schedule_trigger(rule('spirit', cut_in=True, times=3), 'r1@1')
     scenario.go_on.set()
+    try:
+        assert _wait_until(lambda: by_task(svc)['spirit']['completed'] == 1)
+        assert by_task(svc)['spirit']['progress_target'] == 3
+        assert by_task(svc)['exploration']['completed'] == 2
+    finally:
+        scenario.finish_spirit.set()
     assert idle(svc)
     # 御灵 normally has the same priority as 探索; as a cut-in it takes the next round boundary.
-    assert scenario.order == ['exploration'] * 2 + ['spirit'] + ['exploration'] * 4
+    assert scenario.order == ['exploration'] * 2 + ['spirit'] * 2 + ['exploration'] * 4
     assert scenario.spirit.settings.times == 3          # the rule's count, not the config default
     items = by_task(svc)
     assert items['spirit']['status'] == 'done' and items['spirit']['schedule_id'] == 'r1'
+    assert (items['spirit']['completed'], items['spirit']['progress_target']) == (2, 3)
     assert items['exploration']['status'] == 'done' and items['exploration']['completed'] == 6
 
 
@@ -290,16 +336,15 @@ def test_cut_in_of_a_task_that_cannot_enter_by_itself_waits_at_the_front_instead
     assert scenario.order == ['exploration'] * 6 + ['solo', 'mail']
 
 
-def test_cut_in_is_refused_when_the_requested_count_cannot_be_applied(console):
+def test_cut_in_with_invalid_count_is_rejected_before_enqueue(console):
     scenario = Scenario()
     svc = start_exploration(console, scenario)
-    svc._handle_schedule_trigger(rule('mail', cut_in=True, times=3), 'r1@1')      # 领取邮箱 has no count
-    assert by_task(svc)['mail']['status'] == 'pending'
+    with pytest.raises(ValueError, match='每次执行一次'):
+        svc._handle_schedule_trigger(rule('mail', cut_in=True, times=3), 'r1@1')
     scenario.go_on.set()
     assert idle(svc)
-    # Not squeezed in with a count it cannot honour; the normal queue run then rejects it as usual.
     assert scenario.order == ['exploration'] * 6
-    assert by_task(svc)['mail']['status'] == 'failed' and 'once' in by_task(svc)['mail']['error']
+    assert 'mail' not in by_task(svc)
 
 
 def test_only_one_cut_in_at_a_time_and_the_second_waits_at_the_front(console):

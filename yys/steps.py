@@ -1,11 +1,13 @@
 """各任务共用的脚本积木：稳定按钮、截图观察、结算、战斗准备/撤退、标记、预设、加成、分享奖励。"""
 
 import random
+import re
 from dataclasses import dataclass, field
 from enum import auto, Enum
 from time import monotonic
 from maaplus import CONTINUE, DONE, script
 from .decisions import mark_region, steady_box
+from .logic import explain, preset_observed
 from .ui import any_hit, click, click_any, GROUPS, locator, namespace
 from .ui.screens.battle.battle import BloodUI
 from .ui.screens.battle.buff_panel import BuffRowsUI, CLOSE, ROWS
@@ -30,6 +32,12 @@ def resumed(run, tick) -> None:
     if getattr(run, 'yielded', False):
         run.yielded = False
         run.since = now(tick)
+    state = getattr(tick, 'state', None)
+    paused_at = state.pop('network_resumed_from', None) if state is not None else None
+    if paused_at is not None:
+        # The recovery guard owned those ticks. Resume the same phase on a
+        # fresh frame while the scheduler's overall task deadline still applies.
+        run.since += max(0, now(tick) - max(paused_at, run.since))
 
 
 def now(tick):
@@ -156,15 +164,24 @@ def expand(name, stack=()):
     return (name,)
 
 
+def record_defeat(tick, variant, hit):
+    debug = getattr(getattr(tick, 'runtime', None), 'debug', None)
+    if record := getattr(debug, 'record_defeat', None):
+        record(tick.image, tick.context.task_name, variant, hit.box)
+
+
 def step(tick, *, success, failure=('失败结算通用',), intermediate=('胜利结算',), choose=random.choice):
     for names, outcome in ((failure, Outcome.FAILURE), (success, Outcome.SUCCESS), (intermediate, Outcome.INTERMEDIATE)):
         for name in names:
             for variant in expand(name):
-                if not tick.match(locator('结算', 'settlements/' + variant)):
+                hit = tick.match(locator('结算', 'settlements/' + variant))
+                if not hit:
                     continue
                 # 同屏弹窗必须拦住结算区域点击；global guards 负责实际处理。
                 if any(tick.match(locator('结算', 'guards/' + key)) for key in SOURCE.DATA['exitGuards']):
                     return Outcome.BLOCKED
+                if outcome is Outcome.FAILURE:
+                    record_defeat(tick, variant, hit)
                 action = SOURCE.SETTLEMENTS[variant]
                 area = choose(action['areas'])
                 ok = tick.click_area(area) if action['method'] == 1 else tick.click(area)
@@ -259,6 +276,8 @@ def settlement(tick, gate, *, success, failure=('失败结算通用',), intermed
                     continue
                 if any(tick.match(locator('结算', 'guards/' + k)) for k in SOURCE.DATA['exitGuards']):
                     return Outcome.BLOCKED
+                if outcome is Outcome.FAILURE:
+                    record_defeat(tick, variant, hit)
                 action = SOURCE.SETTLEMENTS[variant]
                 area = action['areas'][0]
                 if action['method'] != 1:
@@ -321,11 +340,24 @@ class Marking:
 
 
 # ── 预设阵容 ────────────────────────────────────────────────────
-# 预设阵容.js: offset from slider, reset list, soul preset, team, deploy.
-#
-# All markers/regions in this module are UNVERIFIED on live screenshots.
+# 旧配置按组号和队号定位。命名配置用画面中的组名和队名定位。
 
 PRESET_ENTRIES = ('觉醒御魂预设', '个突寮突预设', '御灵预设', '地鬼预设', '探查契灵预设', '活动预设')
+EXPLORATION_PRESET_ENTRY = ('explore_map', '队伍预设')
+RAID_PRESET_ENTRY = ('raid_target_dialog', '个突寮突预设')
+DIGUI_PRESET_ENTRY = ('digui_challenge', '地鬼预设')
+INVESTIGATION_PRESET_ENTRY = ('qiling_challenge', '探查契灵预设')
+CONTRACT_PRESET_ENTRY = ('qiling_challenge', '结契队伍预设')
+HERO_EXPERIENCE_PRESET_ENTRY = ('hero_experience_challenge', '队伍预设')
+HERO_SKILL_PRESET_ENTRY = ('hero_skill_challenge', '队伍预设')
+PRESET_PANELS = {
+    RAID_PRESET_ENTRY: '突破',
+    DIGUI_PRESET_ENTRY: '地鬼',
+    INVESTIGATION_PRESET_ENTRY: '探查',
+    CONTRACT_PRESET_ENTRY: '结契',
+    HERO_EXPERIENCE_PRESET_ENTRY: '英杰',
+    HERO_SKILL_PRESET_ENTRY: '英杰',
+}
 GROUP_REGIONS = ((417,167,515,206), (418,218,512,253), (417,267,512,308),
                  (416,318,510,355), (416,369,512,405), (417,420,510,457),
                  (417,469,514,507), (418,512,510,532))
@@ -342,68 +374,258 @@ def panel(tick):
     return bool(tick.match(locator('preset', '预设滑块')))
 
 
-def close(s):
-    for _ in range(2):
-        if not panel(s.tick):
-            return
-        click(s.tick, 'preset', '预设滑块')
-        yield CONTINUE
-        if (yield from wait_for(s, lambda tick: not panel(tick), 2500)):
-            return
-    raise RuntimeError('Preset panel did not close')
+def preset_area(s, area):
+    if not s.tick.click_area(area):
+        raise RuntimeError('预设面板点击失败')
+    yield CONTINUE
 
 
-def confirmations(s, timeout=1600):
-    for _ in range(10):
-        visible = yield from wait_for(s, lambda tick: any_hit(tick, 'preset_confirm', ('更换确定',)), timeout)
-        if not visible:
-            return
-        click(s.tick, 'preset_confirm', '更换确定')
-        yield CONTINUE
-        yield from wait_for(s, lambda tick: not any_hit(tick, 'preset_confirm', ('更换确定',)), 1500)
-        timeout = 1200
-    raise RuntimeError('Preset exceeded ten confirmation dialogs')
+def preset_name(text):
+    # The game sometimes puts the row number in the same OCR result as the name.
+    if '【' in text and text.split('【', 1)[0].strip().isdigit():
+        text = text[text.index('【'):]
+    return ''.join(char for char in text.casefold() if char.isalnum())
 
 
-def apply(s, value):
-    group, team = (int(part) - 1 for part in value.split('-'))
-    for _ in range(2):
-        if not panel(s.tick):
-            click_any(s.tick, '预设阵容', PRESET_ENTRIES)
+_ANNOTATED_PRESET = re.compile(r'^\s*\d*\s*【([^】]+)】[^【/／]+$')
+
+
+def preset_label(tick, key, name):
+    hit = tick.match(locator('preset', key))
+    labels = list(zip(hit.texts, hit.boxes))
+    if not labels and hit.text and hit.box:
+        labels = [(hit.text, hit.box)]
+    matching = [box for text, box in labels if preset_name(text) == name]
+    if not matching:
+        # A single bracketed name can also carry a note such as a skill-lock setting.
+        matching = [box for text, box in labels
+                    if (label := _ANNOTATED_PRESET.fullmatch(text)) and preset_name(label[1]) == name]
+    return matching[0] if len(matching) == 1 else None
+
+
+def preset_row_marker(tick, key, label):
+    candidates = boxes(tick.match(locator('preset', key)))
+    matching = [box for box in candidates if abs(box[1] - label[1]) <= 19]
+    return matching[0] if len(matching) == 1 else None
+
+
+def find_preset_label(s, key, name, *, scrolls, panel_key='预设滑块', row_marker=None):
+    normalized = preset_name(name)
+    marker = locator('preset', panel_key)
+    x, y, width, height = locator('preset', key).roi
+    column = x + width // 2
+    top, bottom = (column, y + 42), (column, y + height - 28)
+
+    def visible_row():
+        label = preset_label(s.tick, key, normalized)
+        if label and (row_marker is None or preset_row_marker(s.tick, row_marker, label)):
+            return label
+
+    for path, count in (([top, bottom], 4), ([bottom, top], scrolls)):
+        for _ in range(count):
+            if not s.tick.match(marker):
+                raise RuntimeError('选择预设时面板已关闭')
+            if label := visible_row():
+                return label
+            s.tick.swipe(path, duration=650)
             yield CONTINUE
-            if not (yield from wait_for(s, panel)):
-                continue
-        anchor = yield from stable(s, locator('preset', '预设滑块'))
-        if anchor is None:
-            continue
-        dx, dy = anchor[0] - 924, anchor[1] - 182
-        s.tick.swipe([(466 + dx, 230 + dy), (466 + dx, min(710, 680 + dy))], duration=450)
-        yield from s.sleep(1500)
-        for region in (GROUP_REGIONS[group], APPLY_REGIONS[team], TEAM_REGIONS[team]):
-            anchor = yield from stable(s, locator('preset', '预设滑块'))
-            if anchor is None:
-                raise RuntimeError('Preset anchor lost')
-            s.tick.click_area(offset(region, anchor))
-            yield from s.sleep(800)
-            if region == APPLY_REGIONS[team]:
-                yield from confirmations(s)
-        if not click(s.tick, 'preset', '出战'):
-            # Legacy insufficient formation: close and continue with existing team.
-            yield from close(s)
-            return False
+            yield from s.sleep(550)
+    if s.tick.match(marker) and (label := visible_row()):
+        return label
+    raise RuntimeError(f'未找到预设「{name}」')
+
+
+def select_preset_group(s, group, *, prefix='', panel_key='预设滑块'):
+    group_marker = prefix + '选中小组边框'
+    group_label = yield from find_preset_label(s, prefix + '预设组名', group, scrolls=4, panel_key=panel_key)
+    if not preset_row_marker(s.tick, group_marker, group_label):
+        yield from preset_area(s, group_label)
+        if not (yield from wait_for(s, lambda tick: preset_row_marker(tick, group_marker, group_label))):
+            raise RuntimeError(f'没有确认已切换到预设组「{group}」')
+    preset_observed(s.tick, f'已选中小组「{group}」')
+
+
+def select_preset_team(s, team, *, prefix='', panel_key='预设滑块', row_marker=None):
+    team_marker = prefix + '选中队伍边框'
+    team_key = prefix + '预设队名'
+    team_label = yield from find_preset_label(s, team_key, team, scrolls=10, panel_key=panel_key, row_marker=row_marker)
+    if not preset_row_marker(s.tick, team_marker, team_label):
+        # Press the blank part of the name row, away from the buttons and portraits.
+        x, _, width, _ = locator('preset', team_key).roi
+        yield from preset_area(s, (x + width - 20, team_label[1], 20, team_label[3]))
+        if not (yield from wait_for(s, lambda tick: preset_row_marker(tick, team_marker, team_label))):
+            raise RuntimeError(f'没有确认已选中预设队伍「{team}」')
+    preset_observed(s.tick, f'已选中队伍「{team}」')
+    return team_label
+
+
+def choose_named_preset(s, value, *, prefix=''):
+    group, team = value.split('/', 1)
+    yield from select_preset_group(s, group, prefix=prefix)
+    soul_marker = prefix + '御魂快捷更换'
+    team_label = yield from select_preset_team(s, team, prefix=prefix, row_marker=soul_marker)
+    soul = preset_row_marker(s.tick, soul_marker, team_label)
+    if soul is None:
+        raise RuntimeError(f'未识别到「{team}」的御魂快捷更换按钮')
+    return soul
+
+
+def preset_anchor(s):
+    anchor = yield from stable(s, locator('preset', '预设滑块'))
+    if anchor is None:
+        raise RuntimeError('预设面板未稳定')
+    return anchor
+
+
+def choose_numbered_preset(s, value, *, verify_prefix=''):
+    group, team = (int(part) - 1 for part in value.split('-'))
+    anchor = yield from preset_anchor(s)
+    dx, dy = anchor[0] - 924, anchor[1] - 182
+    s.tick.swipe([(466 + dx, 230 + dy), (466 + dx, min(710, 680 + dy))], duration=450)
+    yield CONTINUE
+    yield from s.sleep(1200)
+    group_area = offset(GROUP_REGIONS[group], (yield from preset_anchor(s)))
+    yield from preset_area(s, group_area)
+    yield from s.sleep(600)
+    if verify_prefix:
+        if not preset_row_marker(s.tick, verify_prefix + '选中小组边框', group_area):
+            raise RuntimeError(f'没有确认{verify_prefix}预设的第 {group + 1} 组')
+        preset_observed(s.tick, f'已选中第 {group + 1} 组')
+    # Reset the team list before using row positions. The panel can open scrolled
+    # to the previously deployed team in the middle of the group.
+    s.tick.swipe([(735 + dx, 208 + dy), (735 + dx, min(709, 690 + dy))], duration=500)
+    yield CONTINUE
+    yield from s.sleep(800)
+    anchor = yield from preset_anchor(s)
+    team_area = offset(TEAM_REGIONS[team], anchor)
+    yield from preset_area(s, team_area)
+    yield from s.sleep(400)
+    if verify_prefix:
+        soul = preset_row_marker(s.tick, verify_prefix + '御魂快捷更换', team_area)
+        if not soul or not preset_row_marker(s.tick, verify_prefix + '选中队伍边框', team_area):
+            raise RuntimeError(f'没有确认{verify_prefix}预设的第 {team + 1} 队与同排御魂按钮')
+        preset_observed(s.tick, f'已选中第 {team + 1} 队')
+        return soul
+    return offset(APPLY_REGIONS[team], (yield from preset_anchor(s)))
+
+
+def soul_state(tick):
+    if tick.match(locator('preset', '预设御魂未保存')):
+        return 'missing'
+    if tick.match(locator('preset_confirm', '契灵替换')):
+        return 'contract'
+    if tick.match(locator('preset_confirm', '更换预设御魂')):
+        return 'confirm'
+    if tick.match(locator('preset', '预设御魂已使用')):
+        return 'applied'
+    return ''
+
+
+def after_soul_confirmation(tick, previous, panel_marker):
+    state = soul_state(tick)
+    if state != previous:
+        return state or ('panel' if tick.match(panel_marker) else '')
+
+
+def apply_preset_souls(s, soul, value, *, panel_key='预设滑块'):
+    marker = locator('preset', panel_key)
+    if soul_state(s.tick):
+        if not (yield from wait_for(s, lambda tick: not soul_state(tick), 3500)):
+            raise TimeoutError('上一条预设提示仍在屏幕上')
+    state = ''
+    for confirmations_left in range(3, -1, -1):
+        if not state:
+            yield from preset_area(s, soul)
+            if not (yield from wait_for(s, soul_state, 3000)):
+                raise TimeoutError(f'「{value}」御魂更换未出现确认或成功提示')
+            state = soul_state(s.tick)
+        if state == 'applied':
+            preset_observed(s.tick, '已识别全队使用预设的提示')
+            return
+        if state == 'missing':
+            raise RuntimeError(f'「{value}」尚未保存全队式神的预设御魂')
+        if not confirmations_left:
+            break
+        preset_observed(s.tick, '已识别契灵替换提示' if state == 'contract' else '已识别御魂更换提示')
+        button = '契灵替换确定' if state == 'contract' else '更换确定'
+        if not click(s.tick, 'preset_confirm', button):
+            raise RuntimeError(f'「{value}」未识别到{button}按钮')
+        if state == 'contract':
+            explain(s.tick, f'确认替换预设契灵 · {value}')
         yield CONTINUE
-        yield from confirmations(s)
-        if (yield from wait_for(s, lambda tick: not any_hit(tick, '预设阵容', ('出战', '更换确定')), 6000)):
-            yield from s.sleep(600)
-            if not any_hit(s.tick, '预设阵容', ('出战', '更换确定')):
-                yield from close(s)
-                return True
-    yield from close(s)
-    return False
+        previous = state
+        if not (yield from wait_for(s, lambda tick: after_soul_confirmation(tick, previous, marker), 3500)):
+            raise TimeoutError('御魂更换确认后未返回预设面板')
+        state = after_soul_confirmation(s.tick, previous, marker)
+        if state == 'panel':
+            # The panel can reappear while the game processes the equipment changes.
+            yield from s.sleep(1800)
+            state = soul_state(s.tick)
+    raise TimeoutError(f'「{value}」未确认全队使用预设御魂和阴阳术')
 
 
-def optional_step(tick, config):
-    if not config.preset_enabled:
+def close_exploration_preset(s):
+    def on_map(tick):
+        return (not panel(tick) and tick.match(locator('explore_map', '探索界面'))
+                and tick.match(locator('explore_map', '式神录')))
+
+    for _ in range(2):
+        if panel(s.tick):
+            # A second press on the preset icon reopens the picker. The margin
+            # above the monsters dismisses the picker without selecting a target.
+            yield from preset_area(s, (300, 145, 10, 10))
+        if (yield from wait_for(s, on_map, 2500)):
+            return
+    raise TimeoutError('探索预设关闭后未确认回到章节地图')
+
+
+def apply(s, value, *, entry=None):
+    if not panel(s.tick):
+        if entry is not None:
+            if not (yield from wait_for(s, lambda tick: tick.match(locator(*entry)))):
+                raise TimeoutError(f'未识别到 {entry[0]}/{entry[1]}')
+            click(s.tick, *entry)
+        elif not click_any(s.tick, '预设阵容', PRESET_ENTRIES):
+            raise RuntimeError('未识别到队伍预设入口')
+        yield CONTINUE
+        if not (yield from wait_for(s, panel)):
+            raise TimeoutError('点击后未打开队伍预设面板')
+    if soul_state(s.tick) in ('confirm', 'contract'):
+        raise RuntimeError('进入时已有御魂更换确认，需要核对待处理预设')
+    preset_observed(s.tick, '已打开队伍预设面板')
+    exploration = entry == EXPLORATION_PRESET_ENTRY
+    prefix = '探索' if exploration else ''
+    if entry in PRESET_PANELS:
+        prefix = PRESET_PANELS[entry]
+        slider = locator('preset', prefix + '预设滑块')
+        if not (yield from wait_for(s, lambda tick: tick.match(slider), 2500)):
+            raise RuntimeError(f'未确认「{prefix}」的预设面板布局')
+    if '/' in value:
+        soul = yield from choose_named_preset(s, value, prefix=prefix)
+    else:
+        verify_row = entry == EXPLORATION_PRESET_ENTRY or (entry in PRESET_PANELS and entry != RAID_PRESET_ENTRY)
+        verify_prefix = prefix if verify_row else ''
+        soul = yield from choose_numbered_preset(s, value, verify_prefix=verify_prefix)
+    yield from apply_preset_souls(s, soul, value)
+    if exploration:
+        yield from close_exploration_preset(s)
+        explain(s.tick, f'探索预设御魂已确认 · {value}')
+        return True
+    explain(s.tick, f'已确认预设御魂和阴阳术 · {value}')
+    deploy = '地鬼出战' if entry == DIGUI_PRESET_ENTRY else '出战'
+    if not panel(s.tick) or not click(s.tick, 'preset', deploy):
+        raise RuntimeError(f'无法让预设「{value}」出战')
+    yield CONTINUE
+    if not (yield from wait_for(s, lambda tick: tick.match(locator('preset', '预设出战成功')), 2500)):
+        raise TimeoutError(f'「{value}」出战后未识别到设置成功')
+    if not (yield from wait_for(s, lambda tick: not panel(tick), 2500)):
+        raise TimeoutError('出战成功后预设面板未关闭')
+    explain(s.tick, f'已确认预设队伍出战 · {value}')
+    return True
+
+
+def optional_step(tick, config, *, entry=None):
+    if not getattr(config, 'preset_enabled', False):
         return True
     state = tick.state.setdefault('preset_application', {})
     if state.get('done'):
@@ -411,7 +633,7 @@ def optional_step(tick, config):
     if 'script' not in state:
         @script
         def run(s):
-            yield from apply(s, config.preset)
+            yield from apply(s, config.preset, entry=entry)
             return DONE
         state['script'] = run
     if state['script'](tick) is DONE:

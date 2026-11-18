@@ -9,7 +9,7 @@ SCREEN_ID = 'secret_challenge'
 SCREEN_NAME = '秘闻副本挑战页'
 SCENARIO = 'secret'
 SCENARIO_NAME = '秘闻副本'
-FIXTURES = ('tests/fixtures/live/secret/expected.json',)
+FIXTURES = ('tests/fixtures/live/secret/expected.json', 'tests/fixtures/live/secret_preset/expected.json')
 
 
 class SecretChallengeUI(UI):
@@ -17,6 +17,8 @@ class SecretChallengeUI(UI):
     秘闻上锁 = JTemplateMatch(template=['副本/秘闻副本/秘闻上锁.png'], roi=(1093, 665, 84, 50), threshold=[0.8])
     挑战 = JTemplateMatch(template=['副本/秘闻副本/秘闻上锁.png'], roi=(1093, 665, 84, 50), threshold=[0.8])
     秘闻挑战 = JTemplateMatch(template=['准备和挑战/秘闻挑战.png'], roi=(992, 506, 231, 205), threshold=[0.85])
+    体力挑战 = JTemplateMatch(template=['副本/秘闻副本/秘闻挑战体力.png'], roi=(1090, 540, 144, 115), threshold=[0.88])
+    秘闻式神录 = JTemplateMatch(template=['公用/式神录.png'], roi=(1169, 424, 108, 102), threshold=[0.79])
     秘闻界面关闭 = JTemplateMatch(template=['准备和挑战/秘闻挑战.png'], roi=(992, 506, 231, 205), threshold=[0.85])
     一键返回 = JTemplateMatch(template=['公用/返回庭院.png'], roi=(15, 3, 242, 90), threshold=[0.7])
     返回一 = JTemplateMatch(template=['副本/秘闻副本/返回_一.png'], roi=(0, 0, 160, 120), threshold=[0.8])

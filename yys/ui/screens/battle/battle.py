@@ -102,6 +102,8 @@ DATA = {}
 
 from copy import deepcopy
 
+FIXTURES += ('tests/fixtures/live/exploration_combat/expected.json',)
+
 _bar = deepcopy(BattleUI.血条)
 _bar.roi = (0, 0, 1280, 490)
 BloodUI = type('BloodUI', (UI,), {'bars': _bar})

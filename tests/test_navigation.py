@@ -1,9 +1,12 @@
+from types import SimpleNamespace
+
 import pytest
-from maaplus import Tick, NavigationState
+from maaplus import ExecutionContext, Tick, NavigationState
 from yys.navigation import Scene, create_navigator
 from yys.settings import Settings
+from yys.ui import locator
 from yys.ui.live import LiveUI
-from .fakes import FakeDevice, Frame, evidence
+from .fakes import FakeDevice, Frame, evidence, live
 
 
 @pytest.mark.parametrize('target,frames', [
@@ -41,9 +44,16 @@ def test_returns_through_hub_for_another_task():
               Frame('home', evidence(('庭院灯笼','加成')))]
     device = FakeDevice(frames,'s')
     nav = create_navigator(Settings())
+    trace = []
+    device.trace = SimpleNamespace(write=lambda event, **fields: trace.append((event, fields)))
+    context = ExecutionContext('返庭院')
     for _ in range(3):
-        assert nav.ensure(Scene.COURTYARD, Tick(device,device.screenshot())) is NavigationState.WAITING
-    assert nav.ensure(Scene.COURTYARD, Tick(device,device.screenshot())) is NavigationState.READY
+        assert nav.ensure(Scene.COURTYARD, Tick(device, device.screenshot(), context)) is NavigationState.WAITING
+    for _ in range(2):
+        assert nav.ensure(Scene.COURTYARD, Tick(device, device.screenshot(), context)) is NavigationState.READY
+    assert [fields['scene'] for event, fields in trace if event == 'navigation.scene'] == [
+        '业原火挑战', '御魂选择界面', '探索主界面', '庭院',
+    ]
 
 
 def test_unknown_waits_and_manual_solo_has_no_invented_entry():
@@ -53,5 +63,127 @@ def test_unknown_waits_and_manual_solo_has_no_invented_entry():
     device.current='home'
     assert nav.ensure(Scene.SOLO,Tick(device,device.screenshot())) is NavigationState.FAILED
     with pytest.raises(ValueError,match='not registered'):
-        nav.ensure(Scene.SIX_PATHS,Tick(device,device.screenshot()))
+        nav.ensure(Scene.DARK_REALM,Tick(device,device.screenshot()))
     assert not device.actions
+
+
+@pytest.mark.parametrize(('target', 'other', 'banner', 'other_banner', 'title', 'other_title'), [
+    (Scene.LIUDAO, Scene.LIUDAO_JUE, '月之海', '孔雀国', ('liudao_entry', '月之海标题'), ('jue_entry', '孔雀国标题')),
+    (Scene.LIUDAO_JUE, Scene.LIUDAO, '孔雀国', '月之海', ('jue_entry', '孔雀国标题'), ('liudao_entry', '月之海标题')),
+])
+def test_six_paths_switches_realms_and_enters_only_the_requested_lobby(
+        fake_clock, target, other, banner, other_banner, title, other_title):
+    hub = ('six_paths_selection', '六道标题')
+    back = ('六道椒图', '左上角返回')
+    selected = ('six_paths_selection', banner)
+    change = ('six_paths_selection', '更替副本')
+    choose = ('six_paths_picker', banner + '图标')
+    rules = ('liudao_entry', '六道玩法详情')
+    frames = [
+        Frame('other-lobby', evidence(other_title, rules, back), 'hub-other'),
+        Frame('hub-other', evidence(hub, ('six_paths_selection', other_banner), change), 'picker'),
+        Frame('picker', evidence(hub, ('six_paths_picker', '更替标题'), change, choose), 'hub-target'),
+        Frame('hub-target', evidence(hub, selected, change), 'target'),
+        Frame('target', evidence(title, rules, back)),
+    ]
+    buttons = [(10, 20, 40, 30), (399, 237, 40, 30), (610, 150, 40, 30), (338, 167, 40, 30)]
+    for frame, key, button in zip(frames, (back, change, choose, selected), buttons):
+        frame.hits[id(locator(*key))] = button
+    device = FakeDevice(frames, 'other-lobby', fake_clock)
+    nav = create_navigator(Settings())
+    context = ExecutionContext('六道切换')
+    assert nav.detect(Tick(device, device.screenshot(), context)) is other
+    for _ in range(20):
+        if nav.ensure(target, Tick(device, device.screenshot(), context)) is NavigationState.READY:
+            break
+    assert device.current == 'target'
+    assert device.actions == list(zip(('other-lobby', 'hub-other', 'picker', 'hub-target'), buttons))
+
+
+def test_six_paths_realm_title_alone_does_not_route_out_of_a_paid_round():
+    frame = Frame('active-islands', evidence(('liudao_entry', '月之海标题'), ('六道椒图', '唤息'),
+                                            ('六道椒图', '左上角返回')))
+    device = FakeDevice([frame], frame.name)
+    nav = create_navigator(Settings())
+    assert nav.ensure(Scene.EXPLORE, Tick(device, device.screenshot())) is NavigationState.WAITING
+    assert not device.actions
+
+
+@pytest.mark.parametrize('entry', [('explore', '六道快捷入口'), ('六道觉', '六道之门入口')])
+def test_six_paths_connects_the_hub_and_explore_in_both_directions(fake_clock, entry):
+    hub = ('six_paths_selection', '六道标题')
+    back = ('六道椒图', '左上角返回')
+    explore = ('加成管理', '探索主界面加成')
+    device = FakeDevice([Frame('explore', evidence(explore, entry), 'hub'),
+                         Frame('hub', evidence(hub, back), 'explore')], 'explore', fake_clock)
+    nav = create_navigator(Settings())
+    for scene in (Scene.SIX_PATHS, Scene.EXPLORE):
+        context = ExecutionContext('六道接续')
+        for _ in range(4):
+            if nav.ensure(scene, Tick(device, device.screenshot(), context)) is NavigationState.READY:
+                break
+        assert nav.detect(Tick(device, device.screenshot(), context)) is scene
+    assert [frame for frame, _ in device.actions] == ['explore', 'hub']
+
+
+def test_painting_return_closes_the_boss_detail_before_leaving_the_gallery(fake_clock):
+    detail_close = ('gallery', '首领详情关闭')
+    detail_scroll = ('gallery', '分享蓝票_式神绘卷')
+    gallery_back = ('gallery', '分享蓝票_图鉴返回')
+    frames = [
+        Frame('painting', evidence(('boss_scroll', '分享蓝票_绘卷分享'),
+                                   ('share', '分享蓝票_分享返回')), 'detail'),
+        Frame('detail', evidence(detail_close, detail_scroll, gallery_back,
+                                 ('gallery', 'gallery_boss_label')), 'gallery'),
+        Frame('gallery', evidence(gallery_back, ('gallery', 'gallery_boss_label')), 'home'),
+        Frame('home', evidence(('庭院灯笼', '加成'))),
+    ]
+    frames[1].hits[id(locator(*detail_close))] = (1119, 91, 53, 51)
+    device = FakeDevice(frames, 'painting', fake_clock)
+    nav = create_navigator(Settings())
+    context = ExecutionContext('绘卷后接寄养')
+    for _ in range(12):
+        if nav.ensure(Scene.COURTYARD, Tick(device, device.screenshot(), context)) is NavigationState.READY:
+            break
+    assert [name for name, _ in device.actions] == ['painting', 'detail', 'gallery']
+    assert device.actions[1][1] == (1119, 91, 53, 51)
+
+
+def test_contract_settings_and_its_help_are_closed_before_starting_a_search(fake_clock):
+    group = 'qiling_search_settings'
+    map_markers = live('qiling_title', 'qiling_search')
+    settings = evidence((group, '搜索设置标题'), (group, '搜索设置取消'))
+    frames = [
+        Frame('rules', map_markers | settings | evidence((group, '搜索规则标题')), 'settings'),
+        Frame('settings', map_markers | settings, 'map'),
+        Frame('map', map_markers),
+    ]
+    frames[1].hits[id(locator(group, '搜索设置取消'))] = (506, 446, 94, 40)
+    device = FakeDevice(frames, 'rules', fake_clock)
+    nav = create_navigator(Settings())
+    context = ExecutionContext('契灵')
+    assert [nav.ensure(Scene.CONTRACT_SELECT, Tick(device, device.screenshot(), context)) for _ in range(3)] == [
+        NavigationState.WAITING, NavigationState.WAITING, NavigationState.READY,
+    ]
+    assert device.actions == [('rules', (628, 508, 26, 22)), ('settings', (506, 446, 94, 40))]
+
+
+@pytest.mark.parametrize(('marker', 'dismiss'), [
+    (('qiling_map', '说明关闭'), (1170, 56, 34, 35)),
+    (('qiling_map', '强力探查符标题'), (940, 345, 80, 80)),
+    (('reward_dialog', '每周商店_获得奖励'), (609, 480, 64, 40)),
+])
+def test_contract_map_popup_owns_inputs_until_it_closes(fake_clock, marker, dismiss):
+    from yys.handlers.qiling import on_map
+
+    markers = live('qiling_title', 'qiling_search')
+    modal = {**markers, id(locator(*marker)): (1170, 56, 34, 35)}
+    device = FakeDevice([Frame('modal', modal, 'map'), Frame('map', markers)], 'modal', fake_clock)
+    nav = create_navigator(Settings())
+    context = ExecutionContext('契灵')
+    tick = Tick(device, device.screenshot(), context)
+    assert nav.detect(tick) is Scene.CONTRACT_MAP_OVERLAY
+    assert not on_map(tick)
+    assert nav.ensure(Scene.CONTRACT_SELECT, tick) is NavigationState.WAITING
+    assert nav.ensure(Scene.CONTRACT_SELECT, Tick(device, device.screenshot(), context)) is NavigationState.READY
+    assert device.actions == [('modal', dismiss)]

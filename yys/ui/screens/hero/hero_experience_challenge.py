@@ -9,10 +9,11 @@ SCREEN_ID = 'hero_experience_challenge'
 SCREEN_NAME = '英杰经验挑战页'
 SCENARIO = 'hero'
 SCENARIO_NAME = '英杰试炼'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/hero_experience/expected.json',)
 
 
 class HeroExperienceChallengeUI(UI):
+    队伍预设 = JTemplateMatch(template=['live/hero_preset_badge.png'], roi=(894, 546, 67, 66), threshold=[0.9])
     式神录 = JTemplateMatch(template=['副本/英杰试炼/经验本/挑战.png'], roi=(1063, 521, 209, 191), threshold=[0.8])
     挑战 = JCustomRecognition(roi=(1063, 521, 209, 191), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['副本/英杰试炼/经验本/挑战.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
     经验本已上锁 = JCustomRecognition(roi=(739, 612, 146, 101), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#90734c', 'points': [[2, 19, '#73583d'], [7, 11, '#614e31'], [0, 3, '#826646'], [0, 14, '#7d6342'], [0, 9, '#836845'], [11, 1, '#896f49'], [4, 0, '#231b13'], [5, 19, '#b9a273'], [4, 7, '#826947']], 'tolerance': 15})

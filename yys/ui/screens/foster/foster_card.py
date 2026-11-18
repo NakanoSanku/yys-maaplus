@@ -82,3 +82,9 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+class FosterCardTypeUI(UI):
+    太鼓 = JTemplateMatch(template=['live/foster_card_taiko_type.png'], roi=(839, 349, 89, 42), threshold=[0.92])
+
+
+LOCATORS.update(FosterCardTypeUI.locators())

@@ -18,6 +18,9 @@ recovery_timeout_ms = 180000
 maintenance_check = true # 中国时间周三 07:00..09:00 且断开服务器时停止
 
 [solo]
+# 需要换御魂时可指定预设分组名/队伍名，名称须与游戏内一致。
+preset_enabled = false
+preset = "1-1"
 times = 10
 lock_team = true
 buffs = [] # 如 ["御魂加成"]；只操作显式选择的加成
@@ -27,16 +30,22 @@ battle_timeout_ms = 300000
 prepare_stable_ms = 1200
 
 [sougenbi]
+preset_enabled = false
+preset = "1-1"
 times = 10
 formation = "痴之阵"
 buffs = []
 
 [spirit]
+preset_enabled = false
+preset = "1-1"
 times = 10
 difficulty = 3
 buffs = []
 
 [awakening]
+preset_enabled = false
+preset = "1-1"
 times = 10
 kirin = "火麒麟"
 difficulty = 10
@@ -60,6 +69,8 @@ times = 1
 buffs = []
 
 [exploration]
+preset_enabled = false
+preset = "1-1" # 也支持游戏内的「分组名/队伍名」
 times = 1 # completed bosses/chapters, not small-monster battles
 chapter = 28 # legacy supports 1 or 28; only 28 live-verified
 fodder = "off" # off / n / material; changes team, offline-tested only
@@ -99,6 +110,13 @@ strategy = "all_cards" # all_cards / taiko_only / douyu_only
 max_pages = 10
 retry_seconds = 1800
 timeout_ms = 1800000
+
+[barrier_card]
+# 按列表顺序查库存。可选太鼓、斗鱼、伞室内、太阴符咒、特殊变异。
+# 激活前核实自动邀请好友数为 0，避免发出邀请。
+card_types = ["太鼓"]
+timeout_ms = 180000
+wait_timeout_ms = 30000
 [bounty]
 times = 2
 max_scrolls = 5
@@ -134,7 +152,7 @@ preset = "1-1" # 预设组号-队号
 times = 10 # 旧秘闻任务卡默认次数
 share_reward = false # 胜利后游戏内二维码分享领奖
 preset_enabled = false # 应用预设阵容
-preset = "1-1" # 预设组号-队号
+preset = "1-1" # 旧入口用组号-队号。新版秘闻式神录填写实际分组名/队伍名。
 mark = false # 战斗中可选血条定位标记
 mark_position = 0 # 0..4式神一至五，5阴阳师
 buffs = [] # 加成；默认不开
@@ -144,23 +162,27 @@ times = 520 # 旧契灵任务卡默认次数
 target = "镇墓兽" # 镇墓兽/火灵/茨球/小黑/针女/薙魂/月魔兔/狐火
 mode = "single" # single单人、leader队长、member队友
 auto_summon = true # 同旧版：全部召唤、每30分钟召唤；石不足不购买
-intermediate_compass = false # 默认不点罗盘，按游戏内「结契设置」；true 同旧版：低级停滞15秒后点一次中级
+intermediate_compass = false # 默认按游戏内结契设置。开启后等待 15 秒选中级式盘，完成连线并按游戏次数限制重试。
 create_room = true # 仅队长模式生效：求援并创建不公开房间
 invite_friends = true # 仅队长：好友/跨区最近组队，最多5次
 auto_invite = true # 仅队长：战后默认邀请确认
 accept_invites = true # 仅队友：接受契灵邀请
-preset_enabled = false # 应用预设阵容
-preset = "1-1" # 预设组号-队号
+preset_enabled = false # 结契预设。找不到目标时，探查阶段复用 [investigation] 的预设配置。
+preset = "1-1" # 组号-队号，或「分组名/队伍名」
 
 [hero_experience]
 times = 520 # 旧英杰经验任务卡默认次数
 stop_at_max_level = true # 检测御灵等级满后结束
 suppress_boost_reminder = true # 同旧版：勾选本周不再提醒并开始挑战
+preset_enabled = false # 启用时先确认配置的队伍御魂和出战
+preset = "1-1" # 也支持「分组名/队伍名」，例如 "英杰/鬼兵演武"
 buffs = [] # 任务加成；默认不操作
 
 [hero_skill]
 times = 520 # 旧英杰技能任务卡默认次数
 upgrade_skill = true # 同旧版：选择升级选项、确认升级/重置
+preset_enabled = false
+preset = "1-1" # 组号-队号，或「分组名/队伍名」
 
 [scroll]
 times = 520 # 旧绘卷任务卡默认轮数，有限执行
@@ -170,14 +192,14 @@ guild = false # 是否在个突后执行寮突，默认关
 random_rest = true # 每5..10轮三角分布间隔，分段随机休息120..500秒
 
 [liudao]
-times = 520 # 六道之门·月之海（旧 六道椒图）：获得「极」评分的局数；启动前停在月之海页面或探索页
+times = 520 # 六道之门·月之海（旧 六道椒图）：获得「极」评分的局数；启动前配好椒图队伍和御魂
 boss_timeout = true # 同旧版「六道椒图启用首领战斗超时」：首领战超时退出重打，最多 2 次后放弃试炼
 boss_timeout_ms = 65000 # 首领战斗超时（旧版默认 65 秒）
 double_chest = true # 正常通关时使用双倍宝箱（旧版行为）；放弃试炼的局总是取消
 stuck_timeout_ms = 300000 # 连续这么久没有可识别界面或动作就停止，等待人工检查
 
-# Round 5：以下各节全部仅离线测试。取消注释后按需修改；省略时采用所列旧版默认。
-# [liudao_jue] # 六道觉 / 孔雀国；探索入口可见或已在孔雀国
+# Round 5：取消注释后按需修改。实测范围见 docs/LIVE_TEST.md。
+# [liudao_jue] # 六道觉 / 孔雀国；启动前配好觉的队伍和御魂
 # times = 520 # 只按「极」计数，连续3次低评分停止
 # boss_timeout = true
 # boss_timeout_ms = 65000 # 首次 + 最多2次重试
@@ -199,17 +221,17 @@ stuck_timeout_ms = 300000 # 连续这么久没有可识别界面或动作就停�
 # enable_snake = false # 可选蛇魔20次，自然结算；增加times才能容纳额外战斗
 # only_snake = false
 
-# [investigation] # 探查：探索入口可见或契灵之境探查页
+# [investigation] # 探查：自动从庭院或探索进入契灵之境
 # times = 520
 # preset_enabled = false
-# preset = "1-1"
+# preset = "1-1" # 也支持「分组名/队伍名」，例如 "契灵/探查"
 
 # [duel] # 人工停在斗技匹配页；结算胜负都计次，名仕/休战停止
 # times = 520
 # mark = false
 # mark_position = 0 # 0..4式神、5阴阳师
 
-# [hyakki] # 人工停在百鬼夜行进入页；随机选鬼王、砸豆、无豆等结束
+# [hyakki] # 从庭院经町中进入，核对投豆画面和结算，返回入口计一局
 # times = 520
 
 # [ultra] # 人工停在超鬼王页；按击杀计数，同一只未死继续挑战

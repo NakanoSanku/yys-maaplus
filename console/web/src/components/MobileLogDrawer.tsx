@@ -1,13 +1,14 @@
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import type { LogEntry } from '../api/types';
-import { VirtualizedLogPane } from './VirtualizedLogPane';
+import { VirtualizedLogPane, type LogFocus } from './VirtualizedLogPane';
 
 export interface MobileLogDrawerProps {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   deviceId: string;
   entries: LogEntry[];
+  focus?: LogFocus;
   onClear?: () => void;
 }
 
@@ -16,6 +17,7 @@ export function MobileLogDrawer({
   onOpenChange,
   deviceId,
   entries,
+  focus,
   onClear,
 }: MobileLogDrawerProps) {
   return (
@@ -34,6 +36,7 @@ export function MobileLogDrawer({
             <VirtualizedLogPane
               deviceId={deviceId}
               entries={entries}
+              focus={focus}
               onClear={onClear}
               isPhone
             />

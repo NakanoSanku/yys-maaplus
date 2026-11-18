@@ -1,0 +1,38 @@
+{
+  "spirit-missing-lock.png": {
+    "scene": "SPIRIT",
+    "review": "御灵结算网络恢复后，挑战页仍可见，底部阵容、自动和战斗设置按钮都没有显示。",
+    "locators": {
+      "御灵/御灵阵容上锁": {
+        "hit": false
+      },
+      "御灵/御灵阵容解锁": {
+        "hit": false
+      }
+    },
+    "crop": [
+      667,
+      631,
+      104,
+      89
+    ]
+  },
+  "spirit-reentered-lock.png": {
+    "scene": "SPIRIT",
+    "review": "从探索重新进入暗白藏主三层，阵容上锁图标恢复。",
+    "locators": {
+      "御灵/御灵阵容上锁": {
+        "hit": true
+      },
+      "御灵/御灵阵容解锁": {
+        "hit": false
+      }
+    },
+    "crop": [
+      667,
+      631,
+      104,
+      89
+    ]
+  }
+}

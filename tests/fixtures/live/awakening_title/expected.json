@@ -1,0 +1,57 @@
+{
+  "fire-kirin-10-challenge.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. Run 012f91d9147648ca9bdef4c2f90740c9, sample 01. The 火麒麟十层 challenge page shows the 觉醒材料 title in the top left. The template matches the last glyph 料.",
+    "locators": {
+      "觉醒副本/觉醒挑战界面": {
+        "hit": true,
+        "box": [
+          248,
+          25,
+          35,
+          34
+        ]
+      }
+    },
+    "crop": [
+      120,
+      0,
+      300,
+      90
+    ]
+  },
+  "fire-kirin-10-preparation.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. Run 012f91d9147648ca9bdef4c2f90740c9, sample 07. After the next challenge starts, the preparation screen shows the fight area and its 准备 button. The 觉醒材料 header has disappeared.",
+    "locators": {
+      "觉醒副本/觉醒挑战界面": {
+        "hit": false
+      }
+    },
+    "crop": [
+      120,
+      0,
+      300,
+      90
+    ]
+  },
+  "awakening-locked.png": {
+    "scene": null,
+    "review": "火麒麟拾层画面，拾层名称和同一行的红色选中色带都可见。",
+    "locators": {
+      "awakening_challenge/层数列表": {
+        "hit": true,
+        "text": "拾层"
+      },
+      "awakening_challenge/选中层数色带": {
+        "hit": true
+      }
+    },
+    "crop": [
+      90,
+      606,
+      142,
+      83
+    ]
+  }
+}

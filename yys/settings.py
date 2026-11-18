@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+import re
 
 try:
     import tomllib
@@ -45,11 +46,24 @@ class BattleSettings:
 
 
 @dataclass(frozen=True)
-class RaidSettings(BattleSettings):
-    times: int = 1
-    strategy: str = 'off'
+class PresetSettings(BattleSettings):
     preset_enabled: bool = False
     preset: str = '1-1'
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.preset_enabled) is not bool:
+            raise ValueError('preset_enabled must be boolean')
+        # Only the first slash separates the group. Some saved teams contain
+        # their own slash, e.g. 【地鬼】/【悬赏】.
+        if not isinstance(self.preset, str) or not re.fullmatch(r'[1-8]-[1-4]|[^/\s][^/\r\n]*/[^/\s][^\r\n]*', self.preset):
+            raise ValueError('preset must be 1-1 .. 8-4 or 分组名/队伍名')
+
+
+@dataclass(frozen=True)
+class RaidSettings(PresetSettings):
+    times: int = 1
+    strategy: str = 'off'
     mark: bool = False
     mark_position: int = 0
 
@@ -59,17 +73,14 @@ class RaidSettings(BattleSettings):
             raise ValueError('strategy must be auto/off/keep/drop')
         if self.buffs:
             raise ValueError('Round 2 does not enable buffs')
-        import re
-        if type(self.preset_enabled) is not bool or type(self.mark) is not bool:
-            raise ValueError('preset_enabled/mark must be boolean')
-        if not isinstance(self.preset, str) or not re.fullmatch('[1-8]-[1-4]', self.preset):
-            raise ValueError('preset must be 1-1 .. 8-4')
+        if type(self.mark) is not bool:
+            raise ValueError('mark must be boolean')
         if type(self.mark_position) is not int or not 0 <= self.mark_position <= 5:
             raise ValueError('mark_position must be 0..5')
 
 
 @dataclass(frozen=True)
-class ExplorationSettings(BattleSettings):
+class ExplorationSettings(PresetSettings):
     times: int = 1
     chapter: int = 28
     fodder: str = 'off'
@@ -236,6 +247,23 @@ class FosterSettings(TaskTimingSettings):
             raise ValueError('foster.max_pages cannot exceed the source limit 10')
 
 
+BARRIER_CARD_TYPES = ('太鼓', '斗鱼', '伞室内', '太阴符咒', '特殊变异')
+
+
+@dataclass(frozen=True)
+class BarrierCardSettings(TaskTimingSettings):
+    card_types: tuple[str, ...] = ('太鼓',)
+
+    def __post_init__(self):
+        super().__post_init__()
+        values = self.card_types
+        if not isinstance(values, (list, tuple)) or not values or any(key not in BARRIER_CARD_TYPES for key in values):
+            raise ValueError(f'结界卡优先级至少选择一种卡，可选 {"、".join(BARRIER_CARD_TYPES)}')
+        if len(set(values)) != len(values):
+            raise ValueError('结界卡优先级不能包含重复卡种')
+        object.__setattr__(self, 'card_types', tuple(values))
+
+
 @dataclass(frozen=True)
 class BountySettings(BattleSettings):
     times: int = 2
@@ -276,19 +304,14 @@ class LiudaoSettings(BattleSettings):
 
 
 @dataclass(frozen=True)
-class DungeonSettings(BattleSettings):
-    preset_enabled: bool = False
-    preset: str = '1-1'
+class DungeonSettings(PresetSettings):
     mark: bool = False
     mark_position: int = 0
     share_reward: bool = False
 
     def __post_init__(self):
         super().__post_init__()
-        import re
-        if not isinstance(self.preset, str) or not re.fullmatch('[1-8]-[1-4]', self.preset):
-            raise ValueError('preset must be 1-1 .. 8-4')
-        for name in ('preset_enabled', 'mark', 'share_reward'):
+        for name in ('mark', 'share_reward'):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f'{name} must be boolean')
         if type(self.mark_position) is not int or not 0 <= self.mark_position <= 5:
@@ -347,8 +370,8 @@ class HeroSettings(DungeonSettings):
         for name in ('stop_at_max_level', 'upgrade_skill', 'suppress_boost_reminder'):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f'{name} must be boolean')
-        if self.mark or self.share_reward or self.preset_enabled:
-            raise ValueError('Legacy hero dungeons do not expose marking, sharing or presets')
+        if self.mark or self.share_reward:
+            raise ValueError('Hero dungeons do not expose marking or sharing')
 
 
 @dataclass(frozen=True)
@@ -503,10 +526,10 @@ class EventSettings(ManualSettings):
 class Settings:
     device: DeviceSettings = field(default_factory=DeviceSettings)
     guards: GuardSettings = field(default_factory=GuardSettings)
-    solo: BattleSettings = field(default_factory=BattleSettings)
-    sougenbi: BattleSettings = field(default_factory=BattleSettings)
-    spirit: BattleSettings = field(default_factory=BattleSettings)
-    awakening: BattleSettings = field(default_factory=lambda: BattleSettings(difficulty=10))
+    solo: PresetSettings = field(default_factory=PresetSettings)
+    sougenbi: PresetSettings = field(default_factory=PresetSettings)
+    spirit: PresetSettings = field(default_factory=PresetSettings)
+    awakening: PresetSettings = field(default_factory=lambda: PresetSettings(difficulty=10))
     # Auto.js 默认开启「是否保级」：按对手等级自动选择保级/降级/普通进攻。
     personal: RaidSettings = field(default_factory=lambda: RaidSettings(strategy='auto'))
     guild: RaidSettings = field(default_factory=RaidSettings)
@@ -543,6 +566,7 @@ class Settings:
     shop: ShopSettings = field(default_factory=ShopSettings)
     weekly_shop: ShopSettings = field(default_factory=ShopSettings)
     foster: FosterSettings = field(default_factory=FosterSettings)
+    barrier_card: BarrierCardSettings = field(default_factory=BarrierCardSettings)
     bounty: BountySettings = field(default_factory=BountySettings)
 
     def __post_init__(self):

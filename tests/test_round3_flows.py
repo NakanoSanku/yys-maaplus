@@ -1,9 +1,10 @@
 from dataclasses import replace
+import pytest
 from maaplus import App, TaskStatus
 from yys.navigation import create_navigator
 from yys.settings import Settings, DailySettings
 from yys.tasks import register_tasks
-from yys.daily import DailyQueue
+from yys.handlers.daily import DailyQueue
 from yys.persistence import Journal
 from yys.handlers.common import Status
 from .fakes import Frame, FakeDevice, evidence
@@ -71,6 +72,47 @@ def test_mail_handler_uses_fresh_phase_state_on_resubmission(fake_clock):
     assert [name for name, _ in device.actions] == ['mail', 'confirm', 'empty', 'home', 'empty']
 
 
+@pytest.mark.parametrize(
+    'stalled_on,phase,claimed,actions',
+    [
+        ('already_open', 'CHECK_MAIL', False, []),
+        ('mail', 'WAIT_CONFIRM', False, ['mail']),
+        ('confirm', 'WAIT_REWARD', None, ['mail', 'confirm']),
+        ('still_claimable', 'WAIT_REWARD', None, ['mail', 'confirm']),
+        ('transient_miss', 'WAIT_REWARD', None, ['mail', 'confirm']),
+    ],
+)
+def test_mail_stops_when_screen_does_not_confirm_the_input(fake_clock, stalled_on, phase, claimed, actions):
+    settings = Settings()
+    settings = replace(settings, mail=replace(settings.mail, wait_timeout_ms=2_000))
+    claim = evidence(('领取邮箱', '一键领取'))
+    confirm = evidence(('领取邮箱', '全部领取确定'))
+    inbox = evidence(('领取邮箱', '一键已读'), ('领取邮箱', '红叉'))
+    home = evidence(('庭院灯笼', '加成'))
+    confirm_target = {'still_claimable': 'still_claimable', 'transient_miss': 'transient_miss'}.get(stalled_on)
+    frames = [
+        Frame('mail', claim | (confirm if stalled_on == 'already_open' else {}),
+              None if stalled_on == 'mail' else 'confirm'),
+        Frame('confirm', confirm | inbox, confirm_target),
+        Frame('still_claimable', inbox | claim, 'home'),
+        Frame('transient_miss', inbox, 'home', after_captures=(1, 'still_claimable')),
+        Frame('home', home),
+    ]
+    device = FakeDevice(frames, 'mail', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handle, handler = register_tasks(app, settings)['mail']
+        handle.submit()
+        app.run(interval=0, raise_on_failure=False)
+        assert handle.status is TaskStatus.FAILED
+        assert handler.last_run.phase.name == phase
+        assert handler.result.status is Status.FAILED
+        assert handler.result.details == {'claimed': claimed}
+        assert handler.completed == 0
+        if phase == 'WAIT_REWARD':
+            assert '领取结果未知' in handler.result.reason
+    assert [name for name, _ in device.actions] == actions
+
+
 def test_daily_runs_ordinary_tasks_once_and_resumes_after_interruption(fake_clock, tmp_path):
     settings = Settings()
     device = FakeDevice([Frame('mail', evidence(('领取邮箱', '无邮件'), ('领取邮箱', '红叉')), 'done'),
@@ -86,26 +128,65 @@ def test_daily_runs_ordinary_tasks_once_and_resumes_after_interruption(fake_cloc
         assert device.actions == actions
 
 
-def test_weekly_default_purchases_without_read_only_switch(fake_clock, tmp_path):
+def test_free_row_waits_for_daily_tab_after_connection_overlay(fake_clock):
+    from maaplus import DONE, script
+    from yys.handlers.courtyard_bonus import CourtyardBonusHandler
+
+    settings = Settings()
+    navigator = create_navigator(settings)
+    handler = CourtyardBonusHandler(settings.courtyard_bonus, navigator)
+    frames = [Frame('special', evidence(('agency', '日常未点击')), 'connecting'),
+              Frame('connecting', after_captures=(12, 'daily')),
+              Frame('daily', evidence(('agency', '日常已点击')))]
+    device = FakeDevice(frames, 'special', fake_clock)
+
+    @script
+    def open_daily(s):
+        yield from handler.wait_for_daily_tab(s)
+        assert s.tick.image['frame'] == 'daily'
+        return DONE
+
+    with App.from_runtime(device, navigator=navigator) as app:
+        app.task('庭院加成页签', open_daily).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert [name for name, _ in device.actions] == ['special']
+
+
+def test_weekly_shop_scrolls_to_category_before_purchasing(fake_clock, tmp_path):
+    from yys.handlers.weekly_shop import WeeklyShopHandler
+    from yys.ui import locator
     settings = Settings()
     config = replace(settings.weekly_shop, pages=('特殊',))
-    frames = [Frame('page', evidence(('每周商店', '特殊')), 'product'),
-              Frame('product', evidence(('每周商店', '特殊'), ('每周商店', '御灵门票')), 'all'),
-              Frame('all', evidence(('每周商店', '全买'), ('每周商店', '金币购买')), 'buy'),
-              Frame('buy', evidence(('每周商店', '全买'), ('每周商店', '金币购买')), 'reward'),
+    tab = (1188, 98, 45, 34)
+    category = evidence(('每周商店', '特殊')) | {id(locator('weekly_shop', '分类_特殊')): tab}
+    product = category | evidence(('每周商店', '御灵门票'))
+    product[id(locator('weekly_shop', '已选分类'))] = (1171, 116, 25, 25)
+    product[id(locator('每周商店', '御灵门票'))] = (435, 420, 48, 38)
+    product[id(locator('weekly_shop', '剩余购买次数'))] = {'text': '剩余购买次数：2', 'box': (388, 347, 155, 24)}
+    dialog = evidence(('每周商店', '全买'), ('每周商店', '金币购买'))
+    dialog[id(locator('每周商店', '全买'))] = (765, 439, 40, 33)
+    dialog[id(locator('shop_purchase_dialog', '商品标题'))] = {'text': '御灵境之钥'}
+    quantity = id(locator('shop_purchase_dialog', '购买数量'))
+    frames = [Frame('scrolled', evidence(('每周商店', '勋章'), ('weekly_shop', '分类_勋章')), 'page'),
+              Frame('page', category, 'product'),
+              Frame('product', product, 'all'),
+              Frame('all', dialog | {quantity: {'text': '1', 'box': (594, 444, 12, 22)}}, 'buy'),
+              Frame('buy', dialog | {quantity: {'text': '2', 'box': (594, 444, 22, 22)}}, 'reward'),
               Frame('reward', evidence(('每周商店', '获得奖励')), 'grocery'),
               Frame('grocery', evidence(('每周商店', '特殊'), ('每周商店', '一键返回')), 'shop'),
               Frame('shop', evidence(('商店购买', '礼包屋'), ('商店购买', '返回')), 'home'),
               Frame('home', evidence(('庭院灯笼', '加成')))]
-    device = FakeDevice(frames, 'page', fake_clock)
-    from yys.handlers.shop import WeeklyShopHandler
+    device = FakeDevice(frames, 'scrolled', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
         handler = WeeklyShopHandler(config, app.navigator, Journal('shop', tmp_path))
         handle = app.task('shop', handler)
         handle.submit()
         app.run(interval=0, raise_on_failure=True)
         assert handler.result.status is Status.COMPLETED
-    assert [name for name, _ in device.actions].count('buy') == 1
+    assert [name for name, _ in device.actions[:6]] == ['scrolled', 'page', 'product', 'all', 'buy', 'reward']
+    start, end = device.actions[0][1]
+    assert start[0] > 1150 and end[0] > 1150 and start[1] < end[1]
+    assert device.actions[1] == ('page', tab)
     assert list(Journal('shop', tmp_path).read().values()) == ['purchased']
 
 

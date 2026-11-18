@@ -117,3 +117,13 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+FIXTURES = ('tests/fixtures/live/boss_scroll_share/expected.json',)
+
+
+class ObservedShareUI(ShareUI):
+    绘卷微信按钮 = JTemplateMatch(template=['live/boss_scroll_wechat.png'], roi=(373, 591, 193, 103), threshold=[0.91])
+    分享客户端未安装 = JTemplateMatch(template=['live/boss_scroll_share_app_missing.png'],
+                                  roi=(523, 209, 232, 58), threshold=[0.88])
+
+
+LOCATORS = ObservedShareUI.locators()

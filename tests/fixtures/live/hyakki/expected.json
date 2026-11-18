@@ -1,0 +1,231 @@
+{
+  "courtyard-town-sign.png": {
+    "scene": "COURTYARD",
+    "locators": {
+      "courtyard/町中招牌": {
+        "hit": true,
+        "box": [
+          708,
+          270,
+          51,
+          58
+        ]
+      }
+    },
+    "review": "2026-11-18 MuMu 实测。庭院右侧进入町中的招牌。",
+    "crop": [
+      702,
+      264,
+      65,
+      70
+    ]
+  },
+  "town-mode-title.png": {
+    "scene": "TOWN_MODE",
+    "locators": {
+      "town_mode/町中模式标题": {
+        "hit": true,
+        "box": [
+          546,
+          64,
+          185,
+          34
+        ]
+      }
+    },
+    "review": "2026-11-18 MuMu 实测。首次进入时自动出现町中模式设置，实机选择为节能模式。",
+    "crop": [
+      540,
+      58,
+      196,
+      45
+    ]
+  },
+  "town-hyakki-sign.png": {
+    "scene": "TOWN",
+    "locators": {
+      "town/百鬼夜行招牌": {
+        "hit": true,
+        "box": [
+          675,
+          279,
+          27,
+          111
+        ]
+      }
+    },
+    "review": "2026-11-18 MuMu 实测。町中中央偏右的百鬼夜行入口。",
+    "crop": [
+      671,
+      275,
+      36,
+      121
+    ]
+  },
+  "ghost-selected.png": {
+    "scene": null,
+    "locators": {
+      "hyakki_bet/百鬼押中": {
+        "hit": true,
+        "box": [
+          631,
+          262,
+          19,
+          20
+        ]
+      }
+    },
+    "review": "2026-11-18 MuMu 实测。选中中间鬼王后出现押注图标。",
+    "crop": [
+      621,
+      253,
+      41,
+      37
+    ]
+  },
+  "gameplay-250-beans.png": {
+    "scene": null,
+    "locators": {
+      "hyakki_throw/百鬼豆袋": {
+        "hit": true,
+        "box": [
+          70,
+          640,
+          48,
+          38
+        ]
+      },
+      "hyakki_throw/百鬼豆数": {
+        "hit": true,
+        "text": "250"
+      }
+    },
+    "review": "2026-11-18 MuMu 实测。倒计时 34，投豆 HUD 显示 250 颗豆。",
+    "crop": [
+      66,
+      637,
+      109,
+      45
+    ]
+  },
+  "gameplay-245-beans.png": {
+    "scene": null,
+    "locators": {
+      "hyakki_throw/百鬼豆袋": {
+        "hit": true,
+        "box": [
+          70,
+          640,
+          48,
+          38
+        ]
+      },
+      "hyakki_throw/百鬼豆数": {
+        "hit": true,
+        "text": "245"
+      }
+    },
+    "review": "2026-11-18 MuMu 实测。向目标区域投豆后库存从 250 变为 245。",
+    "crop": [
+      66,
+      637,
+      109,
+      45
+    ]
+  },
+  "result-no-shards.png": {
+    "scene": null,
+    "locators": {
+      "hyakki_result/百鬼结束": {
+        "hit": true,
+        "box": [
+          110,
+          234,
+          33,
+          41
+        ]
+      }
+    },
+    "review": "2026-11-18 MuMu 实测。倒计时结束后百鬼契约书，中央显示未获得契约书碎片。",
+    "crop": [
+      101,
+      226,
+      57,
+      108
+    ]
+  },
+  "entry-tickets-after-one.png": {
+    "scene": "HYAKKI",
+    "locators": {
+      "hyakki_entry/百鬼门票": {
+        "hit": true,
+        "text": "3580"
+      }
+    },
+    "review": "2026-11-18 MuMu 实测。点击契约书下方后回到主入口，门票由 3581 变为 3580。",
+    "crop": [
+      926,
+      578,
+      97,
+      50
+    ]
+  },
+  "gameplay-time-over.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 第 1 局实测。倒计时归零后屏幕仍短暂保留投豆区域。",
+    "locators": {
+      "hyakki_throw/百鬼倒计时": {
+        "hit": true,
+        "text": "0"
+      }
+    },
+    "crop": [
+      603,
+      5,
+      80,
+      57
+    ]
+  },
+  "town-mode-guide.png": {
+    "scene": "TOWN_GUIDE",
+    "locators": {
+      "town_guide/町中提示继续": {
+        "hit": true,
+        "box": [
+          546,
+          463,
+          184,
+          27
+        ]
+      }
+    },
+    "review": "2026-11-18 MuMu 实测。关闭模式设置后的教程继续提示。",
+    "crop": [
+      543,
+      460,
+      190,
+      32
+    ]
+  },
+  "result-with-shards.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 第 2 局实测。契约书明确显示共获得 6 片碎片。",
+    "locators": {
+      "hyakki_result/百鬼结束": {
+        "hit": true,
+        "box": [
+          110,
+          234,
+          33,
+          41
+        ]
+      }
+    },
+    "crop": [
+      100,
+      108,
+      404,
+      181
+    ]
+  }
+}

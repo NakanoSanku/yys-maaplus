@@ -1,0 +1,167 @@
+{
+  "remaining-time.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu。分享检查跳过后，寄养任务在本寮式神育成打开实际剩余时间，第一幅实拍为 1 小时 43 分 44 秒。",
+    "locators": {
+      "foster_countdown/剩余时间": {
+        "hit": true,
+        "box": [
+          525,
+          405,
+          53,
+          34
+        ]
+      },
+      "foster_countdown/小时": {
+        "hit": true,
+        "box": [
+          620,
+          406,
+          55,
+          28
+        ]
+      },
+      "foster_countdown/分钟": {
+        "hit": true,
+        "box": [
+          700,
+          405,
+          56,
+          32
+        ]
+      },
+      "OCR/foster_time": {
+        "hit": true
+      }
+    },
+    "crop": [
+      450,
+      380,
+      370,
+      85
+    ]
+  },
+  "list-header.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。好友列表打开后标题栏已恢复正常亮度。",
+    "locators": {
+      "foster_friends/列表标题": {
+        "hit": true
+      },
+      "foster_friends/列表已就绪": {
+        "hit": true
+      }
+    },
+    "crop": [
+      656,
+      102,
+      371,
+      44
+    ]
+  },
+  "friend-tab.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。好友页签已选中，跨区好友页签呈较深底色。",
+    "locators": {
+      "foster_friends/好友选中": {
+        "hit": true
+      },
+      "foster_friends/跨区选中": {
+        "hit": false
+      }
+    },
+    "crop": [
+      224,
+      98,
+      144,
+      13
+    ]
+  },
+  "selected-first.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。好友列表默认选中第 1 行。",
+    "locators": {
+      "foster_friends/首行选中": {
+        "hit": true
+      }
+    },
+    "crop": [
+      608,
+      165,
+      17,
+      429
+    ]
+  },
+  "selected-second.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。点击第 2 行后，紫色选中边框移至第 2 行。",
+    "locators": {
+      "foster_friends/第二行选中": {
+        "hit": true
+      }
+    },
+    "crop": [
+      608,
+      165,
+      17,
+      429
+    ]
+  },
+  "list-loading.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。紫框已切换到第 2 行，列表仍被加载遮罩压暗。",
+    "locators": {
+      "foster_friends/列表已就绪": {
+        "hit": false
+      }
+    },
+    "crop": [
+      656,
+      109,
+      46,
+      27
+    ]
+  },
+  "selected-douyu.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。第 1 行右侧显示斗鱼 134，加载第 2 行时右侧短暂保留同一张卡。",
+    "locators": {
+      "foster_card/斗鱼": {
+        "hit": true
+      },
+      "foster_card/斗鱼134": {
+        "hit": true
+      },
+      "foster_card/太鼓": {
+        "hit": false
+      }
+    },
+    "crop": [
+      795,
+      347,
+      172,
+      108
+    ]
+  },
+  "selected-taiko.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。第 2 行加载完成后右侧显示太鼓 76。",
+    "locators": {
+      "foster_card/太鼓": {
+        "hit": true
+      },
+      "foster_card/太鼓76": {
+        "hit": true
+      },
+      "foster_card/斗鱼": {
+        "hit": false
+      }
+    },
+    "crop": [
+      795,
+      347,
+      172,
+      108
+    ]
+  }
+}

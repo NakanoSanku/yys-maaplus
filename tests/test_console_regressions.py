@@ -2,6 +2,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,8 +14,8 @@ from yys.console.logs import EventBroadcaster, DeviceLogStore, log_context, ensu
 from yys.console.models import ScheduleRule, write_json
 from yys.console.scheduler import compute_next_run, read_foster_state
 from yys.console.service import ConsoleService
-from yys.console.paths import initialize_device_state
-from yys.persistence import Journal, FosterDeadline, journal_scope
+from yys.persistence import Journal, FosterDeadline, device_state_root, initialize_device_state, journal_scope
+from yys.persistence import migrate_legacy_state
 from yys.persistence import RefreshCooldown
 
 
@@ -52,11 +53,68 @@ def test_simultaneous_history_results_are_not_lost(tmp_path):
     assert {entry['id'] for entry in load_queue_history(tmp_path)} == {str(i) for i in range(40)}
 
 
+def test_completed_history_recovers_after_write_failure_and_queue_clear(tmp_path, monkeypatch):
+    from yys.console import service
+
+    def fail(*args, **kwargs):
+        raise OSError('history locked')
+
+    svc = service_at(tmp_path)
+    try:
+        svc.add_device({'id': 'd1', 'serial': 'fake'})
+        svc.enqueue('d1', task='mail')
+        item = svc._pop_next_pending('d1')
+        item.status = 'done'
+        with monkeypatch.context() as io:
+            io.setattr(service, 'append_queue_history', fail)
+            svc._handle_item_finished('d1', item)
+            svc.scheduler.tick()
+        assert svc.get_queue('d1')[0]['status'] == 'done'
+        assert load_queue_history(tmp_path) == []
+        assert len(svc.query_logs('d1', search='历史写入失败')) == 1
+        svc.clear_queue('d1', only_finished=True)
+    finally:
+        svc.close()
+
+    restarted = service_at(tmp_path)
+    try:
+        restarted.scheduler.tick()
+        assert restarted.get_queue('d1') == []
+        saved, = load_queue_history(tmp_path)
+        assert saved['id'] == f'{item.id}-{item.attempt_id}'
+        assert saved['status'] == 'done'
+    finally:
+        restarted.close()
+
+
+def test_legacy_queue_and_verbose_history_resolve_skips_from_handler_results(tmp_path):
+    from yys.console.history import scan_run_history
+    from yys.console.models import QueueItem
+    reason = 'no illustration reward overlay'
+    skipped = {'status': 'skipped', 'reason': reason}
+    old = {'id': 'automatic', 'task': 'illustration', 'status': 'done', 'result': skipped}
+    manual = {**old, 'id': 'manual', 'status': 'skipped', 'error': 'skipped by user'}
+    plan = {**old, 'id': 'plan', 'task': 'daily', 'result': {'results': {'illustration': skipped}}}
+    assert [QueueItem.from_dict(raw).status for raw in (old, manual, plan)] == ['skipped', 'skipped', 'done']
+    for raw in (old, manual, plan):
+        append_queue_history(tmp_path, raw)
+    folder = tmp_path / '.maaplus/runs/raw-cli'
+    folder.mkdir(parents=True)
+    events = [{'event': 'task.started'}, {'event': 'task.skipped', 'key_log': True, 'reason': reason},
+              {'event': 'task.tick', 'result': 'DONE'}]
+    (folder / 'run.jsonl').write_text('\n'.join(json.dumps(dict(e, task='插画')) for e in events), encoding='utf-8')
+    rows = {h['id']: (h['outcome'], h['reason']) for h in scan_run_history(tmp_path)}
+    assert rows == {'automatic': ('skipped', reason), 'manual': ('skipped', 'skipped by user'),
+                    'plan': ('done', ''), 'run-raw-cli': ('skipped', reason)}
+
+
 def test_journals_are_per_identity_preserving_existing_intents(tmp_path):
     write_json(tmp_path / '.maaplus/state/purchases.json', {'intent': 'unknown'})
     a = initialize_device_state(tmp_path, 'A')
     b = initialize_device_state(tmp_path, 'B')
     assert a != b
+    assert Journal('purchases', b).read() == Journal('purchases', a).read() == {}
+    assert migrate_legacy_state(tmp_path, 'A') == a
     with journal_scope(a):
         assert Journal('purchases').read() == {'intent': 'unknown'}
         Journal('daily').write({'device': 'A'})
@@ -64,9 +122,71 @@ def test_journals_are_per_identity_preserving_existing_intents(tmp_path):
         assert RefreshCooldown().path.parent == a
     with journal_scope(b):
         assert Journal('daily').read() == {}
+        assert Journal('purchases').read() == {}
         Journal('daily').write({'device': 'B'})
     assert Journal('daily', root=a).read() == {'device': 'A'}
     assert initialize_device_state(tmp_path, 'A') == a
+    assert migrate_legacy_state(tmp_path, 'A') == a
+    with pytest.raises(ValueError, match='另一台设备'):
+        migrate_legacy_state(tmp_path, 'B')
+    assert Journal('purchases', root=tmp_path / '.maaplus/state').read() == {'intent': 'unknown'}
+
+
+def test_cli_and_console_share_canonical_state_after_adb_connect(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from yys import bootstrap
+    from yys.settings import Settings
+
+    connected = False
+
+    @contextmanager
+    def build(*args, **kwargs):
+        nonlocal connected
+        connected = True
+        yield object()
+
+    def adb(*args, **kwargs):
+        return SimpleNamespace(returncode=0, stdout='HW' if connected else '')
+
+    monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
+    monkeypatch.setattr(bootstrap, '_create_app', build)
+    monkeypatch.setattr(bootstrap.subprocess, 'run', adb)
+    svc = ConsoleService(tmp_path, start_scheduler=False, discovery_runner=adb)
+    try:
+        svc.add_device({'id': 'd1', 'serial': 'alias-b'})
+        with bootstrap.create_app(Settings(), serial='alias-a', workspace_dir=tmp_path):
+            FosterDeadline().save(200, 'placed')
+        svc._resolve_worker_identity(svc._ensure_device('d1'))
+        svc.update_foster_schedule(auto_refoster=False, device_id='d1')
+        assert svc.list_schedules()['foster']['next_due_epoch'] == 200
+        assert not (device_state_root(tmp_path, 'alias-a') / 'foster.json').exists()
+        assert not (tmp_path / '.maaplus/state/foster.json').exists()
+    finally:
+        svc.close()
+
+
+def test_migration_resumes_after_partial_write_and_keeps_other_devices_separate(tmp_path, monkeypatch):
+    legacy = tmp_path / '.maaplus/state'
+    Journal('daily', legacy).write({'mail': 'done'})
+    Journal('purchases', legacy).write({'intent': 'unknown'})
+    target = device_state_root(tmp_path, 'A')
+    write = Journal.write
+
+    def fail_purchase_copy(journal, value):
+        if journal.path == target / 'purchases.json':
+            raise OSError('locked file')
+        write(journal, value)
+
+    with monkeypatch.context() as io:
+        io.setattr(Journal, 'write', fail_purchase_copy)
+        with pytest.raises(OSError, match='locked file'):
+            migrate_legacy_state(tmp_path, 'A')
+    assert Journal('daily', target).read() == {'mail': 'done'}
+    with pytest.raises(RuntimeError, match='迁移尚未完成'):
+        initialize_device_state(tmp_path, 'A')
+    assert Journal('daily', initialize_device_state(tmp_path, 'B')).read() == {}
+    assert migrate_legacy_state(tmp_path, 'A') == initialize_device_state(tmp_path, 'A') == target
+    assert Journal('purchases', target).read() == {'intent': 'unknown'}
 
 
 def test_thread_ingress_is_bounded_and_schedules_only_one_loop_callback():
@@ -95,6 +215,8 @@ def test_exception_logs_keep_traceback_and_task_filter():
     entries = store.query('d1', task='solo')
     assert len(entries) == 1
     assert 'ValueError: original failure' in entries[0]['message']
+    assert 'Traceback' in entries[0]['fields']['traceback']
+    assert 'Traceback' not in entries[0]['message']
     assert store.query('d1', task='other') == []
 
 
@@ -157,6 +279,7 @@ def test_foster_utf8_and_device_timer_precedence(tmp_path):
     write_json(tmp_path / '.maaplus/state/foster.json', {'next_due': due, 'reason': '已寄养'})
     assert read_foster_state(tmp_path)['reason'] == '已寄养'
     device_root = initialize_device_state(tmp_path, 'A')
+    assert not read_foster_state(tmp_path, state_root=device_root)['exists']
     write_json(device_root / 'foster.json', {'next_due': due + 3600, 'reason': '独立设备'})
     assert read_foster_state(tmp_path, state_root=device_root)['next_due_epoch'] == due + 3600
 
@@ -188,7 +311,7 @@ def test_late_worker_updates_cannot_rewind_finished_or_retried_items(tmp_path):
 
 def test_enabling_expired_foster_timer_reports_missed_without_running(tmp_path):
     now = datetime(2026, 1, 2, tzinfo=timezone.utc)
-    write_json(tmp_path / '.maaplus/state/foster.json', {'next_due': now.timestamp() - 3600})
+    FosterDeadline(device_state_root(tmp_path, 'fake')).save(now.timestamp() - 3600, 'placed')
     svc = service_at(tmp_path, clock=lambda: now)
     try:
         svc.add_device({'id': 'd1', 'serial': 'fake'})
@@ -203,7 +326,7 @@ def test_enabling_expired_foster_timer_reports_missed_without_running(tmp_path):
 def test_foster_deadline_not_replayed_when_local_utc_offset_changes(tmp_path):
     now = [datetime(2026, 1, 2, tzinfo=timezone.utc)]
     due = now[0] + timedelta(minutes=1)
-    write_json(tmp_path / '.maaplus/state/foster.json', {'next_due': due.timestamp()})
+    FosterDeadline(device_state_root(tmp_path, 'fake')).save(due.timestamp(), 'placed')
     svc = service_at(tmp_path, clock=lambda: now[0])
     try:
         svc.add_device({'id': 'd1', 'serial': 'fake'})

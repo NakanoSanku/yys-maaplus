@@ -7,6 +7,7 @@ from pathlib import Path
 from yys.console.models import ScheduleRule, write_json
 from yys.console.scheduler import compute_next_run
 from yys.console.service import ConsoleService
+from yys.persistence import FosterDeadline, device_state_root
 
 
 class _USEasternTZ(tzinfo):
@@ -193,7 +194,8 @@ def test_missed_schedules_reported_not_executed_and_foster_due_triggers_once(tmp
         'foster': {'auto_refoster': True, 'device_id': 'dev1', 'auto_start': False},
     })
     past_due = datetime(2026, 5, 10, 10, 0, tzinfo=tz).timestamp()
-    write_json(tmp_path / '.maaplus/state/foster.json', {'next_due': past_due, 'reason': 'placed'})
+    deadline = FosterDeadline(device_state_root(tmp_path, '127.0.0.1:16384'))
+    deadline.save(past_due, 'placed')
 
     svc = _make_service(tmp_path, clock=lambda: now_box['dt'])
     try:
@@ -204,7 +206,7 @@ def test_missed_schedules_reported_not_executed_and_foster_due_triggers_once(tmp
 
         # Schedule a future foster due and interval rule, advance clock, verify tick triggers once
         future_due = datetime(2026, 5, 10, 14, 0, tzinfo=tz).timestamp()
-        write_json(tmp_path / '.maaplus/state/foster.json', {'next_due': future_due, 'reason': 'placed'})
+        deadline.save(future_due, 'placed')
         svc.upsert_schedule({
             'id': 'iv-rule',
             'name': 'Interval',

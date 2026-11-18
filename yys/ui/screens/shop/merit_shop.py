@@ -98,3 +98,25 @@ SETTLEMENTS = {}
 DATA = {('每周商店', '功勋商店滑动区域'): [277, 150, 924, 388]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+FIXTURES += ('tests/fixtures/live/merit_shop/expected.json',)
+
+
+def shelf_title(template):
+    return JCustomRecognition(
+        roi=(490, 43, 250, 45), custom_recognition='LegacyColorTemplate',
+        custom_recognition_param={'templates': ['一键每日/每周商店/' + template], 'thresholds': [0.94],
+                                  'samples': 32, 'tolerance': 10, 'ratio': 0.9},
+    )
+
+
+class MeritShelfUI(UI):
+    货架标题 = shelf_title('功勋货架标题.png')
+    弹窗后货架标题 = shelf_title('功勋浮层背景标题.png')
+    购买标题 = JOCR(roi=(485, 112, 310, 73), expected=['.+'])
+    商品名称 = JOCR(roi=(277, 132, 651, 482), expected=['.+'])
+    余额 = JOCR(roi=(941, 5, 116, 45), expected=[r'^[0-9]+$'])
+    付款总价 = JOCR(roi=(642, 498, 74, 106), expected=[r'^[0-9]+$'])
+
+
+LOCATORS.update(MeritShelfUI.locators())

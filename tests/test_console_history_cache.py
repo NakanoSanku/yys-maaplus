@@ -1,6 +1,8 @@
 import json
 import os
 
+import pytest
+
 from yys.console import history
 
 
@@ -30,3 +32,24 @@ def test_run_jsonl_parse_is_cached_until_the_file_changes(tmp_path, monkeypatch)
     third = history._parse_run_jsonl(run)
     assert len(calls) == 2
     assert third['started_at'].startswith('2026-11-15T10:00')
+
+
+@pytest.mark.parametrize(('summary', 'has_evidence', 'has_sibling', 'expected'), [
+    ({'task': '寄养', 'debug_paths': []}, False, False, []),
+    ({'task': '寄养', 'debug_paths': ['missing.png']}, False, False, []),
+    ({'task': '寄养'}, True, False, []),
+    ({'task': '寄养'}, False, True, []),
+    ({'task': '寄养'}, False, False, ['images/previous-frame.png']),
+])
+def test_run_images_are_only_used_by_a_lone_legacy_failure(tmp_path, summary, has_evidence, has_sibling, expected):
+    (tmp_path / 'images').mkdir()
+    (tmp_path / 'images/previous-frame.png').write_bytes(b'earlier task frame')
+    report = tmp_path / 'failures/child'
+    report.mkdir(parents=True)
+    (report / 'summary.json').write_text(json.dumps(summary), encoding='utf-8')
+    if has_evidence:
+        (report / 'evidence.jsonl').write_text('', encoding='utf-8')
+    if has_sibling:
+        (tmp_path / 'failures/parent').mkdir()
+    child, = history._collect_failures(tmp_path, report_dir=report)
+    assert child['images'] == expected

@@ -15,6 +15,7 @@ def test_closing_the_sign_in_card_confirms_the_claim(monkeypatch):
     # as the reward and timed out on the agency page.
     import yys.handlers.claims as claims
     from yys.steps import Outcome
+    from yys.handlers.signin import SigninHandler
     clock = [0]
     shown = ['签到界面红叉']
 
@@ -28,9 +29,9 @@ def test_closing_the_sign_in_card_confirms_the_claim(monkeypatch):
     monkeypatch.setattr(claims, 'step', lambda *a, **kw: Outcome.NONE)
     monkeypatch.setattr(claims, 'click', fake_click)
     navigator = SimpleNamespace(detect=lambda tick: Scene.COURTYARD_AGENCY)
-    flow = claims.FreeRowHandler(Settings().signin, navigator, 'signin')
+    handler = SigninHandler(Settings().signin, navigator)
     steps = 0
-    for value in flow.reward(SimpleNamespace(tick=None)):
+    for value in handler.reward(SimpleNamespace(tick=None)):
         assert value is CONTINUE
         clock[0] += 500
         steps += 1
@@ -69,11 +70,11 @@ def test_foster_reopens_the_panel_from_the_friends_barrier_without_reentering(fa
     settings = Settings()
     chosen = Candidate('太鼓76', 0, 0, 0)
 
-    def scan(self, s):
+    def scan(self, s, run):
         yield CONTINUE
         return [chosen]
 
-    def select(self, s, card):
+    def select(self, s, run, card):
         yield CONTINUE
 
     monkeypatch.setattr(FosterHandler, 'scan', scan)
@@ -98,11 +99,11 @@ def test_foster_refuses_to_reenter_from_an_unknown_page(fake_clock, tmp_path, mo
     from yys.handlers.foster import Candidate
     settings = Settings()
 
-    def scan(self, s):
+    def scan(self, s, run):
         yield CONTINUE
         return [Candidate('太鼓76', 0, 0, 0)]
 
-    def select(self, s, card):
+    def select(self, s, run, card):
         yield CONTINUE
 
     monkeypatch.setattr(FosterHandler, 'scan', scan)

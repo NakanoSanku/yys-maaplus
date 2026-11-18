@@ -108,11 +108,10 @@ def compute_next_run(
 
 
 def read_foster_state(workspace_dir: Path, *, tz: Any = None, state_root: Path | None = None) -> dict[str, Any]:
-    """Read `.maaplus/state/foster.json` written by FosterDeadline (epoch seconds `next_due`)."""
+    """Read the journal for the selected state directory."""
     from .paths import within_project
-    path = within_project(workspace_dir / '.maaplus/state/foster.json', workspace_dir)
-    if state_root is not None and (state_root / 'foster.json').is_file():
-        path = within_project(state_root / 'foster.json', workspace_dir)
+    root = state_root if state_root is not None else workspace_dir / '.maaplus/state'
+    path = within_project(root / 'foster.json', workspace_dir)
     if not path.is_file():
         return {'exists': False, 'path': str(path), 'next_due_epoch': 0.0, 'next_due_at': '', 'reason': ''}
     try:
@@ -153,6 +152,7 @@ class ScheduleManager:
         clock: Callable[[], datetime] | None = None,
         foster_state_root: Callable[[str], Path | None] | None = None,
         is_delivered: Callable[[str], bool] | None = None,
+        on_poll: Callable[[], None] | None = None,
     ) -> None:
         self._workspace_dir = workspace_dir
         self._path = workspace_dir / '.maaplus/console/schedules.json'
@@ -161,8 +161,9 @@ class ScheduleManager:
         self._on_foster_trigger = on_foster_trigger
         self._clock = clock or now_dt
         self._custom_clock = clock is not None
-        self._foster_state_root = foster_state_root or (lambda _device: None)
+        self._foster_state_root = foster_state_root
         self._is_delivered = is_delivered or (lambda _occurrence_id: False)
+        self._on_poll = on_poll
         # Outbox: occurrences recorded as fired (same atomic write) but not yet handed to the queue.
         self._pending: list[dict[str, Any]] = []
         self._last_loop_error = ''
@@ -224,8 +225,7 @@ class ScheduleManager:
             loaded_rules[rule.id] = rule
 
         foster = FosterScheduleConfig.from_dict(raw.get('foster') or {})
-        foster_state = read_foster_state(self._workspace_dir, tz=now.tzinfo,
-                                       state_root=self._foster_state_root(foster.device_id))
+        foster_state = self._foster_state(foster.device_id, now.tzinfo)
         if foster.auto_refoster and foster_state['next_due_at']:
             due_dt = parse_iso_dt(foster_state['next_due_at'], default_tz=now.tzinfo)
             due_key = foster_state['next_due_at']
@@ -305,12 +305,19 @@ class ScheduleManager:
                     logger.exception('定时计划检查失败')
             self._stop_event.wait(timeout=poll_seconds)
 
+    def _foster_state(self, device_id: str, tz: Any) -> dict[str, Any]:
+        if self._foster_state_root is None:
+            return read_foster_state(self._workspace_dir, tz=tz)
+        root = self._foster_state_root(device_id)
+        if root is None:
+            return {'exists': False, 'path': '', 'next_due_epoch': 0.0, 'next_due_at': '', 'reason': ''}
+        return read_foster_state(self._workspace_dir, tz=tz, state_root=root)
+
     def list_state(self) -> dict[str, Any]:
         now = self._now()
         with self._lock:
             device_id = self._foster.device_id
-        foster_state = read_foster_state(self._workspace_dir, tz=now.tzinfo,
-                                       state_root=self._foster_state_root(device_id))
+        foster_state = self._foster_state(device_id, now.tzinfo)
         with self._lock:
             return {
                 'rules': [rule.to_dict() for rule in self._rules.values()],
@@ -357,8 +364,7 @@ class ScheduleManager:
         if auto_refoster and not device_id:
             raise ValueError('Select a device for automatic fostering')
         now = self._now()
-        state = read_foster_state(self._workspace_dir, tz=now.tzinfo,
-                                 state_root=self._foster_state_root(device_id))
+        state = self._foster_state(device_id, now.tzinfo)
         missed = None
         with self._lock:
             newly_enabled = auto_refoster and (not self._foster.auto_refoster or self._foster.device_id != device_id)
@@ -382,6 +388,8 @@ class ScheduleManager:
         return self.list_state()['foster']
 
     def tick(self) -> list[str]:
+        if self._on_poll:
+            self._on_poll()
         """Evaluate due rules and foster due timer once; return fired IDs.
 
         Hand-off: "fired" and "pending delivery" are recorded in one atomic write, the queue
@@ -413,8 +421,7 @@ class ScheduleManager:
                         rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
                     due_rules.append((ScheduleRule.from_dict(rule.to_dict()), entry))
 
-            foster_state = read_foster_state(self._workspace_dir, tz=now.tzinfo,
-                                           state_root=self._foster_state_root(self._foster.device_id))
+            foster_state = self._foster_state(self._foster.device_id, now.tzinfo)
             if self._foster.auto_refoster and self._foster.device_id and foster_state['next_due_at']:
                 due_iso = foster_state['next_due_at']
                 due_dt = parse_iso_dt(due_iso, default_tz=now.tzinfo)

@@ -33,7 +33,9 @@ def test_agency_one_click_follows_the_legacy_order_and_cancels_confirmations(fak
         Frame('confirm', evidence(('庭院事务', '一键完成取消')), 'confirm2'),
         Frame('confirm2', evidence(('庭院事务', '一键完成取消')), 'confirm3'),
         # A third confirmation is past the legacy limit of two cancels: it is left alone.
-        Frame('confirm3', evidence(('庭院事务', '一键完成取消')), after_captures=(3, 'claimed')),
+        Frame('confirm3', evidence(('庭院事务', '一键完成取消')), after_captures=(3, 'processing')),
+        Frame('processing', evidence(('庭院事务', '日常已点击'), ('庭院事务', '返回')),
+              'home', after_captures=(15, 'claimed')),
         Frame('claimed', evidence(('庭院事务', '领取成功界面')), 'sign'),
         Frame('sign', evidence(('庭院事务', '签到界面红叉')), 'back'),
         Frame('back', evidence(('庭院事务', '日常已点击'), ('庭院事务', '返回')), 'home'),
@@ -44,8 +46,10 @@ def test_agency_one_click_follows_the_legacy_order_and_cancels_confirmations(fak
     assert handler.result.status is Status.COMPLETED
     assert handler.result.details['cancels'] == 2
     assert ('agency', (1100, 600, 80, 80)) in device.actions           # 一键完成 was clicked
+    assert ('claimed', (570, 678, 140, 28)) in device.actions
     clicked = [name for name, _ in device.actions]
     assert clicked.count('confirm3') == 0
+    assert 'processing' not in clicked
     assert device.current == 'home'
 
 

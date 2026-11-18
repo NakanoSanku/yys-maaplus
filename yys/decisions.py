@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from datetime import timedelta
 from enum import Enum
 from itertools import combinations
 from math import floor
@@ -17,7 +18,7 @@ def team_ready(role, size, challenge, level_frames, second_empty):
 
 
 def daily_target(requested, available):
-    return min(requested, 3) if available > 0 else 0
+    return min(requested, available, 3)
 
 
 def choose_digui(cards, selected, rejected, bounty_indices, *, bounty_only=False):
@@ -32,6 +33,10 @@ def choose_digui(cards, selected, rejected, bounty_indices, *, bounty_only=False
         if challenge:
             return index
     return None
+
+
+def guild_day(current):
+    return (current - timedelta(hours=6)).date()
 
 
 def rest_rounds(first, second):

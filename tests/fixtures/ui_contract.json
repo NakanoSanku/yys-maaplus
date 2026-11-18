@@ -72,19 +72,19 @@
     "data": "714704b5892682fc5d0d05ee63be97488f891da5038bbd9a4f4130e8948b6470"
   },
   "契灵": {
-    "locators": "deecd13ccde5759a8e6378e5ad24bdfbd50386e69b4d01f6731f954e363cc25b",
+    "locators": "51794a25be35b12db8d3904f0565c8868898c265dfff49daf92f96229891040b",
     "click_areas": "b8a7e34f31f8d966c89de4ba275de973c95e6154f1d6dd8d2e8bdbfe62f42cf8",
     "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "data": "a72325050a192473f2ac1196d7d68998ac0a8b458cf325ab5cd7b2bd52a7f979"
   },
   "寄养": {
-    "locators": "e4aeab7fc7389b1f4d3dd0d64467d8374bf23b606431cd83287f5bbd0a2ab978",
+    "locators": "6e10b380ddedfc597de96481f98ff063799e3fc82edbaad3a3212eba58dee3d2",
     "click_areas": "ffe005e400b630b40f54426917362746942ab02daea913b4f4240acf240c88ff",
     "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "data": "7da60c554685565dfabd9351b5b6f55c90daab238a88edeb1019771733179d02"
   },
   "寮突": {
-    "locators": "6c23b9e3814d36667f30cac312fcca72f5509f1dee4abb1d881c83d4d66a3cd0",
+    "locators": "e0817120570d674a6609aa31749a2ca957f77f28e71ab8cca61f276d3ae08bba",
     "click_areas": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "data": "3c959df0bac4c4871e723116b4f271b5a1fc016acac1e38ed5d9c5d504c507e2"
@@ -150,7 +150,7 @@
     "data": "2f5011dff9c43c2630382fd7b87c8fe54c3e28851e9c716bfcf6256361ac736c"
   },
   "每周商店": {
-    "locators": "0beb5adae5fbdbd40865eb5dae2a003007f4c5e51ebaa1b01bc908df033aaa36",
+    "locators": "363d2a1fe639ab45d8cce1080c7a875687307bc461ea38910cbb4e5e72fc1292",
     "click_areas": "e07334432b678f579d480de08a0dea2da84a1054dcbdb357deefd4c39c46b56d",
     "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "data": "84c4b7af156dc6eed216bd3e52e653b3dd010596382c89104b05e1b61f73cab3"
@@ -222,7 +222,7 @@
     "data": "44b2318e0f47f90ace4b75cbfa7622b152b5fb31fe09511f154989d7aa88c5b6"
   },
   "觉醒副本": {
-    "locators": "0e64e3224211d65f38a89594fe3d4acaa01ef6926cedf9d8f1c9e77eb310ede2",
+    "locators": "3e93d58d1683d7be9cd59f41bbf68358342aa1296eba6cc3a0afb5d18f2e0ea4",
     "click_areas": "3c23cdd7606acf6bcd792442dc9b1b56590bd1ed2aedf53e9d8aa1f15ad5ce68",
     "settlements": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "data": "9fb2493667abd312dd0e857f646e0c7c1d69b6d492c7f554bc62b097ca9643d9"

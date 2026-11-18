@@ -29,8 +29,15 @@ export interface TaskCatalogEntry {
   start_screen?: string;
   notes?: string;
   verified?: boolean;
+  card_types?: string[];
   /** Set for 一键日常 / 一键绘卷: adding it queues the tasks of that plan one by one. */
   plan_id?: string;
+}
+
+export interface QueueEdit {
+  task: string;
+  times: number | null;
+  options?: Record<string, unknown>;
 }
 
 export interface QueueItem {
@@ -41,6 +48,7 @@ export interface QueueItem {
   options: Record<string, unknown>;
   status: QueueStatus;
   completed: number;
+  progress_target?: number | null;
   result: Record<string, unknown> | null;
   error: string;
   report_path: string;
@@ -168,7 +176,7 @@ export interface LogEntry {
   logger: string;
   task: string;
   message: string;
-  kind: 'log' | 'trace';
+  kind: 'log' | 'step' | 'trace';
   event: string;
   fields: Record<string, unknown>;
 }
@@ -299,6 +307,19 @@ export interface LanInfo {
   urls: string[];
   session_count: number;
 }
+
+export type PushProvider = 'wxpusher' | 'pushplus';
+
+export interface NotificationSettings {
+  enabled: boolean;
+  provider: PushProvider;
+  on_success: boolean;
+  on_failure: boolean;
+  uid: string;
+  has_token: boolean;
+}
+
+export type NotificationChanges = Omit<NotificationSettings, 'has_token'> & { token?: string };
 
 export type DeviceConfig = Omit<Device, 'worker' | 'queue_length' | 'pending_count' | 'next_schedule_at'>;
 

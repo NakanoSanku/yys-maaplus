@@ -30,12 +30,6 @@ class HandlerResult:
         return asdict(self)
 
 
-STATUS_TEXT = {
-    Status.COMPLETED: '完成', Status.SKIPPED: '跳过',
-    Status.NOT_PORTED: '尚未移植', Status.FAILED: '失败', Status.INTERRUPTED: '被打断',
-}
-
-
 @dataclass
 class HandlerRun:
     phase: Callable | None = field(default=None, init=False, repr=False)
@@ -55,6 +49,7 @@ class Handler:
         self.settings = settings
         self.navigator = navigator
         self.result = None
+        self.last_run = None
         self._run_key = object()
 
     def __call__(self, tick):
@@ -63,6 +58,7 @@ class Handler:
             run = self.run_type()
             run.phase = self.start
             tick.state[self._run_key] = run
+        self.last_run = run
         self.result = run.result
         # A finished step can enter the next phase on the same observation.
         while run.phase is not None:
@@ -73,8 +69,6 @@ class Handler:
                 return outcome
             run.active_step = None
         self.result = run.result
-        reason = f'：{self.result.reason}' if self.result.reason else ''
-        explain(tick, f'流程结果：{STATUS_TEXT[self.result.status]}{reason}')
         return DONE
 
     @staticmethod

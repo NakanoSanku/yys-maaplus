@@ -508,6 +508,19 @@ def create_app(
             config_file=config_file or 'config.toml',
         )
 
+    @app.get('/api/notifications', dependencies=[Depends(require_admin)])
+    def get_notifications(response: Response) -> dict[str, Any]:
+        response.headers['Cache-Control'] = 'no-store'
+        return _call(resolved_service.notifications.view)
+
+    @app.put('/api/notifications', dependencies=[Depends(require_admin)])
+    def save_notifications(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _call(resolved_service.notifications.save, payload)
+
+    @app.post('/api/notifications/test', dependencies=[Depends(require_admin)])
+    def test_notification() -> dict[str, Any]:
+        return _call(resolved_service.notifications.test)
+
     @app.get('/api/maintenance')
     def get_maintenance() -> dict[str, Any]:
         return _call(resolved_service.cleanup.status)

@@ -10,7 +10,14 @@
           25,
           18
         ]
-      },
+      }
+    },
+    "review": "左上角胜利标志。保留原始位置与原图像素。",
+    "crop": [48, 43, 61, 48]
+  },
+  "20261112T152303_234994-daruma.png": {
+    "scene": null,
+    "locators": {
       "结算/settlements/通用达摩奖励": {
         "hit": true,
         "box": [
@@ -21,12 +28,15 @@
         ]
       }
     },
-    "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned. Round 2: region-only positive regression; full-scene negatives covered by retained full frames.",
-    "crop": [
-      37,
-      29,
-      548,
-      611
-    ]
+    "review": "同一张 2026-11-12 实拍里的达摩奖励区，保留原始像素。",
+    "crop": [498, 570, 77, 70]
+  },
+  "continuous-victory.png": {
+    "scene": null,
+    "crop": [46, 42, 57, 44],
+    "review": "MuMu 2026-11-18 痴之阵实际结算，左上角的胜利识别标志出现。",
+    "locators": {
+      "结算/settlements/业原火胜利结算": {"hit": true, "box": [67, 59, 25, 18]}
+    }
   }
 }

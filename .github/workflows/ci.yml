@@ -5,8 +5,8 @@ on:
   pull_request:
 
 # pyproject.toml depends on MaaPlus as the sibling folder ../MaaPlus, so both
-# repositories are checked out side by side. Set the repository variable
-# MAAPLUS_REF to pin a MaaPlus branch, tag or commit; the default is main.
+# repositories are checked out side by side. Set MAAPLUS_REF to the full SHA
+# of a compatible MaaPlus commit published upstream.
 jobs:
   backend:
     runs-on: windows-latest
@@ -20,9 +20,9 @@ jobs:
           ref: ${{ vars.MAAPLUS_REF || 'main' }}
           path: MaaPlus
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --extra console
+      - run: uv sync --locked --extra console
         working-directory: yys-maaplus
-      - run: uv run pytest -q
+      - run: uv run --locked --no-sync pytest -q
         working-directory: yys-maaplus
 
   frontend:
@@ -35,9 +35,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: console/web/package-lock.json
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          package_json_file: console/web/package.json
+          cache: true
+          cache_dependency_path: console/web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build

@@ -93,6 +93,17 @@ for index, area in enumerate(GUILD_STATUS_AREAS):
 GuildCells = type('GuildCells', (UI,), _cells)
 LOCATORS.update({f'cell_{key}':value for key,value in GuildCells.locators().items()})
 
+# The list clips cards to this viewport while scrolling. The light and dark
+# card corners are visible independently of the avatar or player's name.
+class GuildCardUI(UI):
+    左列亮卡 = JTemplateMatch(template=['突破/寮突/亮卡左上角.png'], roi=(415, 131, 32, 519), threshold=[0.84])
+    右列亮卡 = JTemplateMatch(template=['突破/寮突/亮卡左上角.png'], roi=(752, 131, 32, 519), threshold=[0.84])
+    左列暗卡 = JTemplateMatch(template=['突破/寮突/暗卡左上角.png'], roi=(415, 131, 32, 519), threshold=[0.84])
+    右列暗卡 = JTemplateMatch(template=['突破/寮突/暗卡左上角.png'], roi=(752, 131, 32, 519), threshold=[0.84])
+
+
+LOCATORS.update(GuildCardUI.locators())
+
 # BEGIN WORKBENCH CONFIGURATION
 WORKBENCH_CONFIG = {'寮突_已突破': {'click_area': None,
             'kind': 'template',

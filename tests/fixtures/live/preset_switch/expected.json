@@ -1,0 +1,125 @@
+{
+  "preset-open.png": {
+    "scene": "PRESET",
+    "review": "觉醒十层队伍预设已打开，日常组第 6 队选中。",
+    "locators": {
+      "preset/预设滑块": {
+        "hit": true
+      },
+      "preset/出战": {
+        "hit": true
+      },
+      "preset/御魂快捷更换": {
+        "hit": true
+      },
+      "preset/选中队伍边框": {
+        "hit": true,
+        "box": [
+          534,
+          283,
+          17,
+          26
+        ]
+      },
+      "preset/选中小组边框": {
+        "hit": true,
+        "box": [
+          415,
+          167,
+          25,
+          25
+        ]
+      },
+      "preset/预设御魂已使用": {
+        "hit": false
+      },
+      "preset/预设出战成功": {
+        "hit": false
+      }
+    },
+    "crop": [
+      395,
+      146,
+      568,
+      397
+    ]
+  },
+  "awakening-souls-2.png": {
+    "scene": "PRESET",
+    "review": "点击第 6 队御魂快捷更换后的确认弹窗。",
+    "locators": {
+      "preset_confirm/更换预设御魂": {
+        "hit": true
+      },
+      "preset_confirm/更换确定": {
+        "hit": true
+      },
+      "preset/预设御魂已使用": {
+        "hit": false
+      },
+      "preset/预设出战成功": {
+        "hit": false
+      }
+    },
+    "crop": [
+      395,
+      208,
+      505,
+      297
+    ]
+  },
+  "awakening-souls-verify-0.png": {
+    "scene": "PRESET",
+    "review": "确认更换后重新点御魂快捷更换，提示全队已使用预设御魂和阴阳术。",
+    "locators": {
+      "preset/预设御魂已使用": {
+        "hit": true
+      },
+      "preset/预设出战成功": {
+        "hit": false
+      }
+    },
+    "crop": [
+      409,
+      208,
+      480,
+      66
+    ]
+  },
+  "awakening-deploy-2.png": {
+    "scene": "PRESET",
+    "review": "点出战后返回挑战页，显示设置成功。",
+    "locators": {
+      "preset/预设出战成功": {
+        "hit": true
+      },
+      "preset/预设御魂已使用": {
+        "hit": false
+      }
+    },
+    "crop": [
+      409,
+      208,
+      480,
+      66
+    ]
+  },
+  "spirit-probe-after-manual-1.png": {
+    "scene": "PRESET",
+    "review": "御灵换御魂与替换契灵的提示叠放，全队已使用预设的提示位于上方。",
+    "locators": {
+      "preset/预设御魂已使用": {
+        "hit": true
+      },
+      "preset/预设出战成功": {
+        "hit": false
+      }
+    },
+    "crop": [
+      412,
+      157,
+      465,
+      111
+    ]
+  }
+}

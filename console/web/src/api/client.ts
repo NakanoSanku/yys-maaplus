@@ -9,7 +9,10 @@ import type {
   FeedbackBundle,
   LanInfo,
   LogEntry,
+  NotificationChanges,
+  NotificationSettings,
   PresetItemSpec,
+  QueueEdit,
   QueueItem,
   QueuePreset,
   SaveConfigResponse,
@@ -151,7 +154,7 @@ export const consoleApi = {
       { method: 'POST' },
     ),
 
-  updateQueueItem: (deviceId: string, itemId: string, patch: { task: string; times: number | null }) =>
+  updateQueueItem: (deviceId: string, itemId: string, patch: QueueEdit) =>
     requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/queue/${encodeURIComponent(itemId)}`,
       { method: 'PATCH', body: JSON.stringify(patch) }),
 
@@ -294,6 +297,16 @@ export const consoleApi = {
     }),
 
   getUiConfig: () => requestJson<UiConfig>('/api/ui-config'),
+
+  getNotificationSettings: () => requestJson<NotificationSettings>('/api/notifications'),
+
+  saveNotificationSettings: (payload: NotificationChanges) =>
+    requestJson<NotificationSettings>('/api/notifications', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  testNotification: () => requestJson<{ accepted: true }>('/api/notifications/test', { method: 'POST' }),
 
   getMaintenance: () => requestJson<MaintenanceStatus>('/api/maintenance'),
 

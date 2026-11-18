@@ -1,21 +1,25 @@
 """Atomic journals. Corrupt state fails closed, never silently resets spending."""
 
+import hashlib
 import json
 import math
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
+from .paths import within_project
+
 
 # ── 任务记录 ────────────────────────────────────────────────────
 
 STATE_ROOT = Path(__file__).resolve().parents[1] / '.maaplus/state'
 _STATE_ROOT_OVERRIDE = ContextVar('yys_state_root', default=None)
+LEGACY_JOURNALS = ('daily', 'purchases', 'foster', 'personal', 'barrier_card')
 
 
 @contextmanager
 def journal_scope(root):
-    """Give console instances independent journals without changing CLI defaults."""
+    """Bind task journals to the current device for this run."""
     token = _STATE_ROOT_OVERRIDE.set(Path(root))
     try:
         yield
@@ -41,6 +45,64 @@ class Journal:
         temporary = self.path.with_suffix('.tmp')
         temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
         temporary.replace(self.path)
+
+
+def device_state_root(workspace: Path, identity: str) -> Path:
+    if not identity:
+        raise ValueError('无法确定任务记录所属的设备')
+    key = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:24]
+    return within_project(workspace / '.maaplus/state/devices' / key, workspace)
+
+
+def initialize_device_state(workspace: Path, identity: str) -> Path:
+    root = device_state_root(workspace, identity)
+    migration = _legacy_migration(workspace).read()
+    if migration.get('device') == root.name and not migration.get('complete'):
+        raise RuntimeError('设备状态迁移尚未完成，请重新运行 yys migrate-state')
+    return root
+
+
+def _legacy_migration(workspace: Path) -> Journal:
+    root = within_project(workspace / '.maaplus/state', workspace)
+    marker = Journal('legacy_owner', root=root)
+    within_project(marker.path, workspace)
+    return marker
+
+
+def migrate_legacy_state(workspace: Path, identity: str) -> Path:
+    """Copy explicitly attributed legacy records while the caller holds both leases."""
+    root = device_state_root(workspace, identity)
+    migration = _legacy_migration(workspace)
+    owner = migration.read()
+    if owner and owner.get('device') != root.name:
+        raise ValueError('旧任务记录已认领给另一台设备')
+    if owner.get('complete'):
+        return root
+
+    copies = []
+    found = False
+    for name in LEGACY_JOURNALS:
+        source = Journal(name, root=migration.path.parent)
+        target = Journal(name, root=root)
+        within_project(source.path, workspace)
+        within_project(target.path, workspace)
+        if not source.path.is_file():
+            continue
+        found = True
+        value = source.read()
+        if target.path.exists():
+            if target.read() != value:
+                raise ValueError(f'{name}.json 的旧记录和设备记录不同，请核对归属后再迁移')
+        else:
+            copies.append((target, value))
+    if not found and not owner:
+        return root
+
+    migration.write({'device': root.name, 'complete': False})
+    for target, value in copies:
+        target.write(value)
+    migration.write({'device': root.name, 'complete': True})
+    return root
 
 
 class FosterDeadline(Journal):

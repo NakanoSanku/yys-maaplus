@@ -9,7 +9,7 @@ SCREEN_ID = 'qiling_caught'
 SCREEN_NAME = '契灵捕获成功页'
 SCENARIO = 'qiling'
 SCENARIO_NAME = '契灵'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/qiling/expected.json',)
 
 
 class QilingCaughtUI(UI):

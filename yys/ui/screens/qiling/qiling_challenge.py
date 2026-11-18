@@ -21,6 +21,7 @@ class QilingChallengeUI(UI):
     求援 = JTemplateMatch(template=['副本/契灵/求援.png'], roi=(924, 549, 167, 147), threshold=[0.8])
     挑战 = JCustomRecognition(roi=(1091, 538, 179, 165), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['副本/契灵/挑战.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
     探查契灵预设 = JTemplateMatch(template=['阵容预设/探查契灵预设.png'], roi=(672, 511, 446, 163), threshold=[0.8])
+    结契队伍预设 = JTemplateMatch(template=['阵容预设/探查契灵预设.png'], roi=(756, 548, 78, 67), threshold=[0.9])
 
 LOCATORS = QilingChallengeUI.locators()
 

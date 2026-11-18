@@ -8,6 +8,11 @@ def evidence(*pairs):
     return {id(locator(*pair)): (10, 20, 30, 40) for pair in pairs}
 
 
+def guild_card_row():
+    return {id(locator('guild_board', '左列亮卡')): (418, 135, 20, 13),
+            id(locator('guild_board', '右列亮卡')): (755, 135, 20, 13)}
+
+
 @dataclass
 class Frame:
     name: str

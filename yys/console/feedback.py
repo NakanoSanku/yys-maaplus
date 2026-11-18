@@ -6,6 +6,8 @@ attaches the file and presses send, so they see exactly what leaves their machin
 """
 from __future__ import annotations
 
+from collections import deque
+from contextlib import contextmanager
 from datetime import datetime
 import json
 import os
@@ -15,14 +17,16 @@ import re
 import subprocess
 import sys
 from typing import Any
+from uuid import uuid4
 import zipfile
 
-from .history import _run_roots
+from .history import _run_roots, trace_rows
 
 FEEDBACK_EMAIL = os.environ.get('YYS_FEEDBACK_EMAIL', 'KateTseng.dev@gmail.com')
 MAX_BYTES = 20 * 1024 * 1024          # most mail providers refuse attachments over 25 MB
 MAX_TRACE_BYTES = 60 * 1024 * 1024    # run.jsonl is text and shrinks ~15x; skip only absurd ones
-FILENAME = re.compile(r'^yys-feedback-\d{8}-\d{6}\.zip$')
+MAX_STEPS_BYTES = 256 * 1024          # keep the most recent decisions and terminal reason
+FILENAME = re.compile(r'yys-feedback-[0-9]{8}-[0-9]{6}(?:-[0-9a-f]{32})?\.zip')
 CONSOLE_STATE = ('history.json', 'queues.json', 'schedules.json')
 MAX_IMAGES_PER_FAILURE = 8            # frames are ~100 ms apart; the last few show where it stuck
 
@@ -32,12 +36,35 @@ def feedback_dir(workspace_dir: Path) -> Path:
 
 
 def resolve_feedback_file(workspace_dir: Path, filename: str) -> Path:
-    if not FILENAME.match(filename or ''):
+    if not FILENAME.fullmatch(filename or ''):
         raise KeyError('feedback file not found')
     path = feedback_dir(workspace_dir) / filename
     if not path.is_file():
         raise KeyError('feedback file not found')
     return path
+
+
+@contextmanager
+def _new_bundle(directory: Path, moment: datetime):
+    directory.mkdir(parents=True, exist_ok=True)
+    while True:
+        target = directory / f'yys-feedback-{moment:%Y%m%d-%H%M%S}-{uuid4().hex}.zip'
+        staging = target.with_suffix('.part')
+        try:
+            handle = staging.open('xb')
+        except FileExistsError:
+            continue
+        if not target.exists():
+            break
+        handle.close()
+        staging.unlink()
+    try:
+        with handle, zipfile.ZipFile(handle, 'w', zipfile.ZIP_DEFLATED) as bundle:
+            yield target, bundle
+        staging.replace(target)
+    except BaseException:
+        staging.unlink(missing_ok=True)
+        raise
 
 
 def _git_commit(root: Path) -> str:
@@ -76,38 +103,54 @@ def _run_dir(workspace_dir: Path, run_id: str) -> Path | None:
     return None
 
 
-def steps_from_trace(trace: Path) -> str:
-    """The step log of a finished run, rebuilt from run.jsonl (the live log pane is memory only)."""
-    from .narration import StepNarrator
-    lines: list[str] = []
-    now = [0.0]
-    stamp = ['']
-    narrator = StepNarrator(
-        lambda **entry: lines.append(f"{stamp[0]} {entry['level']:<7} [{entry['task']}] {entry['message']}"),
-        clock=lambda: now[0])
-    with trace.open(encoding='utf-8', errors='replace') as handle:
-        for raw in handle:
-            if '"maa.' in raw[:160]:
-                continue
+def steps_from_trace(trace: Path, *, max_bytes: int = MAX_STEPS_BYTES) -> str:
+    """Stream key records or project legacy raw events, retaining a bounded UTF-8 tail."""
+    from ..narration import StepNarrator
+    omitted = '（部分步骤已省略）\n'.encode()
+    limit = max_bytes - len(omitted)
+    if limit < 4:
+        return ''
+    lines = deque()
+    size = 0
+    truncated = False
+    key_log = False
+    now = 0.0
+    stamp = ''
+
+    def append(*, level, task, message, **_):
+        nonlocal size, truncated
+        line = f'{stamp} {level:<7} [{task}] {message}\n'.encode('utf-8', errors='replace')
+        if len(line) > limit:
+            line = line[:limit - 4].decode('utf-8', errors='ignore').encode() + b'...\n'
+            truncated = True
+        while size + len(line) > limit:
+            size -= len(lines.popleft())
+            truncated = True
+        lines.append(line)
+        size += len(line)
+
+    narrator = StepNarrator(append, clock=lambda: now)
+    for row in trace_rows(trace, skip_notifications=True):
+        event = row.pop('event')
+        stamp = str(row.get('timestamp') or row.get('ts') or '')
+        if row.get('key_log') and isinstance(row.get('message'), str):
+            if not key_log:
+                lines.clear()  # verbose traces carry both the raw events and their key projection
+                size, truncated, key_log = 0, False, True
+            append(level=str(row.get('level') or 'INFO'), task=row.get('task', ''), message=row['message'])
+        elif not key_log:
             try:
-                row = json.loads(raw)
-                event = row.pop('event')
-                stamp[0] = str(row.get('timestamp') or '')
-                now[0] = datetime.fromisoformat(stamp[0]).timestamp()
-            except (ValueError, KeyError, TypeError):
+                now = datetime.fromisoformat(stamp).timestamp()
+            except (ValueError, OverflowError, OSError):
                 continue
             narrator.feed(event, row)
-    return '\n'.join(lines) + '\n'
+    return ((omitted if truncated else b'') + b''.join(lines)).decode('utf-8')
 
 
 def build_feedback(service, device_id: str, description: str = '', *, now: datetime | None = None) -> dict[str, Any]:
     device = service._ensure_device(device_id)
     workspace = Path(service.workspace_dir)
     moment = now or datetime.now().astimezone()
-    filename = f'yys-feedback-{moment:%Y%m%d-%H%M%S}.zip'
-    target_dir = feedback_dir(workspace)
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / filename
 
     history = service.list_history(limit=8, device_id=device_id)
     wanted: list[str] = []
@@ -120,7 +163,7 @@ def build_feedback(service, device_id: str, description: str = '', *, now: datet
 
     skipped: list[str] = []
     budget = MAX_BYTES
-    with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as bundle:
+    with _new_bundle(feedback_dir(workspace), moment) as (target, bundle):
         def add(path: Path, name: str, *, cost: int | None = None) -> None:
             nonlocal budget
             try:
@@ -150,14 +193,18 @@ def build_feedback(service, device_id: str, description: str = '', *, now: datet
                 continue
             trace = run_dir / 'run.jsonl'
             if trace.is_file():
+                summary_name = f'runs/{run_id}/steps.txt'
+                try:
+                    steps = steps_from_trace(trace, max_bytes=min(budget, MAX_STEPS_BYTES)).encode()
+                    if steps:
+                        bundle.writestr(summary_name, steps)
+                        budget -= len(steps)
+                except OSError as error:
+                    skipped.append(f'{summary_name} ({error})')
                 if trace.stat().st_size > MAX_TRACE_BYTES:
                     skipped.append(f'runs/{run_id}/run.jsonl ({trace.stat().st_size // 1024} KB)')
                 else:
                     add(trace, f'runs/{run_id}/run.jsonl', cost=trace.stat().st_size // 10)
-                    try:
-                        bundle.writestr(f'runs/{run_id}/steps.txt', steps_from_trace(trace))
-                    except OSError:
-                        pass
             failures = run_dir / 'failures'
             if failures.is_dir():
                 for report in sorted(p for p in failures.iterdir() if p.is_dir()):
@@ -169,8 +216,12 @@ def build_feedback(service, device_id: str, description: str = '', *, now: datet
                     for path in sorted(p for p in files if p not in images) + sorted(keep, key=lambda p: p.name):
                         add(path, f'runs/{run_id}/failures/{path.relative_to(failures).as_posix()}')
 
-        recent = [{key: item.get(key) for key in ('task_name', 'outcome', 'error', 'started_at', 'finished_at', 'run_id')}
-                  for item in history]
+        recent = []
+        for item in history:
+            row = {key: item.get(key) for key in ('task_name', 'outcome', 'error', 'started_at', 'finished_at', 'run_id')}
+            if row['outcome'] == 'skipped' and not row['error'] and item.get('reason'):
+                row['reason'] = item['reason']
+            recent.append(row)
         report = [
             'YYS-MaaPlus 问题反馈',
             f'时间: {moment.isoformat(timespec="seconds")}',
@@ -189,6 +240,7 @@ def build_feedback(service, device_id: str, description: str = '', *, now: datet
             report += ['', '因体积限制没有放进来的文件:', *skipped]
         bundle.writestr('说明.txt', '\n'.join(report) + '\n')
 
+    filename = target.name
     last_failed = next((item for item in history if item.get('outcome') == 'failed'), None)
     subject = f"[YYS-MaaPlus 反馈] {last_failed.get('task_name') if last_failed else device.name} {moment:%Y-%m-%d %H:%M}"
     body = '\n'.join([

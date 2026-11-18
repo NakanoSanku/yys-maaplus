@@ -43,3 +43,33 @@ SETTLEMENTS = {}
 DATA = {('寄养', '结界卡点击矩形'): [[328, 179, 610, 260], [324, 284, 613, 370], [333, 392, 612, 475], [333, 500, 610, 584]]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+ROW_AREAS = DATA[('寄养', '结界卡点击矩形')]
+ROW_CENTERS = tuple((top + bottom) // 2 for _, top, _, bottom in ROW_AREAS)
+
+
+def tab_highlight(x):
+    return JCustomRecognition(roi=(x, 99, 20, 9), custom_recognition='LegacyMultiColor',
+                              custom_recognition_param={'first': '#ebc89e', 'tolerance': 26,
+                                                        'points': [[4, 0, '#ebc89e'], [8, 4, '#ebc89e']]})
+
+
+def selected_border(center):
+    return JCustomRecognition(roi=(608, center - 4, 17, 9), custom_recognition='LegacyMultiColor',
+                              custom_recognition_param={'first': '#6129f5', 'tolerance': 26,
+                                                        'points': [[2, 0, '#cbd2f8'], [0, -14, '#6129f5'],
+                                                                   [0, 14, '#6129f5']]})
+
+
+class FosterListUI(UI):
+    列表标题 = JTemplateMatch(template=['live/foster_list_heading.png'], roi=(721, 102, 305, 44), threshold=[0.90])
+    # The loading overlay dims the whole panel but its text and old card still match templates.
+    列表已就绪 = JCustomRecognition(roi=(661, 114, 38, 15), custom_recognition='LegacyMultiColor',
+                                 custom_recognition_param={'first': '#9e876d', 'tolerance': 22,
+                                                           'points': [[12, 0, '#9e876d'], [9, 6, '#9e876d']]})
+    好友选中 = tab_highlight(226)
+    跨区选中 = tab_highlight(344)
+    首行选中, 第二行选中, 第三行选中, 第四行选中 = tuple(selected_border(y) for y in ROW_CENTERS)
+
+
+LOCATORS.update(FosterListUI.locators())

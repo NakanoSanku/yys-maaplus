@@ -1,0 +1,110 @@
+{
+  "sold-spirit-key.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. The dimmed 御灵境之钥 card has the sold-out label above it.",
+    "locators": {
+      "weekly_shop/御灵门票售罄": {
+        "hit": true,
+        "box": [
+          411,
+          346,
+          118,
+          175
+        ]
+      },
+      "每周商店/御灵门票": {
+        "hit": false
+      }
+    },
+    "crop": [
+      383,
+      338,
+      175,
+      236
+    ]
+  },
+  "sold-jade-card.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. The adjacent dimmed 永久勾玉卡 has the same sold-out label.",
+    "locators": {
+      "weekly_shop/御灵门票售罄": {
+        "hit": false
+      }
+    },
+    "crop": [
+      606,
+      338,
+      176,
+      236
+    ]
+  },
+  "medal-shelf.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18. Six targeted medal products have visible full-colour cards. The extra cards are 破碎的符咒 and 招福达摩.",
+    "locators": {
+      "weekly_shop/御灵门票售罄": {
+        "hit": false
+      },
+      "每周商店/神秘符咒": {
+        "hit": true,
+        "box": [
+          214,
+          179,
+          47,
+          46
+        ]
+      },
+      "每周商店/御行达摩": {
+        "hit": true,
+        "box": [
+          646,
+          250,
+          85,
+          20
+        ]
+      },
+      "每周商店/随机六星御魂": {
+        "hit": true,
+        "box": [
+          218,
+          441,
+          55,
+          48
+        ]
+      },
+      "每周商店/式神挑战券": {
+        "hit": true,
+        "box": [
+          634,
+          496,
+          49,
+          26
+        ]
+      },
+      "每周商店/奉为达摩": {
+        "hit": true,
+        "box": [
+          451,
+          454,
+          47,
+          28
+        ]
+      },
+      "每周商店/100体力": {
+        "hit": true,
+        "box": [
+          900,
+          423,
+          42,
+          37
+        ]
+      }
+    },
+    "crop": [
+      158,
+      96,
+      851,
+      476
+    ]
+  }
+}

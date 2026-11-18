@@ -2,6 +2,15 @@
   "20261112T154418_080256.png": {
     "scene": "PERSONAL_BREAKTHROUGH",
     "locators": {
+      "raid_target_dialog/个突寮突预设": {
+        "hit": true,
+        "box": [
+          1208,
+          537,
+          38,
+          37
+        ]
+      },
       "个人突破/达摩": {
         "hit": true,
         "box": [
@@ -154,5 +163,68 @@
       }
     },
     "review": "Round 2 2026-11-12 visual labels assigned before native box measurement."
+  },
+  "board-after-unanswered-eighth-selection.png": {
+    "scene": null,
+    "review": "MuMu 2026-11-18, run dde88bc698fd48f99587d0d30d695d54. Final frame after selecting the eighth cell at (731,450). Seven stamps remained on the full board; this crop retains the seventh stamp and both available opponents, the formation lock, progress and refresh. No attack dialog or settlement appeared.",
+    "crop": [
+      386,
+      412,
+      754,
+      236
+    ],
+    "locators": {
+      "个人突破/达摩": {
+        "hit": true,
+        "box": [
+          603,
+          602,
+          25,
+          33
+        ]
+      },
+      "个人突破/刷新": {
+        "hit": true,
+        "box": [
+          984,
+          580,
+          133,
+          42
+        ]
+      },
+      "个人突破/阵容上锁": {
+        "hit": true,
+        "box": [
+          824,
+          581,
+          22,
+          32
+        ]
+      },
+      "个人突破/个突_进攻": {
+        "hit": false
+      },
+      "结算/settlements/个突达摩结算": {
+        "hit": false
+      },
+      "结算/settlements/个突加成结算": {
+        "hit": false
+      },
+      "PersonalCells/defeated_6": {
+        "hit": true,
+        "box": [
+          404,
+          439,
+          56,
+          54
+        ]
+      },
+      "PersonalCells/defeated_7": {
+        "hit": false
+      },
+      "PersonalCells/defeated_8": {
+        "hit": false
+      }
+    }
   }
 }

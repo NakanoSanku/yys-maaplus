@@ -20,6 +20,7 @@ ADMIN = {
     ('PATCH', '/api/devices/{device_id}'), ('DELETE', '/api/devices/{device_id}'),
     ('POST', '/api/config'), ('POST', '/api/config/from-example'), ('PUT', '/api/ui-config'),
     ('PUT', '/api/maintenance'), ('POST', '/api/maintenance/run'),
+    ('GET', '/api/notifications'), ('PUT', '/api/notifications'), ('POST', '/api/notifications/test'),
     ('GET', '/api/developer/screens'), ('GET', '/api/developer/screens/{screen_id}'),
     ('POST', '/api/developer/screens/{screen_id}/save'),
     ('POST', '/api/developer/screens/{screen_id}/test'),

@@ -1,0 +1,311 @@
+{
+  "inventory-first.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。星级降序首项为 24 小时、每小时 8 勾玉的太鼓。",
+    "locators": {
+      "barrier_cards/首项太鼓": {
+        "hit": true
+      },
+      "barrier_cards/首项时长": {
+        "hit": true
+      },
+      "barrier_cards/首项收益": {
+        "hit": true
+      }
+    },
+    "crop": [
+      294,
+      179,
+      226,
+      109
+    ]
+  },
+  "taiko-preview.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。库存首项已进入预览，仍显示 24 小时和每小时 8 勾玉。",
+    "locators": {
+      "barrier_cards/卡槽太鼓": {
+        "hit": true
+      },
+      "barrier_cards/卡槽时长": {
+        "hit": true
+      },
+      "barrier_cards/卡槽收益": {
+        "hit": true
+      }
+    },
+    "crop": [
+      795,
+      249,
+      216,
+      111
+    ]
+  },
+  "public-checked.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。勾选开放寄养。",
+    "locators": {
+      "barrier_cards/公开选项": {
+        "hit": true
+      },
+      "barrier_cards/公开已选": {
+        "hit": true
+      }
+    },
+    "crop": [
+      582,
+      575,
+      192,
+      73
+    ]
+  },
+  "invite-count.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。编辑页标题右侧显示已选自动邀请人数 6/30。",
+    "locators": {
+      "barrier_invite_edit/人数标题": {
+        "hit": true
+      },
+      "barrier_invite_edit/人数": {
+        "hit": true
+      }
+    },
+    "crop": [
+      652,
+      98,
+      280,
+      51
+    ]
+  },
+  "invite-edit-done.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。编辑页完成按钮，观察人数后原样退出。",
+    "locators": {
+      "barrier_invite_edit/完成": {
+        "hit": true
+      }
+    },
+    "crop": [
+      559,
+      529,
+      164,
+      76
+    ]
+  },
+  "activation-ready.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。选卡后出现有效的金色激活按钮。",
+    "locators": {
+      "barrier_cards/可激活": {
+        "hit": true
+      }
+    },
+    "crop": [
+      1006,
+      529,
+      183,
+      145
+    ]
+  },
+  "activation-disabled.png": {
+    "scene": null,
+    "review": "2026-11-18 MuMu 实拍。卡槽空时按钮为灰色。",
+    "locators": {
+      "barrier_cards/可激活": {
+        "hit": false
+      }
+    },
+    "crop": [
+      1006,
+      529,
+      183,
+      145
+    ]
+  },
+  "douyu-inventory.png": {
+    "scene": null,
+    "locators": {
+      "barrier_cards/首项名称": {
+        "hit": true
+      },
+      "barrier_cards/首项时长": {
+        "hit": true
+      },
+      "barrier_cards/首项经验": {
+        "hit": true
+      },
+      "barrier_cards/首项收益": {
+        "hit": true
+      }
+    },
+    "review": "2026-11-18 MuMu 实拍。首项斗鱼的卡名、时长和每小时收益。",
+    "crop": [
+      302,
+      185,
+      217,
+      97
+    ]
+  },
+  "douyu-preview.png": {
+    "scene": null,
+    "locators": {
+      "barrier_cards/卡槽名称": {
+        "hit": true
+      },
+      "barrier_cards/卡槽时长": {
+        "hit": true
+      },
+      "barrier_cards/卡槽经验": {
+        "hit": true
+      },
+      "barrier_cards/卡槽收益": {
+        "hit": true
+      }
+    },
+    "review": "2026-11-18 MuMu 实拍。卡槽斗鱼的卡名、时长和每小时收益。",
+    "crop": [
+      801,
+      252,
+      216,
+      105
+    ]
+  },
+  "umbrella-inventory.png": {
+    "scene": null,
+    "locators": {
+      "barrier_cards/首项名称": {
+        "hit": true
+      },
+      "barrier_cards/首项时长": {
+        "hit": true
+      },
+      "barrier_cards/首项经验": {
+        "hit": true
+      },
+      "barrier_cards/首项收益": {
+        "hit": true
+      }
+    },
+    "review": "2026-11-18 MuMu 实拍。首项伞室内的卡名、时长和每小时收益。",
+    "crop": [
+      302,
+      185,
+      217,
+      97
+    ]
+  },
+  "umbrella-preview.png": {
+    "scene": null,
+    "locators": {
+      "barrier_cards/卡槽名称": {
+        "hit": true
+      },
+      "barrier_cards/卡槽时长": {
+        "hit": true
+      },
+      "barrier_cards/卡槽经验": {
+        "hit": true
+      },
+      "barrier_cards/卡槽收益": {
+        "hit": true
+      }
+    },
+    "review": "2026-11-18 MuMu 实拍。卡槽伞室内的卡名、时长和每小时收益。",
+    "crop": [
+      801,
+      252,
+      216,
+      105
+    ]
+  },
+  "moon-inventory.png": {
+    "scene": null,
+    "locators": {
+      "barrier_cards/首项名称": {
+        "hit": true
+      },
+      "barrier_cards/首项时长": {
+        "hit": true
+      },
+      "barrier_cards/首项经验": {
+        "hit": true
+      }
+    },
+    "review": "2026-11-18 MuMu 实拍。首项太阴符咒的卡名、时长和每小时收益。",
+    "crop": [
+      302,
+      185,
+      217,
+      97
+    ]
+  },
+  "moon-preview.png": {
+    "scene": null,
+    "locators": {
+      "barrier_cards/卡槽名称": {
+        "hit": true
+      },
+      "barrier_cards/卡槽时长": {
+        "hit": true
+      },
+      "barrier_cards/卡槽经验": {
+        "hit": true
+      }
+    },
+    "review": "2026-11-18 MuMu 实拍。卡槽太阴符咒的卡名、时长和每小时收益。",
+    "crop": [
+      801,
+      252,
+      216,
+      105
+    ]
+  },
+  "special-inventory.png": {
+    "scene": null,
+    "locators": {
+      "barrier_cards/首项名称": {
+        "hit": true
+      },
+      "barrier_cards/首项时长": {
+        "hit": true
+      },
+      "barrier_cards/首项经验": {
+        "hit": true
+      },
+      "barrier_cards/首项收益": {
+        "hit": true
+      }
+    },
+    "review": "2026-11-18 MuMu 实拍。首项绵绵冰的卡名、时长和每小时收益。",
+    "crop": [
+      302,
+      185,
+      217,
+      97
+    ]
+  },
+  "special-preview.png": {
+    "scene": null,
+    "locators": {
+      "barrier_cards/卡槽名称": {
+        "hit": true
+      },
+      "barrier_cards/卡槽时长": {
+        "hit": true
+      },
+      "barrier_cards/卡槽经验": {
+        "hit": true
+      },
+      "barrier_cards/卡槽收益": {
+        "hit": true
+      }
+    },
+    "review": "2026-11-18 MuMu 实拍。卡槽绵绵冰的卡名、时长和每小时收益。",
+    "crop": [
+      801,
+      252,
+      216,
+      105
+    ]
+  }
+}

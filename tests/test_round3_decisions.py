@@ -8,13 +8,13 @@ from yys.handlers.foster import delay_seconds
 from yys.handlers.foster import direct
 from yys.handlers.foster import parse_remaining
 from yys.handlers.foster import rank
-from yys.handlers.shop import PurchaseAction
-from yys.handlers.shop import choose
+from yys.handlers.weekly_shop import PurchaseAction
+from yys.handlers.weekly_shop import choose
 from yys.handlers.bounty import discover
 from yys.handlers.bounty import location
 from yys.handlers.bounty import may_accept
 from yys.persistence import FosterDeadline, Journal
-from yys.daily import DailyQueue
+from yys.handlers.daily import DailyQueue
 from yys.settings import DailySettings, Settings, ShopSettings, FosterSettings
 
 
@@ -77,14 +77,14 @@ def test_bounty_row_association_and_priority():
 
 
 def test_free_claims_reject_summon_feeding_and_misaligned_buttons():
-    from yys.handlers.claims import FREE_ROWS
+    from yys.handlers.signin import SigninHandler
     from yys.handlers.claims import claim_row
     button = ('完成', (1010, 160, 60, 30))
     for label in ('每日首抽免费', '宠物喂养', '寮集体任务', '经验酒壶', '签到购买'):
-        assert claim_row([(label, (400, 160, 150, 30))], [button], FREE_ROWS['signin']) is None
-    assert claim_row([('每日一签', (400, 160, 150, 30))], [button], FREE_ROWS['signin']) == button[1]
-    assert claim_row([('每日一签', (400, 280, 150, 30))], [button], FREE_ROWS['signin']) is None
-    assert claim_row([('每日一签', (400, 160, 150, 30))], [button, button], FREE_ROWS['signin']) is None
+        assert claim_row([(label, (400, 160, 150, 30))], [button], SigninHandler.allowed_rows) is None
+    assert claim_row([('每日一签', (400, 160, 150, 30))], [button], SigninHandler.allowed_rows) == ('每日一签', button[1])
+    assert claim_row([('每日一签', (400, 280, 150, 30))], [button], SigninHandler.allowed_rows) is None
+    assert claim_row([('每日一签', (400, 160, 150, 30))], [button, button], SigninHandler.allowed_rows) is None
 
 
 def test_countdown_seconds_validation():

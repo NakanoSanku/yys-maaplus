@@ -1,0 +1,77 @@
+{
+  "hero_experience-164147_166034.png": {
+    "scene": null,
+    "review": "鬼兵演武挑战页，队伍预设入口位于阴阳术和式神录之间。",
+    "locators": {
+      "hero_experience_challenge/队伍预设": {
+        "hit": true,
+        "box": [
+          907,
+          565,
+          39,
+          33
+        ]
+      }
+    },
+    "crop": [
+      897,
+      553,
+      62,
+      54
+    ]
+  },
+  "hero-team-group-7.png": {
+    "scene": null,
+    "review": "英杰组的鬼兵演武预设已用紫边选中，同一行右端的御魂更换按钮已确认。",
+    "locators": {
+      "preset/英杰预设队名": {
+        "hit": true
+      },
+      "preset/英杰选中队伍边框": {
+        "hit": true,
+        "box": [
+          681,
+          143,
+          17,
+          26
+        ]
+      },
+      "preset/英杰御魂快捷更换": {
+        "hit": true,
+        "box": [
+          1019,
+          153,
+          29,
+          29
+        ]
+      }
+    },
+    "crop": [
+      676,
+      139,
+      382,
+      46
+    ]
+  },
+  "164558_614603.png": {
+    "scene": null,
+    "review": "鬼兵演武连续实战中的实际达摩奖励结算。",
+    "locators": {
+      "结算/settlements/经验本达摩奖励": {
+        "hit": true,
+        "box": [
+          518,
+          586,
+          37,
+          24
+        ]
+      }
+    },
+    "crop": [
+      506,
+      574,
+      67,
+      48
+    ]
+  }
+}

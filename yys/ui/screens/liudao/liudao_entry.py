@@ -37,3 +37,13 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+FIXTURES = ('tests/fixtures/live/six_paths/expected.json',)
+
+
+class ObservedLiudaoEntryUI(LiudaoEntryUI):
+    月之海标题 = JTemplateMatch(template=['live/six_paths_moon_lobby_title.png'], roi=(88, 13, 131, 54), threshold=[0.87])
+    六道玩法详情 = JTemplateMatch(template=['live/six_paths_rules.png', 'live/six_paths_peacock_rules.png'],
+                                 roi=(966, 660, 128, 52), threshold=[0.86, 0.86])
+
+
+LOCATORS = ObservedLiudaoEntryUI.locators()

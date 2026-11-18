@@ -439,3 +439,14 @@ DATA = {('一键每日', '打开卷轴区域'): [1212, 616, 1276, 676],
  ('每周商店', '打开卷轴区域'): [1212, 616, 1276, 676]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+FIXTURES += ('tests/fixtures/live/bounty/expected.json', 'tests/fixtures/live/hyakki/expected.json')
+
+
+class CourtyardEntryUI(UI):
+    町中招牌 = JTemplateMatch(template=['live/courtyard_town_sign.png'], roi=(400, 180, 655, 270), threshold=[0.88])
+    # The luminous ring rotates around the badge. Match the stationary glyph inside it.
+    悬赏封印入口 = JTemplateMatch(template=['live/bounty_seal_center.png'], roi=(229, 87, 112, 84), threshold=[0.94])
+
+
+LOCATORS.update(CourtyardEntryUI.locators())

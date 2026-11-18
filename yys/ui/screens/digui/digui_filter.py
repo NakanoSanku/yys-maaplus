@@ -45,3 +45,13 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+FIXTURES += ('tests/fixtures/live/digui_slots/expected.json',)
+
+
+class DiguiSlotsUI(UI):
+    今日挑战栏已展开 = JTemplateMatch(template=['live/digui_daily_slots_open.png'], roi=(163, 431, 88, 27), threshold=[.95])
+    第三位需一万声望 = JTemplateMatch(template=['live/digui_third_slot_reputation.png'], roi=(374, 371, 94, 56), threshold=[.95])
+
+
+LOCATORS.update(DiguiSlotsUI.locators())

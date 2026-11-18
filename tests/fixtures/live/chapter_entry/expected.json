@@ -19,5 +19,89 @@
       150,
       80
     ]
+  },
+  "late-chapter-return.png": {
+    "scene": "EXPLORE_CHAPTER",
+    "review": "2026-11-18 MuMu 一键绘卷实测。返程超时时章节详情左上角的返回箭头可用。",
+    "locators": {
+      "explore_exit_dialog/探索退出按钮": {
+        "hit": true,
+        "box": [
+          21,
+          22,
+          45,
+          30
+        ]
+      }
+    },
+    "crop": [
+      6,
+      5,
+      310,
+      58
+    ]
+  },
+  "late-chapter-entry.png": {
+    "scene": "EXPLORE_CHAPTER",
+    "review": "2026-11-18 MuMu 一键绘卷实测。同一帧中详情页仍显示探索按钮，等待大地图的任务应继续返回。",
+    "locators": {
+      "explore_chapter/探索按钮": {
+        "hit": true,
+        "box": [
+          1083,
+          581,
+          93,
+          86
+        ]
+      }
+    },
+    "crop": [
+      1057,
+      555,
+      145,
+      139
+    ]
+  },
+  "returned-global-chest.png": {
+    "scene": "EXPLORE",
+    "review": "2026-11-18 MuMu 一键绘卷复测。第 4 次探索结算后，探索大地图显示新掉落的地图宝箱。",
+    "locators": {
+      "explore/宝箱": {
+        "hit": true,
+        "box": [
+          517,
+          329,
+          25,
+          25
+        ]
+      }
+    },
+    "crop": [
+      501,
+      315,
+      57,
+      57
+    ]
+  },
+  "returned-global-chest-reward.png": {
+    "scene": "EXPLORE",
+    "review": "2026-11-18 MuMu 一键绘卷复测。同一回合经过实机点击后出现地图宝箱奖励结算，随后回到探索大地图。",
+    "locators": {
+      "结算/settlements/宝箱奖励": {
+        "hit": true,
+        "box": [
+          518,
+          586,
+          37,
+          24
+        ]
+      }
+    },
+    "crop": [
+      501,
+      574,
+      70,
+      48
+    ]
   }
 }

@@ -98,6 +98,8 @@ def fight(s, kind, settings, navigator):
 class BountyRun(HandlerRun):
     attacks: int = 0
     completed: int = 0
+    claimed: int = 0
+    progress_target = None  # settings.times limits attempts, not confirmed wins.
     viewport: int = 0
     skipped: set[tuple[int, int]] = field(default_factory=set)
     panel_reopened: bool = False
@@ -123,6 +125,7 @@ class BountyHandler(Handler):
         if s.tick.match(locator('bounty_list', '悬赏领取')):
             yield from press(s, 'bounty_list', '悬赏领取')
             yield from press(s, 'reward_dialog', '悬赏封印_获得奖励')
+            run.claimed += 1
             return self.start
         run.card = next((card for card in cards(s.tick) if (run.viewport, card.identity) not in run.skipped), None)
         if run.card is not None:
@@ -180,5 +183,7 @@ class BountyHandler(Handler):
 
     def cleanup(self, s, run):
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        return self.finish(reason='owned jade-reward bounties inspected',
-                           attacks=run.attacks, victories=run.completed)
+        status = Status.COMPLETED if run.attacks or run.claimed else Status.SKIPPED
+        reason = ('已完成设定的悬赏进攻次数' if run.attacks >= self.settings.times
+                  else '没有剩余可执行的勾玉悬赏')
+        return self.finish(status, reason, attacks=run.attacks, victories=run.completed, claimed=run.claimed)
