@@ -1,13 +1,80 @@
 """FastAPI HTTP, WebSocket, history asset safety, and SPA serving tests."""
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
+from PIL import Image
 from fastapi.testclient import TestClient
 
 from yys.console.api import create_app
+from yys.console.models import now_dt
 from yys.console.service import ConsoleService
+
+
+def test_deferred_phone_preview_and_original_use_one_captured_frame(tmp_path, monkeypatch):
+    from yys.console import worker as worker_module
+
+    svc = ConsoleService(tmp_path, start_scheduler=False,
+                         discovery_runner=lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout='fixture'))
+    svc.add_device({'id': 'd1', 'serial': 'fake'})
+    worker = svc.pool.get('d1')
+    pixels = np.full((720, 1280, 3), (7, 46, 230), dtype=np.uint8)
+    with worker._lock:
+        worker._state = 'running'
+        worker._active_app = SimpleNamespace(closed=False)
+        worker._task_frame = (pixels, now_dt())
+
+    encodes = []
+    png = worker_module.encode_screenshot_png
+    jpeg = worker_module.encode_screenshot_preview
+
+    def encode_png(image):
+        encodes.append('png')
+        return png(image)
+
+    def encode_jpeg(image):
+        encodes.append('jpeg')
+        return jpeg(image)
+
+    monkeypatch.setattr(worker_module, 'encode_screenshot_png', encode_png)
+    monkeypatch.setattr(worker_module, 'encode_screenshot_preview', encode_jpeg)
+    path = '/api/devices/d1/screenshot'
+    with TestClient(create_app(svc, owns_service=True)) as client:
+        capture = client.post(f'{path}/capture?use_task_frame=true&defer_encode=true').json()
+        assert capture['captured'] and 'size' not in capture
+        assert encodes == []
+        pixels.fill(0)
+
+        preview = client.get(f'{path}?preview=true')
+        assert preview.headers['content-type'] == 'image/jpeg'
+        assert preview.headers['cache-control'] == 'no-store'
+        assert preview.headers['x-captured-at'] == capture['captured_at']
+        with Image.open(BytesIO(preview.content)) as image:
+            assert image.size == (720, 405)
+        assert client.get(f'{path}?preview=true').content == preview.content
+        assert encodes == ['jpeg']
+
+        original = client.get(path)
+        assert original.headers['content-type'] == 'image/png'
+        assert original.headers['x-captured-at'] == capture['captured_at']
+        with Image.open(BytesIO(original.content)) as image:
+            assert image.size == (1280, 720)
+            assert image.getpixel((640, 360)) == (230, 46, 7)
+        assert client.get(path).content == original.content
+        assert encodes == ['jpeg', 'png']
+
+        with worker._lock:
+            worker._state = 'idle'
+            worker._active_app = None
+            worker._idle_capture_fn = lambda *_: original.content
+        idle = client.post(f'{path}/capture?use_task_frame=true&defer_encode=true').json()
+        assert idle['captured']
+        assert client.get(path).content == original.content
+        assert client.get(f'{path}?preview=true').headers['x-captured-at'] == idle['captured_at']
+        assert encodes == ['jpeg', 'png', 'jpeg']
 
 
 def test_compact_progress_clients_keep_structure_updates_and_skip_redundant_queues(tmp_path):

@@ -118,6 +118,21 @@ def test_queue_resource_cache_reloads_if_a_bundle_file_changes(tmp_path, monkeyp
 
 
 @pytest.mark.native
+def test_one_soul_capacity_guard_covers_the_shared_small_prompt(native_runtime):
+    from maaplus import GuardResult
+    from yys.guards import fatal_guard
+
+    smaller = locator('结算', 'guards/御魂满')
+    with Image.open(RESOURCE / 'image' / smaller.template[0]) as photo:
+        title = np.asarray(photo.convert('RGB'))[..., ::-1]
+    image = np.zeros((720, 1280, 3), dtype=np.uint8)
+    x, y, _, _ = smaller.roi
+    image[y:y + title.shape[0], x:x + title.shape[1]] = title
+    assert native_runtime.match(smaller, image).hit
+    assert fatal_guard(Tick(native_runtime, image)) is GuardResult.ABORT
+
+
+@pytest.mark.native
 def test_compact_runtime_color_matches_agree_with_the_native_callback(native_runtime, tmp_path):
     from yys.failure_images import FailureFrames
     from yys.narration import TaskTraceSession
@@ -150,9 +165,9 @@ def test_compact_runtime_color_matches_agree_with_the_native_callback(native_run
 
 
 @pytest.mark.native
-@pytest.mark.parametrize('scalar_threshold', [False, True])
+@pytest.mark.parametrize(('scalar_threshold', 'wide'), [(False, False), (True, False), (False, True)])
 def test_compact_runtime_reuses_a_fixed_template_only_for_the_same_region(
-        native_runtime, tmp_path, scalar_threshold, monkeypatch):
+        native_runtime, tmp_path, scalar_threshold, wide, monkeypatch):
     from dataclasses import replace
     from yys.failure_images import FailureFrames
     from yys.narration import TaskTraceSession
@@ -170,7 +185,8 @@ def test_compact_runtime_reuses_a_fixed_template_only_for_the_same_region(
     source = locator('foster_card', '斗鱼134')
 
     class Card(UI):
-        reward = replace(source, threshold=source.threshold[0]) if scalar_threshold else source
+        reward = replace(source, roi=(490, 200, 680, 350) if wide else source.roi,
+                         threshold=source.threshold[0] if scalar_threshold else source.threshold)
 
     marker = Card.reward
     selected = frame('selected-douyu.png')
@@ -337,15 +353,22 @@ def test_cached_native_bundle_rebinds_after_closing_a_task_app(tmp_path, monkeyp
     assert first.debug is not second.debug
 
 
-@pytest.mark.parametrize('group,key', [('单人挑战','单人御魂觉醒'), ('准备','准备')])
+@pytest.mark.parametrize('group,key,position', [
+    ('单人挑战', '单人御魂觉醒', None),
+    ('准备', '准备', None),
+    ('寄养', '结界换肤', (126, 486)),
+    ('寄养', '结界换肤', (180, 464)),
+    ('寄养', '寄养界面', (793, 78)),
+    ('foster_friends', '好友寄养界面', (763, 36)),
+])
 @pytest.mark.native
-def test_native_maafw_template_and_color_callback_with_synthetic_fixture(native_runtime,tmp_path,group,key):
+def test_native_maafw_template_and_color_callback_with_synthetic_fixture(native_runtime, tmp_path, group, key, position):
     loc=locator(group,key)
     path=loc.template[0] if hasattr(loc,'template') else loc.custom_recognition_param['templates'][0]
     with Image.open(RESOURCE/'image'/path) as im:
         template=np.asarray(im.convert('RGB'))[:,:,::-1]
     height,width=template.shape[:2]
-    x,y=loc.roi[0]+2,loc.roi[1]+2
+    x, y = position or (loc.roi[0] + 2, loc.roi[1] + 2)
     image=np.zeros((720,1280,3),dtype=np.uint8)
     image[y:y+height,x:x+width]=template
     # Keep an inspectable fixture on disk, explicitly synthetic (not a real game screenshot).

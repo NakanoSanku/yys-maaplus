@@ -262,12 +262,12 @@ describe('QueuePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '加入队列' }));
     expect(onEnqueue).toHaveBeenCalledWith('daily', 1, {});
   });
-  it.each([['下移', 0], ['上移', 1], ['重试', -1], ['删除', -1]] as const)(
+  it.each([['下移', 0], ['上移', 1], ['删除', -1]] as const)(
     'phone overflow %s dispatches the correct row operation', async (label, pendingIndex) => {
-      const reorder = vi.fn(), retry = vi.fn(), remove = vi.fn();
+      const reorder = vi.fn(), remove = vi.fn();
       render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
         items={SAMPLE_ITEMS} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
-        onReorder={reorder} onRemove={remove} onRetry={retry} onClearFinished={vi.fn()}
+        onReorder={reorder} onRemove={remove} onRetry={vi.fn()} onClearFinished={vi.fn()}
         onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} /></Theme>);
       if (pendingIndex < 0) fireEvent.click(screen.getByRole('radio', { name: '已结束 1' }));
       fireEvent.click(pendingIndex < 0 ? screen.getByRole('button', { name: '操作 一键日常' })
@@ -276,9 +276,22 @@ describe('QueuePanel', () => {
       // Astryx keeps closed popovers mounted; select the matching row's action.
       fireEvent.click(actions[pendingIndex < 0 ? 0 : pendingIndex]);
       if (pendingIndex >= 0) expect(reorder).toHaveBeenCalledWith(['q1', 'q3', 'q2']);
-      if (label === '重试') expect(retry).toHaveBeenCalledWith('q1');
       if (label === '删除') expect(remove).toHaveBeenCalledWith('q1');
     });
+
+  it('opens the specific failed run and retries it directly from the phone result card', () => {
+    const retry = vi.fn(), openLogs = vi.fn();
+    const failed = { ...SAMPLE_ITEMS[0], started_at: '2026-11-18T12:00:00Z', run_id: 'failed-run' };
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+      items={[failed]} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
+      onReorder={vi.fn()} onRemove={vi.fn()} onRetry={retry} onOpenLogs={openLogs} onClearFinished={vi.fn()}
+      onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} /></Theme>);
+    const row = within(screen.getByTestId(`queue-item-${failed.id}`));
+    fireEvent.click(row.getByRole('button', { name: '任务日志' }));
+    expect(openLogs).toHaveBeenCalledWith(failed.task_name, true, 'failed-run');
+    fireEvent.click(row.getByRole('button', { name: '重试' }));
+    expect(retry).toHaveBeenCalledWith(failed.id);
+  });
 
   it('shows current phone tasks ahead of a long result history and can find earlier failures', () => {
     const results: QueueItem[] = Array.from({ length: 26 }, (_, index) => ({

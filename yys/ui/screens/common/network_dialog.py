@@ -30,3 +30,11 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+class NetworkDialogUI(NetworkDialogUI):
+    # The loading notice stays in the center even over battle settlement.
+    监听游戏异常_正在连接 = JTemplateMatch(template=['游戏弹窗处理/正在连接.png'],
+                                       roi=(478, 296, 348, 128), threshold=[0.9])
+
+
+LOCATORS = NetworkDialogUI.locators()

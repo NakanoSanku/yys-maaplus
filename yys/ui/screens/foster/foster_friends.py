@@ -44,6 +44,9 @@ DATA = {('寄养', '结界卡点击矩形'): [[328, 179, 610, 260], [324, 284, 6
 
 # BEGIN SCREEN CUSTOMIZATIONS
 
+# The title stays over the friend's barrier placement panel.
+FosterFriendsUI.好友寄养界面.roi = (665, 9, 238, 102)
+
 ROW_AREAS = DATA[('寄养', '结界卡点击矩形')]
 ROW_CENTERS = tuple((top + bottom) // 2 for _, top, _, bottom in ROW_AREAS)
 

@@ -17,10 +17,7 @@ class SkipTaskInterrupt(BaseException):
     """Internal control signal used when skipping the active task."""
 
 
-def encode_screenshot_png(image: Any) -> bytes:
-    """Convert MaaFW/Runtime ndarray or raw PNG bytes into PNG bytes."""
-    if isinstance(image, (bytes, bytearray)):
-        return bytes(image)
+def _screenshot_image(image: Any) -> Image.Image:
     ndim = getattr(image, 'ndim', 0)
     if ndim == 3 and image.shape[2] == 3:
         rgb = image[:, :, ::-1]
@@ -28,8 +25,30 @@ def encode_screenshot_png(image: Any) -> bytes:
         rgb = image[:, :, [2, 1, 0, 3]]
     else:
         rgb = image
+    return Image.fromarray(rgb)
+
+
+def encode_screenshot_png(image: Any) -> bytes:
+    """Convert MaaFW/Runtime ndarray or raw PNG bytes into PNG bytes."""
+    if isinstance(image, (bytes, bytearray)):
+        return bytes(image)
     buffer = io.BytesIO()
-    Image.fromarray(rgb).save(buffer, format='PNG')
+    _screenshot_image(image).save(buffer, format='PNG')
+    return buffer.getvalue()
+
+
+def encode_screenshot_preview(image: Any) -> bytes:
+    """Produce a bounded JPEG for the inline phone preview."""
+    if isinstance(image, (bytes, bytearray)):
+        with Image.open(io.BytesIO(image)) as source:
+            frame = source.convert('RGB')
+    else:
+        frame = _screenshot_image(image)
+        if frame.mode != 'RGB':
+            frame = frame.convert('RGB')
+    frame.thumbnail((720, 720), Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    frame.save(buffer, format='JPEG', quality=84, subsampling=0)
     return buffer.getvalue()
 
 

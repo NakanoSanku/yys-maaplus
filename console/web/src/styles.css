@@ -80,6 +80,16 @@ body,
   opacity: 0.72;
 }
 
+.console-startup-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid rgba(128, 128, 128, 0.2);
+  border-radius: 12px;
+  font-size: 0.875rem;
+}
+
 .console-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.8125rem;
@@ -469,6 +479,17 @@ body,
   overflow-wrap: anywhere;
 }
 
+.queue-failure-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+}
+
+.queue-failure-actions > button {
+  flex: 1 1 0;
+  min-height: 44px;
+}
+
 .queue-phone-search {
   display: grid;
   gap: 6px;
@@ -527,6 +548,10 @@ body,
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.screenshot-auto-refresh > div:first-child {
+  min-height: 44px;
 }
 
 .screenshot-preview-actions {
@@ -1696,13 +1721,18 @@ body,
 .screenshot-fullscreen-footer {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 8px;
   width: 100%;
 }
 
+.screenshot-fullscreen-footer .screenshot-auto-refresh {
+  margin-inline-end: auto;
+}
+
 @media (max-width: 767px) {
   .screenshot-fullscreen-footer > button {
-    flex: 1 1 0;
+    min-width: 44px;
     min-height: 44px;
   }
 }
@@ -2267,6 +2297,21 @@ body,
 
   .config-form {
     gap: 12px;
+  }
+
+  .config-battle-count {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(96px, 0.7fr);
+    align-items: end;
+    gap: 8px;
+  }
+
+  .config-battle-count-input {
+    min-height: 52px;
+  }
+
+  .config-battle-count-input input {
+    font-size: 1rem;
   }
 
   .config-editor [role='combobox'],

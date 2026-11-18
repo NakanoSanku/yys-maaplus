@@ -277,6 +277,7 @@ export function QueuePanel({
             const canRetry = !busy && terminalStatuses.has(item.status);
             const canRemove = !busy && !running;
             const showLogs = onOpenLogs && item.status !== 'pending' && Boolean(item.started_at);
+            const showFailureActions = isPhone && item.status === 'failed';
             const cardOrder = cardTypesFromOptions(item.options)?.join(' → ');
             const finishedAt = showResults ? results[idx].finishedAt : 0;
 
@@ -319,7 +320,7 @@ export function QueuePanel({
                       size="md"
                       className="touch-target-btn"
                       items={[
-                        ...(showLogs ? [{ label: '任务日志', onClick: () => onOpenLogs(item.task_name, item.status === 'failed', item.run_id) }] : []),
+                        ...(showLogs && !showFailureActions ? [{ label: '任务日志', onClick: () => onOpenLogs(item.task_name, item.status === 'failed', item.run_id) }] : []),
                         ...(onUpdate && !['running', 'paused'].includes(item.status) ? [{ label: '修改设置', isDisabled: busy, onClick: () => setManagement({ kind: 'edit', item }) }] : []),
                         ...(item.status === 'pending'
                           ? [
@@ -335,7 +336,7 @@ export function QueuePanel({
                               },
                             ]
                           : []),
-                        ...(canRetry
+                        ...(canRetry && !showFailureActions
                           ? [
                               {
                                 label: item.status === 'failed' ? '重试' : '重新运行',
@@ -396,6 +397,16 @@ export function QueuePanel({
                     </>
                   )}
                 </div>
+                {showFailureActions && (
+                  <div className="queue-failure-actions">
+                    {showLogs && (
+                      <Button label="任务日志" variant="ghost" size="sm" icon={<ListFilter size={15} />}
+                        onClick={() => onOpenLogs(item.task_name, true, item.run_id)} />
+                    )}
+                    <Button label="重试" variant="secondary" size="sm" icon={<RotateCcw size={14} />}
+                      isDisabled={!canRetry} onClick={() => void onRetry(item.id)} />
+                  </div>
+                )}
               </div>
             );
           })}

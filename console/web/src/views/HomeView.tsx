@@ -6,6 +6,7 @@ import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
+import { Switch } from '@astryxdesign/core/Switch';
 import { CalendarClock, ChevronDown, Maximize2, Monitor, MonitorSmartphone, RefreshCw, ScrollText } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import type {
@@ -146,14 +147,27 @@ export function HomeView({
   const pressOriginRef = useRef<{ x: number; y: number } | null>(null);
 
   const activeDeviceId = selectedDevice?.id ?? devices[0]?.id ?? '';
+  const previewVisible = !isPhone || phonePreviewOpen || fullscreenShotOpen;
 
   useEffect(() => {
-    if (!autoRefreshScreen || !activeDeviceId || (isPhone && !phonePreviewOpen && !fullscreenShotOpen)) return;
-    const timer = setInterval(() => {
-      void onCaptureScreenshot(activeDeviceId);
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [autoRefreshScreen, activeDeviceId, isPhone, phonePreviewOpen, fullscreenShotOpen, onCaptureScreenshot]);
+    if (!autoRefreshScreen || !activeDeviceId || !previewVisible) return;
+    let timer: number | undefined;
+    const capture = () => {
+      if (!document.hidden) void onCaptureScreenshot(activeDeviceId);
+    };
+    const updateTimer = () => {
+      window.clearInterval(timer);
+      if (document.hidden) return;
+      capture();
+      timer = window.setInterval(capture, 5000);
+    };
+    updateTimer();
+    document.addEventListener('visibilitychange', updateTimer);
+    return () => {
+      document.removeEventListener('visibilitychange', updateTimer);
+      window.clearInterval(timer);
+    };
+  }, [autoRefreshScreen, activeDeviceId, previewVisible, onCaptureScreenshot]);
 
   useEffect(() => {
     if (isPhone || !logsOpen || !logFocus) return;
@@ -218,6 +232,7 @@ export function HomeView({
   const isBusy = busyDeviceId === activeDevice.id;
   const isCapturing = capturingId === activeDevice.id;
   const screenshotUrl = consoleApi.screenshotUrl(activeDevice.id, updatedAt || 'init');
+  const previewUrl = isPhone ? consoleApi.screenshotUrl(activeDevice.id, updatedAt || 'init', true) : screenshotUrl;
   const screenshotError = isCapturing ? '' : (screenshotErrors?.[activeDevice.id] ?? '');
   const lastUpdatedText = updatedAt
     ? `最近更新 ${formatShortTime(updatedAt)}`
@@ -274,7 +289,7 @@ export function HomeView({
 
   const togglePhonePreview = () => {
     setPhonePreviewOpen(!phonePreviewOpen);
-    if (!phonePreviewOpen && !showScreenshotImg && !isCapturing) {
+    if (!phonePreviewOpen && !autoRefreshScreen && !showScreenshotImg && !isCapturing) {
       void onCaptureScreenshot(activeDevice.id);
     }
   };
@@ -343,8 +358,11 @@ export function HomeView({
       <div className={isPhone ? 'screenshot-preview-toolbar' : 'panel-header-row'}>
         <div className="screenshot-preview-status">
           {!isPhone && <h3 className="panel-title">画面预览</h3>}
+          {isPhone && (
+            <Switch label="每 5 秒刷新" size="sm" className="screenshot-auto-refresh"
+              value={autoRefreshScreen} onChange={setAutoRefreshScreen} />
+          )}
           {showScreenshotImg && <span className="console-muted">{lastUpdatedText}</span>}
-          {isPhone && autoRefreshScreen && <span className="console-muted">自动刷新中</span>}
         </div>
         <div className={isPhone ? 'screenshot-preview-actions' : 'console-inline-gap'}>
           {!isPhone && autoRefreshScreen && <Badge label="自动刷新中" variant="info" />}
@@ -371,12 +389,12 @@ export function HomeView({
               onClick={() => setFullscreenShotOpen(true)}
             />
           )}
-          <MoreMenu
+          {!isPhone && <MoreMenu
             label="画面选项"
             variant="ghost"
             size="sm"
             items={[
-              ...(!isPhone ? [{
+              {
                 label: '立即刷新画面',
                 isDisabled: isCapturing,
                 onClick: () => void onCaptureScreenshot(activeDevice.id),
@@ -384,13 +402,13 @@ export function HomeView({
                 label: '全屏查看',
                 isDisabled: !showScreenshotImg,
                 onClick: () => setFullscreenShotOpen(true),
-              }] : []),
+              },
               {
                 label: autoRefreshScreen ? '关闭自动刷新' : '开启自动刷新（5 秒）',
                 onClick: () => setAutoRefreshScreen((v) => !v),
               },
             ]}
-          />
+          />}
         </div>
       </div>
 
@@ -407,9 +425,11 @@ export function HomeView({
         onPointerCancel={clearLongPress}
         aria-label={isPhone && showScreenshotImg ? '全屏查看游戏画面' : '点击刷新游戏画面'}
       >
-        {showScreenshotImg ? (
+        {fullscreenShotOpen && showScreenshotImg ? (
+          <span className="console-muted">正在打开全屏画面…</span>
+        ) : showScreenshotImg ? (
           <img
-            src={screenshotUrl}
+            src={previewUrl}
             alt={`${activeDevice.name} 当前游戏画面`}
             className="screenshot-img"
           />
@@ -557,6 +577,9 @@ export function HomeView({
             lastUpdatedText={lastUpdatedText}
             error={screenshotError}
             isCapturing={isCapturing}
+            isPhone={isPhone}
+            autoRefresh={autoRefreshScreen}
+            onAutoRefreshChange={setAutoRefreshScreen}
             onRefresh={() => void onCaptureScreenshot(activeDevice.id)}
           />
         </Suspense>

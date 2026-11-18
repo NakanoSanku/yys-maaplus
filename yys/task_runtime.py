@@ -1,6 +1,7 @@
 """Compact task tracing and recognition on the current frame."""
 from collections import OrderedDict
 from dataclasses import replace
+from hashlib import sha256
 from time import perf_counter
 
 import numpy as np
@@ -11,8 +12,7 @@ from maaplus.locator import locator_name, recognition_type
 from .recognition import SINGLE_COLOR_SAMPLE_SIZE, match_fixed_multi_color
 
 
-_TEMPLATE_CACHE_LIMIT = 32
-_TEMPLATE_REGION_BYTES = 128 * 1024
+_TEMPLATE_CACHE_LIMIT = 128
 
 
 def _fixed_recognition_region(locator, image):
@@ -42,16 +42,16 @@ def _fixed_recognition_region(locator, image):
 
 
 def _template_snapshot(locator, image, region):
-    x, y, width, height, _ = region
-    if type(locator) is not JTemplateMatch or width * height * 3 > _TEMPLATE_REGION_BYTES:
+    if type(locator) is not JTemplateMatch:
         return None
-    # Compare the complete search region. Other screen changes, such as animated
-    # avatars, cannot affect a template that searches only these pixels.
+    x, y, width, height, _ = region
+    # Fingerprint every pixel the template can inspect, including large regions.
     templates = tuple(locator.template) if isinstance(locator.template, list) else locator.template
     thresholds = tuple(locator.threshold) if isinstance(locator.threshold, list) else locator.threshold
+    pixels = np.ascontiguousarray(image[y:y + height, x:x + width])
     return (image.shape, region, templates, thresholds,
             locator.order_by, locator.index, locator.method, locator.green_mask,
-            image[y:y + height, x:x + width].tobytes())
+            sha256(pixels).digest())
 
 
 def _absolute_recognition_detail(detail, x, y):

@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   schedules: vi.fn(),
   discover: vi.fn(),
   enqueue: vi.fn(),
+  retry: vi.fn(),
+  control: vi.fn(),
 }));
 
 vi.mock('../api/client', () => ({
@@ -27,6 +29,8 @@ vi.mock('../api/client', () => ({
     listSchedules: mocks.schedules,
     discoverDevices: mocks.discover,
     enqueue: mocks.enqueue,
+    retryQueueItem: mocks.retry,
+    controlDevice: mocks.control,
     screenshotUrl: () => '',
     logsDownloadUrl: () => '',
   },
@@ -123,6 +127,56 @@ beforeEach(() => {
 });
 
 describe('console protocol', () => {
+  it('opens the queue from the initial socket snapshot with no HTTP snapshot', async () => {
+    render(<App />);
+    await screen.findByText('正在读取设备和队列…');
+    act(() => {
+      setConnected(true);
+      emit({ type: 'snapshot', ...empty, devices: [device], queues: { d1: [queuedMail] } });
+    });
+    expect(await screen.findByTestId(`queue-item-${queuedMail.id}`)).toBeInTheDocument();
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+  });
+
+  it('falls back when the socket closes during startup and drops its late HTTP reply', async () => {
+    let finishHttp!: (snapshot: ConsoleSnapshot) => void;
+    mocks.snapshot.mockImplementationOnce(() => new Promise((resolve) => { finishHttp = resolve; }));
+    render(<App />);
+    await screen.findByText('正在读取设备和队列…');
+    act(() => setConnected(false));
+    const [[signal]] = mocks.snapshot.mock.calls;
+    expect(signal.aborted).toBe(false);
+    act(() => {
+      setConnected(true);
+      emit({ type: 'snapshot', ...empty, devices: [device], queues: { d1: [queuedMail] } });
+    });
+    expect(signal.aborted).toBe(true);
+    await act(async () => finishHttp({ ...empty, devices: [{ ...device, name: '过期设备' }] }));
+    expect(await screen.findByTestId(`queue-item-${queuedMail.id}`)).toBeInTheDocument();
+    expect(screen.queryByText('过期设备')).not.toBeInTheDocument();
+  });
+
+  it('starts a retry from the live queue without fetching a global snapshot or reverting newer rows', async () => {
+    const failed = { ...queuedMail, status: 'failed' as const };
+    const concurrent = { ...queuedMail, id: 'concurrent', task_name: '已收到的其他任务' };
+    mocks.snapshot.mockResolvedValue({ ...empty, devices: [device], queues: { d1: [failed] } });
+    mocks.queue.mockResolvedValue({ items: [failed] });
+    let finishRetry!: (value: { items: QueueItem[] }) => void;
+    mocks.retry.mockImplementationOnce(() => new Promise((resolve) => { finishRetry = resolve; }));
+    mocks.control.mockResolvedValueOnce(device.worker);
+    render(<App />);
+    const retry = await screen.findByRole('button', { name: '重试' });
+    act(() => setConnected(true));
+    fireEvent.click(retry);
+    expect(mocks.retry).toHaveBeenCalledWith('d1', failed.id);
+    act(() => emit({ type: 'queue_updated', device_id: 'd1', items: [queuedMail, concurrent] }));
+
+    await act(async () => finishRetry({ items: [queuedMail] }));
+    expect(mocks.control).toHaveBeenCalledWith('d1', 'start');
+    expect(screen.getByText(concurrent.task_name)).toBeInTheDocument();
+    expect(mocks.snapshot).toHaveBeenCalledTimes(1);
+  });
+
   it('syncs active queue progress from device state for the matching attempt only', async () => {
     const running = { ...queuedMail, status: 'running' as const, attempt_id: 'first', progress_target: 5, run_id: 'run-1' };
     const worker = { ...device.worker, state: 'running' as const, current_item: running };
@@ -294,7 +348,7 @@ describe('console protocol', () => {
   it('shows initial loading and fetch failure, then supports retry', async () => {
     mocks.snapshot.mockRejectedValue(new Error('backend unavailable'));
     render(<App />);
-    expect(await screen.findByText('正在加载控制台…')).toHaveAttribute('role', 'status');
+    expect(await screen.findByText('正在读取设备和队列…')).toHaveAttribute('role', 'status');
     expect(await screen.findByText('backend unavailable')).toBeInTheDocument();
     mocks.snapshot.mockResolvedValue(empty);
     fireEvent.click(screen.getByRole('button', { name: '重新加载' }));

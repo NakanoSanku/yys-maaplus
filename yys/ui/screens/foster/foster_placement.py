@@ -44,3 +44,6 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+# This title is anchored over the spirit selection pane.
+FosterPlacementUI.寄养界面.roi = (700, 35, 205, 119)

@@ -73,7 +73,7 @@ export const consoleApi = {
 
   revokeAllSessions: () => requestJson<LanInfo>('/api/auth/revoke-all', { method: 'POST' }),
 
-  getSnapshot: () => requestJson<ConsoleSnapshot>('/api/snapshot'),
+  getSnapshot: (signal?: AbortSignal) => requestJson<ConsoleSnapshot>('/api/snapshot', { signal }),
 
   discoverDevices: (adbPath = 'adb') =>
     requestJson<{ groups: DiscoveredAliasGroup[] }>('/api/devices/discover', {
@@ -199,12 +199,12 @@ export const consoleApi = {
 
   captureScreenshot: (deviceId: string, useTaskFrame = false) =>
     requestJson<ScreenshotCaptureResult>(
-      `/api/devices/${encodeURIComponent(deviceId)}/screenshot/capture${useTaskFrame ? '?use_task_frame=true' : ''}`,
+      `/api/devices/${encodeURIComponent(deviceId)}/screenshot/capture?defer_encode=true${useTaskFrame ? '&use_task_frame=true' : ''}`,
       { method: 'POST' },
     ),
 
-  screenshotUrl: (deviceId: string, cacheKey: string | number) =>
-    `/api/devices/${encodeURIComponent(deviceId)}/screenshot?v=${encodeURIComponent(String(cacheKey))}`,
+  screenshotUrl: (deviceId: string, cacheKey: string | number, preview = false) =>
+    `/api/devices/${encodeURIComponent(deviceId)}/screenshot?v=${encodeURIComponent(String(cacheKey))}${preview ? '&preview=true' : ''}`,
 
   getLogs: (
     deviceId: string,

@@ -83,6 +83,7 @@ def test_worker_reuses_bundle_between_queue_starts_and_reloads_an_edit(tmp_path,
     asset = bundle / 'marker.png'
     asset.write_bytes(b'original')
     loaded, used = [], []
+    opened, leased = [], []
 
     def load_bundle(path):
         assert path == bundle
@@ -90,16 +91,25 @@ def test_worker_reuses_bundle_between_queue_starts_and_reloads_an_edit(tmp_path,
         loaded.append(resource)
         return resource
 
-    def build_app(settings, *, serial, debug_images, trace, resource_loader):
+    def connect(settings, *, serial):
+        probe = SimpleNamespace(succeeded=True)
+        controller = SimpleNamespace(connected=True, post_screencap=lambda: SimpleNamespace(wait=lambda: probe))
+        opened.append(controller)
+        adb = bootstrap.shutil.which(settings.device.adb_path) or settings.device.adb_path
+        return controller, serial, adb
+
+    def build_app(settings, *, serial, debug_images, trace, resource_loader, connection_loader):
         runtime = _FakeRuntime(trace=trace)
         runtime.resource = resource_loader()
         used.append(runtime.resource)
+        leased.append(connection_loader(settings, serial=serial)[0])
         return App.from_runtime(runtime, trace=trace), serial, 'adb'
 
     def register_mail(app, settings, overrides=None):
         return {'mail': (app.task('mail', lambda tick: TaskResult.DONE), SimpleNamespace(completed=1, result=None))}
 
     monkeypatch.setattr(bootstrap, 'load_resource', load_bundle)
+    monkeypatch.setattr(bootstrap, 'connect_device', connect)
     monkeypatch.setattr(worker_mod, 'QueueResourceCache', lambda: bootstrap.QueueResourceCache(bundle))
     monkeypatch.setattr(worker_mod, '_build_app', build_app)
     monkeypatch.setattr(worker_mod, 'register_tasks', register_mail)
@@ -113,12 +123,17 @@ def test_worker_reuses_bundle_between_queue_starts_and_reloads_an_edit(tmp_path,
             if attempt == 2:
                 asset.write_bytes(b'updated marker')
             svc.enqueue('dev1', task='mail', times=1)
+            if attempt == 0:
+                svc.enqueue('dev1', task='mail', times=1)
             svc.start_device('dev1')
             worker.join(timeout=5.0)
             assert worker.status_snapshot()['state'] == 'idle'
             assert svc.get_queue('dev1')[-1]['status'] == 'done'
         assert len(loaded) == 2
-        assert used == [loaded[0], loaded[0], loaded[1]]
+        assert used == [loaded[0], loaded[0], loaded[0], loaded[1]]
+        assert len(opened) == 3
+        assert leased[0] is leased[1] is opened[0]
+        assert leased[2] is opened[1] and leased[3] is opened[2]
     finally:
         svc.close()
     assert worker._resource_cache is None

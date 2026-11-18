@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import threading
 from contextlib import contextmanager, ExitStack
-from dataclasses import replace
+from copy import copy
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable
 from maaplus import InstanceManager
 from maaplus.scheduler import Scheduler
-from ..bootstrap import QueueResourceCache, _build_app, device_lease, resolve_device_identity
+from ..bootstrap import QueueConnectionCache, QueueResourceCache, _build_app, device_lease, resolve_device_identity
 from ..diagnostics import install_live_observer
 from ..persistence import Journal, initialize_device_state, journal_scope
 from ..progress import task_counts
@@ -30,10 +31,33 @@ from .models import DeviceConfig, now_dt, now_iso, QueueItem, queue_outcome
 from .paths import validate_adb_path
 from .pool import (
     encode_screenshot_png,
+    encode_screenshot_preview,
     ManagedAppProxy,
     SkipTaskInterrupt,
 )
 from .safety import require_config_approval
+
+
+@dataclass
+class _CapturedScreenshot:
+    """The captured frame and cached encodings for its readers."""
+
+    captured_at: str
+    pixels: Any = None
+    png: bytes | None = None
+    jpeg: bytes | None = None
+    _encode_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def encode(self, *, preview: bool) -> bytes:
+        with self._encode_lock:
+            if preview:
+                if self.jpeg is None:
+                    self.jpeg = encode_screenshot_preview(self.pixels if self.png is None else self.png)
+                return self.jpeg
+            if self.png is None:
+                self.png = encode_screenshot_png(self.pixels)
+                self.pixels = None
+            return self.png
 
 
 def update_progress(item, handler):
@@ -185,8 +209,7 @@ class DeviceWorker:
         self._thread: threading.Thread | None = None
         self._resource_cache: QueueResourceCache | None = None
         self._closed = False
-        self._last_screenshot_png: bytes | None = None
-        self._last_screenshot_at = ''
+        self._last_screenshot: _CapturedScreenshot | None = None
 
     def interrupt(self, key: str, claim: Callable[[], QueueItem | None], *, times: int | None = None) -> bool:
         """Run task `key` inside the task that is running now, instead of after the whole queue item.
@@ -300,19 +323,23 @@ class DeviceWorker:
     def status_snapshot(self) -> dict[str, Any]:
         with self._lock:
             current = self._current_item.to_dict() if self._current_item else None
+            screenshot = self._last_screenshot
             return {
                 'device_id': self._device.id,
                 'state': self._state,
                 'last_error': self._last_error,
                 'current_item': current,
-                'has_screenshot': self._last_screenshot_png is not None,
-                'last_screenshot_at': self._last_screenshot_at,
+                'has_screenshot': screenshot is not None,
+                'last_screenshot_at': screenshot.captured_at if screenshot is not None else '',
                 'connection': 'connected' if self._active_app is not None else 'disconnected',
             }
 
-    def cached_screenshot(self) -> tuple[bytes | None, str]:
+    def cached_screenshot(self, *, preview: bool = False) -> tuple[bytes | None, str]:
         with self._lock:
-            return self._last_screenshot_png, self._last_screenshot_at
+            screenshot = self._last_screenshot
+        if screenshot is None:
+            return None, ''
+        return screenshot.encode(preview=preview), screenshot.captured_at
 
     def _emit_state(self) -> None:
         self._broadcaster.publish({'type': 'device_state', **self.status_snapshot()})
@@ -455,22 +482,24 @@ class DeviceWorker:
             self._resource_cache = None
         self.stop(wait=False)
 
-    def capture_screenshot(self, *, use_task_frame: bool = False) -> dict[str, Any]:
-        """Use the latest scheduler frame for a live preview or capture directly."""
+    def capture_screenshot(self, *, use_task_frame: bool = False, defer_encode: bool = False) -> dict[str, Any]:
+        """Capture a frame for the console, optionally leaving encoding to its first reader."""
         with self._screenshot_lock:
             with self._lock:
                 app = self._active_app
                 device = self._device
                 reuse = use_task_frame and app is not None and self._state != 'paused'
                 frame = self._task_frame
-                cached_png = self._last_screenshot_png
-                cached_at = self._last_screenshot_at
+                cached = self._last_screenshot
             if reuse:
                 if frame is None:
                     return {'captured': False, 'skipped': True, 'reason': 'task_frame_pending', 'captured_at': now_iso()}
                 image, observed_at = frame
                 captured_at = observed_at.isoformat(timespec='microseconds')
-                png = cached_png if cached_at == captured_at and cached_png is not None else encode_screenshot_png(image)
+                if cached is not None and cached.captured_at == captured_at:
+                    screenshot = cached
+                else:
+                    screenshot = _CapturedScreenshot(captured_at, copy(image) if defer_encode else image)
             elif app is not None:
                 if not self._tick_lock.acquire(timeout=0.05):
                     return {'captured': False, 'skipped': True, 'reason': 'tick_busy', 'captured_at': now_iso()}
@@ -487,10 +516,12 @@ class DeviceWorker:
                     if shot_fn is None:
                         return {'captured': False, 'skipped': True, 'reason': 'no_runtime', 'captured_at': now_iso()}
                     image = shot_fn()
+                    if defer_encode:
+                        image = copy(image)
                     captured_at = now_dt().isoformat(timespec='microseconds')
                 finally:
                     self._tick_lock.release()
-                png = encode_screenshot_png(image)
+                screenshot = _CapturedScreenshot(captured_at, image)
             else:
                 if self._idle_capture_fn is None:
                     return {'captured': False, 'skipped': True, 'reason': 'worker_idle', 'captured_at': now_iso()}
@@ -503,13 +534,15 @@ class DeviceWorker:
                     busy = '另一个 live' in str(error)
                     return {'captured': False, 'skipped': True, 'reason': 'device_busy' if busy else 'capture_failed',
                             'message': str(error), 'captured_at': now_iso()}
-                captured_at = now_dt().isoformat(timespec='microseconds')
+                screenshot = _CapturedScreenshot(now_dt().isoformat(timespec='microseconds'), png=png)
+            result: dict[str, Any] = {'captured': True, 'skipped': False, 'captured_at': screenshot.captured_at}
+            if not defer_encode:
+                result['size'] = len(screenshot.encode(preview=False))
             with self._lock:
                 if reuse and self._active_app is not app:
                     return {'captured': False, 'skipped': True, 'reason': 'worker_idle', 'captured_at': now_iso()}
-                self._last_screenshot_png = png
-                self._last_screenshot_at = captured_at
-            return {'captured': True, 'skipped': False, 'captured_at': captured_at, 'size': len(png)}
+                self._last_screenshot = screenshot
+            return result
 
     def _run_loop(self, resources: QueueResourceCache) -> None:
         final_state = 'idle'
@@ -521,15 +554,19 @@ class DeviceWorker:
                 device = replace(device, identity=identity)
                 with ExitStack() as leases:
                     leases.enter_context(device_lease(identity))
-                    while True:
-                        with self._lock:
-                            if self._stop_requested:
+                    connections = QueueConnectionCache()
+                    try:
+                        while True:
+                            with self._lock:
+                                if self._stop_requested:
+                                    break
+                                self._skip_requested = False
+                            item = self._pop_next_item(device.id)
+                            if item is None:
                                 break
-                            self._skip_requested = False
-                        item = self._pop_next_item(device.id)
-                        if item is None:
-                            break
-                        self._execute_item(device, item, leases, resources)
+                            self._execute_item(device, item, leases, resources, connections)
+                    finally:
+                        connections.clear()
             except Exception as exc:
                 final_state = 'error'
                 final_error = str(exc)
@@ -561,13 +598,13 @@ class DeviceWorker:
 
     def _build_device_app(
         self, device: DeviceConfig, settings: Settings, *, debug_images: str, trace: ConsoleTraceSession,
-        resources: QueueResourceCache,
+        resources: QueueResourceCache, connections: QueueConnectionCache,
     ) -> Any:
         if self._app_builder is not None:
             return self._app_builder(device=device, settings=settings, debug_images=debug_images, trace=trace)
         try:
             app, _address, _adb = _build_app(settings, serial=device.serial or None, debug_images=debug_images,
-                                            trace=trace, resource_loader=resources)
+                                            trace=trace, resource_loader=resources, connection_loader=connections)
         except Exception:
             resources.clear()
             raise
@@ -636,6 +673,7 @@ class DeviceWorker:
 
     def _execute_item(
         self, device: DeviceConfig, item: QueueItem, leases: ExitStack, resources: QueueResourceCache,
+        connections: QueueConnectionCache,
     ) -> None:
         with self._lock:
             item.status = 'running'
@@ -684,7 +722,7 @@ class DeviceWorker:
                 require_config_approval(config_path, raw_toml, settings, spec.key)
                 debug_images = 'hits' if device.safe_mode else 'on_failure'
                 app = self._build_device_app(device, effective_settings, debug_images=debug_images, trace=trace,
-                                             resources=resources)
+                                             resources=resources, connections=connections)
                 if device.identity == device.serial:
                     connected_identity = self._identity_resolver(device)
                     if connected_identity != device.identity:
@@ -787,6 +825,7 @@ class DeviceWorker:
                     item.status = 'skipped' if self._skip_requested else 'cancelled'
                     item.error = 'skipped by user' if self._skip_requested else 'stopped by user'
             except Exception as exc:
+                connections.clear()
                 with self._lock:
                     if self._skip_requested:
                         item.status = 'skipped'
@@ -831,11 +870,13 @@ class DeviceWorker:
                             self._fleet.remove(device.id, wait=True)
                         except Exception:
                             resources.clear()
+                            connections.clear()
                     if app is not None and not registered_fleet:
                         try:
                             app.close()
                         except Exception:
                             resources.clear()
+                            connections.clear()
                 try:
                     trace.close()
                 except Exception:

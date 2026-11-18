@@ -74,6 +74,30 @@ def test_connection_failure_names_address(monkeypatch):
         bootstrap.connect_device(Settings(), serial='explicit')
 
 
+def test_queue_connection_opens_fresh_after_capture_failure_or_endpoint_change(monkeypatch):
+    settings = Settings(device=DeviceSettings(serial='first', adb_path='fake-adb'))
+    opened = []
+
+    def connect(settings, *, serial):
+        probe = SimpleNamespace(succeeded=True)
+        controller = SimpleNamespace(connected=True, probe=probe,
+                                     post_screencap=lambda: SimpleNamespace(wait=lambda: probe))
+        opened.append(controller)
+        return controller, serial or settings.device.serial, settings.device.adb_path
+
+    monkeypatch.setattr(bootstrap.shutil, 'which', lambda _: None)
+    monkeypatch.setattr(bootstrap, 'connect_device', connect)
+    cache = bootstrap.QueueConnectionCache()
+    first = cache(settings)
+    assert cache(settings) is first
+    first[0].probe.succeeded = False
+    replacement = cache(settings)
+    assert replacement[0] is not first[0]
+    assert cache(settings) is replacement
+    assert cache(settings, serial='second')[1] == 'second'
+    assert len(opened) == 3
+
+
 def static_references(source):
     tree = ast.parse(source)
     constants = {}

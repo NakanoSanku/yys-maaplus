@@ -68,7 +68,8 @@ vi.mock('../api/client', () => ({
     clearLogs: mocks.clearLogs,
     getConfig: mocks.getConfig,
     discoverDevices: mocks.discoverDevices,
-    screenshotUrl: (id: string, v?: string | number) => `/api/devices/${id}/screenshot?v=${v ?? ''}`,
+    screenshotUrl: (id: string, v?: string | number, preview = false) =>
+      `/api/devices/${id}/screenshot?v=${v ?? ''}${preview ? '&preview=true' : ''}`,
     logsDownloadUrl: (id: string) => `/api/devices/${id}/logs/download`,
   },
   connectConsoleWs: (...args: unknown[]) => mocks.connect(...args),
@@ -362,9 +363,19 @@ describe('Mobile layout and LAN pairing flows', () => {
     // Explicit fullscreen screenshot button opens fullscreen dialog
     fireEvent.click(preview);
     expect(preview).toHaveAttribute('aria-expanded', 'true');
+    const screenshotCard = within(screen.getByTestId('screenshot-card'));
+    expect(screenshotCard.getByRole('img', { name: /当前游戏画面/ }).getAttribute('src')).toContain('&preview=true');
+    const refreshToggle = screenshotCard.getByRole('switch', { name: '每 5 秒刷新' });
+    fireEvent.click(refreshToggle);
     fireEvent.click(screen.getByRole('button', { name: '全屏查看' }));
-    expect(await screen.findByTestId('screenshot-fullscreen-dialog')).toBeInTheDocument();
+    const fullscreen = within(await screen.findByTestId('screenshot-fullscreen-dialog'));
+    expect(fullscreen.getByRole('img', { name: /全屏游戏画面/ }).getAttribute('src')).not.toContain('preview=true');
+    expect(screenshotCard.queryByRole('img', { name: /当前游戏画面/, hidden: true })).not.toBeInTheDocument();
+    const fullscreenToggle = fullscreen.getByRole('switch', { name: '每 5 秒刷新' });
+    expect(fullscreenToggle).toBeChecked();
+    fireEvent.click(fullscreenToggle);
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(refreshToggle).not.toBeChecked();
     fireEvent.click(preview);
     expect(screen.queryByTestId('screenshot-card')).not.toBeInTheDocument();
 

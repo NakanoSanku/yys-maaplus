@@ -35,15 +35,15 @@ type ConfigSection = (typeof CONFIG_SECTIONS)[number]['value'];
 // Values must match yys/settings.py (RaidSettings.strategy, ExplorationSettings.fodder);
 // tests/test_console_form_options.py compares them against the back end.
 export const PERSONAL_STRATEGY_OPTIONS = [
-  { value: 'auto', label: 'auto (按段位自动：57/58 保级，55/56 正常，59/60 降级)' },
-  { value: 'off', label: 'off (正常进攻，不保级不降级)' },
-  { value: 'keep', label: 'keep (保级)' },
-  { value: 'drop', label: 'drop (降级)' },
+  { value: 'auto', label: '按段位自动', description: '57/58 保级，55/56 正常，59/60 降级' },
+  { value: 'off', label: '正常进攻', description: '不保级不降级' },
+  { value: 'keep', label: '保级' },
+  { value: 'drop', label: '降级' },
 ];
 export const EXPLORATION_FODDER_OPTIONS = [
-  { value: 'off', label: 'off (关闭)' },
-  { value: 'n', label: 'n (N 卡狗粮)' },
-  { value: 'material', label: 'material (素材狗粮)' },
+  { value: 'off', label: '关闭' },
+  { value: 'n', label: 'N 卡狗粮' },
+  { value: 'material', label: '素材狗粮' },
 ];
 export const FOSTER_STRATEGY_OPTIONS = [
   { value: 'all_cards', label: '按综合收益排序' },
@@ -67,16 +67,16 @@ function boolVal(obj: Record<string, unknown> | undefined, key: string, fallback
 }
 
 const BATTLE_SECTIONS = [
-  { key: 'solo', label: '单人御魂/觉醒 (solo)' },
-  { key: 'sougenbi', label: '业原火 (sougenbi)' },
-  { key: 'spirit', label: '御灵 (spirit)' },
-  { key: 'awakening', label: '觉醒 (awakening)' },
-  { key: 'guild', label: '寮突破 (guild)' },
-  { key: 'exploration', label: '探索 (exploration)' },
-  { key: 'team', label: '组队 (team)' },
-  { key: 'digui', label: '地鬼 (digui)' },
-  { key: 'secret', label: '秘闻 (secret)' },
-  { key: 'qiling', label: '契灵 (qiling)' },
+  { value: 'solo', label: '单人御魂/觉醒' },
+  { value: 'sougenbi', label: '业原火' },
+  { value: 'spirit', label: '御灵' },
+  { value: 'awakening', label: '觉醒' },
+  { value: 'guild', label: '寮突破' },
+  { value: 'exploration', label: '探索' },
+  { value: 'team', label: '组队' },
+  { value: 'digui', label: '地鬼' },
+  { value: 'secret', label: '秘闻' },
+  { value: 'qiling', label: '契灵' },
 ];
 
 export function ConfigEditorView({
@@ -87,6 +87,7 @@ export function ConfigEditorView({
 }: ConfigEditorViewProps) {
   const { isPhone } = useBreakpoint();
   const [section, setSection] = useState<ConfigSection>('barrier');
+  const [battleTask, setBattleTask] = useState(BATTLE_SECTIONS[0].value);
   const [targetValue, setTargetValue] = useState('default');
   const [modeTab, setModeTab] = useState('form');
   const [loading, setLoading] = useState(false);
@@ -244,6 +245,31 @@ export function ConfigEditorView({
   const personalSec = draft.personal;
   const explorationSec = draft.exploration;
   const fosterSec = draft.foster;
+  const battleCounts = (
+    <Card padding={4}>
+      <div className="config-group">
+        <h3>常用战斗默认次数</h3>
+        {isPhone ? (
+          <div className="config-battle-count">
+            <Selector label="战斗任务" size="sm" options={BATTLE_SECTIONS} value={battleTask}
+              onChange={setBattleTask} />
+            <NumberInput key={battleTask} isDisabled={readOnly} label="默认次数" units="次"
+              controlClassName="config-battle-count-input"
+              value={numVal(draft[battleTask], 'times', 0)} min={0} isIntegerOnly
+              onChange={(value) => setField(battleTask, 'times', value)} />
+          </div>
+        ) : (
+          <div className="console-grid-cards">
+            {BATTLE_SECTIONS.map(({ label, value }) => (
+              <NumberInput isDisabled={readOnly} key={value} label={`${label} (${value})`}
+                value={numVal(draft[value], 'times', 0)} min={0} isIntegerOnly
+                onChange={(times) => setField(value, 'times', times)} />
+            ))}
+          </div>
+        )}
+      </div>
+    </Card>
+  );
 
   return (
     <div className="console-page config-editor" aria-busy={loading}>
@@ -418,23 +444,25 @@ export function ConfigEditorView({
 
           {show('battle') && (
             <>
+              {isPhone && battleCounts}
               <Card padding={4}>
                 <div className="config-group">
                   <h3>战斗与悬赏策略</h3>
                   <Switch isDisabled={readOnly}
-                    label="悬赏封印仅做已有式神 (bounty.owned_only)"
+                    label={isPhone ? '悬赏封印仅做已有式神' : '悬赏封印仅做已有式神 (bounty.owned_only)'}
                     value={boolVal(bountySec, 'owned_only', true)}
                     onChange={(v) => setField('bounty', 'owned_only', v)}
                   />
                   <div className="console-grid-cards">
                     <Selector isDisabled={readOnly}
-                      label="个人突破策略 (personal.strategy)"
+                      label={isPhone ? '个人突破策略' : '个人突破策略 (personal.strategy)'}
                       options={PERSONAL_STRATEGY_OPTIONS}
+                      renderValue={(option) => option.label}
                       value={strVal(personalSec, 'strategy', 'auto')}
                       onChange={(v) => setField('personal', 'strategy', v)}
                     />
                     <Selector isDisabled={readOnly}
-                      label="探索狗粮轮换 (exploration.fodder)"
+                      label={isPhone ? '探索狗粮轮换' : '探索狗粮轮换 (exploration.fodder)'}
                       options={EXPLORATION_FODDER_OPTIONS}
                       value={strVal(explorationSec, 'fodder', 'off')}
                       onChange={(v) => setField('exploration', 'fodder', v)}
@@ -442,23 +470,7 @@ export function ConfigEditorView({
                   </div>
                 </div>
               </Card>
-              <Card padding={4}>
-                <div className="config-group">
-                  <h3>常用战斗默认次数</h3>
-                  <div className="console-grid-cards">
-                    {BATTLE_SECTIONS.map((item) => (
-                      <NumberInput isDisabled={readOnly}
-                        key={item.key}
-                        label={item.label}
-                        value={numVal(draft[item.key], 'times', 0)}
-                        min={0}
-                        isIntegerOnly
-                        onChange={(v) => setField(item.key, 'times', v)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </Card>
+              {!isPhone && battleCounts}
             </>
           )}
         </div>

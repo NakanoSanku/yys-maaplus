@@ -41,7 +41,7 @@ const wrap = (children: React.ReactNode) => (
   <Theme theme={themes[defaultThemeSlug]} mode="light">{children}</Theme>
 );
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
 describe('view request races', () => {
   it('keeps mobile edits across config categories and saves them together', async () => {
@@ -52,7 +52,8 @@ describe('view request races', () => {
     }));
     mocks.getConfig.mockResolvedValue({
       ...view('TOML'),
-      settings: { foster: { strategy: 'all_cards', max_pages: 8 }, guards: { auto_login: true } },
+      settings: { foster: { strategy: 'all_cards', max_pages: 8 }, guards: { auto_login: true },
+        solo: { times: 3 }, qiling: { times: 2 } },
     });
     mocks.saveConfig.mockResolvedValue({ saved: true, requires_confirmation: false, warnings: [] });
     render(wrap(<ConfigEditorView devices={[device]} onNotify={vi.fn()} />));
@@ -61,9 +62,21 @@ describe('view request races', () => {
       target: { value: 'taiko_only' },
     });
     fireEvent.click(screen.getByRole('button', { name: '战斗与悬赏' }));
-    fireEvent.change(screen.getByRole('combobox', { name: '个人突破策略 (personal.strategy)' }), {
+    fireEvent.change(screen.getByRole('combobox', { name: '个人突破策略' }), {
       target: { value: 'off' },
     });
+    const task = screen.getByRole('combobox', { name: '战斗任务' });
+    const count = () => screen.getByRole('spinbutton', { name: '默认次数' });
+    fireEvent.focus(count());
+    fireEvent.change(count(), { target: { value: '5' } });
+    fireEvent.blur(count());
+    fireEvent.change(task, { target: { value: 'qiling' } });
+    expect(count()).toHaveValue('2');
+    fireEvent.focus(count());
+    fireEvent.change(count(), { target: { value: '6' } });
+    fireEvent.blur(count());
+    fireEvent.change(task, { target: { value: 'solo' } });
+    expect(count()).toHaveValue('5');
     fireEvent.click(screen.getByRole('button', { name: 'TOML' }));
     expect(screen.getByRole('textbox', { name: '原始 TOML' })).toHaveValue('TOML');
     fireEvent.click(screen.getByRole('button', { name: '寄养与结界' }));
@@ -72,7 +85,8 @@ describe('view request races', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
     await waitFor(() => expect(mocks.saveConfig).toHaveBeenCalledWith({
       config_file: 'config.toml',
-      patch: { foster: { strategy: 'taiko_only' }, personal: { strategy: 'off' } },
+      patch: { foster: { strategy: 'taiko_only' }, personal: { strategy: 'off' },
+        solo: { times: 5 }, qiling: { times: 6 } },
       confirmed: false,
     }));
   });
@@ -106,8 +120,9 @@ describe('view request races', () => {
     expect(screen.getByRole('textbox')).toHaveValue('NEW');
     expect(mocks.getConfig).toHaveBeenCalledTimes(2);
   });
-  it('does not postpone screenshot refresh on every progress update', async () => {
+  it('keeps the preview cadence through progress updates and pauses capture while hidden', async () => {
     vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     const capture = vi.fn().mockResolvedValue(undefined);
     const props = {
       devices: [device],
@@ -145,12 +160,24 @@ describe('view request races', () => {
     fireEvent.click(screen.getByRole('button', { name: '画面选项' }));
     const autoItem = screen.getByText('开启自动刷新（5 秒）');
     fireEvent.click(autoItem);
+    expect(capture).toHaveBeenCalledTimes(1);
 
     await act(() => vi.advanceTimersByTimeAsync(4000));
     rerender(wrap(<HomeView {...props} selectedDevice={{ ...device, pending_count: 1 }} devices={[{ ...device, pending_count: 1 }]} />));
     await act(() => vi.advanceTimersByTimeAsync(1000));
-    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledTimes(2);
     expect(capture).toHaveBeenCalledWith('d1');
+
+    hidden.mockReturnValue(true);
+    fireEvent(document, new Event('visibilitychange'));
+    await act(() => vi.advanceTimersByTimeAsync(20000));
+    expect(capture).toHaveBeenCalledTimes(2);
+
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event('visibilitychange'));
+    expect(capture).toHaveBeenCalledTimes(3);
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(capture).toHaveBeenCalledTimes(4);
   });
 
   it('ignores a stale config load after switching devices', async () => {

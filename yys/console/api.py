@@ -393,17 +393,20 @@ def create_app(
         return {'results': _call(resolved_service.skip_all)}
 
     @app.post('/api/devices/{device_id}/screenshot/capture')
-    def capture_screenshot(device_id: str, use_task_frame: bool = Query(False)) -> dict[str, Any]:
-        return _call(resolved_service.capture_screenshot, device_id, use_task_frame=use_task_frame)
+    def capture_screenshot(device_id: str, use_task_frame: bool = Query(False),
+                           defer_encode: bool = Query(False)) -> dict[str, Any]:
+        return _call(resolved_service.capture_screenshot, device_id, use_task_frame=use_task_frame,
+                     defer_encode=defer_encode)
 
     @app.get('/api/devices/{device_id}/screenshot')
-    def get_screenshot(device_id: str) -> Response:
-        png, captured_at = _call(resolved_service.get_screenshot_png, device_id)
-        if png is None:
+    def get_screenshot(device_id: str, preview: bool = Query(False)) -> Response:
+        loader = resolved_service.get_screenshot_preview if preview else resolved_service.get_screenshot_png
+        image, captured_at = _call(loader, device_id)
+        if image is None:
             raise HTTPException(status_code=404, detail='No screenshot available yet')
         return Response(
-            content=png,
-            media_type='image/png',
+            content=image,
+            media_type='image/jpeg' if preview else 'image/png',
             headers={'Cache-Control': 'no-store', 'X-Captured-At': captured_at},
         )
 

@@ -54,12 +54,8 @@ def purchase_prompt_guard(tick):
 
 def fatal_guard(tick, settings=None):
     # 自动奉纳会消耗资产，round 1 没有可验证的清理策略，明确停止。
-    if any(tick.match(locator(group, key)) for group, key in (
-        ('监听游戏异常', '无体力'), ('单人挑战', '御魂满'), ('结算', 'guards/御魂满'),
-        )):
-        return GuardResult.ABORT
-    hero_group = {'英杰经验本': '英杰经验本', '英杰技能本': '英杰技能本'}.get(tick.context.task_name)
-    if hero_group and tick.match(locator(hero_group, '御魂满')):
+    # The shared soul-capacity marker also covers the smaller settlement and hero search areas.
+    if tick.match(locator('监听游戏异常', '无体力')) or tick.match(locator('单人挑战', '御魂满')):
         return GuardResult.ABORT
     default_invite = bool(tick.match(locator('team_auto_invite_dialog', 'guards_默认邀请')))
     tick.state['default_invite_visible'] = default_invite

@@ -4,6 +4,7 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import { ToastViewport, useToast } from '@astryxdesign/core/Toast';
 import { TopNav } from '@astryxdesign/core/TopNav';
 import { Theme, type ThemeMode } from '@astryxdesign/core/theme';
@@ -65,6 +66,7 @@ const NAV_ITEMS: Array<{ key: PageKey; label: string; title: string }> = [
   { key: 'settings', label: '设置', title: '系统设置' },
   { key: 'developer', label: '开发者', title: '开发者工作台' },
 ];
+const INITIAL_SNAPSHOT_TIMEOUT_MS = 300;
 
 function withQueueCount(device: Device, items: QueueItem[]): Device {
   return {
@@ -176,10 +178,11 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     setDevices((prev) => prev.map((device) => device.id === deviceId ? withQueueCount(device, items) : device));
   }, [replaceQueues]);
 
-  const refreshSnapshot = useCallback(async () => {
+  const refreshSnapshot = useCallback(async (signal?: AbortSignal) => {
     const previousQueues = currentQueues.current;
     try {
-      const snap = await consoleApi.getSnapshot();
+      const snap = await consoleApi.getSnapshot(signal);
+      if (signal?.aborted) return;
       const queues = { ...snap.queues };
       const nextDevices = snap.devices.map((device) => {
         const current = currentQueues.current[device.id];
@@ -197,6 +200,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
         snap.devices.some((d) => d.id === prev) ? prev : (snap.devices[0]?.id ?? ''),
       );
     } catch (err) {
+      if (signal?.aborted) return;
       if (getHttpStatus(err) === 401) {
         setAuthState((prev) =>
           prev
@@ -208,7 +212,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
       }
       setLoadError(formatActionableError(err, '无法连接本地控制台服务，请确认后台服务已启动。'));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [replaceQueues]);
 
@@ -304,9 +308,8 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
   useEffect(() => {
     if (!authChecked || !isPaired) return;
-    void refreshSnapshot();
     void loadUiConfig();
-  }, [authChecked, isPaired, refreshSnapshot, loadUiConfig]);
+  }, [authChecked, isPaired, loadUiConfig]);
 
   useEffect(() => {
     if (!authChecked || !isPaired || !selectedDeviceId || wsConnected) return;
@@ -349,23 +352,44 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
   useEffect(() => {
     if (!authChecked || !isPaired) return;
+    const startup = new AbortController();
+    let startedHttp = false;
+    let disposed = false;
+    const loadInitialHttp = () => {
+      if (startedHttp || startup.signal.aborted) return;
+      startedHttp = true;
+      void refreshSnapshot(startup.signal);
+    };
+    const startupDeadline = window.setTimeout(loadInitialHttp, INITIAL_SNAPSHOT_TIMEOUT_MS);
+    const cancelInitialHttp = () => {
+      window.clearTimeout(startupDeadline);
+      startup.abort();
+    };
     const disconnect = connectConsoleWs({
       logBacklog: false,
       compactProgress: true,
       onStatusChange: (connected) => {
+        if (disposed) return;
         if (connected) fallbackQueueRead.current?.abort();
-        else if (connectedRef.current) resetLogs();
+        else {
+          if (connectedRef.current) resetLogs();
+          loadInitialHttp();
+        }
         connectedRef.current = connected;
         setWsConnected(connected);
       },
       onUnauthorized: () => {
+        if (disposed) return;
+        cancelInitialHttp();
         setWsConnected(false);
         setAuthState({ lan: true, remote: true, paired: false, can_admin: false });
         setPairError('访问会话已过期或已在电脑端断开，请重新配对。');
       },
       onEvent: (event: ConsoleWsEvent) => {
+        if (disposed) return;
         switch (event.type) {
           case 'snapshot':
+            cancelInitialHttp();
             resetLogs();
             setLoading(false);
             setLoadError('');
@@ -463,7 +487,11 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
         }
       },
     });
-    return disconnect;
+    return () => {
+      disposed = true;
+      cancelInitialHttp();
+      disconnect();
+    };
   }, [appendLog, applyBacklog, authChecked, isPaired, notify, refreshSnapshot, replaceQueues, resetLogs, updateQueue]);
 
   const updateProgress = (next: GuideProgress) => {
@@ -606,10 +634,11 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
   const handleRetryQueueItem = async (deviceId: string, itemId: string) => {
     await runDeviceOp(deviceId, async () => {
+      const before = currentQueues.current[deviceId];
       const res = await consoleApi.retryQueueItem(deviceId, itemId);
-      updateQueue(deviceId, res.items);
+      if (!connectedRef.current || currentQueues.current[deviceId] === before) updateQueue(deviceId, res.items);
       await consoleApi.controlDevice(deviceId, 'start');
-      await refreshSnapshot();
+      if (!connectedRef.current) await refreshSnapshot();
       notify('任务已重新排队运行');
     });
   };
@@ -807,6 +836,12 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     value: dev.id,
     label: dev.name,
   }));
+  const workspaceLoading = (
+    <div role="status" className="console-startup-status">
+      <span aria-hidden="true"><Spinner size="sm" /></span>
+      正在读取设备和队列…
+    </div>
+  );
 
   return (
     <div className={isPhone ? 'console-shell-phone' : undefined}>
@@ -891,20 +926,18 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
               title="连接控制台后端失败"
               description={loadError}
               endContent={
-                <Button label="重新加载" size="sm" variant="secondary" onClick={refreshSnapshot} />
+                <Button label="重新加载" size="sm" variant="secondary" onClick={() => void refreshSnapshot()} />
               }
             />
           </div>
         )}
 
         {loading && devices.length === 0 ? (
-          <div role="status" className="console-muted" style={{ padding: 24 }}>
-            正在加载控制台…
-          </div>
+          workspaceLoading
         ) : (
           <>
             {page === 'home' && (
-              <Suspense fallback={<div role="status">正在加载设备工作台…</div>}>
+              <Suspense fallback={workspaceLoading}>
               <LazyHomeView
                 devices={devices}
                 selectedDevice={selectedDevice}

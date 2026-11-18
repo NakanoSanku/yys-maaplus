@@ -163,6 +163,36 @@ def connect_device(settings, *, serial=None):
     return controller, address, adb_path
 
 
+class QueueConnectionCache:
+    """Reuse a verified controller for the lifetime of one device lease."""
+
+    def __init__(self):
+        self._connection = None
+
+    def clear(self):
+        self._connection = None
+
+    def __call__(self, settings, *, serial=None):
+        address = serial or settings.device.serial
+        adb = shutil.which(settings.device.adb_path) or settings.device.adb_path
+        connection = self._connection
+        if connection is not None and connection[1:] == (address, adb):
+            controller = connection[0]
+            try:
+                alive = controller.connected and controller.post_screencap().wait().succeeded
+            except Exception:
+                alive = False
+            if alive:
+                return connection
+
+        self.clear()
+        connection = connect_device(settings, serial=serial)
+        # A runtime owns controllers with an explicit close hook.
+        if address and not callable(getattr(connection[0], 'close', None)):
+            self._connection = connection
+        return connection
+
+
 def resolve_package(settings, address, adb_path):
     if settings.device.package:
         return settings
@@ -318,7 +348,8 @@ def _create_app(settings, *, serial=None, debug_images='on_failure', trace=None)
     return app
 
 
-def _build_app(settings, *, serial=None, debug_images='on_failure', trace=None, resource_loader=None):
+def _build_app(settings, *, serial=None, debug_images='on_failure', trace=None,
+               resource_loader=None, connection_loader=None):
     from .failure_images import FailureFrames, create_task_debug
     owned_trace = trace is None
     if owned_trace:
@@ -327,7 +358,7 @@ def _build_app(settings, *, serial=None, debug_images='on_failure', trace=None, 
                  else TraceSession(runs))
     try:
         Toolkit.init_option(str(ROOT / '.maaplus/native'), {'save_on_error': True})
-        controller, address, adb_path = connect_device(settings, serial=serial)
+        controller, address, adb_path = (connection_loader or connect_device)(settings, serial=serial)
         settings = resolve_package(settings, address, adb_path)
         debug = create_task_debug(trace, debug_images)
         tasker = Tasker()

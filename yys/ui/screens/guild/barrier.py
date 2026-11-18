@@ -45,8 +45,8 @@ DATA = {}
 # BEGIN SCREEN CUSTOMIZATIONS
 
 class BarrierUI(BarrierUI):
-    # The skin control is attached to the paper doll on the lower-left of the barrier.
-    结界换肤 = JTemplateMatch(template=['阴阳寮/寄养/结界换肤.png'], roi=(25, 350, 480, 300), threshold=[0.6])
+    # The lower-left skin control shifts with the barrier view. Keep both observed positions in range.
+    结界换肤 = JTemplateMatch(template=['阴阳寮/寄养/结界换肤.png'], roi=(82, 407, 215, 180), threshold=[0.6])
     结界卡入口 = JTemplateMatch(template=['live/own_barrier_cards_entry.png'], roi=(838, 280, 126, 126), threshold=[0.9])
 
 
