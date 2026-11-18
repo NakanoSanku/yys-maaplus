@@ -18,7 +18,7 @@ from ..narration import TaskTraceSession, diagnostic_record
 
 _LOG_CONTEXT = threading.local()
 _THREAD_ROUTES_LOCK = threading.Lock()
-_THREAD_ROUTES: dict[int, tuple[str, str, 'DeviceLogStore']] = {}
+_THREAD_ROUTES: dict[int, tuple[str, str, 'DeviceLogStore', str]] = {}
 _LOGGER_NAMES = ('maaplus', 'yys')
 
 
@@ -135,6 +135,7 @@ class DeviceLogStore:
         event: str = '',
         fields: dict[str, Any] | None = None,
         ts: str | None = None,
+        run_id: str = '',
     ) -> dict[str, Any]:
         timestamp = ts or datetime.now().astimezone().isoformat(timespec='milliseconds')
         with self._lock:
@@ -151,6 +152,8 @@ class DeviceLogStore:
                 'event': event,
                 'fields': _safe_json_value(fields) if fields else {},
             }
+            if run_id:
+                entry['run_id'] = run_id
             buf = self._buffers.get(device_id)
             if buf is None:
                 buf = deque(maxlen=self._max_entries)
@@ -168,10 +171,12 @@ class DeviceLogStore:
         level: str = '',
         task: str = '',
         search: str = '',
+        run_id: str = '',
     ) -> list[dict[str, Any]]:
         levels = {value for part in level.split(',') if (value := part.strip().upper())}
         task_filter = task.strip()
         needle = search.strip().lower()
+        run_filter = run_id.strip()
         with self._lock:
             buf = list(self._buffers.get(device_id, ()))
         filtered: list[dict[str, Any]] = []
@@ -181,6 +186,8 @@ class DeviceLogStore:
             if levels and entry['level'] not in levels:
                 continue
             if task_filter and entry['task'] != task_filter:
+                continue
+            if run_filter and entry.get('run_id') != run_filter:
                 continue
             if needle:
                 haystack = f"{entry['message']} {entry['logger']} {entry['task']} {entry['event']}".lower()
@@ -212,22 +219,27 @@ def log_context(
     device_id: str | None = None,
     task_name: str | None = None,
     store: DeviceLogStore | None = None,
+    run_id: str | None = None,
 ):
     prev_device = getattr(_LOG_CONTEXT, 'device_id', None)
     prev_task = getattr(_LOG_CONTEXT, 'task_name', None)
     prev_store = getattr(_LOG_CONTEXT, 'store', None)
+    prev_run = getattr(_LOG_CONTEXT, 'run_id', None)
     if device_id is not None:
         _LOG_CONTEXT.device_id = device_id
     if task_name is not None:
         _LOG_CONTEXT.task_name = task_name
     if store is not None:
         _LOG_CONTEXT.store = store
+    if run_id is not None or (device_id is not None and device_id != prev_device):
+        _LOG_CONTEXT.run_id = run_id
     try:
         yield
     finally:
         _LOG_CONTEXT.device_id = prev_device
         _LOG_CONTEXT.task_name = prev_task
         _LOG_CONTEXT.store = prev_store
+        _LOG_CONTEXT.run_id = prev_run
 
 
 def bind_device_thread(
@@ -236,10 +248,11 @@ def bind_device_thread(
     task_name: str,
     store: DeviceLogStore,
     thread_id: int | None = None,
+    run_id: str = '',
 ) -> None:
     tid = threading.get_ident() if thread_id is None else thread_id
     with _THREAD_ROUTES_LOCK:
-        _THREAD_ROUTES[tid] = (device_id, task_name, store)
+        _THREAD_ROUTES[tid] = (device_id, task_name, store, run_id)
 
 
 def unbind_device_threads(device_id: str) -> None:
@@ -253,13 +266,15 @@ class _ThreadContextLogHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         device_id = getattr(record, 'device_id', None) or getattr(_LOG_CONTEXT, 'device_id', None)
         task_name = getattr(record, 'task_name', None) or getattr(_LOG_CONTEXT, 'task_name', '') or ''
+        run_id = getattr(record, 'run_id', None) or getattr(_LOG_CONTEXT, 'run_id', '') or ''
         store = getattr(_LOG_CONTEXT, 'store', None)
         if not device_id or store is None:
             with _THREAD_ROUTES_LOCK:
                 route = _THREAD_ROUTES.get(threading.get_ident())
             if route is not None:
-                device_id, routed_task, store = route
+                device_id, routed_task, store, routed_run = route
                 task_name = task_name or routed_task
+                run_id = run_id or routed_run
         if not device_id or store is None:
             return
         try:
@@ -281,6 +296,7 @@ class _ThreadContextLogHandler(logging.Handler):
                 message=message,
                 kind='log',
                 fields=fields,
+                run_id=run_id,
             )
         except Exception:
             pass
@@ -322,5 +338,5 @@ class ConsoleTraceSession(TaskTraceSession):
     def _step(self, *, level: str, task: str, message: str, event: str, fields: dict[str, Any]) -> None:
         self._log_store.append(
             self._device_id, level=level, logger_name='yys.step', task=task,
-            message=message, kind='step', event=event, fields=fields,
+            message=message, kind='step', event=event, fields=fields, run_id=self.run_id,
         )

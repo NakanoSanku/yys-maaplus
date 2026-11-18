@@ -56,6 +56,7 @@ export interface QueueItem {
   started_at: string;
   finished_at: string;
   schedule_id: string;
+  run_id?: string;
   /** Plan (组合方案) this item belongs to, and which round of it. */
   group_id?: string;
   group_name?: string;
@@ -175,6 +176,7 @@ export interface LogEntry {
   level: string;
   logger: string;
   task: string;
+  run_id?: string;
   message: string;
   kind: 'log' | 'step' | 'trace';
   event: string;

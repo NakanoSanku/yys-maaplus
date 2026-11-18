@@ -199,8 +199,8 @@ export function HomeView({
   const logs = logsByDevice[activeDevice.id] ?? [];
   const nextItem = queue.find((entry) => entry.status === 'pending') ?? null;
   const activeLogFocus = logFocus?.deviceId === activeDevice.id ? logFocus : undefined;
-  const openLogs = (task: string, problemsOnly: boolean) => {
-    setLogFocus({ task, problemsOnly, deviceId: activeDevice.id });
+  const openLogs = (task: string, problemsOnly: boolean, runId?: string) => {
+    setLogFocus({ task, problemsOnly, runId, deviceId: activeDevice.id });
     onLogsOpenChange(true);
   };
   const changeLogsOpen = (open: boolean) => {

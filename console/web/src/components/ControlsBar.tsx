@@ -24,7 +24,7 @@ export interface ControlsBarProps {
   onResume: () => void;
   onStop: () => void;
   onSkip: () => void;
-  onOpenLogs?: (task: string, problemsOnly: boolean) => void;
+  onOpenLogs?: (task: string, problemsOnly: boolean, runId?: string) => void;
   onToggleSafeMode?: (next: boolean) => void;
 }
 
@@ -201,7 +201,7 @@ export function ControlsBar({
               variant="ghost"
               size="md"
               icon={<ListFilter size={16} />}
-              onClick={() => onOpenLogs(currentTask, !currentTask)}
+              onClick={() => onOpenLogs(currentTask, !currentTask, snapshot.current_item?.run_id)}
             />
           )}
           <MoreMenu
@@ -212,7 +212,7 @@ export function ControlsBar({
             items={[
               ...(isPhone && onOpenLogs && (currentTask || hasError) ? [{
                 label: currentTask ? '任务日志' : '查看异常',
-                onClick: () => onOpenLogs(currentTask, !currentTask),
+                onClick: () => onOpenLogs(currentTask, !currentTask, snapshot.current_item?.run_id),
               }] : []),
               ...(isPhone
                 ? [

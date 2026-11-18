@@ -271,17 +271,19 @@ class ConsoleService:
             if recovered or not self._queues_path.is_file():
                 self._save_queues_locked()
 
-    def _save_queues_locked(self) -> None:
+    def _save_queues_locked(self) -> dict[str, list[dict[str, Any]]]:
+        queues = {dev_id: [item.to_dict() for item in items] for dev_id, items in self._queues.items()}
         payload = {
-            'queues': {dev_id: [item.to_dict() for item in items] for dev_id, items in self._queues.items()},
+            'queues': queues,
             'presets': [preset.to_dict() for preset in self._presets.values()],
             'plan_runs': self._plan_runs,
             'plans_seeded': self._plans_seeded,
             'completions': self._completions,
         }
-        write_json(self._queues_path, payload)
+        write_json(self._queues_path, payload, compact=True)
         self._completion_dirty = False
         self._completion_save_failed = False
+        return queues
 
     def _seed_settings(self) -> Settings:
         """The first device's configuration decides what the seeded plans contain."""
@@ -296,36 +298,48 @@ class ConsoleService:
     def _pop_next_pending(self, device_id: str) -> QueueItem | None:
         with self._lock:
             items = self._queues.get(device_id, [])
-            for item in items:
+            for index, item in enumerate(items):
                 if item.status == 'pending':
-                    item.status = 'running'
-                    item.attempt_id = new_id('attempt')
-                    item.started_at = now_iso()
-                    self._save_queues_locked()
-                    return QueueItem.from_dict(item.to_dict())
+                    items[index] = replace(item, status='running', attempt_id=new_id('attempt'), started_at=now_iso())
+                    try:
+                        snapshot = self._save_queues_locked()[device_id][index]
+                    except BaseException:
+                        items[index] = item
+                        raise
+                    return QueueItem.from_dict(snapshot)
         return None
 
     def _handle_item_updated(self, device_id: str, item: QueueItem) -> None:
         if item.status in TERMINAL_QUEUE_STATUSES:
             return  # Terminal outcomes are committed by the finished callback.
         with self._lock:
-            if not self._replace_item_locked(device_id, item):
+            replaced = self._replace_item_locked(device_id, item)
+            if replaced is None:
                 return
-            self._save_queues_locked()
-            snapshot = [q.to_dict() for q in self._queues.get(device_id, [])]
+            index, previous = replaced
+            queue = self._queues[device_id]
+            if queue[index] == previous and not self._completion_dirty:
+                # The startup callback announces the claim already recorded on disk.
+                snapshot = [q.to_dict() for q in queue]
+            else:
+                try:
+                    snapshot = self._save_queues_locked()[device_id]
+                except BaseException:
+                    queue[index] = previous
+                    raise
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
 
     def _handle_item_finished(self, device_id: str, item: QueueItem) -> None:
         with self._lock:
             previous_items = list(self._queues.get(device_id, ()))
             previous_run = deepcopy(self._plan_runs.get(item.group_id))
-            if not self._replace_item_locked(device_id, item):
+            if self._replace_item_locked(device_id, item) is None:
                 return
             key = None
             try:
                 key = self._record_completion_locked(device_id, item)
                 plan_note = self._advance_plan_locked(device_id, item)
-                self._save_queues_locked()
+                snapshot = self._save_queues_locked()[device_id]
             except Exception:
                 self._queues[device_id] = previous_items
                 if previous_run is not None:
@@ -341,7 +355,6 @@ class ConsoleService:
                     self._save_devices_locked()
                 except OSError:
                     logger.warning('无法保存设备最近任务状态', exc_info=True)
-            snapshot = [q.to_dict() for q in self._queues.get(device_id, [])]
         if plan_note:
             self.log_store.append(device_id, level=plan_note[0], logger_name='yys.console', kind='step',
                                   event='plan.round', task=plan_note[1], message=plan_note[2])
@@ -472,18 +485,18 @@ class ConsoleService:
             self._completion_save_failed = True
             logger.warning('任务完成记录暂时无法保存，稍后重试', exc_info=True)
 
-    def _replace_item_locked(self, device_id: str, item: QueueItem) -> bool:
+    def _replace_item_locked(self, device_id: str, item: QueueItem) -> tuple[int, QueueItem] | None:
         queue = self._queues.get(device_id, [])
         for index, old in enumerate(queue):
             if old.id == item.id:
                 if old.attempt_id != item.attempt_id:
-                    return False
+                    return None
                 if old.status in TERMINAL_QUEUE_STATUSES:
-                    return False
+                    return None
                 queue[index] = QueueItem.from_dict(item.to_dict())
                 queue[index].rounds = old.rounds  # "finish this round" can change while a worker is active
-                return True
-        return False
+                return index, old
+        return None
 
     # --- Task Catalog ---
 
@@ -770,13 +783,12 @@ class ConsoleService:
             queue[position:position] = items
             self._plan_runs.update(runs)
             try:
-                self._save_queues_locked()
+                snapshot = self._save_queues_locked()[device_id]
             except BaseException:
                 del queue[position:position + len(items)]
                 for group_id in runs:
                     self._plan_runs.pop(group_id, None)
                 raise
-            snapshot = [q.to_dict() for q in queue]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         return [item.to_dict() for item in items]
 
@@ -872,11 +884,10 @@ class ConsoleService:
                     'options': {k: v for k, v in target.options.items() if k != 'rest_s'},
                 }
             try:
-                self._save_queues_locked()
+                snapshot = self._save_queues_locked()[device_id]
             except BaseException:
                 self._queues[device_id], self._plan_runs = old_queue, old_runs
                 raise
-            snapshot = [q.to_dict() for q in queue]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         return snapshot
 
@@ -919,11 +930,10 @@ class ConsoleService:
             queue[position:position] = items
             self._plan_runs.update(runs)
             try:
-                self._save_queues_locked()
+                snapshot = self._save_queues_locked()[device_id]
             except BaseException:
                 self._queues[device_id], self._plan_runs = old_queue, old_runs
                 raise
-            snapshot = [q.to_dict() for q in queue]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         return snapshot
 
@@ -940,11 +950,10 @@ class ConsoleService:
                 if q.group_id in groups and q.group_id:
                     q.rounds = q.round
             try:
-                self._save_queues_locked()
+                snapshot = self._save_queues_locked()[device_id]
             except BaseException:
                 self._queues[device_id], self._plan_runs = old_queue, old_runs
                 raise
-            snapshot = [q.to_dict() for q in queue]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         return snapshot
 
@@ -960,8 +969,7 @@ class ConsoleService:
             self._queues[device_id] = [item for item in queue if item.id != item_id]
             if target.group_id and target.status not in TERMINAL_QUEUE_STATUSES:
                 self._plan_runs.pop(target.group_id, None)   # removing a waiting task ends the plan's loop
-            self._save_queues_locked()
-            snapshot = [q.to_dict() for q in self._queues[device_id]]
+            snapshot = self._save_queues_locked()[device_id]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         return snapshot
 
@@ -983,8 +991,7 @@ class ConsoleService:
                 if item.id not in seen:
                     reordered.append(item)
             self._queues[device_id] = reordered
-            self._save_queues_locked()
-            snapshot = [q.to_dict() for q in reordered]
+            snapshot = self._save_queues_locked()[device_id]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         return snapshot
 
@@ -1001,8 +1008,7 @@ class ConsoleService:
                 if item.group_id and (not only_finished or (item.id not in kept_ids and item.status not in TERMINAL_QUEUE_STATUSES)):
                     self._plan_runs.pop(item.group_id, None)
             self._queues[device_id] = kept
-            self._save_queues_locked()
-            snapshot = [q.to_dict() for q in kept]
+            snapshot = self._save_queues_locked()[device_id]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         return snapshot
 
@@ -1020,11 +1026,10 @@ class ConsoleService:
             queue.remove(target)
             queue.append(target)
             try:
-                self._save_queues_locked()
+                snapshot = self._save_queues_locked()[device_id]
             except BaseException:
                 self._queues[device_id] = old_queue
                 raise
-            snapshot = [q.to_dict() for q in queue]
         self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         return snapshot
 
@@ -1130,8 +1135,7 @@ class ConsoleService:
                     item.status = 'skipped'
                     item.error = 'skipped by user'
                     item.finished_at = now_iso()
-                    self._save_queues_locked()
-                    snapshot = [q.to_dict() for q in queue]
+                    snapshot = self._save_queues_locked()[device_id]
                     self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
                     return {'skipped': True, 'mode': 'pending', 'item': item.to_dict()}
         return {'skipped': False, 'mode': 'empty'}

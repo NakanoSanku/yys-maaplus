@@ -227,11 +227,12 @@ def choose(visible, swipes, *, stable=True):
         raise ValueError('swipes cannot be negative')
     if not stable:
         return SearchAction.WAIT
-    if 'chest' in visible:
+    has_target = visible if callable(visible) else lambda name: name in visible
+    if has_target('chest'):
         return SearchAction.CHEST
-    if 'boss' in visible:
+    if has_target('boss'):
         return SearchAction.BOSS
-    if 'small' in visible:
+    if has_target('small'):
         return SearchAction.SMALL
     return SearchAction.EXIT if swipes >= 4 else SearchAction.SWIPE
 

@@ -297,6 +297,7 @@ def test_log_ring_buffer_isolation_trace_forwarding_and_nonblocking_ws(tmp_path)
         assert any(e['event'] == 'task.started' and e['message'] == '开始任务' for e in latest)
         assert any(e['event'] == 'guard.handled' and '悬赏协作' in e['message'] for e in latest)
         assert not any(e['event'] == 'other.internal' for e in latest)
+        assert all(e['run_id'] == trace.run_id for e in latest if e['kind'] == 'step')
 
         # Non-blocking queue drops oldest without stalling worker threads
         async def _verify_nonblocking():
@@ -364,8 +365,11 @@ def test_concurrent_multi_device_workers_and_safe_mode(tmp_path, monkeypatch):
         assert queues['devA'][0]['status'] == 'done', queues
         assert queues['devB'][0]['status'] == 'done', queues
 
-        logs_a = [e['message'] for e in svc.query_logs('devA')]
-        logs_b = [e['message'] for e in svc.query_logs('devB')]
+        run_a, run_b = (queues[device][0]['run_id'] for device in ('devA', 'devB'))
+        assert run_a and run_b and run_a != run_b
+        assert svc.query_logs('devA', run_id=run_b) == []
+        logs_a = [e['message'] for e in svc.query_logs('devA', run_id=run_a)]
+        logs_b = [e['message'] for e in svc.query_logs('devB', run_id=run_b)]
         assert any('16384' in m for m in logs_a)
         assert not any('16416' in m for m in logs_a)
         assert any('16416' in m for m in logs_b)

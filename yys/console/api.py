@@ -415,6 +415,7 @@ def create_app(
         level: str = Query(''),
         task: str = Query(''),
         search: str = Query(''),
+        run_id: str = Query(''),
     ) -> dict[str, Any]:
         entries = _call(
             resolved_service.query_logs,
@@ -424,6 +425,7 @@ def create_app(
             level=level,
             task=task,
             search=search,
+            run_id=run_id,
         )
         return {'entries': entries}
 
@@ -433,8 +435,9 @@ def create_app(
         level: str = Query(''),
         task: str = Query(''),
         search: str = Query(''),
+        run_id: str = Query(''),
     ) -> PlainTextResponse:
-        text = _call(resolved_service.export_logs, device_id, level=level, task=task, search=search)
+        text = _call(resolved_service.export_logs, device_id, level=level, task=task, search=search, run_id=run_id)
         headers = {'Content-Disposition': f'attachment; filename="yys-logs-{device_id}.txt"'}
         return PlainTextResponse(content=text, headers=headers)
 

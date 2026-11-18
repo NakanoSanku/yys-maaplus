@@ -208,7 +208,7 @@ export const consoleApi = {
 
   getLogs: (
     deviceId: string,
-    params?: { after_seq?: number; limit?: number; level?: string; task?: string; search?: string },
+    params?: { after_seq?: number; limit?: number; level?: string; task?: string; search?: string; run_id?: string },
   ) => {
     const qs = new URLSearchParams();
     if (params?.after_seq !== undefined) qs.set('after_seq', String(params.after_seq));
@@ -216,6 +216,7 @@ export const consoleApi = {
     if (params?.level) qs.set('level', params.level);
     if (params?.task) qs.set('task', params.task);
     if (params?.search) qs.set('search', params.search);
+    if (params?.run_id) qs.set('run_id', params.run_id);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return requestJson<{ entries: LogEntry[] }>(
       `/api/devices/${encodeURIComponent(deviceId)}/logs${suffix}`,
@@ -224,12 +225,13 @@ export const consoleApi = {
 
   logsDownloadUrl: (
     deviceId: string,
-    params?: { level?: string; task?: string; search?: string },
+    params?: { level?: string; task?: string; search?: string; run_id?: string },
   ) => {
     const qs = new URLSearchParams();
     if (params?.level) qs.set('level', params.level);
     if (params?.task) qs.set('task', params.task);
     if (params?.search) qs.set('search', params.search);
+    if (params?.run_id) qs.set('run_id', params.run_id);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return `/api/devices/${encodeURIComponent(deviceId)}/logs/download${suffix}`;
   },

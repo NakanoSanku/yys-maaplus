@@ -401,6 +401,45 @@ body,
   flex-wrap: wrap;
 }
 
+.queue-phone-views {
+  display: grid;
+  gap: 10px;
+  margin-block-end: 12px;
+}
+
+.queue-phone-views [role='radiogroup'] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+
+.queue-phone-views [role='radio'] {
+  min-width: 0;
+  min-height: 44px;
+}
+
+.queue-list-phone .queue-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px;
+  padding: 8px 8px 8px 11px;
+}
+
+.queue-list-phone .queue-row-main {
+  padding-block: 4px;
+}
+
+.queue-list-phone .queue-row-name {
+  overflow-wrap: anywhere;
+}
+
+.queue-list-phone + .queue-phone-more-results {
+  width: 100%;
+  min-height: 44px;
+  margin-block-start: 12px;
+}
+
 /* Screenshot preview */
 .screenshot-click-area {
   all: unset;
@@ -589,6 +628,116 @@ body,
   .task-picker-footer-actions {
     margin-inline-start: auto;
   }
+}
+
+.task-picker-phone-scroll {
+  scroll-padding-block-start: 160px;
+}
+
+.task-picker-phone-browse .task-picker-controls {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding: 12px 16px;
+  background: var(--color-surface-elevated, var(--color-surface, #fff));
+  border-bottom: 1px solid var(--color-border, rgba(128, 128, 128, 0.22));
+}
+
+[data-theme='dark'] .task-picker-phone-browse .task-picker-controls {
+  background: var(--color-surface-elevated, var(--color-surface, #171717));
+}
+
+.task-picker-phone-search {
+  min-height: 44px;
+}
+
+.task-picker-phone-search input,
+.queue-phone-number-control input {
+  font-size: 16px;
+}
+
+.task-picker-phone-browse .task-picker-controls [role='radiogroup'] {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  width: 100%;
+}
+
+.task-picker-phone-browse .task-picker-controls [role='radio'] {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.task-picker-phone-browse .task-picker-groups {
+  max-height: none;
+  overflow: visible;
+  padding: 12px 16px 16px;
+}
+
+.task-picker-phone-browse .task-pick-item {
+  min-height: 56px;
+  padding: 10px 12px;
+}
+
+.task-picker-phone-form {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+}
+
+.task-picker-phone-form .task-picker-count,
+.task-picker-phone-form .barrier-card-priority {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.22));
+  border-radius: 10px;
+}
+
+.task-picker-phone-form .task-picker-count > :last-child {
+  max-width: none;
+}
+
+.task-picker-phone-footer {
+  display: grid;
+  gap: 8px;
+}
+
+.task-picker-phone-footer,
+.queue-dialog-phone .dialog-footer-actions {
+  padding-block-end: env(safe-area-inset-bottom, 0px);
+}
+
+.queue-dialog-phone .dialog-footer-actions > button {
+  flex: 1 1 0;
+}
+
+.queue-dialog-phone .astryx-dialog-header {
+  align-items: center;
+}
+
+.task-picker-phone-footer > button,
+.queue-dialog-phone .dialog-footer-actions > button,
+.queue-dialog-phone .astryx-dialog-header button,
+.queue-dialog-phone .barrier-card-order-row button,
+.queue-dialog-phone .barrier-card-priority [role='combobox'],
+.queue-phone-number-control {
+  min-height: 44px;
+}
+
+.queue-dialog-phone .astryx-dialog-header button,
+.queue-dialog-phone .barrier-card-order-row button {
+  min-width: 44px;
+}
+
+.queue-dialog-phone .barrier-card-order-row {
+  gap: 4px;
+}
+
+.queue-dialog-phone .barrier-card-order-row .console-row {
+  gap: 2px;
+  flex-wrap: nowrap;
 }
 
 .preset-list {
@@ -1332,6 +1481,11 @@ body,
   outline-offset: -3px;
 }
 
+.mobile-log-layout,
+.mobile-log-pane {
+  min-height: 0;
+}
+
 .mobile-log-pane {
   display: flex;
   flex-direction: column;
@@ -1339,21 +1493,60 @@ body,
   height: 100%;
 }
 
+.mobile-log-toolbar {
+  display: grid;
+  gap: 6px;
+}
+
+.mobile-log-context {
+  gap: 6px;
+}
+
+.mobile-log-context .mobile-log-run-all {
+  margin-inline-start: auto;
+  padding-inline: 6px;
+}
+
+.mobile-log-toolbar-buttons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mobile-log-extra-actions {
+  padding: 4px 0;
+  border-top: 1px solid var(--color-border, rgba(128, 128, 128, 0.24));
+}
+
+.mobile-log-extra-actions > a {
+  min-height: 44px;
+}
+
 .mobile-log-filters {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--color-border, rgba(128, 128, 128, 0.24));
 }
 
+.mobile-log-search,
+.mobile-log-autoscroll {
+  grid-column: 1 / -1;
+}
+
 .console-log-viewport.is-phone {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  min-height: 0;
   height: auto;
-  max-height: calc(100dvh - 200px);
+  max-height: none;
   overflow-y: auto;
   overflow-x: hidden;
+}
+
+.console-log-mobile-list > .console-log-detail {
+  margin: 6px;
 }
 
 .console-log-mobile-list {
@@ -1421,6 +1614,131 @@ body,
   border-color: var(--color-primary, #2563eb);
   background: rgba(37, 99, 235, 0.12);
   font-weight: 600;
+}
+
+.schedule-form-section {
+  display: contents;
+}
+
+.schedule-dialog-footer {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.schedule-dialog-phone {
+  color-scheme: light;
+}
+
+[data-theme='dark'] .schedule-dialog-phone {
+  color-scheme: dark;
+}
+
+.schedule-dialog-phone .dialog-stack {
+  gap: 10px;
+  padding: 0;
+}
+
+.schedule-dialog-phone .schedule-form-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.24));
+  border-radius: 10px;
+}
+
+.schedule-dialog-phone .schedule-form-section [role='radiogroup'] {
+  width: 100%;
+}
+
+.schedule-dialog-phone .schedule-form-section [role='radio'] {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.schedule-phone-time {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.schedule-phone-time input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.42));
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 16px;
+}
+
+.schedule-phone-time input:focus-visible,
+.schedule-dialog-phone .weekday-pill:has(input:focus-visible) {
+  outline: 2px solid var(--color-primary, #2563eb);
+  outline-offset: 2px;
+}
+
+.schedule-phone-input {
+  min-height: 44px;
+}
+
+.schedule-phone-input input {
+  font-size: 16px;
+}
+
+.schedule-day-choices {
+  display: flex;
+  gap: 6px;
+}
+
+.schedule-day-choices button,
+.schedule-dialog-phone .barrier-card-order-row button,
+.schedule-dialog-phone .dialog-footer-actions button,
+.schedule-dialog-phone .astryx-dialog-header button {
+  min-height: 44px;
+}
+
+.schedule-dialog-phone .weekday-pill-group {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (min-width: 386px) {
+  .schedule-dialog-phone .weekday-pill-group {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+  }
+}
+
+.schedule-dialog-phone .weekday-pill {
+  position: relative;
+  padding: 4px;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.schedule-dialog-phone .weekday-pill input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.schedule-dialog-phone .dialog-footer-actions {
+  padding-block-end: env(safe-area-inset-bottom, 0px);
+}
+
+.schedule-dialog-phone .dialog-footer-actions button {
+  flex: 1 1 0;
 }
 
 /* Mobile card lists */
@@ -1585,8 +1903,6 @@ body,
 
   .mobile-bottom-nav { background: #fff; }
   [data-theme='dark'] .mobile-bottom-nav { background: #171717; }
-
-  .task-picker-controls { position: sticky; top: 0; z-index: 1; }
 
   .quick-action-stepper button,
   .quick-action-card > button {

@@ -32,6 +32,23 @@ it.each(['每天几点', '每隔多久', '只一次'])('saves %s with valid zero
   })));
 });
 
+it('saves an interval after clearing the daily dates and closes after the write succeeds', async () => {
+  const refresh = vi.fn().mockRejectedValue(new Error('网络暂时中断'));
+  render(wrap(<SchedulesView {...props} onRefresh={refresh} />));
+  fireEvent.click(screen.getByRole('button', { name: '新建计划' }));
+  for (const day of ['一', '二', '三', '四', '五', '六', '日']) {
+    fireEvent.click(screen.getByRole('checkbox', { name: `周${day}` }));
+  }
+  expect(screen.getByRole('button', { name: '保存计划' })).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(screen.getByRole('radio', { name: '每隔多久' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存计划' }));
+  await waitFor(() => expect(screen.getByTestId('schedule-dialog')).not.toHaveAttribute('open'));
+  expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    kind: 'interval', weekdays: [0, 1, 2, 3, 4, 5, 6],
+  }));
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
 it('edits selected weekdays without enabling a disabled rule or silently making it daily', async () => {
   const rules: SchedulesState['rules'] = [{ id: 'r1', name: '周末邮箱', device_id: 'd1', enabled: false,
     kind: 'daily', time_hhmm: '08:00', weekdays: [5, 6], interval_minutes: 1, run_at: '',

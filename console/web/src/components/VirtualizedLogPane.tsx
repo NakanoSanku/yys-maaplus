@@ -1,5 +1,5 @@
 import { copyText } from '../utils/clipboard';
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Selector } from '@astryxdesign/core/Selector';
@@ -20,6 +20,7 @@ const PROBLEMS = PROBLEM_LEVELS.join(',');
 export interface LogFocus {
   task: string;
   problemsOnly: boolean;
+  runId?: string;
 }
 
 export interface VirtualizedLogPaneProps {
@@ -61,14 +62,16 @@ export function VirtualizedLogPane({
   const detailRef = useRef<HTMLElement | null>(null);
   const [levelFilter, setLevelFilter] = useState(focus?.problemsOnly ? PROBLEMS : 'ALL');
   const [taskFilter, setTaskFilter] = useState(focus?.task || 'ALL');
+  const [runFilter, setRunFilter] = useState(focus?.runId || '');
   const [searchText, setSearchText] = useState('');
-  const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [mobilePanel, setMobilePanel] = useState<'filters' | 'actions' | null>(null);
   const [mobileLimit, setMobileLimit] = useState(MOBILE_PAGE_SIZE);
   const [autoScroll, setAutoScroll] = useState(true);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT_HEIGHT);
   const [copied, setCopied] = useState(false);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
+  const filtersExpanded = mobilePanel === 'filters';
 
   autoScrollRef.current = autoScroll;
 
@@ -76,14 +79,22 @@ export function VirtualizedLogPane({
     if (!focus) return;
     setLevelFilter(focus.problemsOnly ? PROBLEMS : 'ALL');
     setTaskFilter(focus.task || 'ALL');
+    setRunFilter(focus.runId || '');
     setSearchText('');
     setSelectedSeq(null);
+    setMobilePanel(null);
+    setMobileLimit(MOBILE_PAGE_SIZE);
+    setAutoScroll(true);
   }, [focus]);
 
+  const scopedEntries = useMemo(
+    () => runFilter ? entries.filter((entry) => entry.run_id === runFilter) : entries,
+    [entries, runFilter],
+  );
   const taskOptions = useMemo(() => {
     const unique = new Set<string>();
     if (taskFilter !== 'ALL') unique.add(taskFilter);
-    for (const item of entries) {
+    for (const item of scopedEntries) {
       if (item.task) unique.add(item.task);
     }
     return [
@@ -92,12 +103,12 @@ export function VirtualizedLogPane({
         .sort()
         .map((task) => ({ value: task, label: task })),
     ];
-  }, [entries, taskFilter]);
+  }, [scopedEntries, taskFilter]);
 
   const filtered = useMemo(() => {
     const needle = searchText.trim().toLowerCase();
     const acceptedLevels = levelFilter === 'ALL' ? null : levelFilter.split(',');
-    return entries.filter((item) => {
+    return scopedEntries.filter((item) => {
       if (acceptedLevels && !acceptedLevels.includes(item.level)) {
         return false;
       }
@@ -112,7 +123,7 @@ export function VirtualizedLogPane({
       }
       return true;
     });
-  }, [entries, levelFilter, taskFilter, searchText]);
+  }, [scopedEntries, levelFilter, taskFilter, searchText]);
 
   const selectedLog = selectedSeq === null ? undefined : filtered.find((entry) => entry.seq === selectedSeq);
   useEffect(() => {
@@ -181,6 +192,7 @@ export function VirtualizedLogPane({
       return;
     }
     programmaticTargetRef.current = null;
+    if (isPhone && selectedSeq !== null) return;
 
     const totalHeight = isPhone ? el.scrollHeight : filtered.length * LOG_ROW_HEIGHT;
     if (totalHeight <= height) {
@@ -236,6 +248,7 @@ export function VirtualizedLogPane({
     level: levelFilter === 'ALL' ? '' : levelFilter,
     task: taskFilter === 'ALL' ? '' : taskFilter,
     search: searchText,
+    ...(runFilter ? { run_id: runFilter } : {}),
   });
 
   const hasActiveFilter =
@@ -243,51 +256,118 @@ export function VirtualizedLogPane({
   const mobileSliceStart = Math.max(0, filtered.length - mobileLimit);
   const mobileRows = filtered.slice(mobileSliceStart);
   const onlyProblems = levelFilter === PROBLEMS;
-  const renderRow = (entry: LogEntry) => (
-    <button
-      type="button"
-      key={entry.seq}
-      className={`console-log-row${isPhone ? ' is-phone' : ''}`}
-      data-testid={isPhone ? 'mobile-log-row' : 'virtualized-log-row'}
-      aria-pressed={entry.seq === selectedSeq}
-      onClick={() => setSelectedSeq((current) => current === entry.seq ? null : entry.seq)}
-      title={isPhone ? undefined : entry.message}
-    >
-      <span className="console-log-meta">
-        <time dateTime={entry.ts} className="console-log-time">{formatTime(entry.ts)}</time>
-        <span className={`console-log-level-${entry.level}`}>{LEVEL_LABELS[entry.level] ?? entry.level}</span>
-        {(entry.task || entry.logger) && <span className="console-log-task">{entry.task || entry.logger}</span>}
-      </span>
-      <span className={`console-log-msg${isPhone ? ' is-phone' : ''}`}>{entry.message}</span>
-    </button>
+  const logDetail = selectedLog && (
+    <section className="console-log-detail" ref={detailRef} aria-label="日志详情">
+      <div className="console-row-between">
+        <span><strong>{selectedLog.task || selectedLog.logger}</strong> · <time dateTime={selectedLog.ts}>{formatTime(selectedLog.ts)}</time></span>
+        <Button label="收起详情" variant="ghost" size="sm" onClick={() => setSelectedSeq(null)} />
+      </div>
+      <p>{selectedLog.message}</p>
+      {typeof selectedLog.fields.traceback === 'string' && (
+        <details><summary>异常堆栈</summary><pre>{selectedLog.fields.traceback}</pre></details>
+      )}
+    </section>
   );
+  const renderRow = (entry: LogEntry) => (
+    <Fragment key={entry.seq}>
+      <button
+        type="button"
+        className={`console-log-row${isPhone ? ' is-phone' : ''}`}
+        data-testid={isPhone ? 'mobile-log-row' : 'virtualized-log-row'}
+        aria-pressed={entry.seq === selectedSeq}
+        onClick={() => {
+          if (isPhone && selectedSeq !== entry.seq) setAutoScroll(false);
+          setSelectedSeq((current) => current === entry.seq ? null : entry.seq);
+        }}
+        title={isPhone ? undefined : entry.message}
+      >
+        <span className="console-log-meta">
+          <time dateTime={entry.ts} className="console-log-time">{formatTime(entry.ts)}</time>
+          <span className={`console-log-level-${entry.level}`}>{LEVEL_LABELS[entry.level] ?? entry.level}</span>
+          {(entry.task || entry.logger) && <span className="console-log-task">{entry.task || entry.logger}</span>}
+        </span>
+        <span className={`console-log-msg${isPhone ? ' is-phone' : ''}`}>{entry.message}</span>
+      </button>
+      {isPhone && entry.seq === selectedSeq && logDetail}
+    </Fragment>
+  );
+
+  const countBadge = <Badge
+    label={hasActiveFilter ? `${filtered.length} / ${scopedEntries.length} 条` : `${scopedEntries.length} 条`}
+    variant="neutral"
+  />;
+  const runControls = runFilter && <>
+    <Badge label="本次运行" variant="info" />
+    <Button label="查看全部运行" variant="ghost" size="sm" className={isPhone ? 'mobile-log-run-all' : undefined} onClick={() => {
+      setRunFilter('');
+      setSelectedSeq(null);
+      setMobileLimit(MOBILE_PAGE_SIZE);
+      setAutoScroll(true);
+    }} />
+  </>;
+  const problemToggle = <Button
+    label="仅看异常"
+    variant={onlyProblems ? 'secondary' : 'ghost'}
+    size="sm"
+    aria-pressed={onlyProblems}
+    onClick={() => setLevelFilter(onlyProblems ? 'ALL' : PROBLEMS)}
+  />;
+  const logActions = <>
+    <Button
+      label={copied ? '已复制' : '复制'}
+      variant="secondary"
+      size="sm"
+      isDisabled={filtered.length === 0}
+      onClick={handleCopy}
+    />
+    <a className="console-log-download" href={downloadHref} download={`yys-logs-${deviceId}.txt`}>
+      <Download size={14} aria-hidden="true" /> 下载
+    </a>
+    {isPhone && <FeedbackButton deviceId={deviceId} isPhone />}
+    {onClear && (
+      <Button
+        label={isPhone ? '清空设备日志' : '清空'}
+        variant="ghost"
+        size="sm"
+        isDisabled={entries.length === 0}
+        onClick={onClear}
+      />
+    )}
+  </>;
 
   const paneContent = (
     <div className={isPhone ? 'console-col mobile-log-pane' : 'console-col'}>
-      <div className="console-row-between">
-        <div className="console-row">
-          <Badge label={hasActiveFilter ? `${filtered.length} / ${entries.length} 条` : `${entries.length} 条`} variant="neutral" />
-          {isPhone && !filtersExpanded && taskFilter !== 'ALL' && <Badge label={taskFilter} variant="info" />}
-          <Button
-            label="仅看异常"
-            variant={onlyProblems ? 'secondary' : 'ghost'}
-            size="sm"
-            aria-pressed={onlyProblems}
-            onClick={() => setLevelFilter(onlyProblems ? 'ALL' : PROBLEMS)}
-          />
-          {isPhone && (
+      {isPhone ? (
+        <div className="mobile-log-toolbar">
+          <div className="console-row mobile-log-context">
+            {countBadge}
+            {taskFilter !== 'ALL' && <Badge label={taskFilter} variant="neutral" />}
+            {runControls}
+          </div>
+          <div className="mobile-log-toolbar-buttons">
+            {problemToggle}
             <Button
               label="筛选"
               variant={filtersExpanded || hasActiveFilter ? 'secondary' : 'ghost'}
               size="sm"
               icon={<SlidersHorizontal size={14} />}
               aria-expanded={filtersExpanded}
-              onClick={() => setFiltersExpanded((prev) => !prev)}
+              onClick={() => setMobilePanel(filtersExpanded ? null : 'filters')}
             />
-          )}
+            <Button label="日志操作" size="sm" variant={mobilePanel === 'actions' ? 'secondary' : 'ghost'}
+              aria-expanded={mobilePanel === 'actions'}
+              onClick={() => setMobilePanel(mobilePanel === 'actions' ? null : 'actions')} />
+          </div>
+          {mobilePanel === 'actions' && <div className="console-row mobile-log-extra-actions">{logActions}</div>}
         </div>
-        <div className="console-row">
-          {!isPhone && (
+      ) : (
+        <div className="console-row-between">
+          <div className="console-row">
+            {countBadge}
+            {runControls}
+            {problemToggle}
+          </div>
+          <div className="console-row">
             <Switch
               label="自动滚动"
               value={autoScroll}
@@ -298,29 +378,10 @@ export function VirtualizedLogPane({
                 }
               }}
             />
-          )}
-          <Button
-            label={copied ? '已复制' : '复制'}
-            variant="secondary"
-            size="sm"
-            isDisabled={filtered.length === 0}
-            onClick={handleCopy}
-          />
-          <a className="console-log-download" href={downloadHref} download={`yys-logs-${deviceId}.txt`}>
-            <Download size={14} aria-hidden="true" /> 下载
-          </a>
-          {isPhone && <FeedbackButton deviceId={deviceId} isPhone />}
-          {onClear && (
-            <Button
-              label="清空"
-              variant="ghost"
-              size="sm"
-              isDisabled={entries.length === 0}
-              onClick={onClear}
-            />
-          )}
+            {logActions}
+          </div>
         </div>
-      </div>
+      )}
 
       {(!isPhone || filtersExpanded) && (
         <div className={isPhone ? 'mobile-log-filters' : 'console-row'}>
@@ -344,7 +405,7 @@ export function VirtualizedLogPane({
               onChange={setTaskFilter}
             />
           </div>
-          <div style={isPhone ? undefined : { flex: 1, minWidth: 160 }}>
+          <div className={isPhone ? 'mobile-log-search' : undefined} style={isPhone ? undefined : { flex: 1, minWidth: 160 }}>
             <TextInput
               label="搜索日志"
               isLabelHidden={!isPhone}
@@ -356,7 +417,7 @@ export function VirtualizedLogPane({
             />
           </div>
           {isPhone && (
-            <Switch
+            <Switch className="mobile-log-autoscroll"
               label="自动滚动到最新日志"
               value={autoScroll}
               onChange={(checked) => {
@@ -379,7 +440,7 @@ export function VirtualizedLogPane({
       >
         {filtered.length === 0 ? (
           <div style={{ padding: 24, textAlign: 'center', opacity: 0.65 }}>
-            {entries.length === 0 ? '暂无任务日志' : '暂无匹配日志'}
+            {scopedEntries.length === 0 ? (runFilter ? '暂无本次运行的实时日志' : '暂无任务日志') : '暂无匹配日志'}
           </div>
         ) : isPhone ? (
           <div className="console-log-mobile-list">
@@ -406,18 +467,7 @@ export function VirtualizedLogPane({
           </div>
         )}
       </div>
-      {selectedLog && (
-        <section className="console-log-detail" ref={detailRef} aria-label="日志详情">
-          <div className="console-row-between">
-            <span><strong>{selectedLog.task || selectedLog.logger}</strong> · <time dateTime={selectedLog.ts}>{formatTime(selectedLog.ts)}</time></span>
-            <Button label="收起详情" variant="ghost" size="sm" onClick={() => setSelectedSeq(null)} />
-          </div>
-          <p>{selectedLog.message}</p>
-          {typeof selectedLog.fields.traceback === 'string' && (
-            <details><summary>异常堆栈</summary><pre>{selectedLog.fields.traceback}</pre></details>
-          )}
-        </section>
-      )}
+      {!isPhone && logDetail}
     </div>
   );
 

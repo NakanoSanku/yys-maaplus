@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
@@ -9,7 +9,7 @@ import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { Check, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, Trash2 } from 'lucide-react';
 import type { PresetItemSpec, QueuePreset, TaskCatalogEntry } from '../api/types';
 import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } from './BarrierCardPriorityField';
 import {
@@ -21,6 +21,10 @@ import {
 } from '../utils/labels';
 
 const DISABLED_REASON = '请在「设置 → 配置」中确认该任务已启用。';
+
+function hasTaskSettings(task: TaskCatalogEntry | null) {
+  return Boolean(task?.takes_times || task?.card_types?.length);
+}
 
 export interface QueueDialogsProps {
   addOpen: boolean;
@@ -60,9 +64,13 @@ export function QueueDialogs({
   const [selectedKey, setSelectedKey] = useState('');
   const [cardTypes, setCardTypes] = useState<string[] | null>(null);
   const [countOptions, setCountOptions] = useState<{ task: string; value: number; byConfig: boolean; invalid: boolean } | null>(null);
+  const [showTaskSettings, setShowTaskSettings] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [presetRounds, setPresetRounds] = useState(1);
+  const pickerContent = useRef<HTMLDivElement>(null);
+  const pickerHeader = useRef<HTMLDivElement>(null);
+  const browseScroll = useRef<number | null>(null);
   const taskName = (key: string) => tasks.find((t) => t.key === key)?.name ?? key;
   const describeItems = (preset: QueuePreset) => preset.items.map((item) => {
     const priorities = cardTypesFromOptions(item.options)?.join(' → ');
@@ -76,6 +84,8 @@ export function QueueDialogs({
     setSelectedKey('');
     setCardTypes(null);
     setCountOptions(null);
+    setShowTaskSettings(false);
+    browseScroll.current = null;
   }, [addOpen]);
 
   useEffect(() => {
@@ -125,6 +135,35 @@ export function QueueDialogs({
     : { task: selectedTask?.key ?? '', value: 1, byConfig: false, invalid: false };
   const planRounds = needsCount && !count.byConfig ? count.value : selectedPlan?.rounds ?? 1;
   const validCount = !needsCount || count.byConfig || (!count.invalid && Number.isSafeInteger(count.value) && count.value >= 1);
+  const configuringTask = isPhone && showTaskSettings && hasTaskSettings(selectedTask);
+  const opensSettings = isPhone && !configuringTask && hasTaskSettings(selectedTask);
+
+  useLayoutEffect(() => {
+    if (isPhone && pickerContent.current) pickerContent.current.scrollTop = 0;
+  }, [groupFilter, isPhone, search]);
+
+  useLayoutEffect(() => {
+    if (!addOpen || !isPhone || browseScroll.current === null || !pickerContent.current) return;
+    if (configuringTask) {
+      pickerContent.current.scrollTop = 0;
+      pickerHeader.current?.querySelector('h2')?.focus({ preventScroll: true });
+    } else {
+      pickerContent.current.scrollTop = browseScroll.current;
+      pickerContent.current.querySelector<HTMLButtonElement>('.task-pick-item[aria-pressed="true"]')
+        ?.focus({ preventScroll: true });
+      browseScroll.current = null;
+    }
+  }, [addOpen, isPhone, configuringTask]);
+
+  const openTaskSettings = () => {
+    browseScroll.current = pickerContent.current?.scrollTop ?? 0;
+    setShowTaskSettings(true);
+  };
+
+  const pickTask = (task: TaskCatalogEntry) => {
+    setSelectedKey(task.key);
+    if (isPhone && hasTaskSettings(task)) openTaskSettings();
+  };
 
   const handleConfirmAdd = async () => {
     if (!selectedTask || !validCount || submitting) return;
@@ -151,6 +190,31 @@ export function QueueDialogs({
     }
   };
 
+  const countFields = needsCount && (
+    <div className="task-picker-count">
+      <Switch label={selectedPlan ? '使用方案默认轮数' : '使用配置中的默认次数'} value={count.byConfig}
+        onChange={(byConfig) => setCountOptions({ ...count, byConfig, invalid: false })} />
+      {!count.byConfig && <NumberInput key={count.task} label={selectedPlan ? '循环轮数' : '执行次数'} min={1} isIntegerOnly
+        hasNumberSteppers={!isPhone} size={isPhone ? 'lg' : undefined} width={isPhone ? '100%' : undefined}
+        controlClassName={isPhone ? 'queue-phone-number-control' : undefined}
+        value={count.value}
+        onChange={(value) => setCountOptions((prev) => ({ ...(prev?.task === count.task ? prev : count), value }))}
+        onEntryErrorChange={(error) => setCountOptions((prev) => ({ ...(prev?.task === count.task ? prev : count), invalid: error != null }))} />}
+    </div>
+  );
+  const cardFields = <BarrierCardPriorityField types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />;
+  const planHint = selectedPlan && (
+    <small data-testid="plan-expansion-hint">
+      {describeItems(selectedPlan).join('、')}
+      {planRounds > 1 && ` · 循环 ${planRounds} 轮`}
+    </small>
+  );
+  const confirmAdd = (
+    <Button label={submitting ? '加入中…' : opensSettings ? '设置任务' : '加入队列'} variant="primary"
+      isDisabled={submitting || !selectedTask || (!opensSettings && !validCount)}
+      onClick={opensSettings ? openTaskSettings : () => void handleConfirmAdd()} />
+  );
+
   return (
     <>
       <Dialog
@@ -160,17 +224,46 @@ export function QueueDialogs({
         width={isPhone ? undefined : '640px'}
         maxHeight={isPhone ? undefined : '85vh'}
         purpose="form"
+        className={isPhone ? 'queue-dialog-phone' : undefined}
         data-testid="add-task-dialog"
       >
         <Layout
-          header={<DialogHeader title="添加任务" onOpenChange={onAddOpenChange} hasDivider />}
+          header={<DialogHeader
+            ref={pickerHeader}
+            title={configuringTask && selectedTask ? selectedTask.name : '添加任务'}
+            startContent={configuringTask && (
+              <IconButton
+                label="返回任务列表"
+                icon={<ArrowLeft size={20} />}
+                variant="ghost"
+                isDisabled={submitting}
+                onClick={() => setShowTaskSettings(false)}
+              />
+            )}
+            onOpenChange={onAddOpenChange}
+            hasDivider
+          />}
           content={
-            <LayoutContent>
-              <div className="dialog-stack dialog-stack-fill">
+            <LayoutContent
+              ref={pickerContent}
+              padding={isPhone ? 0 : undefined}
+              className={isPhone && !configuringTask ? 'task-picker-phone-scroll' : undefined}
+            >
+              {configuringTask ? (
+                <div className="task-picker-phone-form">
+                  {selectedTask && !selectedTask.enabled_by_default && <div className="console-muted">{DISABLED_REASON}</div>}
+                  {countFields}
+                  {cardFields}
+                  {planHint}
+                </div>
+              ) : <div className={isPhone ? 'task-picker-phone-browse' : 'dialog-stack dialog-stack-fill'}>
                 <div className="task-picker-controls">
                   <TextInput
                     label="搜索任务"
                     placeholder="输入任务名或场景关键词…"
+                    size={isPhone ? 'lg' : undefined}
+                    enterKeyHint="search"
+                    controlClassName={isPhone ? 'task-picker-phone-search' : undefined}
                     hasClear
                     value={search}
                     onChange={setSearch}
@@ -207,7 +300,7 @@ export function QueueDialogs({
                                 className={`task-pick-item${active ? ' is-active' : ''}${
                                   task.enabled_by_default ? '' : ' is-disabled-default'
                                 }`}
-                                onClick={() => setSelectedKey(task.key)}
+                                onClick={() => pickTask(task)}
                               >
                                 <div className="task-pick-top">
                                   <span className="task-pick-name">{task.name}</span>
@@ -226,41 +319,34 @@ export function QueueDialogs({
                   )}
                 </div>
 
-                <BarrierCardPriorityField types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />
-              </div>
+                {!isPhone && cardFields}
+              </div>}
             </LayoutContent>
           }
           footer={
             <LayoutFooter hasDivider>
-              <div className="task-picker-footer">
-                {needsCount && (
-                  <div className="task-picker-count">
-                    <Switch label={selectedPlan ? '使用方案默认轮数' : '使用配置中的默认次数'} value={count.byConfig}
-                      onChange={(byConfig) => setCountOptions({ ...count, byConfig, invalid: false })} />
-                    {!count.byConfig && <NumberInput key={count.task} label={selectedPlan ? '循环轮数' : '执行次数'} min={1} isIntegerOnly hasNumberSteppers
-                      value={count.value}
-                      onChange={(value) => setCountOptions((prev) => ({ ...(prev?.task === count.task ? prev : count), value }))}
-                      onEntryErrorChange={(error) => setCountOptions((prev) => ({ ...(prev?.task === count.task ? prev : count), invalid: error != null }))} />}
-                  </div>
-                )}
+              {isPhone ? (
+                <div className="task-picker-phone-footer">
+                  {!configuringTask && selectedTask && <div className="task-picker-selection" aria-live="polite">
+                    <strong>{selectedTask.name}</strong>
+                    {!opensSettings && !selectedTask.enabled_by_default && <small>{DISABLED_REASON}</small>}
+                  </div>}
+                  {confirmAdd}
+                </div>
+              ) : <div className="task-picker-footer">
+                {countFields}
                 <div className="task-picker-footer-row">
                   <div className="task-picker-selection" aria-live="polite">
                     {selectedTask ? <strong>{selectedTask.name}</strong> : <span className="console-muted">请选择要加入的任务</span>}
                     {selectedTask && !selectedTask.enabled_by_default && <small>{DISABLED_REASON}</small>}
-                    {selectedPlan && (
-                      <small data-testid="plan-expansion-hint">
-                        {describeItems(selectedPlan).join('、')}
-                        {planRounds > 1 && ` · 循环 ${planRounds} 轮`}
-                      </small>
-                    )}
+                    {planHint}
                   </div>
                   <div className="task-picker-footer-actions">
                     <Button label="取消" variant="ghost" isDisabled={submitting} onClick={() => onAddOpenChange(false)} />
-                    <Button label={submitting ? '加入中…' : '加入队列'} variant="primary"
-                      isDisabled={submitting || !selectedTask || !validCount} onClick={() => void handleConfirmAdd()} />
+                    {confirmAdd}
                   </div>
                 </div>
-              </div>
+              </div>}
             </LayoutFooter>
           }
         />

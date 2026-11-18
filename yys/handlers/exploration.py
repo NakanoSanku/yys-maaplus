@@ -399,8 +399,7 @@ def step(tick, run, settings, navigator):
     if now(tick) - run.stable_since < 750:
         return CONTINUE
     markers = {'chest': '局内宝箱', 'boss': '大怪', 'small': '小怪'}
-    visible = {name for name, key in markers.items() if tick.match(locator('探索', key))}
-    action = search.choose(visible, run.swipes)
+    action = search.choose(lambda name: bool(tick.match(locator('探索', markers[name]))), run.swipes)
     if action is search.SearchAction.CHEST:
         run.chest_return = Phase.SEARCH
         run.chest_state = ChestState.FIND

@@ -101,23 +101,29 @@ def test_api_rest_websocket_history_and_static_spa(tmp_path):
             assert backlog_msg['type'] == 'log_backlog'
             assert any(e['message'] == 'hello-ws-log' for e in backlog_msg['entries'])
 
-            svc.log_store.append(dev_id, level='WARNING', task='单人御魂', message='live-log-event')
+            svc.log_store.append(dev_id, level='WARNING', task='单人御魂', message='live-log-event', run_id='new-run')
             live_msg = ws.receive_json()
             assert live_msg['type'] == 'log'
             assert live_msg['entry']['message'] == 'live-log-event'
+            assert live_msg['entry']['run_id'] == 'new-run'
 
             ws.send_text('ping')
             pong_msg = ws.receive_json()
             assert pong_msg['type'] == 'pong'
 
         svc.log_store.append(dev_id, level='ERROR', task='领取邮箱', message='other-task-error')
-        svc.log_store.append(dev_id, level='CRITICAL', task='单人御魂', message='critical-log-event')
+        svc.log_store.append(dev_id, level='CRITICAL', task='单人御魂', message='critical-log-event', run_id='old-run')
         filters = {'task': '单人御魂', 'level': 'WARNING,ERROR,CRITICAL'}
         entries = client.get(f'/api/devices/{dev_id}/logs', params=filters).json()['entries']
         assert [e['message'] for e in entries] == ['live-log-event', 'critical-log-event']
         exported = client.get(f'/api/devices/{dev_id}/logs/download', params=filters).text
         assert 'live-log-event' in exported and 'critical-log-event' in exported
         assert 'hello-ws-log' not in exported and 'other-task-error' not in exported
+        scoped = {**filters, 'run_id': 'new-run'}
+        entries = client.get(f'/api/devices/{dev_id}/logs', params=scoped).json()['entries']
+        assert [e['message'] for e in entries] == ['live-log-event']
+        exported = client.get(f'/api/devices/{dev_id}/logs/download', params=scoped).text
+        assert 'live-log-event' in exported and 'critical-log-event' not in exported
 
 
 def test_built_frontend_served_by_fastapi(tmp_path):

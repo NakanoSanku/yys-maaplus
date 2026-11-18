@@ -1,8 +1,9 @@
-"""Native recognition with one image digest per frame in compact task traces."""
+"""Compact task tracing and recognition on the current frame."""
 from time import perf_counter
 
 from maaplus import MatchResult, Runtime
 from maaplus.locator import locator_name
+from .recognition import match_fixed_multi_color
 
 
 class TaskRuntime(Runtime):
@@ -16,8 +17,15 @@ class TaskRuntime(Runtime):
 
     def match(self, locator, image, *, label=None):
         started = perf_counter()
-        match = self._recognizer.match(locator, image, label=label)
-        self._trace('recognition', name=locator_name(locator), hit=match.hit, box=match.box,
+        name = locator_name(locator)
+        detail = match_fixed_multi_color(image, locator, name)
+        if detail is None:
+            result = self._recognizer.match(locator, image, label=label)
+            match = MatchResult(result.detail, self.click_area, result.debug_path)
+        else:
+            match = MatchResult(detail, self.click_area)
+            match.debug_path = self.debug._match(image, locator, match, name if label is None else label)
+        self._trace('recognition', name=name, hit=match.hit, box=match.box,
                     debug_path=match.debug_path, image_sha256=self.debug.image_digest(image),
                     elapsed_ms=round((perf_counter() - started) * 1000, 3))
-        return MatchResult(match.detail, self.click_area, match.debug_path)
+        return match

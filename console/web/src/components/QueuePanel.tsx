@@ -3,6 +3,7 @@ import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Selector } from '@astryxdesign/core/Selector';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Suspense, lazy, useMemo, useState } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -18,6 +19,11 @@ import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions } fr
 
 
 const LazyQueueDialogs = lazy(() => import('./QueueDialogs'));
+const PHONE_RESULT_BATCH = 20;
+const terminalStatuses = new Set<QueueItem['status']>(['done', 'failed', 'cancelled', 'skipped']);
+const resultTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
 
 export interface QueuePanelProps {
   deviceId: string;
@@ -34,7 +40,7 @@ export interface QueuePanelProps {
   onReorder: (orderedIds: string[]) => Promise<void> | void;
   onRemove: (itemId: string) => Promise<void> | void;
   onRetry: (itemId: string) => Promise<void> | void;
-  onOpenLogs?: (task: string, problemsOnly: boolean) => void;
+  onOpenLogs?: (task: string, problemsOnly: boolean, runId?: string) => void;
   onUpdate?: (itemId: string, patch: QueueEdit) => Promise<void> | void;
   onRepeat?: (itemIds: string[], rounds: number) => Promise<void> | void;
   onEndLoops?: () => Promise<void> | void;
@@ -70,38 +76,50 @@ export function QueuePanel({
   const looping = items.some((item) => item.group_id && ['pending', 'running', 'paused'].includes(item.status) && (item.rounds === 0 || (item.rounds ?? 0) > (item.round ?? 0)));
   const [addOpen, setAddOpen] = useState(false);
   const [presetModal, setPresetModal] = useState<'apply' | 'save' | null>(null);
+  const [phoneView, setPhoneView] = useState<'current' | 'finished' | null>(null);
+  const [failuresOnly, setFailuresOnly] = useState(false);
+  const [resultLimit, setResultLimit] = useState(PHONE_RESULT_BATCH);
 
-  const pendingIndices = useMemo(() => {
-    const list: number[] = [];
-    items.forEach((item, idx) => {
-      if (item.status === 'pending') list.push(idx);
-    });
-    return list;
+  const { currentItems, finishedItems, pendingPositions } = useMemo(() => {
+    const currentItems: QueueItem[] = [];
+    const finishedItems: QueueItem[] = [];
+    const pendingPositions = new Map<string, number>();
+    for (const item of items) {
+      if (item.status === 'pending') pendingPositions.set(item.id, pendingPositions.size);
+      if (terminalStatuses.has(item.status)) {
+        finishedItems.push(item);
+      } else {
+        currentItems.push(item);
+      }
+    }
+    return { currentItems, finishedItems, pendingPositions };
   }, [items]);
 
-  const finishedCount = useMemo(
-    () =>
-      items.filter(
-        (i) =>
-          i.status === 'done' ||
-          i.status === 'failed' ||
-          i.status === 'cancelled' ||
-          i.status === 'skipped',
-      ).length,
-    [items],
-  );
-  const activeCount = items.length - pendingIndices.length - finishedCount;
+  const finishedCount = finishedItems.length;
+  const pendingCount = pendingPositions.size;
+  const activeCount = currentItems.length - pendingCount;
+  const showPhoneViews = isPhone && finishedCount > 0;
+  const showResults = showPhoneViews && (phoneView ?? (currentItems.length ? 'current' : 'finished')) === 'finished';
+  const results = useMemo(() => {
+    if (!showResults) return [];
+    return finishedItems
+      .filter((item) => !failuresOnly || item.status === 'failed')
+      .map((item) => ({ item, finishedAt: Date.parse(item.finished_at) || 0 }))
+      .reverse()
+      .sort((left, right) => right.finishedAt - left.finishedAt);
+  }, [showResults, finishedItems, failuresOnly]);
+  const visibleItems = isPhone
+    ? (showResults ? results.slice(0, resultLimit).map(({ item }) => item) : currentItems)
+    : items;
   const oneTimeTasks = useMemo(() => new Set(tasks.filter((task) => !task.takes_times).map((task) => task.key)), [tasks]);
   const counts = [
-    pendingIndices.length ? `${pendingIndices.length} 项等待` : '',
+    pendingCount ? `${pendingCount} 项等待` : '',
     activeCount ? `${activeCount} 项进行中` : '',
     finishedCount ? `${finishedCount} 项结束` : '',
   ].filter(Boolean).join(' · ');
 
-  const handleMovePending = (itemIndex: number, direction: -1 | 1) => {
-    const target = items[itemIndex];
-    if (!target) return;
-    const nextOrder = computePendingSwapOrder(items, target.id, direction);
+  const handleMovePending = (itemId: string, direction: -1 | 1) => {
+    const nextOrder = computePendingSwapOrder(items, itemId, direction);
     if (nextOrder) void onReorder(nextOrder);
   };
 
@@ -123,7 +141,7 @@ export function QueuePanel({
       <div className="panel-header-row">
         <div>
           <h3 className="panel-title">任务队列</h3>
-          {counts && <span className="console-muted">{counts}</span>}
+          {counts && !showPhoneViews && <span className="console-muted">{counts}</span>}
         </div>
         <div className={isPhone ? 'console-inline-gap queue-toolbar-phone' : 'console-inline-gap'}>
           <Button
@@ -179,30 +197,43 @@ export function QueuePanel({
         </div>
       </div>
 
-      {items.length === 0 ? (
+      {showPhoneViews && (
+        <div className="queue-phone-views">
+          <SegmentedControl label="队列视图" value={showResults ? 'finished' : 'current'}
+            onChange={(value) => setPhoneView(value === 'finished' ? 'finished' : 'current')}>
+            <SegmentedControlItem value="current" label={`当前任务 ${currentItems.length}`} />
+            <SegmentedControlItem value="finished" label={`已结束 ${finishedCount}`} />
+          </SegmentedControl>
+          {showResults && <Switch label="仅失败" value={failuresOnly} onChange={(value) => {
+            setFailuresOnly(value);
+            setResultLimit(PHONE_RESULT_BATCH);
+          }} />}
+        </div>
+      )}
+
+      {visibleItems.length === 0 ? (
         <div className="queue-empty-wrap" data-testid="queue-empty-state">
           <EmptyState
             isCompact
-            title="队列为空"
+            title={items.length === 0 ? '队列为空' : (showResults ? '没有失败任务' : '没有待执行的任务')}
           />
         </div>
       ) : (
-        <div className="queue-list" data-testid="queue-list">
-          {items.map((item, idx) => {
+        <div className={isPhone ? 'queue-list queue-list-phone' : 'queue-list'} data-testid="queue-list">
+          {visibleItems.map((item, idx) => {
             const meta = QUEUE_STATUS_META[item.status] ?? QUEUE_STATUS_META.pending;
             const skipped = item.status === 'skipped';
             const manualSkip = skipped && item.error === 'skipped by user';
             const resultReason = typeof item.result?.reason === 'string' ? item.result.reason.trim() : '';
             const detail = skipped ? (manualSkip ? '' : resultReason || item.error) : item.error;
-            const pendingIdx = pendingIndices.indexOf(idx);
+            const pendingIdx = pendingPositions.get(item.id) ?? -1;
             const canMoveUp = !busy && pendingIdx > 0;
-            const canMoveDown = !busy && pendingIdx !== -1 && pendingIdx < pendingIndices.length - 1;
-            const canRetry =
-              !busy &&
-              (item.status === 'done' || item.status === 'failed' || item.status === 'cancelled' || item.status === 'skipped');
+            const canMoveDown = !busy && pendingIdx !== -1 && pendingIdx < pendingCount - 1;
+            const canRetry = !busy && terminalStatuses.has(item.status);
             const canRemove = !busy && item.status !== 'running' && item.status !== 'paused';
             const showLogs = onOpenLogs && item.status !== 'pending' && Boolean(item.started_at);
             const cardOrder = cardTypesFromOptions(item.options)?.join(' → ');
+            const finishedAt = showResults ? results[idx].finishedAt : 0;
 
             return (
               <div key={item.id} className="queue-row" data-status={item.status} data-testid={`queue-item-${item.id}`}>
@@ -224,6 +255,9 @@ export function QueuePanel({
                       {item.rounds === 0 ? ` · 第 ${item.round} 轮 · 持续循环` : (item.rounds ?? 0) > 1 ? ` · 第 ${item.round}/${item.rounds} 轮` : ''}
                     </div>
                   )}
+                  {finishedAt !== 0 && (
+                    <time className="console-muted" dateTime={item.finished_at}>{resultTimeFormat.format(finishedAt)}</time>
+                  )}
                   {detail && (
                     <div className={skipped ? 'console-muted' : 'queue-row-error'}>
                       {skipped ? detail : formatActionableError(detail)}
@@ -239,19 +273,19 @@ export function QueuePanel({
                       size="md"
                       className="touch-target-btn"
                       items={[
-                        ...(showLogs ? [{ label: '任务日志', onClick: () => onOpenLogs(item.task_name, item.status === 'failed') }] : []),
+                        ...(showLogs ? [{ label: '任务日志', onClick: () => onOpenLogs(item.task_name, item.status === 'failed', item.run_id) }] : []),
                         ...(onUpdate && !['running', 'paused'].includes(item.status) ? [{ label: '修改设置', isDisabled: busy, onClick: () => setManagement({ kind: 'edit', item }) }] : []),
                         ...(item.status === 'pending'
                           ? [
                               {
                                 label: '上移',
                                 isDisabled: !canMoveUp,
-                                onClick: () => handleMovePending(idx, -1),
+                                onClick: () => handleMovePending(item.id, -1),
                               },
                               {
                                 label: '下移',
                                 isDisabled: !canMoveDown,
-                                onClick: () => handleMovePending(idx, 1),
+                                onClick: () => handleMovePending(item.id, 1),
                               },
                             ]
                           : []),
@@ -274,7 +308,7 @@ export function QueuePanel({
                   ) : (
                     <>
                       {showLogs && <IconButton label={`查看 ${item.task_name} 日志`} icon={<ListFilter size={15} />}
-                        size="sm" variant="ghost" onClick={() => onOpenLogs(item.task_name, item.status === 'failed')} />}
+                        size="sm" variant="ghost" onClick={() => onOpenLogs(item.task_name, item.status === 'failed', item.run_id)} />}
                       {item.status === 'pending' && (
                         <>
                           <IconButton
@@ -283,7 +317,7 @@ export function QueuePanel({
                             size="sm"
                             variant="ghost"
                             isDisabled={!canMoveUp}
-                            onClick={() => handleMovePending(idx, -1)}
+                            onClick={() => handleMovePending(item.id, -1)}
                           />
                           <IconButton
                             label={`下移 ${item.task_name}`}
@@ -291,7 +325,7 @@ export function QueuePanel({
                             size="sm"
                             variant="ghost"
                             isDisabled={!canMoveDown}
-                            onClick={() => handleMovePending(idx, 1)}
+                            onClick={() => handleMovePending(item.id, 1)}
                           />
                         </>
                       )}
@@ -321,6 +355,10 @@ export function QueuePanel({
           })}
         </div>
       )}
+      {showResults && results.length > resultLimit && (
+        <Button className="queue-phone-more-results" label="查看更早结果" variant="secondary"
+          onClick={() => setResultLimit((limit) => limit + PHONE_RESULT_BATCH)} />
+      )}
 
       {management && <QueueManagementDialog
         mode={management} items={items} tasks={tasks} isPhone={isPhone}
@@ -336,8 +374,14 @@ export function QueuePanel({
             presets={presets}
             savablePresetItems={savablePresetItems}
             isPhone={isPhone}
-            onEnqueue={onEnqueue}
-            onApplyPreset={onApplyPreset}
+            onEnqueue={async (task, times, options) => {
+              await onEnqueue(task, times, options);
+              if (isPhone) setPhoneView(null);
+            }}
+            onApplyPreset={async (presetId) => {
+              await onApplyPreset(presetId);
+              if (isPhone) setPhoneView(null);
+            }}
             onSavePreset={onSavePreset}
             onDeletePreset={onDeletePreset}
           />
@@ -380,6 +424,7 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
   const countValid = !invalidTimes && Number.isSafeInteger(times) && times >= 1;
   const roundsValid = forever || (!invalidRounds && Number.isSafeInteger(rounds) && rounds >= 1);
   const valid = editing ? !!spec && (!spec.takes_times || useDefault || countValid) : candidates.some((item) => selected.has(item.id)) && roundsValid;
+  const numberInputLayout = isPhone ? { size: 'lg' as const, width: '100%', controlClassName: 'queue-phone-number-control' } : {};
   const close = () => { if (!submitting) onClose(); };
 
   async function save() {
@@ -401,7 +446,9 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
     }
   }
 
-  return <Dialog isOpen onOpenChange={(open) => { if (!open) close(); }} width={isPhone ? '92vw' : '520px'} purpose="form" maxHeight="85vh">
+  return <Dialog isOpen onOpenChange={(open) => { if (!open) close(); }}
+    variant={isPhone ? 'fullscreen' : 'standard'} width={isPhone ? undefined : '520px'}
+    purpose="form" maxHeight={isPhone ? undefined : '85vh'} className={isPhone ? 'queue-dialog-phone' : undefined}>
     <Layout header={<DialogHeader title={editing ? '修改队列任务' : '运行任务队列'} onOpenChange={(open) => { if (!open) close(); }} hasDivider />}
       content={<LayoutContent><div className="dialog-stack">
         {error && <Banner status="error" title="操作未完成" description={error} />}
@@ -412,8 +459,8 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
           <BarrierCardPriorityField types={spec?.card_types} value={cardTypes} onChange={setCardTypes} />
           {spec?.takes_times ? <>
             <Switch label="使用配置中的默认次数" value={useDefault} onChange={setUseDefault} />
-            {!useDefault && <NumberInput label="执行次数" min={1} isIntegerOnly value={times} onChange={setTimes} onEntryErrorChange={(value) => setInvalidTimes(value != null)} />}
-          </> : <p className="console-muted">领取、寄养等任务每次完整执行一遍。</p>}
+            {!useDefault && <NumberInput {...numberInputLayout} label="执行次数" min={1} isIntegerOnly value={times} onChange={setTimes} onEntryErrorChange={(value) => setInvalidTimes(value != null)} />}
+          </> : !isPhone && <p className="console-muted">领取、寄养等任务每次完整执行一遍。</p>}
           {editing.status !== 'pending' && <p className="console-muted">保存后会清零本次进度，重新加入等待队列；原执行结果保留在历史中。</p>}
           <p className="console-muted">只修改这条队列任务，不改变全局配置。{editing.status === 'pending' && editing.group_id && (editing.plan_index ?? -1) >= 0 ? '后续循环中的同一项也会使用新设置。' : ''}</p>
         </> : <>
@@ -429,13 +476,14 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
             </label>)}
           </div>
           <Switch label="持续循环，直到手动停止" value={forever} onChange={setForever} />
-          {!forever && <NumberInput label="队列运行轮数" min={1} isIntegerOnly value={rounds} onChange={setRounds} onEntryErrorChange={(value) => setInvalidRounds(value != null)} />}
+          {!forever && <NumberInput {...numberInputLayout} label="队列运行轮数" min={1} isIntegerOnly value={rounds} onChange={setRounds} onEntryErrorChange={(value) => setInvalidRounds(value != null)} />}
           <p className="console-muted">选中的等待任务会重新编排，已结束记录保留。任务失败会停止后续循环；可用「本轮后停止」结束循环，或用设备的停止按钮立即中止。</p>
         </>}
       </div></LayoutContent>}
       footer={<LayoutFooter><div className="dialog-footer-actions">
         <Button label="取消" variant="secondary" isDisabled={submitting} onClick={close} />
-        <Button label={editing ? (editing.status === 'pending' ? '保存修改' : '保存并重新排队') : '开始运行'} isDisabled={submitting || stale || !valid} onClick={() => void save()} />
+        <Button label={editing ? (editing.status === 'pending' ? '保存修改' : '保存并重新排队') : '开始运行'}
+          variant={isPhone ? 'primary' : undefined} isDisabled={submitting || stale || !valid} onClick={() => void save()} />
       </div></LayoutFooter>} />
   </Dialog>;
 }

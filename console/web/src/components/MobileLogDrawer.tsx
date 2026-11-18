@@ -32,7 +32,7 @@ export function MobileLogDrawer({
       <Layout
         header={<DrawerHeader title="实时日志" onOpenChange={onOpenChange} hasDivider />}
         content={
-          <LayoutContent>
+          <LayoutContent className="mobile-log-layout" isScrollable={false}>
             <VirtualizedLogPane
               deviceId={deviceId}
               entries={entries}

@@ -28,6 +28,18 @@ def test_search_all_observations_and_swipe_boundaries():
         assert action is expected
 
 
+@pytest.mark.parametrize(('found', 'observed'), [('chest', ['chest']), ('boss', ['chest', 'boss'])])
+def test_search_stops_observing_lower_priority_targets(found, observed):
+    calls = []
+
+    def observe(target):
+        calls.append(target)
+        return target == found
+
+    assert choose(observe, 0) is SearchAction(found)
+    assert calls == observed
+
+
 def test_chest_every_state_observation_combination():
     for state, flags in product(ChestState, product((False, True), repeat=3)):
         visible = {name for name, present in zip(('chest', 'reward', 'page'), flags) if present}

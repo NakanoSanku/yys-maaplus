@@ -120,6 +120,30 @@ describe('QueuePanel', () => {
     await waitFor(() => expect(enqueue).toHaveBeenCalledWith('barrier_card', 1, { card_types: ['斗鱼', '太鼓'] }));
   });
 
+  it('keeps the task search and card priorities when returning from phone task settings', async () => {
+    const enqueue = vi.fn();
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+      items={[]} tasks={[...SAMPLE_TASKS, BARRIER_TASK]} presets={[]} onEnqueue={enqueue}
+      onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()} onClearFinished={vi.fn()}
+      onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
+    </Theme>);
+    fireEvent.click(screen.getByRole('button', { name: '添加任务' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: '搜索任务' }), { target: { value: '结界卡' } });
+    expect(screen.queryByRole('switch', { name: '使用设备默认优先级' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '设置任务' }));
+    expect(screen.getByRole('heading', { name: '放置结界卡' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: '使用设备默认优先级' }));
+    fireEvent.click(screen.getByRole('combobox', { name: '添加卡种' }));
+    fireEvent.click(await screen.findByRole('option', { name: '斗鱼' }));
+    fireEvent.click(screen.getByRole('button', { name: '上移 斗鱼' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '返回任务列表' }));
+    expect(screen.getByRole('textbox', { name: '搜索任务' })).toHaveValue('结界卡');
+    fireEvent.click(screen.getByRole('button', { name: /^放置结界卡/ }));
+    fireEvent.click(screen.getByRole('button', { name: '加入队列' }));
+    await waitFor(() => expect(enqueue).toHaveBeenCalledWith('barrier_card', 1, { card_types: ['斗鱼', '太鼓'] }));
+  });
+
   it('restores an existing card order and keeps the remaining subset on save', async () => {
     const update = vi.fn();
     const card: QueueItem = {
@@ -245,6 +269,7 @@ describe('QueuePanel', () => {
         items={SAMPLE_ITEMS} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
         onReorder={reorder} onRemove={remove} onRetry={retry} onClearFinished={vi.fn()}
         onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} /></Theme>);
+      if (pendingIndex < 0) fireEvent.click(screen.getByRole('radio', { name: '已结束 1' }));
       fireEvent.click(pendingIndex < 0 ? screen.getByRole('button', { name: '操作 一键日常' })
         : screen.getAllByRole('button', { name: '操作 单人副本' })[pendingIndex]);
       const actions = await screen.findAllByText(label);
@@ -254,6 +279,32 @@ describe('QueuePanel', () => {
       if (label === '重试') expect(retry).toHaveBeenCalledWith('q1');
       if (label === '删除') expect(remove).toHaveBeenCalledWith('q1');
     });
+
+  it('shows current phone tasks ahead of a long result history and can find earlier failures', () => {
+    const results: QueueItem[] = Array.from({ length: 26 }, (_, index) => ({
+      ...SAMPLE_ITEMS[0],
+      id: `finished-${index}`,
+      status: index === 2 || index === 25 ? 'failed' : 'done',
+      finished_at: new Date(Date.UTC(2026, 10, 18, 12, index)).toISOString(),
+    }));
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
+      items={[...results.slice(12), ...results.slice(0, 12), SAMPLE_ITEMS[1]]} tasks={SAMPLE_TASKS} presets={[]} onEnqueue={vi.fn()}
+      onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()} onClearFinished={vi.fn()}
+      onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
+    </Theme>);
+
+    expect(screen.getByTestId('queue-item-q2')).toBeInTheDocument();
+    expect(screen.queryByTestId('queue-item-finished-25')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: '已结束 26' }));
+    expect(screen.getByTestId('queue-list').firstElementChild).toBe(screen.getByTestId('queue-item-finished-25'));
+    expect(screen.getByTestId('queue-list').children.length).toBe(20);
+    expect(screen.queryByTestId('queue-item-finished-0')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看更早结果' }));
+    expect(screen.getByTestId('queue-item-finished-0')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: '仅失败' }));
+    expect(screen.getByTestId('queue-list').children.length).toBe(2);
+    expect(screen.getByTestId('queue-item-finished-2')).toBeInTheDocument();
+  });
 
   it('shows what a plan contains, its round on each queue item, and saves a round count', async () => {
     const onSavePreset = vi.fn();

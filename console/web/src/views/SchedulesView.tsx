@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -43,6 +43,10 @@ export interface SchedulesViewProps {
 }
 
 const WEEKDAY_NAMES = ['一', '二', '三', '四', '五', '六', '日'];
+const EVERY_DAY = WEEKDAY_NAMES.map((_, index) => index);
+const WORK_DAYS = EVERY_DAY.slice(0, 5);
+const DEFAULT_DAILY_TIME = '08:00';
+const DEFAULT_INTERVAL = 120;
 
 const KIND_LABELS: Record<ScheduleKind, string> = {
   daily: '每天几点',
@@ -70,6 +74,16 @@ function defaultOnceDatetime(): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function scheduleTime(value: string): string {
+  const parts = /^(\d{1,2}):(\d{1,2})$/.exec(value.trim());
+  if (!parts || Number(parts[1]) > 23 || Number(parts[2]) > 59) return '';
+  return parts.slice(1).map((part) => part.padStart(2, '0')).join(':');
+}
+
+function scheduleOffset(value: string): string {
+  return /(?:Z|[+-]\d{2}:?\d{2})$/i.exec(value.trim())?.[0] ?? '';
+}
+
 // Tasks that can run in the middle of another task. Must match CUT_IN_KEYS in yys/tasks.py
 // (tests/test_console_form_options.py compares the two).
 export const CUT_IN_TASK_KEYS = new Set([
@@ -91,16 +105,18 @@ export function SchedulesView({
   onNotify,
 }: SchedulesViewProps) {
   const { isPhone } = useBreakpoint();
+  const timeZoneNote = useId();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>('');
   const [name, setName] = useState('');
   const [deviceId, setDeviceId] = useState(devices[0]?.id ?? '');
   const [kind, setKind] = useState<ScheduleKind>('daily');
-  const [timeHhmm, setTimeHhmm] = useState('08:00');
-  const [weekdays, setWeekdays] = useState([0, 1, 2, 3, 4, 5, 6]);
+  const [timeHhmm, setTimeHhmm] = useState(DEFAULT_DAILY_TIME);
+  const [weekdays, setWeekdays] = useState(EVERY_DAY);
   const [enabled, setEnabled] = useState(true);
-  const [intervalMinutes, setIntervalMinutes] = useState(120);
-  const [runAt, setRunAt] = useState(defaultOnceDatetime());
+  const [intervalMinutes, setIntervalMinutes] = useState(DEFAULT_INTERVAL);
+  const [runAt, setRunAt] = useState(defaultOnceDatetime);
+  const [originalOnceOffset, setOriginalOnceOffset] = useState('');
   const [targetType, setTargetType] = useState<'task' | 'preset'>('task');
   const [targetKey, setTargetKey] = useState(tasks[0]?.key ?? 'daily');
   const [cardTypes, setCardTypes] = useState<string[] | null>(null);
@@ -108,6 +124,7 @@ export function SchedulesView({
   const [autoStart, setAutoStart] = useState(true);
   const [cutIn, setCutIn] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
 
   const [fosterEnabled, setFosterEnabled] = useState(schedules.foster.auto_refoster);
@@ -138,17 +155,19 @@ export function SchedulesView({
     setName('');
     setDeviceId(devices[0]?.id ?? '');
     setKind('daily');
-    setTimeHhmm('08:00');
-    setWeekdays([0, 1, 2, 3, 4, 5, 6]);
+    setTimeHhmm(DEFAULT_DAILY_TIME);
+    setWeekdays(EVERY_DAY);
     setEnabled(true);
-    setIntervalMinutes(120);
+    setIntervalMinutes(DEFAULT_INTERVAL);
     setRunAt(defaultOnceDatetime());
+    setOriginalOnceOffset('');
     setTargetType('task');
     setTargetKey(tasks[0]?.key ?? 'daily');
     setCardTypes(null);
     setTimes(1);
     setAutoStart(true);
     setCutIn(false);
+    setSaveError('');
     setModalOpen(true);
   };
 
@@ -157,25 +176,24 @@ export function SchedulesView({
     setName(rule.name);
     setDeviceId(rule.device_id);
     setKind(rule.kind);
-    setTimeHhmm(rule.time_hhmm || '08:00');
+    setTimeHhmm(rule.time_hhmm || DEFAULT_DAILY_TIME);
     setWeekdays(rule.weekdays);
     setEnabled(rule.enabled);
-    setIntervalMinutes(rule.interval_minutes || 120);
+    setIntervalMinutes(rule.interval_minutes || DEFAULT_INTERVAL);
     setRunAt(rule.run_at || defaultOnceDatetime());
+    setOriginalOnceOffset(scheduleOffset(rule.run_at));
     setTargetType(rule.target_type);
     setTargetKey(rule.target_key);
     setCardTypes(cardTypesFromOptions(rule.options));
     setTimes(rule.times ?? 1);
     setAutoStart(rule.auto_start);
     setCutIn(Boolean(rule.cut_in));
+    setSaveError('');
     setModalOpen(true);
   };
 
   const handleSaveRule = async () => {
-    if (!deviceId) {
-      onNotify('请先在首页或设置中连接一台设备。', true);
-      return;
-    }
+    if (!canSave || saving) return;
     const chosenTask = taskByKey.get(targetKey);
     const ruleLabel =
       name.trim() ||
@@ -184,15 +202,16 @@ export function SchedulesView({
         : presetById.get(targetKey)?.name ?? '定时方案');
 
     setSaving(true);
+    setSaveError('');
     try {
       await consoleApi.upsertSchedule({
         id: editingId || undefined,
         name: ruleLabel,
         device_id: deviceId,
         kind,
-        time_hhmm: timeHhmm,
-        weekdays,
-        interval_minutes: intervalMinutes,
+        time_hhmm: dailyTime || DEFAULT_DAILY_TIME,
+        weekdays: weekdays.length > 0 ? weekdays : EVERY_DAY,
+        interval_minutes: validInterval ? intervalMinutes : DEFAULT_INTERVAL,
         run_at: kind === 'once' ? runAt : '',
         target_type: targetType,
         target_key: targetKey,
@@ -209,13 +228,18 @@ export function SchedulesView({
         cut_in: cutIn,
         enabled,
       });
-      await onRefresh();
-      setModalOpen(false);
-      onNotify(editingId ? '计划已更新' : '新建计划成功');
     } catch (err) {
-      onNotify(formatActionableError(err, '保存计划失败'), true);
+      setSaveError(formatActionableError(err, '保存计划失败'));
+      return;
     } finally {
       setSaving(false);
+    }
+    setModalOpen(false);
+    try {
+      await onRefresh();
+      onNotify(editingId ? '计划已更新' : '新建计划成功');
+    } catch (err) {
+      onNotify('计划已保存。' + formatActionableError(err, '列表更新失败'), true);
     }
   };
 
@@ -269,6 +293,16 @@ export function SchedulesView({
   };
 
   const selectedTask = taskByKey.get(targetKey);
+  const dailyTime = scheduleTime(timeHhmm);
+  const onceOffset = scheduleOffset(runAt) || originalOnceOffset;
+  const validInterval = Number.isInteger(intervalMinutes) && intervalMinutes > 0;
+  const validTime = kind === 'daily'
+    ? Boolean(dailyTime) && weekdays.length > 0
+    : kind === 'interval' ? validInterval : Boolean(runAt.trim());
+  const canSave = Boolean(targetKey && deviceId) && validTime;
+  const changeModalOpen = (open: boolean) => {
+    if (!saving) setModalOpen(open);
+  };
 
   return (
     <div
@@ -427,17 +461,18 @@ export function SchedulesView({
 
       <Dialog
         isOpen={modalOpen}
-        onOpenChange={setModalOpen}
+        onOpenChange={changeModalOpen}
         variant={isPhone ? 'fullscreen' : 'standard'}
         width={isPhone ? undefined : '540px'}
         purpose="form"
+        className={isPhone ? 'schedule-dialog-phone' : undefined}
         data-testid="schedule-dialog"
       >
         <Layout
           header={
             <DialogHeader
               title={editingId ? '编辑计划' : '新建计划'}
-              onOpenChange={setModalOpen}
+              onOpenChange={changeModalOpen}
               hasDivider
             />
           }
@@ -449,6 +484,7 @@ export function SchedulesView({
                   placeholder="例如：每日睡前一键日常"
                   value={name}
                   onChange={setName}
+                  controlClassName={isPhone ? 'schedule-phone-input' : undefined}
                 />
 
                 <Selector
@@ -458,156 +494,195 @@ export function SchedulesView({
                   onChange={setDeviceId}
                 />
 
-                <div className="console-col" style={{ gap: 8 }}>
-                  <span className="field-label">什么时候执行</span>
-                  <SegmentedControl
-                    label="触发周期"
-                    value={kind}
-                    size="sm"
-                    onChange={(val) => setKind(val as ScheduleKind)}
-                  >
-                    <SegmentedControlItem value="daily" label="每天几点" />
-                    <SegmentedControlItem value="interval" label="每隔多久" />
-                    <SegmentedControlItem value="once" label="只一次" />
-                  </SegmentedControl>
-                </div>
+                <section className="schedule-form-section">
+                  <div className="console-col" style={{ gap: 8 }}>
+                    <span className="field-label">什么时候执行</span>
+                    <SegmentedControl
+                      label="触发周期"
+                      value={kind}
+                      size="sm"
+                      onChange={(val) => setKind(val as ScheduleKind)}
+                    >
+                      <SegmentedControlItem value="daily" label="每天几点" />
+                      <SegmentedControlItem value="interval" label="每隔多久" />
+                      <SegmentedControlItem value="once" label="只一次" />
+                    </SegmentedControl>
+                  </div>
 
-                {kind === 'daily' && (
-                  <>
-                    <TextInput
-                      label="每天执行时间（24 小时制 HH:MM）"
-                      placeholder="08:00"
-                      value={timeHhmm}
-                      onChange={setTimeHhmm}
-                    />
-                    <div className="weekday-pill-group" role="group" aria-label="每周执行日期">
-                      {WEEKDAY_NAMES.map((day, index) => (
-                        <label
-                          key={day}
-                          className={`weekday-pill${weekdays.includes(index) ? ' is-checked' : ''}`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={weekdays.includes(index)}
-                            onChange={(event) =>
-                              setWeekdays((prev) =>
-                                event.target.checked
-                                  ? [...prev, index].sort()
-                                  : prev.filter((value) => value !== index),
-                              )
-                            }
-                          />
-                          <span>周{day}</span>
+                  {kind === 'daily' && (
+                    <>
+                      {isPhone ? (
+                        <label className="schedule-phone-time">
+                          <span className="field-label">每天执行时间</span>
+                          <input type="time" aria-label="每天执行时间" aria-describedby={timeZoneNote}
+                            value={dailyTime} onChange={(event) => setTimeHhmm(event.target.value)} />
+                          <small id={timeZoneNote} className="console-muted">按控制台本地时间</small>
                         </label>
-                      ))}
-                    </div>
-                  </>
-                )}
+                      ) : (
+                        <TextInput
+                          label="每天执行时间（24 小时制 HH:MM）"
+                          placeholder={DEFAULT_DAILY_TIME}
+                          value={timeHhmm}
+                          onChange={setTimeHhmm}
+                        />
+                      )}
+                      {isPhone && (
+                        <div className="schedule-day-choices" role="group" aria-label="执行日期快捷选择">
+                          <Button label="每天" size="sm" variant={weekdays.length === 7 ? 'secondary' : 'ghost'}
+                            aria-pressed={weekdays.length === 7} onClick={() => setWeekdays(EVERY_DAY)} />
+                          <Button label="工作日" size="sm" variant={weekdays.join(',') === WORK_DAYS.join(',') ? 'secondary' : 'ghost'}
+                            aria-pressed={weekdays.join(',') === WORK_DAYS.join(',')} onClick={() => setWeekdays(WORK_DAYS)} />
+                        </div>
+                      )}
+                      <div className="weekday-pill-group" role="group" aria-label="每周执行日期">
+                        {WEEKDAY_NAMES.map((day, index) => (
+                          <label
+                            key={day}
+                            className={`weekday-pill${weekdays.includes(index) ? ' is-checked' : ''}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={weekdays.includes(index)}
+                              onChange={(event) =>
+                                setWeekdays((prev) =>
+                                  event.target.checked
+                                    ? [...prev, index].sort()
+                                    : prev.filter((value) => value !== index),
+                                )
+                              }
+                            />
+                            <span>周{day}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </>
+                  )}
 
-                {kind === 'interval' && (
-                  <NumberInput
-                    label="间隔时间（分钟）"
-                    min={1}
-                    max={10080}
-                    isIntegerOnly
-                    hasNumberSteppers
-                    value={intervalMinutes}
-                    onChange={(v) => setIntervalMinutes(Math.max(1, v))}
-                  />
-                )}
-
-                {kind === 'once' && (
-                  <TextInput
-                    label="指定时间（YYYY-MM-DDTHH:MM）"
-                    placeholder="2026-11-15T09:30"
-                    value={runAt}
-                    onChange={setRunAt}
-                  />
-                )}
-
-                <div className="console-col" style={{ gap: 8 }}>
-                  <span className="field-label">执行内容</span>
-                  <SegmentedControl
-                    label="计划内容类型"
-                    value={targetType}
-                    size="sm"
-                    onChange={(val) => {
-                      const nextType = val as 'task' | 'preset';
-                      setTargetType(nextType);
-                      if (nextType === 'task' && tasks[0]) setTargetKey(tasks[0].key);
-                      if (nextType === 'preset' && presets[0]) setTargetKey(presets[0].id);
-                    }}
-                  >
-                    <SegmentedControlItem value="task" label="单个任务" />
-                    <SegmentedControlItem
-                      value="preset"
-                      label="组合方案"
-                      isDisabled={presets.length === 0}
+                  {kind === 'interval' && (
+                    <NumberInput
+                      label="间隔时间（分钟）"
+                      min={1}
+                      max={10080}
+                      isIntegerOnly
+                      hasNumberSteppers={!isPhone}
+                      width={isPhone ? '100%' : undefined}
+                      controlClassName={isPhone ? 'schedule-phone-input' : undefined}
+                      value={intervalMinutes}
+                      onChange={(v) => setIntervalMinutes(Math.max(1, v))}
                     />
-                  </SegmentedControl>
-                </div>
+                  )}
 
-                {targetType === 'task' ? (
-                  <>
+                  {kind === 'once' && (isPhone ? (
+                    <label className="schedule-phone-time">
+                      <span className="field-label">指定时间</span>
+                      <input type="datetime-local" aria-label="指定时间" aria-describedby={timeZoneNote}
+                        value={runAt.trim().replace(' ', 'T').slice(0, 16)}
+                        onChange={(event) => setRunAt(event.target.value ? event.target.value + onceOffset : '')} />
+                      <small id={timeZoneNote} className="console-muted">{onceOffset ? `UTC${onceOffset.toUpperCase() === 'Z' ? '' : onceOffset}` : '按控制台本地时间'}</small>
+                    </label>
+                  ) : (
+                    <TextInput
+                      label="指定时间（YYYY-MM-DDTHH:MM）"
+                      placeholder="2026-11-15T09:30"
+                      value={runAt}
+                      onChange={setRunAt}
+                    />
+                  ))}
+                </section>
+
+                <section className="schedule-form-section">
+                  <div className="console-col" style={{ gap: 8 }}>
+                    <span className="field-label">执行内容</span>
+                    <SegmentedControl
+                      label="计划内容类型"
+                      value={targetType}
+                      size="sm"
+                      onChange={(val) => {
+                        const nextType = val as 'task' | 'preset';
+                        setTargetType(nextType);
+                        if (nextType === 'task' && tasks[0]) setTargetKey(tasks[0].key);
+                        if (nextType === 'preset' && presets[0]) setTargetKey(presets[0].id);
+                      }}
+                    >
+                      <SegmentedControlItem value="task" label="单个任务" />
+                      <SegmentedControlItem
+                        value="preset"
+                        label="组合方案"
+                        isDisabled={presets.length === 0}
+                      />
+                    </SegmentedControl>
+                  </div>
+
+                  {targetType === 'task' ? (
+                    <>
+                      <Selector
+                        label="选择任务"
+                        options={taskOptions}
+                        value={targetKey}
+                        onChange={setTargetKey}
+                      />
+                      <BarrierCardPriorityField types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />
+                      {selectedTask?.takes_times && (
+                        <NumberInput
+                          label="执行次数"
+                          min={1}
+                          isIntegerOnly
+                          hasNumberSteppers={!isPhone}
+                          width={isPhone ? '100%' : undefined}
+                          controlClassName={isPhone ? 'schedule-phone-input' : undefined}
+                          value={times}
+                          onChange={(v) => setTimes(Math.max(1, v))}
+                        />
+                      )}
+                    </>
+                  ) : (
                     <Selector
-                      label="选择任务"
-                      options={taskOptions}
+                      label="选择方案"
+                      options={presetOptions}
                       value={targetKey}
                       onChange={setTargetKey}
                     />
-                    <BarrierCardPriorityField types={selectedTask?.card_types} value={cardTypes} onChange={setCardTypes} />
-                    {selectedTask?.takes_times && (
-                      <NumberInput
-                        label="执行次数"
-                        min={1}
-                        isIntegerOnly
-                        hasNumberSteppers
-                        value={times}
-                        onChange={(v) => setTimes(Math.max(1, v))}
-                      />
-                    )}
-                  </>
-                ) : (
-                  <Selector
-                    label="选择方案"
-                    options={presetOptions}
-                    value={targetKey}
-                    onChange={setTargetKey}
-                  />
-                )}
+                  )}
+                </section>
 
-                <Switch
-                  label="到点自动开始执行（否则仅加入排队）"
-                  value={autoStart}
-                  onChange={setAutoStart}
-                />
-                <Switch
-                  label="到点插队（不等正在跑的任务结束）"
-                  value={cutIn}
-                  onChange={setCutIn}
-                />
-                {cutIn && (
-                  <p className="console-muted" data-testid="schedule-cut-in-hint">
-                    {targetType === 'preset'
-                      ? '方案包含多个任务：到点后整体排到等待队列最前面，在当前任务结束后立刻执行。'
-                      : !CUT_IN_TASK_KEYS.has(targetKey)
-                      ? '这个任务需要手动进入界面或由多个任务组成，无法中途插入：到点后排到等待队列最前面，在当前任务结束后立刻执行。'
-                      : '到点后，正在跑的探索、个人突破、寮突、业原火、御灵、觉醒会在这一轮结束时让出画面，本计划执行完再回去继续，次数不重算。其他任务不会被打断，本计划在它结束后立刻执行。'}
-                  </p>
-                )}
+                <section className="schedule-form-section">
+                  {isPhone && <span className="field-label">到点后</span>}
+                  <Switch
+                    label="到点自动开始执行（否则仅加入排队）"
+                    value={autoStart}
+                    onChange={setAutoStart}
+                  />
+                  <Switch
+                    label="到点插队（不等正在跑的任务结束）"
+                    value={cutIn}
+                    onChange={setCutIn}
+                  />
+                  {cutIn && (
+                    <p className="console-muted" data-testid="schedule-cut-in-hint">
+                      {targetType === 'preset'
+                        ? '方案包含多个任务：到点后整体排到等待队列最前面，在当前任务结束后立刻执行。'
+                        : !CUT_IN_TASK_KEYS.has(targetKey)
+                        ? '这个任务需要手动进入界面或由多个任务组成，无法中途插入：到点后排到等待队列最前面，在当前任务结束后立刻执行。'
+                        : '到点后，正在跑的探索、个人突破、寮突、业原火、御灵、觉醒会在这一轮结束时让出画面，本计划执行完再回去继续，次数不重算。其他任务不会被打断，本计划在它结束后立刻执行。'}
+                    </p>
+                  )}
+                </section>
               </div>
             </LayoutContent>
           }
           footer={
             <LayoutFooter hasDivider>
-              <div className="dialog-footer-actions">
-                <Button label="取消" variant="ghost" onClick={() => setModalOpen(false)} />
-                <Button
-                  label={saving ? '保存中…' : '保存计划'}
-                  variant="primary"
-                  isDisabled={saving || !targetKey || !deviceId || weekdays.length === 0}
-                  onClick={() => void handleSaveRule()}
-                />
+              <div className="schedule-dialog-footer">
+                {saveError && <Banner status="error" title="计划未保存" description={saveError} />}
+                <div className="dialog-footer-actions">
+                  <Button label="取消" variant="ghost" isDisabled={saving} onClick={() => changeModalOpen(false)} />
+                  <Button
+                    label={saving ? '保存中…' : '保存计划'}
+                    variant="primary"
+                    isDisabled={saving || !canSave}
+                    onClick={() => void handleSaveRule()}
+                  />
+                </div>
               </div>
             </LayoutFooter>
           }

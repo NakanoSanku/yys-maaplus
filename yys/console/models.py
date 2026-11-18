@@ -65,10 +65,11 @@ def read_json(path: Path, default: Any) -> Any:
     return json.loads(raw)
 
 
-def write_json(path: Path, payload: Any) -> None:
+def write_json(path: Path, payload: Any, *, compact: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f'.{path.name}.{uuid.uuid4().hex[:8]}.tmp')
-    encoded = json.dumps(payload, ensure_ascii=False, indent=2)
+    encoded = (json.dumps(payload, ensure_ascii=False, separators=(',', ':')) if compact
+               else json.dumps(payload, ensure_ascii=False, indent=2))
     try:
         tmp_path.write_text(encoded + '\n', encoding='utf-8')
         os.replace(tmp_path, path)

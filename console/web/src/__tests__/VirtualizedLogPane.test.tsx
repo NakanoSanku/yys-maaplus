@@ -124,4 +124,26 @@ describe('VirtualizedLogPane', () => {
     fireEvent.click(within(detail).getByRole('button', { name: '收起详情' }));
     expect(detail).not.toBeInTheDocument();
   });
+
+  it('scopes phone diagnostics and downloads to the selected run', () => {
+    const base = makeEntries(100)[99];
+    const entries = [
+      { ...base, seq: 1, run_id: 'old', message: '同任务上次的错误' },
+      { ...base, seq: 2, run_id: 'chosen', message: '本次结算超时', fields: { traceback: 'diagnostic stack' } },
+      { ...base, seq: 3, run_id: 'chosen', level: 'INFO', message: '开始挑战' },
+    ];
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light">
+      <VirtualizedLogPane deviceId="dev1" entries={entries} isPhone focus={{ task: 'solo', problemsOnly: true, runId: 'chosen' }} />
+    </Theme>);
+    expect(screen.getByText('1 / 2 条')).toBeInTheDocument();
+    expect(screen.queryByText('同任务上次的错误')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /本次结算超时/ }));
+    expect(within(screen.getByTestId('log-viewport')).getByRole('region', { name: '日志详情' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '日志操作' }));
+    const download = new URL(screen.getByRole('link', { name: '下载' }).getAttribute('href')!, 'http://localhost');
+    expect(download.searchParams.get('run_id')).toBe('chosen');
+    expect(download.searchParams.get('task')).toBe('solo');
+    fireEvent.click(screen.getByRole('button', { name: '查看全部运行' }));
+    expect(screen.getByText('同任务上次的错误')).toBeInTheDocument();
+  });
 });

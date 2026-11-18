@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from yys.console.api import create_app
 from yys.console.history import load_queue_history
+from yys.console.models import read_json
 from yys.console.service import ConsoleService
 
 
@@ -83,6 +84,40 @@ def test_claimed_item_is_locked_and_finished_edit_requeues(svc):
     updated = svc.get_queue('d1')[0]
     assert updated['status'] == 'pending' and updated['times'] == 4
     assert updated['completed'] == 0 and updated['attempt_id'] == ''
+
+
+def test_claim_announces_persisted_state_and_retries_failed_progress_save(svc, monkeypatch):
+    svc.enqueue('d1', task='spirit', times=5)
+    save = svc._save_queues_locked
+    saves = []
+    events = []
+    monkeypatch.setattr(svc.broadcaster, 'publish', events.append)
+
+    def write_state():
+        saves.append(1)
+        if len(saves) in (1, 3):
+            raise OSError('disk full')
+        return save()
+
+    monkeypatch.setattr(svc, '_save_queues_locked', write_state)
+    with pytest.raises(OSError):
+        svc._pop_next_pending('d1')
+    assert svc.get_queue('d1')[0]['status'] == 'pending'
+    assert read_json(svc._queues_path, {})['queues']['d1'] == svc.get_queue('d1')
+
+    claim = svc._pop_next_pending('d1')
+    svc._handle_item_updated('d1', claim)
+    assert len(saves) == 2
+    assert events[-1]['items'] == svc.get_queue('d1')
+
+    claim.completed = 1
+    with pytest.raises(OSError):
+        svc._handle_item_updated('d1', claim)
+    assert len(events) == 1 and svc.get_queue('d1')[0]['completed'] == 0
+    svc._handle_item_updated('d1', claim)
+    committed = read_json(svc._queues_path, {})['queues']['d1']
+    assert committed == svc.get_queue('d1') == events[-1]['items']
+    assert committed[0]['completed'] == 1 and len(saves) == 4
 
 
 def test_finite_replay_order_counts_and_history(svc, tmp_path):

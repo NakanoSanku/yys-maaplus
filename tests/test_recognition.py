@@ -34,6 +34,17 @@ def test_negative_offsets_cannot_wrap_numpy_array():
     assert multi_color(image,(0,0,1,1),{'first':'#ff0000','points':[[-1,-1,'#00ff00']], 'tolerance':0}) is None
 
 
+def test_multicolor_keeps_first_valid_anchor_with_offsets_outside_the_roi():
+    image = np.zeros((5, 9, 4), dtype=np.uint8)
+    image[1, [0, 3, 7], 2] = 255
+    image[3, [1, 5], 1] = [254, 255]
+    params = {'first': '#ff0000', 'points': [[-2, 2, '#00ff00']], 'tolerance': 1.5}
+
+    assert multi_color(image, (0, 1, 9, 1), params) == (3, 1, 6, 4)
+    params['tolerance'] = 0.5
+    assert multi_color(image, (0, 1, 9, 1), params) == (7, 1, 2, 4)
+
+
 def test_color_template_grid_ratio_and_single_first_color_search():
     template=np.full((12,12,3),[1,100,230],dtype=np.int16)
     image=np.zeros((30,30,3),dtype=np.uint8)
@@ -92,6 +103,38 @@ def test_queue_resource_cache_reloads_if_a_bundle_file_changes(tmp_path, monkeyp
     assert replacement is not original
     assert cache() is replacement
     assert bootstrap.QueueResourceCache(tmp_path)() is not replacement
+
+
+@pytest.mark.native
+def test_compact_runtime_color_matches_agree_with_the_native_callback(native_runtime, tmp_path):
+    from yys.failure_images import FailureFrames
+    from yys.narration import TaskTraceSession
+    from yys.task_runtime import TaskRuntime
+
+    params = {'first': '#ff0000', 'points': [], 'tolerance': 0, 'maskWidth': 15}
+
+    class Colors(UI):
+        single = JCustomRecognition('LegacyMultiColor', roi=(4, 4, 90, 90), custom_recognition_param=params)
+        several = JCustomRecognition('LegacyMultiColor', roi=(4, 4, 90, 90),
+                                     custom_recognition_param={**params, 'macMax': 3})
+        shifted = JCustomRecognition('LegacyMultiColor', roi=(4, 4, 90, 90), roi_offset=(1, 1, 0, 0),
+                                     custom_recognition_param=params)
+
+    blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+    marked = blank.copy()
+    marked[16, [10, 49], 2] = 255
+    with TaskTraceSession(tmp_path, emit=lambda **_: None) as trace:
+        debug = FailureFrames(trace)
+        compact = TaskRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
+                              resource=native_runtime.resource, debug=debug, trace=trace)
+        for marker in (Colors.single, Colors.several):
+            for frame in (marked, blank):
+                reference = native_runtime.match(marker, frame)
+                result = compact.match(marker, frame)
+                assert result.detail.reco_id == 0
+                assert (result.hit, result.box, result.boxes, result.detail.raw_detail) == (
+                    reference.hit, reference.box, reference.boxes, reference.detail.raw_detail)
+        assert compact.match(Colors.shifted, marked).detail.reco_id > 0
 
 
 @pytest.mark.native

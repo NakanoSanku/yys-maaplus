@@ -220,13 +220,15 @@ class DeviceWorker:
             self._interrupt_names.add(handle.task.name)
         self._log_store.append(
             self._device.id, logger_name='yys.console', task=item.task_name, kind='step', event='task.cut_in',
+            run_id=item.run_id,
             message=f'「{item.task_name}」到点：等「{host_name}」这一轮结束后插队执行，完成后回到「{host_name}」继续')
         try:
             handle.submit()
             entry['submitted'] = True
         except Exception as exc:  # the run ended in between: the item goes back to the queue
             self._log_store.append(self._device.id, level='WARNING', logger_name='yys.console',
-                                   task=item.task_name, message=f'插队没有成功，改为排队执行: {exc}')
+                                   task=item.task_name, run_id=item.run_id,
+                                   message=f'插队没有成功，改为排队执行: {exc}')
             self._settle_interrupt(final=True)
             return False
         self._notify_item(self._device.id, item)
@@ -235,7 +237,8 @@ class DeviceWorker:
     def _rest(self, device_id: str, item: QueueItem, seconds: int) -> None:
         """The random break between plan rounds; stop and skip end it at once."""
         self._log_store.append(device_id, logger_name='yys.console', kind='step', event='plan.rest',
-                               task=item.group_name or item.task_name, message=f'随机休息 {seconds} 秒后继续')
+                               task=item.group_name or item.task_name, run_id=item.run_id,
+                               message=f'随机休息 {seconds} 秒后继续')
         import time
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
@@ -548,7 +551,7 @@ class DeviceWorker:
         self._raw_screenshot_fn = app.scheduler.runtime.screenshot
 
         def started_control() -> None:
-            bind_device_thread(self._device.id, task_name=item.task_name, store=self._log_store)
+            bind_device_thread(self._device.id, task_name=item.task_name, store=self._log_store, run_id=item.run_id)
             with self._lock:
                 stop = self._stop_requested or self._skip_requested
                 pause = self._pause_requested
@@ -568,7 +571,7 @@ class DeviceWorker:
 
         @contextmanager
         def tick_scope(task_name):
-            bind_device_thread(self._device.id, task_name=task_name, store=self._log_store)
+            bind_device_thread(self._device.id, task_name=task_name, store=self._log_store, run_id=item.run_id)
             # A pause arriving after scheduler selection must still prevent the next tick.
             with self._condition:
                 while self._pause_requested and not (self._stop_requested or self._skip_requested):
@@ -614,7 +617,7 @@ class DeviceWorker:
         registered_fleet = False
         app: Any = None
 
-        with log_context(device_id=device.id, task_name=task_name, store=self._log_store):
+        with log_context(device_id=device.id, task_name=task_name, store=self._log_store, run_id=trace.run_id):
             try:
                 spec = find_task(item.task)
                 task_name = spec.name
