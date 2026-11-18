@@ -91,6 +91,40 @@ def test_exploration_victory_animation_without_final_result_keeps_the_chapter_pe
     assert run.completed == 4 and run.victories == 12
 
 
+@pytest.mark.parametrize(('interruption', 'before_attack', 'attack_at'), [
+    ('none', 600, 900), ('hidden', 1200, 1500), ('reconnected', 900, 1200),
+])
+def test_exploration_counts_the_locked_map_toward_the_search_wait(
+        fake_clock, interruption, before_attack, attack_at):
+    settings = Settings()
+    handler = ExplorationHandler(find_task('exploration'), replace(settings.exploration, preset_enabled=False),
+                                 create_navigator(settings))
+    device = FakeDevice([
+        Frame('map', evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'), ('探索', '大怪'))),
+        Frame('hidden'),
+    ], 'map')
+    start = fake_clock[0]
+    context = ExecutionContext('探索', started_monotonic=start)
+
+    def observe(at, frame='map'):
+        fake_clock[0] = start + at / 1000
+        device.current = frame
+        handler(Tick(device, device.screenshot(), context))
+
+    observe(0)
+    if interruption == 'reconnected':
+        context.state['network_resumed_from'] = 0
+    observe(300, 'hidden' if interruption == 'hidden' else 'map')
+    observe(600)
+    if before_attack > 600:
+        observe(before_attack)
+    assert not device.actions
+
+    observe(attack_at)
+    assert context.state['battle'].phase is Phase.BATTLE
+    assert len(device.actions) == 1
+
+
 @pytest.mark.parametrize('outcome', ['ready', 'ignored_once', 'still_covered', 'map_missing', 'souls_unknown'])
 def test_exploration_requires_verified_souls_and_uncovered_map_before_attacking(outcome, fake_clock):
     settings = Settings()

@@ -126,6 +126,23 @@ describe('ControlsBar', () => {
     expect(onStart).not.toHaveBeenCalled();
   });
 
+  it('opens device-level faults without assigning them to a previous task', () => {
+    const device = makeDevice('error');
+    device.last_error = '之前的任务失败';
+    device.last_error_run_id = 'previous-run';
+    device.last_error_task = '单人副本';
+    device.worker.current_item = null;
+    device.worker.last_error = '无法连接模拟器';
+    const openLogs = vi.fn();
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light">
+      <ControlsBar device={device} snapshot={device.worker} isPhone onOpenLogs={openLogs}
+        onStart={vi.fn()} onPause={vi.fn()} onResume={vi.fn()} onStop={vi.fn()} onSkip={vi.fn()} />
+    </Theme>);
+    expect(screen.getByText('无法连接模拟器')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看故障日志' }));
+    expect(openLogs).toHaveBeenCalledExactlyOnceWith('', true, undefined);
+  });
+
   it('shows plain pausing copy without tick jargon and keeps Stop enabled', () => {
     renderBar('pausing', 3, 10);
     expect(screen.getByText('暂停中')).toBeInTheDocument();

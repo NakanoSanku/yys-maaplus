@@ -31,6 +31,7 @@ import { formatActionableError } from '../utils/labels';
 
 export interface SchedulesViewProps {
   devices: Device[];
+  selectedDeviceId?: string;
   tasks: TaskCatalogEntry[];
   presets: QueuePreset[];
   schedules: SchedulesState;
@@ -95,6 +96,7 @@ export const CUT_IN_TASK_KEYS = new Set([
 
 export function SchedulesView({
   devices,
+  selectedDeviceId,
   tasks,
   presets,
   schedules,
@@ -106,11 +108,14 @@ export function SchedulesView({
   onNotify,
 }: SchedulesViewProps) {
   const { isPhone } = useBreakpoint();
+  const defaultDeviceId = selectedDeviceId && devices.some((device) => device.id === selectedDeviceId)
+    ? selectedDeviceId : devices[0]?.id ?? '';
   const timeZoneNote = useId();
+  const [ruleScope, setRuleScope] = useState<'device' | 'all'>('device');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>('');
   const [name, setName] = useState('');
-  const [deviceId, setDeviceId] = useState(devices[0]?.id ?? '');
+  const [deviceId, setDeviceId] = useState(defaultDeviceId);
   const [kind, setKind] = useState<ScheduleKind>('daily');
   const [timeHhmm, setTimeHhmm] = useState(DEFAULT_DAILY_TIME);
   const [weekdays, setWeekdays] = useState(EVERY_DAY);
@@ -146,6 +151,13 @@ export function SchedulesView({
   );
   const taskByKey = useMemo(() => new Map(tasks.map((t) => [t.key, t])), [tasks]);
   const presetById = useMemo(() => new Map(presets.map((p) => [p.id, p])), [presets]);
+  const showRuleScope = isPhone && devices.length > 1 && selectedDeviceId === defaultDeviceId;
+  const deviceRules = useMemo(
+    () => showRuleScope ? schedules.rules.filter((rule) => rule.device_id === defaultDeviceId) : schedules.rules,
+    [showRuleScope, schedules.rules, defaultDeviceId],
+  );
+  const showDeviceRules = showRuleScope && ruleScope === 'device';
+  const visibleRules = showDeviceRules ? deviceRules : schedules.rules;
 
   const deviceOptions = devices.map((d) => ({ value: d.id, label: d.name }));
   const taskOptions = tasks.map((t) => ({ value: t.key, label: t.name }));
@@ -154,7 +166,7 @@ export function SchedulesView({
   const openCreateModal = () => {
     setEditingId('');
     setName('');
-    setDeviceId(devices[0]?.id ?? '');
+    setDeviceId(defaultDeviceId);
     setKind('daily');
     setTimeHhmm(DEFAULT_DAILY_TIME);
     setWeekdays(EVERY_DAY);
@@ -383,18 +395,27 @@ export function SchedulesView({
       <Card padding={4}>
         <div className="panel-header-row">
           <h3 className="panel-title">我的计划</h3>
-          <span className="console-muted">{schedules.rules.length} 条规则</span>
+          {!showRuleScope && <span className="console-muted">{schedules.rules.length} 条规则</span>}
         </div>
+        {showRuleScope && (
+          <div className="schedule-phone-scope">
+            <SegmentedControl label="计划设备范围" value={ruleScope} size="sm"
+              onChange={(value) => setRuleScope(value === 'all' ? 'all' : 'device')}>
+              <SegmentedControlItem value="device" label={`当前设备 ${deviceRules.length}`} />
+              <SegmentedControlItem value="all" label={`全部设备 ${schedules.rules.length}`} />
+            </SegmentedControl>
+          </div>
+        )}
 
-        {schedules.rules.length === 0 ? (
+        {visibleRules.length === 0 ? (
           <EmptyState
             isCompact
-            title="还没有定时计划"
+            title={showDeviceRules ? '当前设备暂无计划' : '还没有定时计划'}
             description="点右上角「新建计划」，可设置每天几点、每隔多久或单次执行。"
           />
         ) : (
           <div className={isPhone ? 'schedule-phone-list' : 'queue-list'}>
-            {schedules.rules.map((rule) => {
+            {visibleRules.map((rule) => {
               const cardOrder = cardTypesFromOptions(rule.options)?.join(' → ');
               const targetLabel =
                 rule.target_type === 'task'

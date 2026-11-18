@@ -1,9 +1,11 @@
 import { Suspense, lazy, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
+import { Selector } from '@astryxdesign/core/Selector';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
 import type { ThemeMode } from '@astryxdesign/core/theme';
 import type { Device, TaskCatalogEntry, UiConfig } from '../api/types';
+import { useBreakpoint } from '../hooks/useBreakpoint';
 import { ConfigEditorView } from './ConfigEditorView';
 import { DevicesDiscoveryView } from './DevicesDiscoveryView';
 import { GuideSettingsTab } from './GuideSettingsTab';
@@ -13,6 +15,16 @@ const LazyStorageTab = lazy(() => import('./StorageTab'));
 const LazyNotificationsTab = lazy(() => import('./NotificationsTab'));
 
 export type SettingsTabKey = 'devices' | 'config' | 'guide' | 'notifications' | 'lan' | 'storage' | 'about';
+
+const SETTINGS_TABS: { value: SettingsTabKey; label: string }[] = [
+  { value: 'devices', label: '设备' },
+  { value: 'config', label: '配置' },
+  { value: 'notifications', label: '消息推送' },
+  { value: 'guide', label: '引导与提示' },
+  { value: 'lan', label: '手机访问' },
+  { value: 'storage', label: '存储' },
+  { value: 'about', label: '关于' },
+];
 
 export interface SettingsViewProps {
   initialTab?: SettingsTabKey;
@@ -49,11 +61,16 @@ export function SettingsView({
   onResetTips,
   onNotify,
 }: SettingsViewProps) {
+  const { isPhone } = useBreakpoint();
   const canConfigureNotifications = canAdmin && !remote;
-  const tabUnavailable = (remote && initialTab === 'lan')
-    || (!canConfigureNotifications && initialTab === 'notifications');
-  const resolvedInitial = tabUnavailable ? 'devices' : initialTab;
-  const [tab, setTab] = useState<SettingsTabKey>(resolvedInitial);
+  const availableTabs = SETTINGS_TABS.filter(({ value }) => (
+    (value !== 'lan' || !remote) && (value !== 'notifications' || canConfigureNotifications)
+  ));
+  const [selectedTab, setTab] = useState<SettingsTabKey>(
+    availableTabs.some(({ value }) => value === initialTab) ? initialTab : 'devices',
+  );
+  const tab = availableTabs.some(({ value }) => value === selectedTab) ? selectedTab : 'devices';
+  const selectTab = (next: string) => setTab(next as SettingsTabKey);
 
   return (
     <div className="console-page" data-testid="settings-view">
@@ -63,20 +80,15 @@ export function SettingsView({
         </div>
       </div>
 
-      <TabList
-        value={tab}
-        onChange={(next) => setTab(next as SettingsTabKey)}
-        overflow="scroll"
-        hasDivider
-      >
-        <Tab value="devices" label="设备" />
-        <Tab value="config" label="配置" />
-        {canConfigureNotifications && <Tab value="notifications" label="消息推送" />}
-        <Tab value="guide" label="引导与提示" />
-        {!remote && <Tab value="lan" label="手机访问" />}
-        <Tab value="storage" label="存储" />
-        <Tab value="about" label="关于" />
-      </TabList>
+      {isPhone ? (
+        <Selector label="设置分类" width="100%" presentation="bottom-sheet"
+          options={availableTabs} value={tab} onChange={selectTab}
+          renderOption={(option) => <span className="phone-selector-option-label settings-category-option">{option.label}</span>} />
+      ) : (
+        <TabList value={tab} onChange={selectTab} overflow="scroll" hasDivider>
+          {availableTabs.map(({ value, label }) => <Tab key={value} value={value} label={label} />)}
+        </TabList>
+      )}
 
       {tab === 'devices' && (
         <DevicesDiscoveryView

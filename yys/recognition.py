@@ -29,12 +29,18 @@ def _color_bounds(color, tolerance):
 
 
 def _matching_pixels(pixels, color, tolerance):
-    # Compare the byte channels in place of allocating a three-channel int16 crop.
     matching = np.ones(pixels.shape[:-1], dtype=bool)
+    byte_channels = pixels.dtype == np.uint8
     for channel, (low, high) in enumerate(_color_bounds(color, tolerance)):
         values = pixels[..., channel]
-        matching &= values >= low
-        matching &= values <= high
+        if byte_channels and low == high:
+            matching &= values == low
+        else:
+            # Byte values already satisfy the clipped ends of the range.
+            if not byte_channels or low > 0:
+                matching &= values >= low
+            if not byte_channels or high < 255:
+                matching &= values <= high
     return matching
 
 

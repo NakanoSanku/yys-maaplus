@@ -120,7 +120,7 @@ describe('QueuePanel', () => {
     await waitFor(() => expect(enqueue).toHaveBeenCalledWith('barrier_card', 1, { card_types: ['斗鱼', '太鼓'] }));
   });
 
-  it('keeps the task search and card priorities when returning from phone task settings', async () => {
+  it('finds card types across phone task groups and preserves the card priorities', async () => {
     const enqueue = vi.fn();
     render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
       items={[]} tasks={[...SAMPLE_TASKS, BARRIER_TASK]} presets={[]} onEnqueue={enqueue}
@@ -128,7 +128,11 @@ describe('QueuePanel', () => {
       onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
     </Theme>);
     fireEvent.click(screen.getByRole('button', { name: '添加任务' }));
-    fireEvent.change(await screen.findByRole('textbox', { name: '搜索任务' }), { target: { value: '结界卡' } });
+    fireEvent.click(await screen.findByRole('radio', { name: '战斗' }));
+    expect(screen.queryByRole('button', { name: /^放置结界卡/ })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索任务' }), { target: { value: '太鼓' } });
+    expect(screen.getByText('全部分类 · 1 项任务')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^放置结界卡/ })).toBeInTheDocument();
     expect(screen.queryByRole('switch', { name: '使用设备默认优先级' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '设置任务' }));
     expect(screen.getByRole('heading', { name: '放置结界卡' })).toBeInTheDocument();
@@ -138,7 +142,12 @@ describe('QueuePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '上移 斗鱼' }));
 
     fireEvent.click(screen.getByRole('button', { name: '返回任务列表' }));
-    expect(screen.getByRole('textbox', { name: '搜索任务' })).toHaveValue('结界卡');
+    const search = screen.getByRole('textbox', { name: '搜索任务' });
+    expect(search).toHaveValue('太鼓');
+    fireEvent.change(search, { target: { value: '' } });
+    expect(screen.getByRole('radio', { name: '战斗' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByRole('button', { name: /^放置结界卡/ })).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: '太鼓' } });
     fireEvent.click(screen.getByRole('button', { name: /^放置结界卡/ }));
     fireEvent.click(screen.getByRole('button', { name: '加入队列' }));
     await waitFor(() => expect(enqueue).toHaveBeenCalledWith('barrier_card', 1, { card_types: ['斗鱼', '太鼓'] }));
@@ -317,11 +326,13 @@ describe('QueuePanel', () => {
     expect(within(screen.getByTestId('queue-item-inverted')).queryByText(/^耗时/)).not.toBeInTheDocument();
   });
 
-  it('shows current phone tasks ahead of a long result history and can find earlier failures', () => {
+  it('sorts phone results by completion or duration before paginating and filtering failures', async () => {
     const results: QueueItem[] = Array.from({ length: 26 }, (_, index) => ({
       ...SAMPLE_ITEMS[0],
       id: `finished-${index}`,
       status: index === 2 || index === 25 ? 'failed' : 'done',
+      started_at: index === 2 || index === 18 ? new Date(Date.UTC(2026, 10, 18, 10, index)).toISOString()
+        : index === 25 ? '2026-11-18T12:24:30Z' : '',
       finished_at: new Date(Date.UTC(2026, 10, 18, 12, index)).toISOString(),
     }));
     render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
@@ -338,9 +349,20 @@ describe('QueuePanel', () => {
     expect(screen.queryByTestId('queue-item-finished-0')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '查看更早结果' }));
     expect(screen.getByTestId('queue-item-finished-0')).toBeInTheDocument();
+
+    const sort = screen.getByRole('combobox', { name: '结果排序' });
+    expect(sort).toHaveTextContent('最近完成');
+    fireEvent.click(sort);
+    const options = within(await screen.findByRole('listbox', { name: '结果排序' }));
+    fireEvent.click(options.getByRole('option', { name: '耗时最长' }));
+    expect(sort).toHaveTextContent('耗时最长');
+    const list = screen.getByTestId('queue-list');
+    expect(Array.from(list.children).slice(0, 4)).toEqual([18, 2, 25, 24].map((id) => screen.getByTestId(`queue-item-finished-${id}`)));
+    expect(list.children.length).toBe(20);
+    expect(screen.getByRole('button', { name: '查看更多结果' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('switch', { name: '仅失败' }));
-    expect(screen.getByTestId('queue-list').children.length).toBe(2);
-    expect(screen.getByTestId('queue-item-finished-2')).toBeInTheDocument();
+    expect(list.children.length).toBe(2);
+    expect(list.firstElementChild).toBe(screen.getByTestId('queue-item-finished-2'));
   });
 
   it('limits the phone queue, keeps the running item visible, and searches beyond either page', async () => {

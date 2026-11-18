@@ -25,10 +25,18 @@ const terminalStatuses = new Set<QueueItem['status']>(['done', 'failed', 'cancel
 const resultTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
+const resultSortOptions = [
+  { value: 'recent', label: '最近完成' },
+  { value: 'duration', label: '耗时最长' },
+];
 
-function formatQueueDuration(startedAt: string, finishedAt: number): string {
+function queueElapsedMs(startedAt: string, finishedAt: number): number {
   const elapsed = finishedAt - Date.parse(startedAt);
-  if (!Number.isFinite(elapsed) || elapsed < 0) return '';
+  return Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : -1;
+}
+
+function formatQueueDuration(elapsed: number): string {
+  if (elapsed < 0) return '';
   const seconds = Math.floor(elapsed / 1000);
   if (seconds === 0) return '< 1 秒';
   const hours = Math.floor(seconds / 3600);
@@ -53,6 +61,7 @@ export interface QueuePanelProps {
   presets: QueuePreset[];
   busy?: boolean;
   isPhone?: boolean;
+  taskPicker?: { open: boolean; onOpenChange: (open: boolean) => void; inControls: boolean };
   onEnqueue: (
     task: string,
     times: number | null,
@@ -80,6 +89,7 @@ export function QueuePanel({
   presets,
   busy = false,
   isPhone = false,
+  taskPicker,
   onEnqueue,
   onReorder,
   onPrioritize,
@@ -98,10 +108,13 @@ export function QueuePanel({
   const [management, setManagement] = useState<QueueManagement | null>(null);
   const active = items.some((item) => item.status === 'running' || item.status === 'paused');
   const looping = items.some((item) => item.group_id && ['pending', 'running', 'paused'].includes(item.status) && (item.rounds === 0 || (item.rounds ?? 0) > (item.round ?? 0)));
-  const [addOpen, setAddOpen] = useState(false);
+  const [localAddOpen, setLocalAddOpen] = useState(false);
+  const addOpen = taskPicker?.open ?? localAddOpen;
+  const setAddOpen = taskPicker?.onOpenChange ?? setLocalAddOpen;
   const [presetModal, setPresetModal] = useState<'apply' | 'save' | null>(null);
   const [phoneView, setPhoneView] = useState<'current' | 'finished' | null>(null);
   const [failuresOnly, setFailuresOnly] = useState(false);
+  const [resultSort, setResultSort] = useState<'recent' | 'duration'>('recent');
   const [search, setSearch] = useState('');
   const [currentLimit, setCurrentLimit] = useState(PHONE_QUEUE_BATCH);
   const [resultLimit, setResultLimit] = useState(PHONE_QUEUE_BATCH);
@@ -131,10 +144,15 @@ export function QueuePanel({
     if (!showResults) return [];
     return finishedItems
       .filter((item) => (!failuresOnly || item.status === 'failed') && matchesQueueSearch(item, term))
-      .map((item) => ({ item, finishedAt: Date.parse(item.finished_at) || 0 }))
+      .map((item) => {
+        const finishedAt = Date.parse(item.finished_at);
+        const elapsedMs = resultSort === 'duration' ? queueElapsedMs(item.started_at, finishedAt) : undefined;
+        return { item, finishedAt, elapsedMs };
+      })
       .reverse()
-      .sort((left, right) => right.finishedAt - left.finishedAt);
-  }, [showResults, finishedItems, failuresOnly, term]);
+      .sort((left, right) => (right.elapsedMs ?? -1) - (left.elapsedMs ?? -1)
+        || (right.finishedAt || 0) - (left.finishedAt || 0));
+  }, [showResults, finishedItems, failuresOnly, term, resultSort]);
   const matchingCurrent = useMemo(
     () => term ? currentItems.filter((item) => matchesQueueSearch(item, term)) : currentItems,
     [currentItems, term],
@@ -183,14 +201,10 @@ export function QueuePanel({
           {counts && !showPhoneViews && <span className="console-muted">{counts}</span>}
         </div>
         <div className={isPhone ? 'console-inline-gap queue-toolbar-phone' : 'console-inline-gap'}>
-          <Button
-            label="添加任务"
-            variant="primary"
-            size="sm"
-            icon={isPhone ? undefined : <Plus size={15} />}
-            isDisabled={busy || tasks.length === 0}
-            onClick={() => setAddOpen(true)}
-          />
+          {!taskPicker?.inControls && (
+            <Button label="添加任务" variant="primary" size="sm" icon={isPhone ? undefined : <Plus size={15} />}
+              isDisabled={busy || tasks.length === 0} onClick={() => setAddOpen(true)} />
+          )}
           <Button label="应用方案" variant="secondary" size="sm" icon={isPhone ? undefined : <Layers size={15} />}
             isDisabled={busy} onClick={() => setPresetModal('apply')} />
           {onRepeat && items.length > 0 && !(isPhone && looping && onEndLoops) && (
@@ -243,10 +257,20 @@ export function QueuePanel({
             <SegmentedControlItem value="current" label={`当前任务 ${currentItems.length}`} />
             <SegmentedControlItem value="finished" label={`已结束 ${finishedCount}`} />
           </SegmentedControl>
-          {showResults && <Switch label="仅失败" value={failuresOnly} onChange={(value) => {
-            setFailuresOnly(value);
-            setResultLimit(PHONE_QUEUE_BATCH);
-          }} />}
+          {showResults && (
+            <div className="queue-result-controls">
+              <Switch label="仅失败" value={failuresOnly} onChange={(value) => {
+                setFailuresOnly(value);
+                setResultLimit(PHONE_QUEUE_BATCH);
+              }} />
+              <Selector label="结果排序" isLabelHidden size="sm" presentation="bottom-sheet"
+                renderOption={(option) => <span className="phone-selector-option-label">{option.label}</span>}
+                options={resultSortOptions} value={resultSort} onChange={(value) => {
+                  setResultSort(value === 'duration' ? 'duration' : 'recent');
+                  setResultLimit(PHONE_QUEUE_BATCH);
+                }} />
+            </div>
+          )}
         </div>
       )}
 
@@ -293,8 +317,10 @@ export function QueuePanel({
             const showLogs = onOpenLogs && item.status !== 'pending' && Boolean(item.started_at);
             const showFailureActions = isPhone && item.status === 'failed';
             const cardOrder = cardTypesFromOptions(item.options)?.join(' → ');
-            const finishedAt = showResults ? results[idx].finishedAt : 0;
-            const duration = finishedAt ? formatQueueDuration(item.started_at, finishedAt) : '';
+            const result = showResults ? results[idx] : undefined;
+            const finishedAt = result?.finishedAt ?? NaN;
+            const duration = result
+              ? formatQueueDuration(result.elapsedMs ?? queueElapsedMs(item.started_at, finishedAt)) : '';
 
             return (
               <div key={item.id} className="queue-row" data-status={item.status} data-testid={`queue-item-${item.id}`}>
@@ -317,7 +343,7 @@ export function QueuePanel({
                       {item.rounds === 0 ? ` · 第 ${item.round} 轮 · 持续循环` : (item.rounds ?? 0) > 1 ? ` · 第 ${item.round}/${item.rounds} 轮` : ''}
                     </div>
                   )}
-                  {finishedAt !== 0 && (
+                  {Number.isFinite(finishedAt) && (
                     <div className="console-muted queue-result-meta">
                       <time dateTime={item.finished_at}>{resultTimeFormat.format(finishedAt)}</time>
                       {duration && <span>耗时 {duration}</span>}
@@ -436,7 +462,8 @@ export function QueuePanel({
         </div>
       )}
       {hasMore && (
-        <Button className="queue-phone-more" label={showResults ? '查看更早结果' : '显示更多任务'}
+        <Button className="queue-phone-more"
+          label={showResults ? (resultSort === 'recent' ? '查看更早结果' : '查看更多结果') : '显示更多任务'}
           variant="secondary"
           onClick={() => {
             if (showResults) setResultLimit((limit) => limit + PHONE_QUEUE_BATCH);

@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 from maaplus import ExecutionContext, Tick, NavigationState
-from yys.navigation import Scene, create_navigator
+from yys.navigation import Scene, SceneNavigator, create_navigator
 from yys.settings import Settings
 from yys.ui import locator
 from yys.ui.live import LiveUI
@@ -65,6 +65,30 @@ def test_unknown_waits_and_manual_solo_has_no_invented_entry():
     with pytest.raises(ValueError,match='not registered'):
         nav.ensure(Scene.DARK_REALM,Tick(device,device.screenshot()))
     assert not device.actions
+
+
+def test_scene_detection_reuses_each_snapshot_and_refreshes_for_a_new_rule_or_frame():
+    device = FakeDevice([Frame('unknown'), Frame('home', evidence(('庭院灯笼', '加成')))], 'unknown')
+    seen = []
+
+    def courtyard(tick):
+        seen.append(tick.image['capture'])
+        return bool(tick.match(locator('庭院灯笼', '加成')))
+
+    nav = SceneNavigator().scene(Scene.COURTYARD, courtyard)
+    first = Tick(device, device.screenshot())
+    assert nav.detect(first) is None and nav.detect(first) is None
+    assert seen == [1]
+
+    nav.scene(Scene.EXPLORE, lambda _: True)
+    assert nav.detect(first) is Scene.EXPLORE
+    assert nav.ensure(Scene.EXPLORE, first) is NavigationState.READY
+    assert seen == [1, 1]
+
+    device.current = 'home'
+    fresh = Tick(device, device.screenshot())
+    assert nav.detect(fresh) is Scene.COURTYARD
+    assert seen == [1, 1, 2]
 
 
 @pytest.mark.parametrize(('target', 'other', 'banner', 'other_banner', 'title', 'other_title'), [

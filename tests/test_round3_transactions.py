@@ -335,7 +335,7 @@ def test_foster_scheduler_uses_persisted_at_then_immediate_after(tmp_path, monke
     assert calls[0] == ('after', 0)
 
 
-def test_foster_direct_hit_reuses_the_verified_row_after_a_missed_tap(fake_clock, tmp_path):
+def test_foster_direct_hit_reuses_the_verified_row_after_a_missed_tap(fake_clock, tmp_path, monkeypatch):
     from maaplus import script
     from yys.handlers import foster
 
@@ -360,12 +360,15 @@ def test_foster_direct_hit_reuses_the_verified_row_after_a_missed_tap(fake_clock
 
     device.click_area = click_area
     handler = foster.FosterHandler(Settings().foster, object(), foster.FosterDeadline(tmp_path))
+    signature = (b'friend-names', b'scroll-position')
+    monkeypatch.setattr(foster, 'page_signature', lambda _: signature)
 
     @script
     def scan(s):
         run = foster.FosterRun()
         choices = yield from handler.scan(s, run)
         assert choices == [foster.Candidate('太鼓67', 0, 0, 1)]
+        assert run.candidate_pages == {(0, 0): signature}
         yield from handler.select(s, run, choices[0])
 
     with App.from_runtime(device) as app:
@@ -374,6 +377,61 @@ def test_foster_direct_hit_reuses_the_verified_row_after_a_missed_tap(fake_clock
 
     # Both inputs target the second row. The default row, selected tab, and direct hit need no click.
     assert device.actions == [('first', (324, 319, 289, 16))] * 2
+
+
+@pytest.mark.parametrize('returned_page', ['retained', 'changed', 'ignored'])
+def test_foster_reuses_a_scanned_page_only_when_the_returned_tab_matches(fake_clock, tmp_path, monkeypatch, returned_page):
+    from maaplus import script
+    from yys.handlers import foster
+
+    ready = evidence(('foster_friends', '列表标题'), ('foster_friends', '列表已就绪'), ('寄养', '寄养返回'))
+    friends = ready | evidence(('foster_friends', '好友选中'))
+    card = foster.Candidate('太鼓42', 0, 1, 0)
+    selected = evidence(('foster_friends', '首行选中'), ('foster_card', card.reward))
+    frames = [
+        Frame('cross-region', ready | evidence(('foster_friends', '跨区选中')), 'foster'),
+        Frame('retained-page', friends | selected, 'foster'),
+        Frame('foster', evidence(('寄养', '寄养界面')), 'loading'),
+        Frame('loading', evidence(('foster_friends', '列表标题')), after_captures=(2, 'first-page')),
+        Frame('first-page', friends, 'target-page'),
+        Frame('target-page', friends | selected),
+    ]
+    device = FakeDevice(frames, 'cross-region', fake_clock)
+    original_click = device.click_area
+
+    def click_area(area, **kwargs):
+        switched_tab = device.current == 'cross-region' and area == foster.TAB_AREAS[0]
+        result = original_click(area, **kwargs)
+        if switched_tab:
+            device.current = 'cross-region' if returned_page == 'ignored' else 'retained-page'
+        return result
+
+    device.click_area = click_area
+    signature = (b'target-friends', b'scroll-position')
+    same_page = {'target-page', 'retained-page'} if returned_page == 'retained' else {'target-page'}
+    monkeypatch.setattr(foster, 'page_signature', lambda tick: signature if tick.image['frame'] in same_page
+                        else (b'different-friends', b'scroll-position'))
+    settings = Settings()
+    run = foster.FosterRun(tab=1, page=0, candidate_pages={(card.tab, card.page): signature})
+
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = foster.FosterHandler(settings.foster, app.navigator, foster.FosterDeadline(tmp_path))
+
+        @script
+        def select(s):
+            yield from handler.select(s, run, card)
+
+        app.task('select', select, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    names = [name for name, _ in device.actions]
+    if returned_page == 'retained':
+        assert device.actions == [('cross-region', foster.TAB_AREAS[0])]
+        assert device.current == 'retained-page'
+    else:
+        back_from = 'cross-region' if returned_page == 'ignored' else 'retained-page'
+        assert names == ['cross-region', back_from, 'foster', 'first-page']
+        assert device.current == 'target-page'
 
 
 @pytest.mark.parametrize('changes_reward', [True, False], ids=['slow-detail', 'stale-detail'])

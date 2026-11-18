@@ -92,6 +92,8 @@ class DeviceConfig:
     safe_mode: bool = False
     identity: str = ''
     last_error: str = ''
+    last_error_run_id: str = ''
+    last_error_task: str = ''
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -108,6 +110,8 @@ class DeviceConfig:
             safe_mode=bool(raw.get('safe_mode', False)),
             identity=str(raw.get('identity') or ''),
             last_error=str(raw.get('last_error') or ''),
+            last_error_run_id=str(raw.get('last_error_run_id') or ''),
+            last_error_task=str(raw.get('last_error_task') or ''),
         )
 
 

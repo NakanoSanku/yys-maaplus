@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Theme } from '@astryxdesign/core/theme';
 import { defaultThemeSlug, themes } from '../../astryx-themes.js';
@@ -72,6 +72,36 @@ it.each(['desktop', 'phone'])('edits a paused rule on %s and preserves the selec
   fireEvent.click(screen.getByRole('checkbox', { name: '周六' }));
   fireEvent.click(screen.getByRole('button', { name: '保存计划' }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ weekdays: [6], enabled: false })));
+});
+
+it('shows schedules for the current phone device and preselects it for new rules', async () => {
+  const matchMedia = window.matchMedia.bind(window);
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    ...matchMedia(media),
+    matches: media === '(max-width: 767px)' || media === '(max-width: 1023px)',
+  }));
+  const second = { ...device, id: 'd2', name: '备用机', worker: { ...device.worker, device_id: 'd2' } };
+  const firstRule: SchedulesState['rules'][number] = {
+    id: 'r1', name: '主机邮箱', device_id: 'd1', enabled: true,
+    kind: 'daily', time_hhmm: '08:00', weekdays: [0], interval_minutes: 1, run_at: '',
+    target_type: 'task', target_key: 'mail', times: 1, options: {}, auto_start: true,
+    next_run_at: '', last_run_at: '', missed_at: '', missed_reason: '', last_error: '',
+  };
+  const rules = [firstRule, { ...firstRule, id: 'r2', name: '备用机邮箱', device_id: 'd2' }];
+  render(wrap(<SchedulesView {...props} devices={[device, second]} selectedDeviceId="d2"
+    schedules={{ ...schedules, rules }} />));
+  expect(screen.getByRole('button', { name: '编辑 备用机邮箱' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '编辑 主机邮箱' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('radio', { name: '全部设备 2' }));
+  expect(screen.getByRole('button', { name: '编辑 主机邮箱' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('radio', { name: '当前设备 1' }));
+  expect(screen.queryByRole('button', { name: '编辑 主机邮箱' })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '新建计划' }));
+  const dialog = within(screen.getByTestId('schedule-dialog'));
+  expect(dialog.getByRole('combobox', { name: '执行设备' })).toHaveTextContent('备用机');
+  fireEvent.click(dialog.getByRole('button', { name: '保存计划' }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ device_id: 'd2' })));
 });
 
 it('does not erase unsaved foster choices when device progress or a fresh snapshot arrives', async () => {

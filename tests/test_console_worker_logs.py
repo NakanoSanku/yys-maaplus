@@ -360,13 +360,26 @@ def test_worker_stop_leaves_pending_and_skip_advances(tmp_path, monkeypatch):
         failure = svc.enqueue('d1', task='solo', times=5)
         svc.start_device('d1')
         assert _wait_until(lambda: svc.pool.get('d1').status_snapshot()['state'] == 'idle')
-        assert 'native recognition interrupted' in svc.list_devices()[0]['last_error']
+        first_error = svc.list_devices()[0]
+        assert 'native recognition interrupted' in first_error['last_error']
+        failed = next(row for row in svc.get_queue('d1') if row['id'] == failure['id'])
+        assert first_error['last_error_run_id'] == failed['run_id']
+        assert first_error['last_error_task'] == failed['task_name']
+
+        repeated = svc.enqueue('d1', task='solo', times=5)
+        svc.start_device('d1')
+        assert _wait_until(lambda: svc.pool.get('d1').status_snapshot()['state'] == 'idle')
+        repeated_row = next(row for row in svc.get_queue('d1') if row['id'] == repeated['id'])
+        stored = json.loads((tmp_path / '.maaplus/console/devices.json').read_text(encoding='utf-8'))['devices'][0]
+        assert stored['last_error'] == first_error['last_error']
+        assert stored['last_error_run_id'] == repeated_row['run_id'] != first_error['last_error_run_id']
 
         svc.enqueue('d1', task='spirit', times=1)
         svc.start_device('d1')
         assert _wait_until(lambda: svc.pool.get('d1').status_snapshot()['state'] == 'idle')
         device = svc.list_devices()[0]
         assert device['last_error'] == device['worker']['last_error'] == ''
+        assert device['last_error_run_id'] == device['last_error_task'] == ''
         failed = next(row for row in svc.get_queue('d1') if row['id'] == failure['id'])
         assert failed['status'] == 'failed'
         assert Path(failed['report_path']).is_file()

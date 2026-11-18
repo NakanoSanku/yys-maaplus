@@ -294,6 +294,51 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(localStorage.getItem('yys-console-logs-open')).toBe('true');
   });
 
+  it('adds a first task from the phone controls and then offers Start', async () => {
+    installViewportMock(320);
+    const pending: QueueItem = {
+      id: 'first', task: 'daily', task_name: '一键日常', times: 1, options: {}, status: 'pending', completed: 0,
+      result: null, error: '', report_path: '', created_at: '', started_at: '', finished_at: '', schedule_id: '',
+    };
+    mocks.enqueue.mockImplementation(async () => {
+      mocks.getQueue.mockResolvedValue({ items: [pending] });
+      return { item: pending };
+    });
+    render(<App />);
+    const controls = within(await screen.findByTestId('controls-bar'));
+    fireEvent.click(controls.getByRole('button', { name: '添加任务' }));
+    const picker = within(await screen.findByTestId('add-task-dialog'));
+    fireEvent.click(picker.getByRole('button', { name: /^一键日常/ }));
+    fireEvent.click(picker.getByRole('button', { name: '加入队列' }));
+    await waitFor(() => expect(controls.getByRole('button', { name: '开始' })).toBeEnabled());
+    expect(mocks.enqueue).toHaveBeenCalledExactlyOnceWith('d1', { task: 'daily', times: 1, options: {} });
+    expect(mocks.controlDevice).not.toHaveBeenCalled();
+  });
+
+  it('opens the latest matching fault run directly from the phone status card', async () => {
+    installViewportMock(320);
+    const failed: QueueItem = {
+      id: 'failed', task: 'solo', task_name: '单人御魂', times: 1, options: {}, status: 'failed', completed: 0,
+      result: null, error: '等待结算超时', report_path: '', created_at: '', started_at: '', finished_at: '', schedule_id: '',
+      run_id: 'new-failure',
+    };
+    const device = { ...makeDevice('d1', '主机'), last_error: failed.error,
+      last_error_run_id: 'old-failure', last_error_task: failed.task_name };
+    mocks.snapshot.mockResolvedValue({ tasks: SAMPLE_TASKS, devices: [device], presets: [],
+      schedules: EMPTY_SCHEDULES, queues: { d1: [] } });
+    render(<App />);
+    const current = within(await screen.findByTestId('current-task-card'));
+    act(() => mocks.connect.mock.calls.at(-1)?.[0].onEvent({
+      type: 'task_finished', device_id: device.id, device_name: device.name, item: failed,
+    }));
+    fireEvent.click(current.getByRole('button', { name: '查看故障日志' }));
+    expect(await screen.findByTestId('mobile-log-drawer')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '单人御魂日志' })).toBeInTheDocument();
+    await waitFor(() => expect(mocks.getLogs).toHaveBeenCalledWith(
+      device.id, { limit: 20000, run_id: failed.run_id }, expect.any(AbortSignal),
+    ));
+  });
+
   it('follows the system colour scheme until the user picks a theme', () => {
     const realMatch = window.matchMedia;
     Object.defineProperty(window, 'matchMedia', {
@@ -316,6 +361,22 @@ describe('Mobile layout and LAN pairing flows', () => {
 
     act(() => setViewportAndNotify(1200));
     expect(screen.getByTestId('bp-probe')).toHaveTextContent('desktop|false|false|true');
+  });
+
+  it('opens the last settings category directly on a phone', async () => {
+    installViewportMock(320);
+    render(<App />);
+    const nav = within(await screen.findByTestId('mobile-bottom-nav'));
+    fireEvent.click(nav.getByRole('button', { name: '设置' }));
+    const trigger = await screen.findByRole('combobox', { name: '设置分类' });
+    expect(trigger).toHaveTextContent('设备');
+    fireEvent.click(trigger);
+    const categories = within(await screen.findByRole('listbox', { name: '设置分类' }));
+    expect(categories.getByRole('option', { name: '消息推送' })).toBeInTheDocument();
+    expect(categories.getByRole('option', { name: '手机访问' })).toBeInTheDocument();
+    fireEvent.click(categories.getByRole('option', { name: '关于' }));
+    expect(await screen.findByTestId('settings-about-card')).toBeInTheDocument();
+    expect(trigger).toHaveTextContent('关于');
   });
 
   it('describes each mobile device status before selecting a different device', async () => {
@@ -507,7 +568,7 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(await screen.findByTestId('home-device-workspace')).toBeInTheDocument();
   });
 
-  it('hides LAN settings tab and blocks admin controls for paired remote sessions', async () => {
+  it('limits settings categories and admin controls for paired remote sessions', async () => {
     installViewportMock(360);
     mocks.getAuthStatus.mockResolvedValue({
       lan: true,
@@ -528,13 +589,15 @@ describe('Mobile layout and LAN pairing flows', () => {
     // The safe-trial switch (and its "请在电脑上操作" note) is no longer on the home page.
     expect(screen.queryByText(/安全试运行开关限制/)).not.toBeInTheDocument();
 
-    // Settings hides "手机访问" tab and shows read-only admin notices
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     expect(await screen.findByTestId('settings-view')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '手机访问' })).not.toBeInTheDocument();
     expect(screen.getByText(/设备管理仅限电脑端操作/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '配置' }));
+    fireEvent.click(screen.getByRole('combobox', { name: '设置分类' }));
+    const categories = within(await screen.findByRole('listbox', { name: '设置分类' }));
+    expect(categories.queryByRole('option', { name: '手机访问' })).not.toBeInTheDocument();
+    expect(categories.queryByRole('option', { name: '消息推送' })).not.toBeInTheDocument();
+    fireEvent.click(categories.getByRole('option', { name: '配置' }));
     expect(await screen.findByText(/运行参数配置为只读/)).toBeInTheDocument();
     expect(await screen.findByRole('combobox', { name: '选卡策略' })).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(screen.getByRole('button', { name: '连接与保护' }));

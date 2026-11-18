@@ -65,7 +65,7 @@ export const DEFAULT_CONTEXTUAL_TIPS: ReadonlyArray<ContextualTipDefinition> = [
   {
     id: 'start_button',
     title: '运行控制',
-    body: '右侧主按钮会随当前状态在「开始 / 暂停 / 继续」之间切换，展开更多可跳过当前任务。',
+    body: '任务入队后点「开始」。运行中可暂停和继续，也可从更多操作跳过当前任务。',
   },
   {
     id: 'safe_mode',

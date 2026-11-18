@@ -2,7 +2,7 @@
 from yys.ui.screens.courtyard.skin_promotion import SkinPromotionUI
 from yys.ui.screens.spirit.spirit_challenge import SpiritChallengeUI
 from enum import Enum
-from maaplus import GraphNavigator, NavigationState
+from maaplus import GraphNavigator, NavigationState, Tick
 from .logic import scene_observed
 from .ui import GROUPS, any_hit, click, click_any, locator
 from .ui.screens.courtyard.skin_promotion import close_skin_promotion
@@ -125,8 +125,19 @@ def navigate_six_paths(tick, navigator, target):
 
 
 class SceneNavigator(GraphNavigator[Scene]):
+    _last_scan: tuple[Tick, Scene | None] | None = None
+
+    def scene(self, scene, marker):
+        self._last_scan = None
+        return super().scene(scene, marker)
+
     def detect(self, tick):
+        # The guards, router and handler can all ask about the same fixed screenshot.
+        last_scan = self._last_scan
+        if last_scan is not None and last_scan[0] is tick:
+            return last_scan[1]
         scene = super().detect(tick)
+        self._last_scan = (tick, scene)
         if scene is not None and scene is not tick.state.get('last_observed_scene'):
             tick.state['last_observed_scene'] = scene
             scene_observed(tick, scene.value)

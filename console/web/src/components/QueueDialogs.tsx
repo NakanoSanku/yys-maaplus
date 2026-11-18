@@ -102,36 +102,29 @@ export function QueueDialogs({
     }
   }, [presetModal]);
 
+  const query = search.trim().toLowerCase();
+  const searchAllGroups = isPhone && query !== '';
+  const visibleGroup = searchAllGroups ? 'all' : groupFilter;
   const groupedTasks = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const filtered = tasks.filter((task) => {
-      if (groupFilter !== 'all' && classifyTaskGroup(task) !== groupFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        task.name.toLowerCase().includes(q) ||
-        task.key.toLowerCase().includes(q) ||
-        task.start_hint.toLowerCase().includes(q) ||
-        task.scene.toLowerCase().includes(q)
-      );
-    });
-
     const buckets: Record<TaskGroupKey, TaskCatalogEntry[]> = {
       routine: [],
       battle: [],
       activity: [],
       other: [],
     };
-    for (const task of filtered) {
-      buckets[classifyTaskGroup(task)].push(task);
+    for (const task of tasks) {
+      const group = classifyTaskGroup(task);
+      if (visibleGroup !== 'all' && group !== visibleGroup) continue;
+      if (query && ![task.name, task.key, task.start_hint, task.scene, ...(task.card_types ?? [])]
+        .some((label) => label.toLowerCase().includes(query))) continue;
+      buckets[group].push(task);
     }
     return TASK_GROUP_ORDER.map((groupKey) => ({
       groupKey,
       label: TASK_GROUP_LABELS[groupKey],
       items: buckets[groupKey].sort((a, b) => Number(b.enabled_by_default) - Number(a.enabled_by_default)),
     })).filter((section) => section.items.length > 0);
-  }, [tasks, search, groupFilter]);
+  }, [tasks, query, visibleGroup]);
 
   const visibleTasks = groupedTasks.flatMap((section) => section.items);
   const selectedTask = visibleTasks.find((task) => task.key === selectedKey)
@@ -278,7 +271,7 @@ export function QueueDialogs({
                 <div className="task-picker-controls">
                   <TextInput
                     label="搜索任务"
-                    placeholder="输入任务名或场景关键词…"
+                    placeholder="任务名 / 场景 / 卡种"
                     size={isPhone ? 'lg' : undefined}
                     enterKeyHint="search"
                     controlClassName={isPhone ? 'task-picker-phone-search' : undefined}
@@ -286,18 +279,18 @@ export function QueueDialogs({
                     value={search}
                     onChange={setSearch}
                   />
-                  <SegmentedControl
-                    label="任务分组"
-                    value={groupFilter}
-                    size="sm"
-                    onChange={(val) => setGroupFilter(val as 'all' | TaskGroupKey)}
-                  >
-                    <SegmentedControlItem value="all" label="全部" />
-                    <SegmentedControlItem value="routine" label="日常" />
-                    <SegmentedControlItem value="battle" label="战斗" />
-                    <SegmentedControlItem value="activity" label="活动" />
-                    <SegmentedControlItem value="other" label="其他" />
-                  </SegmentedControl>
+                  {searchAllGroups ? (
+                    <span role="status" className="console-muted">全部分类 · {visibleTasks.length} 项任务</span>
+                  ) : (
+                    <SegmentedControl label="任务分组" value={groupFilter} size="sm"
+                      onChange={(val) => setGroupFilter(val as 'all' | TaskGroupKey)}>
+                      <SegmentedControlItem value="all" label="全部" />
+                      <SegmentedControlItem value="routine" label="日常" />
+                      <SegmentedControlItem value="battle" label="战斗" />
+                      <SegmentedControlItem value="activity" label="活动" />
+                      <SegmentedControlItem value="other" label="其他" />
+                    </SegmentedControl>
+                  )}
                 </div>
 
                 <div className="task-picker-groups" data-testid="task-picker-groups">

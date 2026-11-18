@@ -10,9 +10,9 @@ from yys.handlers.common import Status
 from .fakes import FakeDevice, Frame, evidence, live, page_label
 
 
-def run_task(key, frames, clock, *, settings=None, initial=None, status=Status.COMPLETED):
+def run_task(key, frames, clock, *, settings=None, initial=None, status=Status.COMPLETED, times=1):
     settings = settings or Settings()
-    config = replace(getattr(settings, key), times=1, prepare_stable_ms=0)
+    config = replace(getattr(settings, key), times=times, prepare_stable_ms=0)
     settings = replace(settings, **{key: config})
     device = FakeDevice(frames, initial or frames[0].name, clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
@@ -74,6 +74,33 @@ def test_secret_first_clear_victory_screen_then_page_counts_once(fake_clock):
     device, handler = run_task('secret', frames, fake_clock)
     assert handler.completed == 1
     assert handler.result.details['attacks'] == 1
+
+
+def test_dungeon_waits_for_a_stable_return_before_counting_the_next_battle(fake_clock):
+    page = evidence(('秘闻副本', '秘闻挑战'), ('秘闻副本', '秘闻上锁'))
+    battle = evidence(('副本组队', '检测在战斗场景'))
+    reward = evidence(('结算', 'settlements/竞速结算'))
+    frames = [
+        Frame('first-page', page, 'first-battle'),
+        Frame('first-battle', battle, after_captures=(2, 'first-reward')),
+        Frame('first-reward', reward, 'transient-page'),
+        Frame('transient-page', page, after_captures=(1, 'reappeared-reward')),
+        Frame('reappeared-reward', reward, 'second-page'),
+        Frame('second-page', page, 'second-battle'),
+        Frame('second-battle', battle, after_captures=(2, 'second-reward')),
+        Frame('second-reward', reward, 'return'),
+        Frame('return', {**page, **evidence(('秘闻副本', '秘闻界面关闭'))}, 'selection'),
+        Frame('selection', evidence(('秘闻副本', '进入秘闻'), ('秘闻副本', '返回二')), 'explore'),
+        explore(),
+    ]
+    device, handler = run_task('secret', frames, fake_clock, times=2)
+
+    assert handler.completed == 2
+    assert handler.result.details['attacks'] == handler.result.details['challenge_clicks'] == 2
+    assert [name for name, _ in device.actions][:5] == [
+        'first-page', 'first-reward', 'reappeared-reward', 'second-page', 'second-reward',
+    ]
+    assert device.current == 'explore'
 
 
 @pytest.mark.parametrize('role,size', [('leader', 2), ('leader', 3), ('member', 2), ('member', 3)])

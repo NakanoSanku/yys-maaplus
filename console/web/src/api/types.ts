@@ -86,6 +86,8 @@ export interface Device {
   safe_mode: boolean;
   identity: string;
   last_error: string;
+  last_error_run_id?: string;
+  last_error_task?: string;
   worker: WorkerSnapshot;
   queue_length: number;
   pending_count: number;

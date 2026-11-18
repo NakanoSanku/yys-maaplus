@@ -19,6 +19,7 @@ export interface ControlsBarProps {
   busy?: boolean;
   isPhone?: boolean;
   canAdmin?: boolean;
+  onAddTask?: () => void;
   onStart: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -68,14 +69,14 @@ function getPrimaryAction(
 
 export interface CurrentTaskProgressProps {
   snapshot: WorkerSnapshot;
-  deviceError?: string;
+  errorText?: string;
   nextItem?: QueueItem | null;
+  onOpenErrorLogs?: () => void;
 }
 
-export function CurrentTaskProgress({ snapshot, deviceError = '', nextItem }: CurrentTaskProgressProps) {
+export function CurrentTaskProgress({ snapshot, errorText = snapshot.last_error, nextItem, onOpenErrorLogs }: CurrentTaskProgressProps) {
   const currentItem = snapshot.current_item;
   const target = currentItem?.progress_target;
-  const errorText = snapshot.last_error || deviceError || '';
 
   return (
     <>
@@ -109,6 +110,8 @@ export function CurrentTaskProgress({ snapshot, deviceError = '', nextItem }: Cu
             collapsible={false}
             title="最近记录的故障"
             description={formatActionableError(errorText)}
+            endContent={onOpenErrorLogs && <Button label="查看故障日志" variant="secondary" size="sm"
+              className="touch-target-btn" onClick={onOpenErrorLogs} />}
           />
         </div>
       )}
@@ -123,6 +126,7 @@ export function ControlsBar({
   deviceSelector,
   busy = false,
   isPhone = false,
+  onAddTask,
   onStart,
   onPause,
   onResume,
@@ -137,11 +141,17 @@ export function ControlsBar({
   const canSkip = !busy && (state === 'running' || state === 'paused');
 
   const noPending = nextItem === null || (nextItem === undefined && device.pending_count === 0);
-  const primary = getPrimaryAction(state, busy || (isIdle && (noPending || !device.enabled)), { onStart, onPause, onResume });
+  const primary = onAddTask
+    ? { label: '添加任务', icon: undefined, disabled: busy, onClick: onAddTask }
+    : getPrimaryAction(state, busy || (isIdle && (noPending || !device.enabled)), { onStart, onPause, onResume });
   const currentItem = snapshot.current_item;
   const currentTask = currentItem?.task_name ?? '';
   const target = currentItem?.progress_target;
-  const hasError = Boolean(snapshot.last_error || device.last_error);
+  const hasRecordedRun = Boolean(device.last_error && device.last_error_run_id && (state !== 'error' || !snapshot.last_error));
+  const errorText = hasRecordedRun ? device.last_error : snapshot.last_error || device.last_error;
+  const openErrorLogs = errorText && onOpenLogs ? () => onOpenLogs(
+    hasRecordedRun ? device.last_error_task || '' : '', true, hasRecordedRun ? device.last_error_run_id : undefined,
+  ) : undefined;
 
   const statusBadges = (
     <>
@@ -153,7 +163,8 @@ export function ControlsBar({
       )}
     </>
   );
-  const progress = <CurrentTaskProgress snapshot={snapshot} deviceError={device.last_error} nextItem={nextItem} />;
+  const progress = <CurrentTaskProgress snapshot={snapshot} errorText={errorText} nextItem={nextItem}
+    onOpenErrorLogs={isPhone ? openErrorLogs : undefined} />;
   const actions = (
     <div className={isPhone ? 'controls-action-row is-phone' : 'controls-action-row'}>
       <Button
@@ -170,13 +181,13 @@ export function ControlsBar({
         <Button label="停止" variant="secondary" size="md" icon={<Square size={15} />}
           isDisabled={!canStop} onClick={onStop} />
       )}
-      {!isPhone && onOpenLogs && (currentTask || hasError) && (
+      {!isPhone && onOpenLogs && (currentTask || openErrorLogs) && (
         <Button
           label={currentTask ? '任务日志' : '查看异常'}
           variant="ghost"
           size="md"
           icon={<ListFilter size={16} />}
-          onClick={() => onOpenLogs(currentTask, !currentTask, snapshot.current_item?.run_id)}
+          onClick={currentTask ? () => onOpenLogs(currentTask, false, currentItem?.run_id) : openErrorLogs}
         />
       )}
       <MoreMenu
@@ -185,9 +196,9 @@ export function ControlsBar({
         size="md"
         className={isPhone ? 'touch-target-btn' : undefined}
         items={[
-          ...(isPhone && onOpenLogs && (currentTask || hasError) ? [{
-            label: currentTask ? '任务日志' : '查看异常',
-            onClick: () => onOpenLogs(currentTask, !currentTask, snapshot.current_item?.run_id),
+          ...(isPhone && onOpenLogs && currentTask ? [{
+            label: '任务日志',
+            onClick: () => onOpenLogs(currentTask, false, currentItem?.run_id),
           }] : []),
           ...(isPhone ? [{
             label: '停止任务',

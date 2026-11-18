@@ -487,6 +487,7 @@ class ExplorationHandler:
         if 'network_resumed_from' in tick.state:
             run.suspended_seconds_at_preset = None
             run.progress.formation_since = run.progress.formation_last_seen = None
+            run.stable_since = None
         resumed(run, tick)
         if tick.state.pop('recovered_to_home', False):
             if run.phase not in (Phase.PRESET, Phase.LOCK, Phase.SEARCH, Phase.ENTER):
@@ -549,6 +550,7 @@ class ExplorationHandler:
         if lock_team_step(tick, '探索', ('阵容未上锁',), ('探索阵容上锁',)):
             return CONTINUE
         run.enter(Phase.SEARCH, tick)
+        run.stable_since = run.since  # This frame already confirmed the locked map.
         return CONTINUE
 
     def _fodder(self, tick, run):
@@ -632,6 +634,7 @@ class ExplorationHandler:
     def _exit(self, tick, run):
         if exit_step(tick, self.navigator) is NavigationState.READY:
             run.enter(Phase.LIST_CHEST, tick)
+            run.stable_since = run.since
         return CONTINUE
 
     def _list_chest(self, tick, run):

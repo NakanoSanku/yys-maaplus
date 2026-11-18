@@ -414,12 +414,15 @@ class ConsoleService:
                 raise
             device = self._devices.get(device_id)
             device_name = device.name if device else device_id
-            if device and item.status in ('done', 'failed') and device.last_error != item.error:
-                device.last_error = item.error
-                try:
-                    self._save_devices_locked()
-                except OSError:
-                    logger.warning('无法保存设备最近任务状态', exc_info=True)
+            if device and item.status in ('done', 'failed'):
+                run_id = item.run_id if item.status == 'failed' and item.error else ''
+                recent_error = (item.error, run_id, item.task_name if run_id else '')
+                if recent_error != (device.last_error, device.last_error_run_id, device.last_error_task):
+                    device.last_error, device.last_error_run_id, device.last_error_task = recent_error
+                    try:
+                        self._save_devices_locked()
+                    except OSError:
+                        logger.warning('无法保存设备最近任务状态', exc_info=True)
             self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         if plan_note:
             self.log_store.append(device_id, level=plan_note[0], logger_name='yys.console', kind='step',

@@ -143,6 +143,7 @@ export function HomeView({
   const [autoRefreshScreen, setAutoRefreshScreen] = useState(false);
   const [phonePreviewOpen, setPhonePreviewOpen] = useState(false);
   const [fullscreenShotOpen, setFullscreenShotOpen] = useState(false);
+  const [taskPickerDeviceId, setTaskPickerDeviceId] = useState<string | null>(null);
   const logsRef = useRef<HTMLDivElement>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef(false);
@@ -150,6 +151,8 @@ export function HomeView({
 
   const activeDeviceId = selectedDevice?.id ?? devices[0]?.id ?? '';
   const previewVisible = !isPhone || phonePreviewOpen || fullscreenShotOpen;
+
+  useEffect(() => setTaskPickerDeviceId(null), [activeDeviceId]);
 
   useEffect(() => {
     if (!autoRefreshScreen || !activeDeviceId || !previewVisible) return;
@@ -225,6 +228,9 @@ export function HomeView({
   const queue = queuesByDevice[activeDevice.id] ?? [];
   const logs = logHistory?.archive ?? logsByDevice[activeDevice.id] ?? [];
   const nextItem = queue.find((entry) => entry.status === 'pending') ?? null;
+  const addTaskInControls = isPhone && snapshot.state === 'idle' && activeDevice.enabled
+    && !snapshot.current_item && !nextItem && activeDevice.pending_count === 0 && tasks.length > 0;
+  const changeTaskPickerOpen = (open: boolean) => setTaskPickerDeviceId(open ? activeDevice.id : null);
   const openLogs = (task: string, problemsOnly: boolean, runId?: string) => {
     onLogsOpenChange(true, { task, problemsOnly, runId });
   };
@@ -319,6 +325,7 @@ export function HomeView({
       busy={isBusy}
       isPhone={isPhone}
       canAdmin={canAdmin}
+      onAddTask={addTaskInControls ? () => changeTaskPickerOpen(true) : undefined}
       onStart={() => void onDeviceControl(activeDevice.id, 'start')}
       onPause={() => void onDeviceControl(activeDevice.id, 'pause')}
       onResume={() => void onDeviceControl(activeDevice.id, 'resume')}
@@ -339,6 +346,7 @@ export function HomeView({
       presets={presets}
       busy={isBusy}
       isPhone={isPhone}
+      taskPicker={{ open: taskPickerDeviceId === activeDevice.id, onOpenChange: changeTaskPickerOpen, inControls: addTaskInControls }}
       onEnqueue={(task, times, options) => onEnqueue(activeDevice.id, task, times, options)}
       onReorder={(orderedIds) => onReorderQueue(activeDevice.id, orderedIds)}
       onPrioritize={onPrioritizeQueueItem ? (itemId) => onPrioritizeQueueItem(activeDevice.id, itemId) : undefined}

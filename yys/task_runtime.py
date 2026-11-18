@@ -1,6 +1,6 @@
 """Compact task tracing and recognition on the current frame."""
 from collections import OrderedDict
-from dataclasses import replace
+from dataclasses import asdict, replace
 from hashlib import sha256
 from json import dumps
 from time import perf_counter
@@ -13,7 +13,7 @@ from maaplus.locator import locator_name, recognition_type
 from .recognition import SINGLE_COLOR_SAMPLE_SIZE, match_fixed_multi_color
 
 
-_TEMPLATE_CACHE_LIMIT = 128
+_RECOGNITION_CACHE_LIMIT = 128
 
 
 def _fixed_recognition_region(locator, image):
@@ -42,11 +42,14 @@ def _fixed_recognition_region(locator, image):
     return x, y, width, height, padding
 
 
-def _template_snapshot(locator, image, region, name):
+def _recognition_snapshot(locator, image, region, name):
     if type(locator) is JTemplateMatch:
         templates = tuple(locator.template) if isinstance(locator.template, list) else locator.template
         thresholds = tuple(locator.threshold) if isinstance(locator.threshold, list) else locator.threshold
         config = templates, thresholds, locator.order_by, locator.index, locator.method, locator.green_mask
+    elif type(locator) is JOCR:
+        # The text filters, replacements, and model are part of the observation.
+        config = dumps(asdict(locator))
     elif type(locator) is JCustomRecognition and locator.custom_recognition == 'LegacyColorTemplate':
         config = locator.custom_recognition, dumps(locator.custom_recognition_param)
     else:
@@ -94,14 +97,14 @@ def _absolute_recognition_detail(detail, x, y):
 
 
 class TaskRuntime(Runtime):
-    __slots__ = ('_recognizer', '_template_matches')
+    __slots__ = ('_recognizer', '_recognition_matches')
 
     def __init__(self, *, tasker, controller, resource, debug, trace, interaction=None):
         super().__init__(tasker=tasker, controller=controller, resource=resource,
                          debug=debug, trace=trace, interaction=interaction)
         # Borrow the bound tasker for recognition. Input and resource ownership stay here.
         self._recognizer = Runtime(tasker=tasker, controller=controller, resource=resource)
-        self._template_matches = OrderedDict()
+        self._recognition_matches = OrderedDict()
 
     def _native_detail(self, locator, image, region):
         if region is not None:
@@ -122,9 +125,9 @@ class TaskRuntime(Runtime):
         name = locator_name(locator)
         detail = match_fixed_multi_color(image, locator, name)
         region = _fixed_recognition_region(locator, image) if name is not None and detail is None else None
-        snapshot = _template_snapshot(locator, image, region, name) if region is not None else None
+        snapshot = _recognition_snapshot(locator, image, region, name) if region is not None else None
         if snapshot is not None:
-            remembered = self._template_matches.pop(id(locator), None)
+            remembered = self._recognition_matches.pop(id(locator), None)
             if remembered is not None and remembered[0] == snapshot:
                 detail = remembered[1]
         if detail is None:
@@ -134,9 +137,9 @@ class TaskRuntime(Runtime):
             label = name if name is not None else getattr(locator, 'custom_recognition', recognition_type(locator).name)
         match.debug_path = self.debug._match(image, locator, match, label)
         if snapshot is not None and not match.detail.raw_image.size and not match.detail.draw_images:
-            self._template_matches[id(locator)] = (snapshot, match.detail)
-            if len(self._template_matches) > _TEMPLATE_CACHE_LIMIT:
-                self._template_matches.popitem(last=False)
+            self._recognition_matches[id(locator)] = (snapshot, match.detail)
+            if len(self._recognition_matches) > _RECOGNITION_CACHE_LIMIT:
+                self._recognition_matches.popitem(last=False)
         self._trace('recognition', name=name, hit=match.hit, box=match.box,
                     debug_path=match.debug_path, image_sha256=self.debug.image_digest(image),
                     elapsed_ms=round((perf_counter() - started) * 1000, 3))

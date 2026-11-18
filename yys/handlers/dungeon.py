@@ -45,7 +45,7 @@ class BattleResult:
 
 
 def fight(s, settings, *, page, start, success, max_misses=6,
-          hook=None, intermediate=('胜利结算',), member=False):
+          hook=None, intermediate=('胜利结算',), member=False, confirm_return=False):
     phase = Phase.START
     result = BattleResult()
     started = now(s.tick)
@@ -53,11 +53,13 @@ def fight(s, settings, *, page, start, success, max_misses=6,
     prepare = StableButton()
     automatic = StableButton()
     victory_seen = False
+    return_page_seen = False
     while True:
         s.tick.state['battle_phase'] = phase.name
         paused_at = s.tick.state.pop('network_resumed_from', None)
         if paused_at is not None:
             started += max(0, now(s.tick) - max(started, paused_at))
+            return_page_seen = False
         limit = settings.wait_timeout_ms if phase is Phase.RESULT else settings.battle_timeout_ms
         if now(s.tick) - started > limit:
             raise TimeoutError(f'Battle {phase.name} timed out')
@@ -66,6 +68,7 @@ def fight(s, settings, *, page, start, success, max_misses=6,
         if outcome is Outcome.INTERMEDIATE and phase is not Phase.RESULT:
             victory_seen = True
         if outcome is not Outcome.NONE:
+            return_page_seen = False
             if outcome in (Outcome.SUCCESS, Outcome.FAILURE) and phase is not Phase.RESULT:
                 result.entered = True
                 result.outcome = outcome
@@ -77,15 +80,18 @@ def fight(s, settings, *, page, start, success, max_misses=6,
         if hook and result.outcome is not Outcome.FAILURE:
             action = yield from hook(s, phase)
             if action is Hook.HANDLED:
+                return_page_seen = False
                 continue
             if action is Hook.STOP:
                 result.reason = 'gameplay stop condition'
                 return result
         on_page = page(s.tick)
         if phase is Phase.RESULT:
-            if on_page:
+            # A return frame can flash before the same settlement reappears.
+            if on_page and (not confirm_return or result.outcome is not Outcome.SUCCESS or return_page_seen):
                 s.tick.state.pop('battle_ended_offline', None)
                 return result
+            return_page_seen = bool(on_page)
             yield CONTINUE
             continue
         if on_page and s.tick.state.pop('battle_ended_offline', False) and (result.entered or last_click is not None):
@@ -116,7 +122,14 @@ def fight(s, settings, *, page, start, success, max_misses=6,
                 # challenge page with no 竞速结算/达摩奖励. The win was observed, so count it.
                 result.entered = True
                 result.outcome = Outcome.SUCCESS
-                return result
+                if not confirm_return:
+                    return result
+                phase = Phase.RESULT
+                s.tick.state['battle_phase'] = phase.name
+                started = now(s.tick)
+                return_page_seen = True
+                yield CONTINUE
+                continue
             raise RuntimeError('Battle returned without a recognized settlement')
         if last_click is not None and now(s.tick) - last_click < 3000:
             yield CONTINUE
@@ -222,7 +235,7 @@ class DungeonHandler(CountedHandler):
         result = yield from fight(
             s, config, page=self.challenge_page, start=self.engage,
             success=spec.success, hook=hook.run,
-            max_misses=self.max_misses)
+            max_misses=self.max_misses, confirm_return=True)
         run.attacks += int(result.entered)
         run.clicks += result.attempts
         if result.outcome is not Outcome.SUCCESS:
@@ -230,7 +243,6 @@ class DungeonHandler(CountedHandler):
             run.reason = hook.stop_reason or result.reason or f'{spec.name}出现失败结算'
             return self.cleanup
         run.completed += 1
-        yield from s.sleep(800)
         return self.battle
 
     def cleanup(self, s, run):

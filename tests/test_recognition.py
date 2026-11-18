@@ -57,6 +57,22 @@ def test_multicolor_scans_in_row_order_after_clipping_the_region():
     assert multi_color(image, roi, params) == (3, 4, 7, 4)
 
 
+def test_multicolor_keeps_inclusive_bounds_at_byte_extremes():
+    image = np.array([[(11, 20, 250), (5, 20, 244), (0, 25, 255), (10, 15, 245)]], dtype=np.uint8)
+    params = {'first': '#fa1405', 'points': [], 'tolerance': 5}
+    roi = (0, 0, 0, 0)
+
+    assert multi_color(image, roi, params) == (2, 0, 2, 1)
+
+    wide = image.astype(np.int16)
+    wide[0, 0] = (-1, 20, 250)
+    wide[0, 1] = (5, 20, 256)
+    assert multi_color(wide, roi, params) == (2, 0, 2, 1)
+
+    image[0, 2, 1] = 26
+    assert multi_color(image, roi, params) == (3, 0, 1, 1)
+
+
 def test_color_template_grid_ratio_and_single_first_color_search():
     template=np.full((12,12,3),[1,100,230],dtype=np.int16)
     image=np.zeros((30,30,3),dtype=np.uint8)
@@ -287,8 +303,9 @@ def test_compact_color_template_preserves_the_first_color_window_outside_the_sea
     ('barrier_cards', 'inventory-first.png', 'barrier_cards', '首项时长'),
     ('foster', 'remaining-time.png', 'foster_countdown', 'foster_time'),
 ])
-def test_compact_ocr_keeps_text_and_boxes_in_full_screen_coordinates(
+def test_compact_ocr_keeps_text_and_boxes_and_reuses_unchanged_regions(
         native_runtime, tmp_path, monkeypatch, folder, filename, group, key):
+    from dataclasses import replace
     from yys.failure_images import FailureFrames
     from yys.narration import TaskTraceSession
     from yys.task_runtime import TaskRuntime
@@ -299,7 +316,12 @@ def test_compact_ocr_keeps_text_and_boxes_in_full_screen_coordinates(
     with Image.open(photos / filename) as photo:
         canvas.paste(photo, tuple(record['crop'][:2]))
     image = np.asarray(canvas)[..., ::-1].copy()
-    marker = locator(group, key)
+    source = locator(group, key)
+
+    class Text(UI):
+        marker = replace(source, expected=list(source.expected))
+
+    marker = Text.marker
     reference = native_runtime.match(marker, image)
     assert reference.hit
 
@@ -307,11 +329,13 @@ def test_compact_ocr_keeps_text_and_boxes_in_full_screen_coordinates(
         compact = TaskRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
                               resource=native_runtime.resource, debug=FailureFrames(trace), trace=trace)
         recognize = compact._recognizer.match
-        _, _, width, height = marker.roi
+        x, y, width, height = marker.roi
+        calls = []
 
         def recognize_crop(local_marker, pixels):
             assert local_marker.roi == (0, 0, width, height)
             assert pixels.shape == (height, width, 3)
+            calls.append(local_marker)
             return recognize(local_marker, pixels)
 
         monkeypatch.setattr(compact, '_recognizer', SimpleNamespace(match=recognize_crop))
@@ -321,6 +345,22 @@ def test_compact_ocr_keeps_text_and_boxes_in_full_screen_coordinates(
         assert result.detail.raw_detail == reference.detail.raw_detail
         assert result.detail.all_results == reference.detail.all_results
         assert result.detail.filtered_results == reference.detail.filtered_results
+        elsewhere = image.copy()
+        elsewhere[0, 0, 0] ^= 255
+        assert compact.match(marker, elsewhere).detail is result.detail
+        assert len(calls) == 1
+
+        blank = image.copy()
+        blank[y:y + height, x:x + width] = 0
+        miss = compact.match(marker, blank)
+        assert not miss.hit
+        assert compact.match(marker, blank.copy()).detail is miss.detail
+        assert len(calls) == 2
+
+        assert compact.match(marker, image).hit
+        marker.expected[:] = ['^__no_matching_text__$']
+        assert not compact.match(marker, image).hit
+        assert len(calls) == 4
         assert result.detail.best_result == reference.detail.best_result
 
 

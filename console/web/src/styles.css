@@ -492,15 +492,38 @@ body,
   margin-block-end: 12px;
 }
 
-.queue-phone-views [role='radiogroup'] {
+.queue-phone-views [role='radiogroup'],
+.schedule-phone-scope [role='radiogroup'] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 100%;
 }
 
-.queue-phone-views [role='radio'] {
+.queue-phone-views [role='radio'],
+.schedule-phone-scope [role='radio'] {
   min-width: 0;
   min-height: 44px;
+}
+
+.queue-result-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.queue-result-controls [role='combobox'] {
+  min-height: 44px;
+}
+
+.phone-selector-option-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+[role='listbox']:has(.settings-category-option) {
+  max-height: min(420px, 75dvh);
 }
 
 .queue-list-phone .queue-row {
@@ -1308,6 +1331,10 @@ body,
 .schedule-phone-create,
 .schedule-phone-foster-body > button {
   min-height: 44px;
+}
+
+.schedule-phone-scope {
+  margin-block: 4px 8px;
 }
 
 .schedule-phone-list {

@@ -116,6 +116,7 @@ class FosterRun(HandlerRun):
     chosen: Candidate | None = None
     tab: int | None = None
     page: int = 0
+    candidate_pages: dict[tuple[int, int], tuple[bytes, bytes]] = field(default_factory=dict)
     scanned_rows: int = 0
     scan_ms: dict[str, float] = field(default_factory=dict)
 
@@ -224,8 +225,8 @@ class FosterHandler(Handler):
             yield from navigate(s, self.navigator, Scene.FOSTER_FRIEND, timeout=10_000)
         raise TimeoutError('Foster confirmation did not open after three slot taps')
 
-    def tab(self, s, tab):
-        for _ in range(2):
+    def tab(self, s, tab, *, attempts=2):
+        for _ in range(attempts):
             if not (yield from wait_for(s, ready_list, 4_000)):
                 break
             if active_tab(s.tick, tab):
@@ -325,6 +326,8 @@ class FosterHandler(Handler):
                         candidates.append(card)
                         if direct(card, self.settings.strategy):
                             return [card]
+                        if (tab, page) not in run.candidate_pages:
+                            run.candidate_pages[tab, page] = page_signature(s.tick)
                 if end or page + 1 == self.settings.max_pages:
                     break
                 with run.measure('page'):
@@ -334,12 +337,23 @@ class FosterHandler(Handler):
 
     def select(self, s, run, card):
         if (run.tab, run.page) != (card.tab, card.page):
-            yield from navigate(s, self.navigator, Scene.FOSTER)
-            yield from navigate(s, self.navigator, Scene.FOSTER_LIST)
-            yield from self.tab(s, card.tab)
-            for _ in range(card.page):
-                if not (yield from self.next_page(s, card.tab)):
-                    raise RuntimeError('寄养好友列表在到达目标前结束')
+            reused_page = False
+            scanned_page = run.candidate_pages.get((card.tab, card.page))
+            if run.tab != card.tab and scanned_page is not None and ready_list(s.tick):
+                # A tab may remember its scroll position. Check the observed list before selecting a row.
+                try:
+                    yield from self.tab(s, card.tab, attempts=1)
+                except TimeoutError:
+                    pass
+                else:
+                    reused_page = page_signature(s.tick) == scanned_page
+            if not reused_page:
+                yield from navigate(s, self.navigator, Scene.FOSTER)
+                yield from navigate(s, self.navigator, Scene.FOSTER_LIST)
+                yield from self.tab(s, card.tab)
+                for _ in range(card.page):
+                    if not (yield from self.next_page(s, card.tab)):
+                        raise RuntimeError('寄养好友列表在到达目标前结束')
         if (yield from self.row(s, card.tab, card.slot)) != card.reward:
             raise RuntimeError('Selected friend reward changed; placement refused')
 

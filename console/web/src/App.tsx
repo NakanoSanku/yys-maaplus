@@ -447,8 +447,10 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
           case 'task_finished':
             if (event.item.status === 'done' || event.item.status === 'failed') {
+              const item = event.item;
+              const runId = item.status === 'failed' && item.error ? item.run_id || '' : '';
               setDevices((prev) => prev.map((device) => device.id === event.device_id
-                ? { ...device, last_error: event.item.error }
+                ? { ...device, last_error: item.error, last_error_run_id: runId, last_error_task: runId ? item.task_name : '' }
                 : device));
             }
             if (event.item.status === 'done') {
@@ -1002,6 +1004,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                     <LazySchedulesView
                       embedded
                       devices={devices}
+                      selectedDeviceId={selectedDevice?.id}
                       tasks={tasks}
                       presets={presets}
                       schedules={schedules}
