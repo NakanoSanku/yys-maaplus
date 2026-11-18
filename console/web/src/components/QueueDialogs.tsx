@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -199,6 +199,17 @@ export function QueueDialogs({
     if (isPhone && hasTaskSettings(task)) openTaskSettings();
   };
 
+  const submitSearch = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229 || !query) return;
+    event.preventDefault();
+    const [task] = visibleTasks;
+    if (visibleTasks.length === 1 && hasTaskSettings(task)) {
+      pickTask(task);
+      return;
+    }
+    pickerContent.current?.querySelector<HTMLButtonElement>('.task-pick-item')?.focus();
+  };
+
   const handleConfirmAdd = async (keepPicking = false) => {
     if (!selectedTask || !validCount || submitting) return;
     setAddError('');
@@ -318,6 +329,7 @@ export function QueueDialogs({
                     placeholder="任务名 / 场景 / 卡种"
                     size={isPhone ? 'lg' : undefined}
                     enterKeyHint="search"
+                    onKeyDown={isPhone ? submitSearch : undefined}
                     controlClassName={isPhone ? 'task-picker-phone-search' : undefined}
                     hasClear
                     isDisabled={submitting}

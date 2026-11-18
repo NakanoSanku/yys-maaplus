@@ -75,7 +75,7 @@ def load_resource(path=RESOURCE):
     resource = Resource()
     if not resource.post_bundle(str(path)).wait().succeeded:
         raise RuntimeError(f'资源加载失败: {path}')
-    register(resource, path / 'image')
+    resource.color_templates = register(resource, path / 'image')
     return resource
 
 

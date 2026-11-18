@@ -4,6 +4,7 @@ from yys.ui.screens.spirit.spirit_challenge import SpiritChallengeUI
 from enum import Enum
 from maaplus import GraphNavigator, NavigationState, Tick
 from .logic import scene_observed
+from .task_runtime import TaskRuntime
 from .ui import GROUPS, any_hit, click, click_any, locator
 from .ui.screens.courtyard.skin_promotion import close_skin_promotion
 from .ui.screens.liudao.liudao_entry import ObservedLiudaoEntryUI
@@ -125,16 +126,35 @@ def navigate_six_paths(tick, navigator, target):
 
 
 class SceneNavigator(GraphNavigator[Scene]):
-    _last_scan: tuple[Tick, Scene | None] | None = None
+    _last_scan: tuple[Tick, Scene | None, tuple | None] | None = None
+    _pixel_only_scenes = False
 
     def scene(self, scene, marker):
         self._last_scan = None
+        self._pixel_only_scenes = False
         return super().scene(scene, marker)
+
+    def _observed_key(self, tick):
+        if self._pixel_only_scenes and isinstance(tick.runtime, TaskRuntime):
+            return tick.runtime.observed_frame_key(tick.image)
+        return None
+
+    def _cached_scan(self, tick):
+        scan = self._last_scan
+        if scan is None:
+            return None
+        observed, scene, key = scan
+        if observed is tick:
+            return scan
+        if (key is not None and observed.runtime is tick.runtime and observed.context is tick.context
+                and (scene is None or tick.state.get('last_observed_scene') is scene)
+                and key == self._observed_key(tick)):
+            return scan
+        return None
 
     def is_scene(self, scene, tick):
         """Rule out a scene by its own marker, then honor the full detection order."""
-        last_scan = self._last_scan
-        if last_scan is not None and last_scan[0] is tick:
+        if (last_scan := self._cached_scan(tick)) is not None:
             return last_scan[1] is scene
         marker = self._scenes.get(scene)
         if marker is None:
@@ -143,12 +163,11 @@ class SceneNavigator(GraphNavigator[Scene]):
         return bool(visible and self.detect(tick) is scene)
 
     def detect(self, tick):
-        # The guards, router and handler can all ask about the same fixed screenshot.
-        last_scan = self._last_scan
-        if last_scan is not None and last_scan[0] is tick:
+        # The guards, router and handler can all ask about the same observation.
+        if (last_scan := self._cached_scan(tick)) is not None:
             return last_scan[1]
         scene = super().detect(tick)
-        self._last_scan = (tick, scene)
+        self._last_scan = (tick, scene, self._observed_key(tick))
         if scene is not None and scene is not tick.state.get('last_observed_scene'):
             tick.state['last_observed_scene'] = scene
             scene_observed(tick, scene.value)
@@ -234,4 +253,7 @@ def create_navigator(settings):
     # SOLO deliberately has no invented entry/exit. It is not a preemption safe point.
     register_links(navigator)
     dungeon_links(navigator, settings)
+    # The built-in scene predicates read pixels only. Registering a new predicate
+    # disables reuse across observations because it can depend on execution state.
+    navigator._pixel_only_scenes = True
     return navigator

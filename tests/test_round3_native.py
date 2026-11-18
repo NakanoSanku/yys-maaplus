@@ -64,6 +64,48 @@ def test_foster_requires_a_loaded_detail_for_the_highlighted_row():
         assert selected_slot(second) == 1 and read_reward(second) == '太鼓76'
 
 
+@pytest.mark.native
+def test_foster_batches_reward_templates_using_priority_and_reuses_a_previous_crop(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from maa.pipeline import JOr
+    from yys.bootstrap import RESOURCE
+    from yys.failure_images import FailureFrames
+    from yys.handlers.foster import read_reward
+    from yys.task_runtime import TaskRuntime
+    from yys.ui import locator
+
+    def rewards(*entries):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for key, x in entries:
+            marker = locator('foster_card', key)
+            with Image.open(RESOURCE / 'image' / marker.template[0]) as png:
+                template = np.asarray(png.convert('RGB'))[..., ::-1]
+            height, width = template.shape[:2]
+            frame[418:418 + height, x:x + width] = template
+        return frame
+
+    first = rewards(('斗鱼92', 817), ('斗鱼118', 891))
+    second = rewards(('斗鱼92', 817))
+    with image_runtime() as native:
+        assert all(native.match(locator('foster_card', key), first) for key in ('斗鱼92', '斗鱼118'))
+        debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='foster-template-order'))
+        runtime = TaskRuntime(tasker=native.tasker, controller=native.controller,
+                              resource=native.resource, debug=debug, trace=None)
+        recognize = runtime._recognizer.match
+        batches = []
+
+        def count(marker, image):
+            if isinstance(marker, JOr):
+                batches.append(image.shape)
+            return recognize(marker, image)
+
+        monkeypatch.setattr(runtime, '_recognizer', SimpleNamespace(match=count))
+        for frame, expected in ((first, '斗鱼118'), (second, '斗鱼92'), (first.copy(), '斗鱼118'), (rewards(), None)):
+            assert read_reward(Tick(native, frame)) == expected
+            assert read_reward(Tick(runtime, frame)) == expected
+        assert batches == [(48, 153, 3)] * 3
+
+
 def test_settlement_keywords_are_resolvable():
     import ast
     from yys.steps import expand

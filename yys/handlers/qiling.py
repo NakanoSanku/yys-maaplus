@@ -5,13 +5,13 @@ from maaplus import CONTINUE, NavigationState, path
 from yys.logic import explain
 from yys.ui import any_hit, click, click_any, GROUPS, locator
 from yys.steps import now
-from yys.steps import region_box, wait_for, require_transition, stable
+from yys.steps import boxes, region_box, wait_for, require_transition, stable
 from yys.handlers.dungeon import Hook, Phase, fight
 from yys.ui.screens.qiling.qiling_compass import QilingCompassUI
 from yys.ui.screens.qiling.qiling_map import QilingMapUI, map_overlay_open
 from yys.ui.screens.qiling.qiling_search_settings import search_settings_open
 from yys.navigation import Scene
-from yys.decisions import QilingMapAction, parse_qiling_count, qiling_map, qiling_map_action
+from yys.decisions import QilingMapAction, parse_qiling_count, qiling_map, qiling_map_action, steady_box
 from yys.steps import Outcome
 from yys.handlers.common import CountedHandler, HandlerRun, Status, navigate
 from yys.handlers.dungeon import lock, challenge
@@ -264,11 +264,13 @@ def confirmed_target_count(tick, index):
     return None
 
 
-def start_search(s):
-    target = yield from stable(s, QilingMapUI.qiling_search, 3000)
-    if target is None:
-        return False
-    return bool(s.tick.click_area(target))
+def start_search(s, confirmed=None):
+    # Reuse the target only if the battle guards left the same frame current.
+    if confirmed is not None and confirmed[0] is s.tick:
+        target = confirmed[1]
+    else:
+        target = yield from stable(s, QilingMapUI.qiling_search, 3000)
+    return target is not None and bool(s.tick.click_area(target))
 
 
 class MapEntry:
@@ -288,7 +290,7 @@ class MapEntry:
             self.stop_reason = '逢魔之原 targets need the new 地域 panel, which is not ported'
             return Status.NOT_PORTED
         started = now(s.tick)
-        previous_count = None
+        previous = (None, ())
         open_attempts = 0
         search_preset_ready = False
         while now(s.tick) - started < self.config.wait_timeout_ms:
@@ -299,14 +301,16 @@ class MapEntry:
                 return Status.FAILED
             if not on_map(s.tick):
                 self.navigator.ensure(Scene.CONTRACT_SELECT, s.tick)
-                previous_count = None
+                previous = (None, ())
                 search_preset_ready = False
                 yield CONTINUE
                 continue
             count = confirmed_target_count(s.tick, index)
-            # Act on a count read the same way twice: the label can be mid-animation.
+            # Use the two count observations to check the search button's position as well.
+            previous_count, previous_search = previous
+            search_boxes = boxes(s.tick.match(QilingMapUI.qiling_search)) if count == 0 else ()
+            previous = (count, search_boxes)
             if count is None or count != previous_count:
-                previous_count = count
                 yield CONTINUE
                 continue
             action = qiling_map_action(count)
@@ -329,14 +333,20 @@ class MapEntry:
                 if self.investigation.lock_team:
                     yield from lock(s, '探查', ('探查解锁',), ('探查上锁',), self.config.wait_timeout_ms)
                 search_preset_ready = True
-                previous_count = None
+                previous = (None, ())
                 started = now(s.tick)
                 yield CONTINUE
                 continue
             if self.search_attacks and self.search_attacks % 5 == 0:
                 explain(s.tick, f'已探查 {self.search_attacks} 次，仍未发现「{self.config.target}」',
                         searches=self.search_attacks)
-            result = yield from fight(s, self.config, page=on_map, start=start_search,
+            confirmed = None
+            if 'network_resumed_from' not in s.tick.state:
+                target = steady_box(previous_search, search_boxes)
+                if target is not None:
+                    confirmed = (s.tick, target)
+            result = yield from fight(s, self.config, page=on_map,
+                                      start=lambda session: start_search(session, confirmed),
                                       success=('探查结算', '契灵达摩结算'),
                                       intermediate=('通用胜利结算',), hook=self.search_card_prompt, max_misses=4)
             self.search_attacks += int(result.entered)
@@ -346,7 +356,7 @@ class MapEntry:
                     return Status.SKIPPED
                 self.stop_reason = result.reason or 'search battle failed'
                 return Status.FAILED
-            previous_count = None
+            previous = (None, ())
             started = now(s.tick)
         raise TimeoutError(f'无法确认「{self.config.target}」的地图数量或进入结契页')
 

@@ -91,6 +91,56 @@ def test_scene_detection_reuses_each_snapshot_and_refreshes_for_a_new_rule_or_fr
     assert seen == [1, 1, 2]
 
 
+def test_scene_detection_reuses_identical_observed_frames_until_pixels_or_rules_change(tmp_path, monkeypatch):
+    import numpy as np
+    from maaplus import MatchResult
+    from yys.failure_images import FailureFrames
+    from yys.task_runtime import TaskRuntime
+
+    checks = []
+    markers = (locator('庭院灯笼', '加成'), locator('加成管理', '探索主界面加成'), None)
+
+    def match(runtime, marker, image, **kwargs):
+        checks.append(marker)
+        hit = marker is markers[image[0, 0, 0]]
+        return MatchResult(SimpleNamespace(hit=hit, box=(10, 20, 30, 40) if hit else None), runtime.click_area)
+
+    monkeypatch.setattr(TaskRuntime, 'match', match)
+    debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='identical-scenes'))
+    runtime = TaskRuntime(tasker=None, controller=None, resource=None, trace=None, debug=debug)
+    nav = create_navigator(Settings())
+    context = ExecutionContext('场景回放')
+
+    def capture(image, execution=context):
+        runtime.observe_frame(image, execution.task_name)
+        return Tick(runtime, image, execution)
+
+    image = np.zeros((12, 18, 3), dtype=np.uint8)
+    assert nav.detect(capture(image)) is Scene.COURTYARD
+    first_checks = len(checks)
+    same = image.copy()
+    assert nav.is_scene(Scene.COURTYARD, capture(same))
+    assert len(checks) == first_checks
+
+    same[0, 0, 0] = 1  # The controller can republish the same buffer with new pixels.
+    assert nav.detect(capture(same)) is Scene.EXPLORE
+    changed_checks = len(checks)
+    assert changed_checks > first_checks
+    other_context = ExecutionContext('下一任务')
+    assert nav.detect(capture(same.copy(), other_context)) is Scene.EXPLORE
+    assert len(checks) > changed_checks
+
+    unknown = np.full_like(image, 2)
+    assert nav.detect(capture(unknown)) is None
+    unknown_checks = len(checks)
+    assert nav.detect(capture(unknown.copy())) is None
+    assert len(checks) == unknown_checks
+    nav.scene(Scene.DARK_REALM, lambda tick: tick.state.get('new_scene_visible', False))
+    assert nav.detect(capture(unknown.copy())) is None
+    context.state['new_scene_visible'] = True
+    assert nav.detect(capture(unknown.copy())) is Scene.DARK_REALM
+
+
 def test_scene_membership_skips_unrelated_markers_and_preserves_dialog_priority():
     map_marker = locator('explore_map', '探索界面')
     prompt = locator('explore_exit_dialog', '探索退出战斗')

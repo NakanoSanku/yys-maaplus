@@ -390,6 +390,64 @@ export function SchedulesView({
   const changeModalOpen = (open: boolean) => {
     if (!saving) setModalOpen(open);
   };
+  const planName = (
+    <TextInput
+      label="计划名称"
+      placeholder={isPhone ? '留空使用任务或方案名称' : '例如：每日睡前一键日常'}
+      value={name}
+      onChange={setName}
+      controlClassName={isPhone ? 'schedule-phone-input' : undefined}
+    />
+  );
+  const targetFields = (
+    <section className="schedule-form-section">
+      <div className="console-col" style={{ gap: 8 }}>
+        <span className="field-label">执行内容</span>
+        <SegmentedControl
+          label="计划内容类型"
+          value={targetType}
+          size="sm"
+          onChange={(val) => setTargetType(val as 'task' | 'preset')}
+        >
+          <SegmentedControlItem value="task" label="单个任务" />
+          <SegmentedControlItem value="preset" label="组合方案" isDisabled={presets.length === 0} />
+        </SegmentedControl>
+      </div>
+
+      <Selector
+        key={targetType}
+        label={targetType === 'task' ? '选择任务' : '选择方案'}
+        options={targetType === 'task' ? taskOptions : presetOptions}
+        value={targetKey}
+        onChange={(key) => setTargetKeys((previous) => ({ ...previous, [targetType]: key }))}
+        size={isPhone ? 'lg' : undefined}
+        width={isPhone ? '100%' : undefined}
+        presentation={isPhone ? 'bottom-sheet' : 'popover'}
+        hasSearch={isPhone}
+        searchPlaceholder={targetType === 'task' ? '搜索任务名称' : '搜索方案名称'}
+        emptySearchText={targetType === 'task' ? '没有匹配的任务' : '没有匹配的方案'}
+        renderOption={isPhone ? (option) => <span className="phone-selector-option-label">{option.label}</span> : undefined}
+      />
+      {targetType === 'task' && (
+        <>
+          <BarrierCardPriorityField isPhone={isPhone} types={selectedTask?.card_types} value={cardPriority} onChange={setCardPriority} />
+          {selectedTask?.takes_times && <>
+            <Switch label="使用配置中的默认次数" value={useDefaultTimes} onChange={setUseDefaultTimes} />
+            {!useDefaultTimes && <NumberInput
+              label="执行次数"
+              min={1}
+              isIntegerOnly
+              hasNumberSteppers={!isPhone}
+              width={isPhone ? '100%' : undefined}
+              controlClassName={isPhone ? 'schedule-phone-input' : undefined}
+              value={times}
+              onChange={(v) => setTimes(Math.max(1, v))}
+            />}
+          </>}
+        </>
+      )}
+    </section>
+  );
   const fosterDescription = schedules.foster.next_due_at
     ? `下次预计到期：${schedules.foster.next_due_at.replace('T', ' ').slice(0, 16)}`
     : '记录到结界寄养剩余时间后，到期自动派单重挂';
@@ -654,13 +712,7 @@ export function SchedulesView({
           content={
             <LayoutContent>
               <div className="dialog-stack">
-                <TextInput
-                  label="计划名称"
-                  placeholder="例如：每日睡前一键日常"
-                  value={name}
-                  onChange={setName}
-                  controlClassName={isPhone ? 'schedule-phone-input' : undefined}
-                />
+                {isPhone ? targetFields : planName}
 
                 <Selector
                   label="执行设备"
@@ -766,56 +818,7 @@ export function SchedulesView({
                   ))}
                 </section>
 
-                <section className="schedule-form-section">
-                  <div className="console-col" style={{ gap: 8 }}>
-                    <span className="field-label">执行内容</span>
-                    <SegmentedControl
-                      label="计划内容类型"
-                      value={targetType}
-                      size="sm"
-                      onChange={(val) => setTargetType(val as 'task' | 'preset')}
-                    >
-                      <SegmentedControlItem value="task" label="单个任务" />
-                      <SegmentedControlItem
-                        value="preset"
-                        label="组合方案"
-                        isDisabled={presets.length === 0}
-                      />
-                    </SegmentedControl>
-                  </div>
-
-                  <Selector
-                    key={targetType}
-                    label={targetType === 'task' ? '选择任务' : '选择方案'}
-                    options={targetType === 'task' ? taskOptions : presetOptions}
-                    value={targetKey}
-                    onChange={(key) => setTargetKeys((previous) => ({ ...previous, [targetType]: key }))}
-                    width={isPhone ? '100%' : undefined}
-                    presentation={isPhone ? 'bottom-sheet' : 'popover'}
-                    hasSearch={isPhone}
-                    searchPlaceholder={targetType === 'task' ? '搜索任务名称' : '搜索方案名称'}
-                    emptySearchText={targetType === 'task' ? '没有匹配的任务' : '没有匹配的方案'}
-                    renderOption={isPhone ? (option) => <span className="phone-selector-option-label">{option.label}</span> : undefined}
-                  />
-                  {targetType === 'task' && (
-                    <>
-                      <BarrierCardPriorityField isPhone={isPhone} types={selectedTask?.card_types} value={cardPriority} onChange={setCardPriority} />
-                      {selectedTask?.takes_times && <>
-                        <Switch label="使用配置中的默认次数" value={useDefaultTimes} onChange={setUseDefaultTimes} />
-                        {!useDefaultTimes && <NumberInput
-                          label="执行次数"
-                          min={1}
-                          isIntegerOnly
-                          hasNumberSteppers={!isPhone}
-                          width={isPhone ? '100%' : undefined}
-                          controlClassName={isPhone ? 'schedule-phone-input' : undefined}
-                          value={times}
-                          onChange={(v) => setTimes(Math.max(1, v))}
-                        />}
-                      </>}
-                    </>
-                  )}
-                </section>
+                {isPhone ? planName : targetFields}
 
                 <section className="schedule-form-section">
                   {isPhone && <span className="field-label">到点后</span>}

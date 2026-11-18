@@ -158,20 +158,29 @@ describe('QueuePanel', () => {
 
   it('finds card types across phone task groups and preserves the card priorities', async () => {
     const enqueue = vi.fn();
+    const anotherBattle = { ...SAMPLE_TASKS[1], key: 'spirit', name: '御灵副本' };
     render(<Theme theme={themes[defaultThemeSlug]} mode="light"><QueuePanel deviceId="dev1" isPhone
-      items={[]} tasks={[...SAMPLE_TASKS, BARRIER_TASK]} presets={[]} onEnqueue={enqueue}
+      items={[]} tasks={[...SAMPLE_TASKS, anotherBattle, BARRIER_TASK]} presets={[]} onEnqueue={enqueue}
       onReorder={vi.fn()} onRemove={vi.fn()} onRetry={vi.fn()} onClearFinished={vi.fn()}
       onApplyPreset={vi.fn()} onSavePreset={vi.fn()} onDeletePreset={vi.fn()} />
     </Theme>);
     fireEvent.click(screen.getByRole('button', { name: '添加任务' }));
     fireEvent.click(await screen.findByRole('radio', { name: '战斗' }));
     expect(screen.queryByRole('button', { name: /^放置结界卡/ })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索任务' }), { target: { value: '太鼓' } });
+    const initialSearch = screen.getByRole('textbox', { name: '搜索任务' });
+    fireEvent.change(initialSearch, { target: { value: '副本' } });
+    expect(fireEvent.keyDown(initialSearch, { key: 'Enter' })).toBe(false);
+    expect(initialSearch).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^单人副本/ })).toHaveFocus();
+    fireEvent.change(initialSearch, { target: { value: '太鼓' } });
     expect(screen.getByText('全部分类 · 1 项任务')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^放置结界卡/ })).toBeInTheDocument();
     expect(screen.queryByRole('switch', { name: '使用设备默认优先级' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '设置任务' }));
+    fireEvent.keyDown(initialSearch, { key: 'Enter', isComposing: true });
+    expect(initialSearch).toBeInTheDocument();
+    fireEvent.keyDown(initialSearch, { key: 'Enter' });
     expect(screen.getByRole('heading', { name: '放置结界卡' })).toBeInTheDocument();
+    expect(enqueue).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('switch', { name: '使用设备默认优先级' }));
     const candidates = screen.getByRole('group', { name: '添加卡种' });
     fireEvent.click(within(candidates).getByRole('button', { name: '添加 斗鱼' }));
@@ -265,10 +274,13 @@ describe('QueuePanel', () => {
       fireEvent.click(defaults);
       const order = screen.getByRole('list', { name: '结界卡优先级' });
       expect(within(order).getAllByRole('listitem').map((row) => row.querySelector('span')?.textContent)).toEqual(['伞室内', '太鼓', '斗鱼']);
+      fireEvent.click(screen.getByRole('button', { name: '添加其余 2 种' }));
+      const allCards = ['伞室内', '太鼓', '斗鱼', '太阴符咒', '特殊变异'];
+      expect(within(order).getAllByRole('listitem').map((row) => row.querySelector('span')?.textContent)).toEqual(allCards);
       if (saveDefault) fireEvent.click(defaults);
       fireEvent.click(await screen.findByRole('button', { name: '保存修改' }));
       await waitFor(() => expect(update).toHaveBeenCalledWith(card.id, {
-        task: 'barrier_card', times: 1, options: saveDefault ? {} : { card_types: ['伞室内', '太鼓', '斗鱼'] },
+        task: 'barrier_card', times: 1, options: saveDefault ? {} : { card_types: allCards },
       }));
     } finally {
       vi.unstubAllGlobals();
@@ -561,6 +573,7 @@ describe('QueuePanel', () => {
     expect(screen.queryByTestId('queue-item-finished-0')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '查看更早结果' }));
     expect(screen.getByTestId('queue-item-finished-0')).toBeInTheDocument();
+    expect(within(screen.getByTestId('queue-item-finished-5')).getByRole('button', { name: /运行结果/ })).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: '返回筛选' }));
     expect(screen.getByRole('region', { name: '队列筛选' })).toHaveFocus();
 
@@ -573,7 +586,11 @@ describe('QueuePanel', () => {
     const list = screen.getByTestId('queue-list');
     expect(Array.from(list.children).slice(0, 4)).toEqual([18, 2, 25, 24].map((id) => screen.getByTestId(`queue-item-finished-${id}`)));
     expect(list.children.length).toBe(20);
-    expect(screen.getByRole('button', { name: '查看更多结果' })).toBeInTheDocument();
+    const lastVisible = list.children[19];
+    fireEvent.click(screen.getByRole('button', { name: '查看更多结果' }));
+    expect(list.children.length).toBe(26);
+    expect(list.children[19]).toBe(lastVisible);
+    expect(within(list.children[20] as HTMLElement).getByRole('button', { name: /运行结果/ })).toHaveFocus();
     fireEvent.click(screen.getByRole('switch', { name: '仅失败' }));
     expect(list.children.length).toBe(2);
     expect(list.firstElementChild).toBe(screen.getByTestId('queue-item-finished-2'));

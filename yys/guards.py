@@ -52,10 +52,18 @@ def purchase_prompt_guard(tick):
     return GuardResult.IGNORE
 
 
+def _popup_present(tick, group, key):
+    marker = locator(group, key)
+    prefilter = getattr(tick.runtime, 'popup_miss', None)
+    if prefilter is not None and prefilter(marker, tick.image):
+        return False
+    return bool(tick.match(marker))
+
+
 def fatal_guard(tick, settings=None):
     # 自动奉纳会消耗资产，round 1 没有可验证的清理策略，明确停止。
     # The shared soul-capacity marker also covers the smaller settlement and hero search areas.
-    if tick.match(locator('监听游戏异常', '无体力')) or tick.match(locator('单人挑战', '御魂满')):
+    if _popup_present(tick, '监听游戏异常', '无体力') or _popup_present(tick, '单人挑战', '御魂满'):
         return GuardResult.ABORT
     default_invite = bool(tick.match(locator('team_auto_invite_dialog', 'guards_默认邀请')))
     tick.state['default_invite_visible'] = default_invite
@@ -124,10 +132,10 @@ class RecoveryGuard:
             state.setdefault('started', current)
             return GuardResult.HANDLED
         state.pop('kicked_at', None)
-        disconnected = bool(tick.match(locator('server_disconnected_dialog', '断开游戏服务器')))
+        disconnected = _popup_present(tick, 'server_disconnected_dialog', '断开游戏服务器')
         if disconnected and policy.maintenance_check and self.is_maintenance():
             return GuardResult.ABORT
-        battle_disconnected = bool(tick.match(locator('battle_reconnect_dialog', '战斗断线')))
+        battle_disconnected = _popup_present(tick, 'battle_reconnect_dialog', '战斗断线')
         if battle_disconnected and tick.match(locator('battle_reconnect_dialog', '战斗已结束')):
             first_seen = state.setdefault('battle_end_seen_at', current)
             if current - first_seen > policy.recovery_timeout_ms:
@@ -160,10 +168,11 @@ class RecoveryGuard:
                 return GuardResult.ABORT
             state.update(script=make_recovery(self.settings), started=current)
             return GuardResult.HANDLED
-        if tick.match(locator('battle_reconnect_dialog', '继续战斗')):
+        if _popup_present(tick, 'battle_reconnect_dialog', '继续战斗'):
             state.update(script=make_recovery(self.settings), started=current)
             return GuardResult.HANDLED
-        network = any(tick.match(locator('监听游戏异常', key)) for key in ('正在连接', '过场插画'))
+        network = (_popup_present(tick, '监听游戏异常', '正在连接')
+                   or bool(tick.match(locator('监听游戏异常', '过场插画'))))
         restart = battle_disconnected
         if network:
             state.setdefault('network_at', current)

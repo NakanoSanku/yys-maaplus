@@ -4,7 +4,7 @@ import pytest
 from maaplus import App, DONE, GuardResult, TaskFailedError, Tick, script
 from maaplus.task import ExecutionContext
 from yys.settings import Settings
-from yys.steps import apply, apply_preset_souls, offset, Outcome, preset_label
+from yys.steps import apply, apply_preset_souls, choose_numbered_preset, offset, Outcome, preset_label
 from yys.handlers.qiling import summon
 from yys.handlers.qiling import CaptureHook
 from yys.handlers.dungeon import challenge, fight, Phase
@@ -426,6 +426,38 @@ def test_named_preset_needs_positive_soul_confirmation_before_deploy(fake_clock,
                 app.run(interval=0, raise_on_failure=True)
     assert [scene for scene, _ in device.actions] == (['panel', 'verify'] if acknowledged else ['panel'])
     assert device.actions[0] == ('panel', (872, 293, 29, 29))
+
+
+@pytest.mark.parametrize('case', ['already-selected', 'newly-selected', 'wrong-row-gear'])
+def test_numbered_preset_reuses_an_observed_selection_and_requires_its_shortcut(fake_clock, case):
+    group = {id(locator('preset', '预设滑块')): (924, 182, 25, 26),
+             id(locator('preset', '地鬼选中小组边框')): (411, 167, 25, 25)}
+    team = id(locator('preset', '地鬼选中队伍边框'))
+    gear = id(locator('preset', '地鬼御魂快捷更换'))
+    shortcut = (880, 176, 29, 29)
+    device = FakeDevice([
+        Frame('start', group, 'group'),
+        Frame('group', group, 'selected' if case == 'already-selected' else 'other-team'),
+        Frame('other-team', {**group, team: (534, 263, 17, 26), gear: shortcut}, 'pending'),
+        Frame('pending', {**group, team: (534, 168, 17, 26), gear: (880, 270, 29, 29)},
+              after_captures=(1, 'selected') if case == 'newly-selected' else None),
+        Frame('selected', {**group, team: (534, 168, 17, 26), gear: shortcut}),
+    ], 'start', fake_clock)
+
+    @script
+    def run(s):
+        assert (yield from choose_numbered_preset(s, '1-1', verify_prefix='地鬼')) == shortcut
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('编号预设', run, retries=0).submit()
+        if case == 'wrong-row-gear':
+            with pytest.raises(TaskFailedError, match='第 1 队与同排御魂按钮'):
+                app.run(interval=0, raise_on_failure=True)
+        else:
+            app.run(interval=0, raise_on_failure=True)
+    expected = ['start', 'group'] + ([] if case == 'already-selected' else ['other-team'])
+    assert [name for name, _ in device.actions] == expected
 
 
 @pytest.mark.parametrize('enabled', [False, True])

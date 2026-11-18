@@ -7,6 +7,7 @@ from .. import decisions as search
 from ..logic import explain
 from ..navigation import Scene, scene_is
 from ..steps import (
+    boxes,
     EXPLORATION_PRESET_ENTRY,
     fight,
     lock_team_step,
@@ -305,6 +306,8 @@ class ExploreRun:
         self.phase = phase
         self.since = now(tick)
         self.stable_since = None
+        if phase is Phase.SEARCH:
+            self.small_boxes = ()
 
 
 # ── 贪吃鬼 ──────────────────────────────────────────────────────
@@ -385,9 +388,13 @@ class GluttonFeed:
 # ── 找怪流程 ────────────────────────────────────────────────────
 # Exploration search execution; preserves the 2026-11-13 retry/stability policy.
 
+MAP_SETTLE_MS = 750
+
+
 def step(tick, run, settings, navigator):
     if not scene_is(navigator, Scene.EXPLORE_MAP, tick):
         run.stable_since = None
+        run.small_boxes = ()
         return CONTINUE
     if settings.stop_when_tickets_full and any_hit(tick, 'raid_ticket_full_dialog', ('突破满票', '结界挑战券满')):
         run.exit_reason = ExitReason.LIMIT
@@ -396,7 +403,13 @@ def step(tick, run, settings, navigator):
     if run.stable_since is None:
         run.stable_since = now(tick)
         return CONTINUE
-    if now(tick) - run.stable_since < 750:
+    settled_for = now(tick) - run.stable_since
+    small = locator('explore_map', '小怪')
+    if settled_for < MAP_SETTLE_MS:
+        if settled_for >= MAP_SETTLE_MS / 2:
+            # Sample positions in the latter part of the wait. Input still needs
+            # the same target on the next observation after the map has settled.
+            run.small_boxes = boxes(tick.match(small))
         return CONTINUE
     markers = {'chest': '局内宝箱', 'boss': '大怪', 'small': '小怪'}
     action = search.choose(lambda name: bool(tick.match(locator('探索', markers[name]))), run.swipes)
@@ -411,20 +424,20 @@ def step(tick, run, settings, navigator):
         search.swipe(tick)
         run.swipes += 1
         run.stable_since = None
+        run.small_boxes = ()
     elif action is search.SearchAction.BOSS:
         click(tick, 'explore_map', '大怪')
         start_battle(tick, run, Monster.BOSS)
     elif action is search.SearchAction.SMALL:
-        hit = tick.match(locator('explore_map', '小怪'))
-        boxes = hit.boxes or (hit.box,)
-        target = search.steady_box(run.small_boxes, boxes)
-        run.small_boxes = boxes
+        candidates = boxes(tick.match(small))
+        target = search.steady_box(run.small_boxes, candidates)
+        run.small_boxes = candidates
         if target is None and run.unsteady < search.MAX_UNSTEADY_CHECKS:
             run.unsteady += 1
             # Bounded by MAX_UNSTEADY_CHECKS, so waiting does not use up the phase timeout.
             run.since = now(tick)
             return CONTINUE
-        tick.click_area(target or boxes[0])
+        tick.click_area(target or candidates[0])
         start_battle(tick, run, Monster.SMALL)
     return CONTINUE
 
@@ -488,6 +501,7 @@ class ExplorationHandler:
             run.suspended_seconds_at_preset = None
             run.progress.formation_since = run.progress.formation_last_seen = None
             run.stable_since = None
+            run.small_boxes = ()
         resumed(run, tick)
         if tick.state.pop('recovered_to_home', False):
             if run.phase not in (Phase.PRESET, Phase.LOCK, Phase.SEARCH, Phase.ENTER):

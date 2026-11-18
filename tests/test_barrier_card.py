@@ -113,6 +113,7 @@ def test_highest_card_public_placement_is_single_and_observed(tmp_path, fake_clo
     ticks = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
     assert ticks['open'] - ticks['menu'] == 2
     assert ticks['inventory'] - ticks['ascending'] == 2
+    assert ticks['invite_editor'] - ticks['invite_list'] == 2
 
 
 @pytest.mark.parametrize('moving', [False, True], ids=['steady', 'moving'])
@@ -161,8 +162,9 @@ def test_card_selection_waits_for_the_first_row_to_stop_moving(tmp_path, fake_cl
     assert 'moving' not in ticks and ticks['inventory'] - ticks['ascending'] == 3
 
 
-@pytest.mark.parametrize('fallback', [DOUYU, None], ids=['first-in-stock', 'all-out-of-stock'])
-def test_card_priority_only_tries_requested_types(tmp_path, fake_clock, fallback):
+@pytest.mark.parametrize(('fallback', 'moving_arrow'), [(DOUYU, False), (DOUYU, True), (None, False)],
+                         ids=['first-in-stock', 'moving-arrow', 'all-out-of-stock'])
+def test_card_priority_only_tries_requested_types(tmp_path, fake_clock, fallback, moving_arrow):
     priorities = ('太鼓', '斗鱼') if fallback else ('太阴符咒', '伞室内')
     settings = Settings()
     navigator = create_navigator(settings)
@@ -171,9 +173,14 @@ def test_card_priority_only_tries_requested_types(tmp_path, fake_clock, fallback
     frames = [Frame('stock_start', panel, 'stock_menu_0')]
     for index, name in enumerate(priorities if fallback is None else priorities[:1]):
         next_scene = 'menu' if fallback else 'stock_menu_1' if index == 0 else 'claim'
+        empty = panel | observed(CARDS, '已筛' + name, 库存数量='0/10000')
+        if moving_arrow:
+            displaced = {**empty, id(locator(CARDS, '打开卡种')): (220, 20, 30, 40)}
+            frames.append(Frame('moving_arrow', displaced, after_captures=(1, f'empty_{index}')))
         frames.extend([
-            Frame(f'stock_menu_{index}', panel | observed(CARDS, '卡种菜单', '选' + name), f'empty_{index}'),
-            Frame(f'empty_{index}', panel | observed(CARDS, '已筛' + name, 库存数量='0/10000'), next_scene),
+            Frame(f'stock_menu_{index}', panel | observed(CARDS, '卡种菜单', '选' + name),
+                  'moving_arrow' if moving_arrow else f'empty_{index}'),
+            Frame(f'empty_{index}', empty, next_scene),
         ])
     frames.extend(placement_frames(fallback or TAIKO, 0, True))
     device = FakeDevice(frames, 'stock_start', fake_clock)
@@ -183,6 +190,9 @@ def test_card_priority_only_tries_requested_types(tmp_path, fake_clock, fallback
         app.run(raise_on_failure=True)
 
     assert device.current == 'home'
+    ticks = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
+    assert 'moving_arrow' not in ticks
+    assert ticks['empty_0'] - ticks['stock_menu_0'] == (3 if moving_arrow else 2)
     if fallback:
         assert handler.result.status is Status.COMPLETED
         assert handler.result.details['card_type'] == '斗鱼'
@@ -192,6 +202,25 @@ def test_card_priority_only_tries_requested_types(tmp_path, fake_clock, fallback
         assert handler.result.details == {'missing_card_types': list(priorities)}
         assert not journal.path.exists()
         assert not any(area == ACTIVATE for _, area in device.actions)
+
+
+def test_invite_check_waits_for_a_moving_done_button_before_leaving(tmp_path, fake_clock):
+    settings = Settings()
+    navigator = create_navigator(settings)
+    frames = placement_frames(TAIKO, 6, False)
+    next(frame for frame in frames if frame.name == 'invite_list').next_click = 'moving_done'
+    editor = next(frame for frame in frames if frame.name == 'invite_editor')
+    displaced = {**editor.hits, id(locator(EDIT, '完成')): (220, 20, 30, 40)}
+    frames.append(Frame('moving_done', displaced, after_captures=(1, 'invite_editor')))
+    device = FakeDevice(frames, 'unfiltered', fake_clock)
+    handler = BarrierCardHandler(settings.barrier_card, navigator, Journal('barrier_card', tmp_path))
+    with App.from_runtime(device, navigator=navigator) as app:
+        app.task('放置结界卡', handler, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+    ticks = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
+    assert 'moving_done' not in ticks and ticks['invite_editor'] - ticks['invite_list'] == 3
+    assert handler.result.status is Status.SKIPPED
+    assert not any(area == ACTIVATE for _, area in device.actions)
 
 
 @pytest.mark.native

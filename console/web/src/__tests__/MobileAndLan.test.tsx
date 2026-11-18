@@ -468,6 +468,8 @@ describe('Mobile layout and LAN pairing flows', () => {
     fireEvent.click(nav.getByRole('button', { name: '设置' }));
     const trigger = await screen.findByRole('combobox', { name: '设置分类' });
     expect(trigger).toHaveTextContent('设备');
+    const scroller = screen.getByTestId('settings-view').closest<HTMLElement>('#astryx-app-shell-main')!;
+    scroller.scrollTop = 420;
     fireEvent.click(trigger);
     const categories = within(await screen.findByRole('listbox', { name: '设置分类' }));
     expect(categories.getByRole('option', { name: '消息推送' })).toBeInTheDocument();
@@ -475,6 +477,7 @@ describe('Mobile layout and LAN pairing flows', () => {
     fireEvent.click(categories.getByRole('option', { name: '关于' }));
     expect(await screen.findByTestId('settings-about-card')).toBeInTheDocument();
     expect(trigger).toHaveTextContent('关于');
+    expect(scroller.scrollTop).toBe(0);
   });
 
   it('shows phone device status and opens scanning from the device list', async () => {
@@ -505,6 +508,30 @@ describe('Mobile layout and LAN pairing flows', () => {
     expect(screen.queryByRole('button', { name: '管理 备用' })).not.toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('article', { name: '备用' })).getByRole('button', { name: '进入工作台' }));
     expect(props.onOpenWorkspace).toHaveBeenCalledExactlyOnceWith('d2');
+  });
+
+  it('finds a saved phone device by name, address or config and opens its workspace', async () => {
+    installViewportMock(320);
+    const devices = Array.from({ length: 7 }, (_, index) => makeDevice(`d${index}`, `设备 ${index}`));
+    devices.push({ ...makeDevice('reserve', '备用设备'), serial: '127.0.0.1:5567', config_file: 'farming.toml' });
+    const openWorkspace = vi.fn();
+    render(<Theme theme={themes[defaultThemeSlug]} mode="light">
+      <DevicesDiscoveryView devices={devices} canAdmin={false} onRefresh={vi.fn()} onNotify={vi.fn()}
+        onOpenWorkspace={openWorkspace} />
+    </Theme>);
+    const search = screen.getByRole('textbox', { name: '搜索已配置设备' });
+    for (const value of ['备用', ' 5567 ', 'FARMING.TOML']) {
+      fireEvent.change(search, { target: { value } });
+      expect(screen.getAllByRole('article')).toHaveLength(1);
+      expect(screen.getByRole('article', { name: '备用设备' })).toBeInTheDocument();
+    }
+    fireEvent.change(search, { target: { value: '没有这个地址' } });
+    expect(screen.getByText('没有匹配的设备')).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: '' } });
+    expect(screen.getAllByRole('article')).toHaveLength(devices.length);
+    fireEvent.change(search, { target: { value: '5567' } });
+    fireEvent.click(within(screen.getByRole('article', { name: '备用设备' })).getByRole('button', { name: '进入工作台' }));
+    expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('reserve');
   });
 
   it('describes each mobile device status before selecting a different device', async () => {
@@ -1071,6 +1098,51 @@ describe('Mobile layout and LAN pairing flows', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '刷新画面' }));
     await waitFor(() => expect(mocks.capture).toHaveBeenCalledTimes(3));
     expect(dialog.querySelector('img')?.getAttribute('src')).toBe(firstUrl);
+  });
+
+  it('retains the fullscreen frame and zoom across rotation and refresh', async () => {
+    installViewportMock(320);
+    mocks.capture.mockResolvedValue({ captured: true, captured_at: '2026-11-14T12:06:00+08:00' });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '画面预览' }));
+    fireEvent.click(screen.getByRole('button', { name: '全屏查看' }));
+    const dialog = await screen.findByRole('dialog', { name: /游戏画面/ });
+    const viewer = within(dialog);
+    const first = viewer.getByRole('img', { name: /全屏游戏画面/ });
+    const firstTimestamp = viewer.getByText(/^最近更新 /).textContent;
+    const dimensions = { naturalWidth: { value: 1280 }, naturalHeight: { value: 720 } };
+    Object.defineProperties(first, dimensions);
+    fireEvent.load(first);
+    fireEvent.click(viewer.getByRole('button', { name: '原始尺寸' }));
+    const stage = viewer.getByRole('region', { name: '可滚动的原尺寸画面' });
+    stage.scrollLeft = 137;
+    stage.scrollTop = 27;
+    act(() => setViewportAndNotify(844));
+    expect(viewer.getByRole('region', { name: '可滚动的原尺寸画面' })).toBe(stage);
+    expect(viewer.getByRole('button', { name: '适应屏幕' })).toBeInTheDocument();
+
+    const refresh = async () => {
+      await act(async () => { fireEvent.click(viewer.getByRole('button', { name: '刷新画面' })); });
+      const pending = dialog.querySelector('img[hidden]');
+      expect(pending).toHaveAttribute('src', expect.stringContaining('12:06:00'));
+      return pending!;
+    };
+    const failed = await refresh();
+    expect(viewer.getByRole('img', { name: /全屏游戏画面/ })).toBe(first);
+    expect(viewer.getByText(firstTimestamp!)).toBeInTheDocument();
+    fireEvent.error(failed);
+    expect(viewer.getByRole('alert')).toHaveTextContent('新画面加载失败，正在显示上一帧');
+    expect(viewer.getByRole('img', { name: /全屏游戏画面/ })).toBe(first);
+
+    const loaded = await refresh();
+    expect(mocks.capture).toHaveBeenCalledTimes(2);
+    Object.defineProperties(loaded, dimensions);
+    fireEvent.load(loaded);
+    expect(viewer.getByRole('img', { name: /全屏游戏画面/ })).toBe(loaded);
+    expect(first).not.toBeInTheDocument();
+    expect(viewer.getByText('最近更新 12:06:00')).toBeInTheDocument();
+    expect(viewer.queryByRole('alert')).not.toBeInTheDocument();
+    expect([stage.scrollLeft, stage.scrollTop]).toEqual([137, 27]);
   });
 
   it('transitions back to PairingGate on WS 1008 unauthorized callback', async () => {

@@ -357,15 +357,33 @@ def shop_gift_entry(tick):
     and re-clicking 礼包屋 forever never revealed it (Auto.js 商店购买.js:107-123 only clicks
     礼包屋 three times). Click 礼包屋 once, then scroll only the right-hand tab list.
     """
-    state = tick.state.setdefault('shop_gift_entry', {'clicked': False, 'next': 0})
-    if now(tick) < state['next']:
+    state = tick.state.setdefault('shop_gift_entry', {'opened': False, 'next': 0})
+    current = now(tick)
+    action = state.get('action')
+    if action == 'daily' and current < state['next']:
         return False
-    state['next'] = now(tick) + 1500
-    if click(tick, 'shop_gifts', '商店日常'):
-        return True
-    if not state['clicked']:
-        state['clicked'] = click(tick, 'shop_gifts', '礼包屋')
-        return state['clicked']
+    previous = state.get('daily_box')
+    daily = tick.match(locator('shop_gifts', '商店日常'))
+    state['daily_box'] = visible = daily.box if daily else None
+    if visible is not None:
+        if action in ('open', 'scroll'):
+            if previous is None or not steady_box((previous,), (visible,)):
+                return False
+        elif current < state['next']:
+            return False
+        if click(tick, 'shop_gifts', '商店日常'):
+            state.update(action='daily', next=current + 1500, daily_box=None)
+            return True
+        return False
+    if current < state['next']:
+        return False
+    state['next'] = current + 1500
+    if not state['opened']:
+        if click(tick, 'shop_gifts', '礼包屋'):
+            state.update(action='open', opened=True)
+            return True
+        return False
+    state['action'] = 'scroll'
     return bool(tick.swipe([(1210, 520), (1210, 220)], duration=700))
 
 

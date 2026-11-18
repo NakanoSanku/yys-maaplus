@@ -17,6 +17,9 @@ from maa.pipeline import JCustomRecognition, JRecognitionType, JTemplateMatch
 SINGLE_COLOR_SAMPLE_SIZE = 10
 _FIRST_MATCH_SCAN_ROWS = 192
 _ANCHOR_SCAN_MIN_PIXELS = 16_384
+_ANCHOR_SAMPLE_MIN_PIXELS = 32_768
+_ANCHOR_SAMPLE_STEP = 24
+_ANCHOR_SAMPLE_DENSITY = .04
 _PREPARATION_TEMPLATES = frozenset(('准备和挑战/准备.png', '准备和挑战/准备一.png'))
 # Smaller search areas are cheaper to check directly with Maa.
 _PROJECTION_MIN_AREA = {
@@ -26,6 +29,11 @@ _PROJECTION_MIN_AREA = {
 _PROJECTION_WEIGHTS = 9, 10, 4
 _PROJECTION_NORM_SQUARED = sum(weight * weight for weight in _PROJECTION_WEIGHTS)
 _NORMALIZED_CCOEFF = 5
+_POPUP_TEMPLATES = frozenset((
+    '公用/御魂满.png', '游戏弹窗处理/无体力.png', '游戏弹窗处理/断开游戏服务器.png',
+    '游戏弹窗处理/战斗断线.png', '游戏弹窗处理/继续战斗.png', '游戏弹窗处理/正在连接.png',
+))
+_POPUP_MAX_SEARCH_AREA = 65_536
 
 
 def bgr(color):
@@ -89,6 +97,40 @@ def _anchor_indices(crop, color, tolerance):
     return np.flatnonzero(matching)
 
 
+def _select_anchor(image, region, first, points, tolerance):
+    left, top, right, bottom = region
+    original = (0, 0, first)
+    if not points or (right - left) * (bottom - top) < _ANCHOR_SAMPLE_MIN_PIXELS:
+        return original, points
+
+    def sample(dx, dy, color):
+        crop = image[top + dy:bottom + dy:_ANCHOR_SAMPLE_STEP,
+                     left + dx:right + dx:_ANCHOR_SAMPLE_STEP]
+        return _matching_pixels(crop, color, tolerance)
+
+    initial = sample(*original)
+    count = np.count_nonzero(initial)
+    if count <= max(1, initial.size * _ANCHOR_SAMPLE_DENSITY):
+        return original, points
+
+    # Sampling only chooses the first required match. Every candidate is still checked exactly.
+    best_index = None
+    seen = {first}
+    for index, point in enumerate(points):
+        color = point[2]
+        if color in seen:
+            continue
+        seen.add(color)
+        matches = np.count_nonzero(sample(*point))
+        if matches < count:
+            best_index, count = index, matches
+        if count == 0:
+            break
+    if best_index is None:
+        return original, points
+    return points[best_index], (original, *points[:best_index], *points[best_index + 1:])
+
+
 def _matching_anchors(image, roi, params, *, first_only=False):
     height, width = image.shape[:2]
     x, y, w, h = roi
@@ -108,18 +150,20 @@ def _matching_anchors(image, roi, params, *, first_only=False):
         right, bottom = min(right, width - dx), min(bottom, height - dy)
     if left >= right or top >= bottom:
         return None
+    (anchor_x, anchor_y, anchor_color), checks = _select_anchor(
+        image, (left, top, right, bottom), params['first'], points, tolerance)
     # A single match only needs the first band containing a valid anchor.
     rows = min(_FIRST_MATCH_SCAN_ROWS, bottom - top) if first_only else bottom - top
     for row in range(top, bottom, rows):
-        crop = image[row:min(row + rows, bottom), left:right]
-        anchors = _anchor_indices(crop, params['first'], tolerance)
+        crop = image[row + anchor_y:min(row + rows, bottom) + anchor_y, left + anchor_x:right + anchor_x]
+        anchors = _anchor_indices(crop, anchor_color, tolerance)
         if not anchors.size:
             continue
         # Convert only candidate pixels to coordinates, retaining row-major search order.
         yy, xx = np.divmod(anchors, right - left)
         xx += left
         yy += row
-        for dx, dy, color in points:
+        for dx, dy, color in checks:
             samples = image[yy + dy, xx + dx]
             valid = _matching_pixels(samples, color, tolerance)
             xx, yy = xx[valid], yy[valid]
@@ -378,6 +422,14 @@ class ColorTemplate(CustomRecognition):
 
     @lru_cache(maxsize=8)
     def _template_projection(self, name, image_shape):
+        return self._build_projection(name, image_shape)
+
+    @lru_cache(maxsize=24)
+    def _popup_projection(self, name, image_shape):
+        # Small, frequent popup checks must not evict the battle projections.
+        return self._build_projection(name, image_shape)
+
+    def _build_projection(self, name, image_shape):
         try:
             template = self.template(name)
         except (OSError, ValueError):
@@ -385,8 +437,7 @@ class ColorTemplate(CustomRecognition):
         height, width = template.shape[:2]
         count = height * width
         rows, columns = image_shape
-        # Bound the integer sums and keep the extra FFT limited to the large
-        # game-sized search where the native template dominates the frame.
+        # Bound the integer energy calculations and require a complete template window.
         if count > 16_384 or height > rows or width > columns:
             return None
         channels = template.reshape(-1, 3).astype(np.int64)
@@ -414,6 +465,21 @@ class ColorTemplate(CustomRecognition):
         frame = _project_frame(image, fft_shape)
         self._preparation_projection = (key, frame)
         return frame
+
+    def rejects_popup(self, locator, crop):
+        """Reject only configurations for which the correlation bound applies."""
+        if (type(locator) is not JTemplateMatch or locator.method != _NORMALIZED_CCOEFF
+                or locator.green_mask or locator.index != 0
+                or not isinstance(locator.template, (list, tuple)) or len(locator.template) != 1
+                or locator.template[0] not in _POPUP_TEMPLATES
+                or not isinstance(locator.threshold, (list, tuple)) or len(locator.threshold) != 1):
+            return False
+        score = locator.threshold[0]
+        height, width = crop.shape[:2]
+        if type(score) not in (int, float) or not .8 <= score <= 1 or height * width > _POPUP_MAX_SEARCH_AREA:
+            return False
+        projection = self._popup_projection(locator.template[0], (height, width))
+        return projection is not None and not projection.could_match(crop, score, _project_frame)
 
     def analyze(self, context, argv):
         params = json.loads(argv.custom_recognition_param)
@@ -454,6 +520,8 @@ class ColorTemplate(CustomRecognition):
 
 
 def register(resource, image_dir):
-    for name, callback in {'LegacyMultiColor': MultiColor(), 'LegacyColorTemplate': ColorTemplate(image_dir)}.items():
+    templates = ColorTemplate(image_dir)
+    for name, callback in {'LegacyMultiColor': MultiColor(), 'LegacyColorTemplate': templates}.items():
         if not resource.register_custom_recognition(name, callback):
             raise RuntimeError(f'注册识别失败: {name}')
+    return templates

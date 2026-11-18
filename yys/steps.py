@@ -505,10 +505,12 @@ def choose_numbered_preset(s, value, *, verify_prefix=''):
     yield CONTINUE
     yield from s.sleep(1200)
     group_area = offset(GROUP_REGIONS[group], (yield from preset_anchor(s)))
-    yield from preset_area(s, group_area)
-    yield from s.sleep(600)
+    group_marker = verify_prefix + '选中小组边框'
+    if not verify_prefix or not preset_row_marker(s.tick, group_marker, group_area):
+        yield from preset_area(s, group_area)
+        yield from s.sleep(600)
     if verify_prefix:
-        if not preset_row_marker(s.tick, verify_prefix + '选中小组边框', group_area):
+        if not preset_row_marker(s.tick, group_marker, group_area):
             raise RuntimeError(f'没有确认{verify_prefix}预设的第 {group + 1} 组')
         preset_observed(s.tick, f'已选中第 {group + 1} 组')
     # Reset the team list before using row positions. The panel can open scrolled
@@ -518,15 +520,24 @@ def choose_numbered_preset(s, value, *, verify_prefix=''):
     yield from s.sleep(800)
     anchor = yield from preset_anchor(s)
     team_area = offset(TEAM_REGIONS[team], anchor)
-    yield from preset_area(s, team_area)
-    yield from s.sleep(400)
-    if verify_prefix:
-        soul = preset_row_marker(s.tick, verify_prefix + '御魂快捷更换', team_area)
-        if not soul or not preset_row_marker(s.tick, verify_prefix + '选中队伍边框', team_area):
-            raise RuntimeError(f'没有确认{verify_prefix}预设的第 {team + 1} 队与同排御魂按钮')
-        preset_observed(s.tick, f'已选中第 {team + 1} 队')
-        return soul
-    return offset(APPLY_REGIONS[team], (yield from preset_anchor(s)))
+    if not verify_prefix:
+        yield from preset_area(s, team_area)
+        yield from s.sleep(400)
+        return offset(APPLY_REGIONS[team], (yield from preset_anchor(s)))
+
+    def selected_soul(tick):
+        if preset_row_marker(tick, verify_prefix + '选中队伍边框', team_area):
+            return preset_row_marker(tick, verify_prefix + '御魂快捷更换', team_area)
+
+    soul = selected_soul(s.tick)
+    if not soul:
+        yield from preset_area(s, team_area)
+        yield from wait_for(s, selected_soul, 400)
+        soul = selected_soul(s.tick)
+    if not soul:
+        raise RuntimeError(f'没有确认{verify_prefix}预设的第 {team + 1} 队与同排御魂按钮')
+    preset_observed(s.tick, f'已选中第 {team + 1} 队')
+    return soul
 
 
 def soul_state(tick):

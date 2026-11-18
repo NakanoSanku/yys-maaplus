@@ -160,6 +160,41 @@ def test_gift_tab_must_open_before_reporting_no_free_gift(fake_clock):
     assert device.actions[-1][1] == home_icon
 
 
+@pytest.mark.parametrize('case', ['open', 'scroll', 'retry'])
+def test_daily_gift_acts_on_a_steady_tab_and_paces_a_reclick(fake_clock, case):
+    from yys.handlers.shop import GiftHandler
+    from yys.navigation import Scene, create_navigator
+    from yys.ui import locator
+
+    settings = Settings()
+    shop = evidence(('shop_gifts', '礼包屋'))
+    tab = id(locator('shop_gifts', '商店日常'))
+    daily = {**shop, tab: (1186, 392, 44, 69)}
+    shelf = shop | evidence(('shop_gifts', '首格每日礼包'), ('shop_gifts', '首格魂玉标价'),
+                             ('商店购买', '返回庭院'))
+    device = FakeDevice([
+        Frame('store', shop, 'gift-house' if case == 'scroll' else 'daily'),
+        Frame('gift-house', shop, 'moving'),
+        Frame('moving', {**shop, tab: (1186, 535, 44, 69)}, after_captures=(1, 'daily')),
+        Frame('daily', daily, 'still-daily' if case == 'retry' else 'shelf'),
+        Frame('still-daily', daily, 'shelf'),
+        Frame('shelf', shelf, 'home'),
+        Frame('home', evidence(('庭院灯笼', '加成'))),
+    ], 'store', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = GiftHandler(settings.shop, app.navigator)
+        app.task('shop', handler, context=Scene.SHOP_GIFT).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    actions = dict(zip((name for name, _ in device.actions), sorted(device.acted)))
+    assert handler.result.details['claimed'] is False
+    assert actions['daily'] - actions['gift-house' if case == 'scroll' else 'store'] == (3 if case == 'scroll' else 2)
+    assert 'moving' not in actions
+    if case == 'retry':
+        assert actions['still-daily'] - actions['daily'] >= 3
+    assert list(actions)[-1] == 'shelf'
+
+
 def test_quick_action_accepts_target_above_old_form_limit():
     from yys.console.ui_config import validate_and_normalize_ui_config
     result = validate_and_normalize_ui_config({'quick_actions': [

@@ -35,6 +35,11 @@ export function DevicesDiscoveryView({
   onNotify,
 }: DevicesDiscoveryViewProps) {
   const { isPhone } = useBreakpoint();
+  const [deviceSearch, setDeviceSearch] = useState('');
+  const query = isPhone ? deviceSearch.trim().toLowerCase() : '';
+  const visibleDevices = query ? devices.filter((device) =>
+    [device.name, device.serial, device.config_file || 'config.toml'].some((text) => text.toLowerCase().includes(query)),
+  ) : devices;
   const [adbPathInput, setAdbPathInput] = useState('adb');
   const [scanOpen, setScanOpen] = useState(false);
   const [discovering, setDiscovering] = useState(false);
@@ -334,6 +339,11 @@ export function DevicesDiscoveryView({
         <Card padding={4}>
         <div className="console-col">
           <strong>已配置设备 ({devices.length})</strong>
+          {isPhone && (devices.length > 5 || deviceSearch !== '') && (
+            <TextInput label="搜索已配置设备" isLabelHidden placeholder="名称、地址或配置文件"
+              value={deviceSearch} onChange={setDeviceSearch} hasClear size="lg" enterKeyHint="search"
+              controlClassName="device-phone-search-control" />
+          )}
           {isPhone ? (
             devices.length === 0 ? (
               <EmptyState
@@ -345,9 +355,12 @@ export function DevicesDiscoveryView({
                 }
                 isCompact
               />
+            ) : visibleDevices.length === 0 ? (
+              <EmptyState title="没有匹配的设备" isCompact />
             ) : (
               <div className="mobile-card-list" data-testid="mobile-devices-list">
-                {devices.map((dev) => {
+                {query && <span className="console-muted" role="status">找到 {visibleDevices.length} 台设备</span>}
+                {visibleDevices.map((dev) => {
                   const meta = deviceStateMeta(dev);
                   const current = dev.worker?.current_item;
                   return (

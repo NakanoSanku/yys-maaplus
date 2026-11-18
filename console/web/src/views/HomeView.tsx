@@ -646,6 +646,7 @@ export function HomeView({
       {fullscreenShotOpen && showScreenshotImg && (
         <Suspense fallback={null}>
           <LazyScreenshotFullscreenDialog
+            key={activeDevice.id}
             isOpen={fullscreenShotOpen}
             onOpenChange={setFullscreenShotOpen}
             imageUrl={screenshotUrl}
@@ -658,7 +659,7 @@ export function HomeView({
               isCapturing,
               autoRefresh: autoRefreshScreen,
               onAutoRefreshChange: setAutoRefreshScreen,
-              onRefresh: () => void onCaptureScreenshot(activeDevice.id),
+              onRefresh: () => onCaptureScreenshot(activeDevice.id),
             }}
           />
         </Suspense>

@@ -170,6 +170,27 @@ describe('queue editing and repeat controls', () => {
     expect(dismiss).toHaveBeenCalledOnce();
   });
 
+  it('brings a phone task into view after moving it past the first batch', async () => {
+    const target = item('target', { task_name: '待移动任务' });
+    const waiting = Array.from({ length: 24 }, (_, index) => item(`waiting-${index}`));
+    const move = vi.fn(async () => {
+      view.rerender(panel({ ...props, items: [...waiting, target] }));
+    });
+    const props = { isPhone: true, onMove: move };
+    const view = render(panel({ ...props, items: [target, ...waiting] }));
+    fireEvent.click(screen.getByRole('button', { name: '操作 待移动任务' }));
+    const menu = within(await screen.findByRole('dialog', { name: '操作 待移动任务' }));
+    fireEvent.click(menu.getByRole('button', { name: '移到指定位置' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '移到指定位置' }));
+    fireEvent.click(dialog.getByRole('button', { name: '队尾' }));
+    fireEvent.click(dialog.getByRole('button', { name: '确认移动' }));
+
+    await waitFor(() => expect(screen.getByTestId('queue-item-target')).toHaveFocus());
+    expect(move).toHaveBeenCalledExactlyOnceWith('target', 25);
+    expect(screen.getByTestId('queue-item-target')).toHaveTextContent('队列第 25 项');
+    expect(screen.queryByTestId('queue-item-waiting-23')).not.toBeInTheDocument();
+  });
+
   it('prevents moving a task after the worker has taken it from the waiting queue', async () => {
     const move = vi.fn();
     const target = item('a', { task_name: '目标任务' });
@@ -248,6 +269,28 @@ describe('queue editing and repeat controls', () => {
     expect(dialog.getByText('已选 2 / 3 项')).toBeInTheDocument();
     fireEvent.click(start);
     await waitFor(() => expect(repeat).toHaveBeenCalledExactlyOnceWith(['a', 'b'], 2));
+  });
+
+  it('can rerun just the failed phone tasks in queue order', async () => {
+    const repeat = vi.fn();
+    const items = [
+      item('old-failure', { group_id: 'g', round: 1, status: 'failed' }),
+      item('latest-round', { group_id: 'g', round: 2, status: 'done' }),
+      item('failed-first', { task_name: '御灵', status: 'failed', times: 3 }),
+      item('waiting', { status: 'pending' }),
+      item('failed-last', { task_name: '探索', status: 'failed', times: 8 }),
+    ];
+    render(panel({ items, isPhone: true, onRepeat: repeat }));
+    fireEvent.click(screen.getByRole('button', { name: '队列更多操作' }));
+    fireEvent.click(await screen.findByRole('button', { name: '重新运行队列' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '运行任务队列' }));
+    fireEvent.click(dialog.getByRole('button', { name: '仅选失败' }));
+    expect(dialog.getByText('已选 2 / 4 项')).toBeInTheDocument();
+    expect(dialog.getByRole('checkbox', { name: /御灵.*失败/ })).toBeChecked();
+    expect(dialog.getByRole('checkbox', { name: /探索.*失败/ })).toBeChecked();
+    expect(dialog.getAllByRole('checkbox', { checked: false })).toHaveLength(2);
+    fireEvent.click(dialog.getByRole('button', { name: '开始运行' }));
+    await waitFor(() => expect(repeat).toHaveBeenCalledExactlyOnceWith(['failed-first', 'failed-last'], 1));
   });
 
   it('supports continuous looping and finishing the current round', async () => {

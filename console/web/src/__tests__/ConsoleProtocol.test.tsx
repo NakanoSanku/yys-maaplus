@@ -316,6 +316,7 @@ describe('console protocol', () => {
     render(<App />);
     await screen.findByTestId('queue-item-mail-1');
     if (connected) act(() => setConnected(true));
+    else await waitFor(() => expect(mocks.queue).toHaveBeenCalledWith('d1', expect.any(AbortSignal)));
     mocks.queue.mockClear();
     fireEvent.click(screen.getByRole('button', { name: '应用方案' }));
     const dialog = within(await screen.findByTestId('apply-preset-dialog'));

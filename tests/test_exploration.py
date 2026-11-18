@@ -125,6 +125,34 @@ def test_exploration_counts_the_locked_map_toward_the_search_wait(
     assert len(device.actions) == 1
 
 
+@pytest.mark.parametrize('moves', [False, True])
+def test_exploration_observes_small_enemy_during_settle_without_tapping_a_moving_box(fake_clock, moves):
+    settings = Settings()
+    handler = ExplorationHandler(find_task('exploration'), replace(settings.exploration, preset_enabled=False),
+                                 create_navigator(settings))
+    hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'), ('探索', '小怪'))
+    marker = id(locator('探索', '小怪'))
+    target = (110, 220, 30, 40) if moves else hits[marker]
+    device = FakeDevice([Frame('previous', hits), Frame('current', {**hits, marker: target})], 'previous')
+    start = fake_clock[0]
+    context = ExecutionContext('探索', started_monotonic=start)
+
+    def observe(ms, frame):
+        fake_clock[0] = start + ms / 1000
+        device.current = frame
+        handler(Tick(device, device.screenshot(), context))
+
+    for ms in (0, 300, 600):
+        observe(ms, 'previous')
+    assert not device.actions
+    observe(900, 'current')
+    if moves:
+        assert not device.actions
+        observe(1200, 'current')
+    assert device.actions == [('current', target)]
+    assert context.state['battle'].phase is Phase.BATTLE
+
+
 def test_missed_small_enemy_tap_reuses_map_stability_and_confirms_new_target(fake_clock):
     settings = Settings()
     handler = ExplorationHandler(find_task('exploration'), replace(settings.exploration, preset_enabled=False),

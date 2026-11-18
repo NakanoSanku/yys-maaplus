@@ -88,7 +88,14 @@ export function BarrierCardPriorityField({ types, value, onChange, isPhone, allo
           </ol>
           {available.length > 0 && (isPhone ? (
             <div className="barrier-card-add">
-              <span className="console-muted">添加卡种</span>
+              <div className="barrier-card-add-heading">
+                <span className="console-muted">添加卡种</span>
+                {available.length > 1 && (
+                  <Button label={`添加其余 ${available.length} 种`} size="sm" variant="ghost"
+                    className="touch-target-btn" isDisabled={disabled}
+                    onClick={() => changeOrder([...selected, ...available])} />
+                )}
+              </div>
               <div className="console-row" role="group" aria-label="添加卡种">
                 {available.map((type) => (
                   <Button key={type} label={type} aria-label={`添加 ${type}`} icon={<Plus size={15} />}

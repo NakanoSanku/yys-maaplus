@@ -137,7 +137,13 @@ def read_reward(tick):
         rewards = REWARDS_BY_TYPE['斗鱼']
     else:
         rewards = CARDS
-    return next((key for key in rewards if tick.match(locator('foster_card', key))), None)
+    markers = tuple(locator('foster_card', key) for key in rewards)
+    batch = getattr(tick.runtime, 'first_template_match', None)
+    if batch is not None:
+        winner = batch(tick.image, markers, label='寄养收益')
+        if winner is not NotImplemented:
+            return rewards[winner] if winner is not None else None
+    return next((key for key, marker in zip(rewards, markers) if tick.match(marker)), None)
 
 
 def where(card):

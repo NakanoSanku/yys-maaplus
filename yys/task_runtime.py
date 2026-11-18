@@ -7,7 +7,7 @@ from time import perf_counter
 
 import numpy as np
 from maa.define import Rect
-from maa.pipeline import JCustomRecognition, JOCR, JTemplateMatch
+from maa.pipeline import JCustomRecognition, JOCR, JOr, JTemplateMatch
 from maaplus import MatchResult, Runtime
 from maaplus.locator import locator_name, recognition_type
 from .recognition import SINGLE_COLOR_SAMPLE_SIZE, fixed_multi_color_roi, match_fixed_multi_color
@@ -103,7 +103,7 @@ def _absolute_recognition_detail(detail, x, y):
 
 
 class TaskRuntime(Runtime):
-    __slots__ = ('_recognizer', '_recognition_matches', '_observed_frame')
+    __slots__ = ('_recognizer', '_recognition_matches', '_observed_frame', '_popup_checks')
 
     def __init__(self, *, tasker, controller, resource, debug, trace, interaction=None):
         super().__init__(tasker=tasker, controller=controller, resource=resource,
@@ -112,6 +112,7 @@ class TaskRuntime(Runtime):
         self._recognizer = Runtime(tasker=tasker, controller=controller, resource=resource)
         self._recognition_matches = OrderedDict()
         self._observed_frame = None
+        self._popup_checks = {}
 
     def observe_frame(self, image, task_name):
         fingerprint = self.debug.observe(image, task_name)
@@ -120,6 +121,13 @@ class TaskRuntime(Runtime):
         digest = (sha256(np.ascontiguousarray(image)).digest() if previous is not None and previous[0] is image
                   else bytes.fromhex(fingerprint))
         self._observed_frame = (image, digest, {})
+
+    def observed_frame_key(self, image):
+        """Return the fingerprint already recorded for this exact observation."""
+        observed = self._observed_frame
+        if observed is not None and observed[0] is image:
+            return image.shape, image.dtype, observed[1]
+        return None
 
     def _region_digest(self, image, region):
         x, y, width, height, padding = region
@@ -137,6 +145,30 @@ class TaskRuntime(Runtime):
             digests[key] = sha256(np.ascontiguousarray(image[y:bottom, x:right])).digest()
         return digests[key]
 
+    def popup_miss(self, locator, image):
+        """Prove a shared popup is absent without a native match for this check."""
+        templates = getattr(self.resource, 'color_templates', None)
+        name = locator_name(locator)
+        if templates is None or name is None or type(locator) is not JTemplateMatch:
+            return False
+        region = _fixed_recognition_region(locator, image)
+        if region is None:
+            return False
+        started = perf_counter()
+        key = (_recognition_key(locator, image, region), self._region_digest(image, region))
+        previous = self._popup_checks.get(name)
+        if previous is not None and previous[0] == key:
+            absent = previous[1]
+        else:
+            x, y, width, height, _ = region
+            absent = templates.rejects_popup(locator, image[y:y + height, x:x + width])
+            self._popup_checks[name] = (key, absent)
+        if absent:
+            fingerprint = self.debug.record_recognition(image, name, False, None)
+            self._trace('recognition', name=name, hit=False, box=None, debug_path=None,
+                        image_sha256=fingerprint, elapsed_ms=round((perf_counter() - started) * 1000, 3))
+        return absent
+
     def _native_detail(self, locator, image, region):
         if region is not None:
             x, y, width, height, padding = region
@@ -150,6 +182,52 @@ class TaskRuntime(Runtime):
                 if not detail.raw_image.size and not detail.draw_images:
                     return _absolute_recognition_detail(detail, x, y)
         return self._recognizer.match(locator, image).detail
+
+    def _remember_recognition(self, key, digest, value):
+        self._recognition_matches[key] = (digest, value)
+        if len(self._recognition_matches) > _RECOGNITION_CACHE_LIMIT:
+            self._recognition_matches.popitem(last=False)
+
+    def first_template_match(self, image, markers, *, label):
+        """Match an ordered set of templates sharing one fixed crop in a single native job."""
+        region = _fixed_recognition_region(markers[0], image) if markers else None
+        if region is None or any(type(marker) is not JTemplateMatch
+                                 or _fixed_recognition_region(marker, image) != region for marker in markers):
+            return NotImplemented
+        started = perf_counter()
+        x, y, width, height, _ = region
+        digest = self._region_digest(image, region)
+        # Several different friends can show exactly the same reward, even on different pages.
+        key = ('first-template', digest, tuple(_recognition_key(marker, image, region) for marker in markers))
+        remembered = self._recognition_matches.pop(key, None)
+        if remembered is not None:
+            winner, box = remembered[1]
+        else:
+            local_roi = (0, 0, width, height)
+            batch = JOr(any_of=[
+                {'recognition': {'type': 'TemplateMatch', 'param': asdict(replace(marker, roi=local_roi))}}
+                for marker in markers
+            ])
+            hit = self._recognizer.match(batch, image[y:y + height, x:x + width])
+            children = hit.detail.raw_detail
+            if (not isinstance(children, list) or len(children) > len(markers)
+                    or any(child.get('algorithm') != 'TemplateMatch' for child in children)):
+                return NotImplemented
+            winner = next((index for index, child in enumerate(children) if child.get('box')), None)
+            if hit.hit != (winner is not None) or (winner is None and len(children) != len(markers)):
+                return NotImplemented
+            box = None
+            if winner is not None:
+                left, top, matched_width, matched_height = children[winner]['box']
+                if tuple(hit.box or ()) != (left, top, matched_width, matched_height):
+                    return NotImplemented
+                box = (left + x, top + y, matched_width, matched_height)
+        self._remember_recognition(key, digest, (winner, box))
+        name = (locator_name(markers[winner]) or label) if winner is not None else label
+        fingerprint = self.debug.record_recognition(image, name, winner is not None, box)
+        self._trace('recognition', name=name, hit=winner is not None, box=box, debug_path=None,
+                    image_sha256=fingerprint, elapsed_ms=round((perf_counter() - started) * 1000, 3))
+        return winner
 
     def match(self, locator, image, *, label=None):
         started = perf_counter()
@@ -180,9 +258,7 @@ class TaskRuntime(Runtime):
         hit, box = match.hit, match.box
         fingerprint = self.debug.record_recognition(image, label, hit, box)
         if key is not None and not match.detail.raw_image.size and not match.detail.draw_images:
-            self._recognition_matches[key] = (digest, match.detail)
-            if len(self._recognition_matches) > _RECOGNITION_CACHE_LIMIT:
-                self._recognition_matches.popitem(last=False)
+            self._remember_recognition(key, digest, match.detail)
         self._trace('recognition', name=name, hit=hit, box=box,
                     debug_path=match.debug_path, image_sha256=fingerprint,
                     elapsed_ms=round((perf_counter() - started) * 1000, 3))

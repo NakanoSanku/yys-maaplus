@@ -498,8 +498,10 @@ def test_qiling_found_target_opens_contract_and_counts_only_confirmed_capture(fa
         assert '未确认捕获成功' in handler.result.reason
 
 
-@pytest.mark.parametrize('searches', [1, 12])
-def test_qiling_unfound_target_searches_then_contracts(fake_clock, searches):
+@pytest.mark.parametrize('searches, interruption, search_frames', [
+    (1, '', 2), (12, '', 2), (2, 'moving', 3), (2, 'network', 4),
+], ids=['single-search', 'repeated-searches', 'moving-search-button', 'network-resume'])
+def test_qiling_unfound_target_searches_then_contracts(fake_clock, searches, interruption, search_frames):
     settings = Settings()
     settings = replace(settings, qiling=replace(settings.qiling, auto_summon=False, times=1))
     empty = live('qiling_title', 'qiling_search') | evidence(('qiling_map', 'qiling_empty_0'))
@@ -507,8 +509,17 @@ def test_qiling_unfound_target_searches_then_contracts(fake_clock, searches):
     page = evidence(('契灵', '契灵上锁'), ('契灵', '挑战'))
     frames = []
     for i in range(searches):
+        map_frame = f'empty{i}'
+        if interruption == 'moving' and i == 1:
+            moving_map = {**empty, id(locator('qiling_map', 'qiling_search')): (40, 20, 30, 40)}
+            frames.append(Frame(map_frame, moving_map, after_captures=(1, 'steady')))
+            map_frame = 'steady'
+        elif interruption == 'network' and i == 1:
+            frames.append(Frame(map_frame, empty, after_captures=(1, 'connecting')))
+            frames.append(Frame('connecting', evidence(('监听游戏异常', '正在连接')), after_captures=(1, 'steady')))
+            map_frame = 'steady'
         frames.extend([
-            Frame(f'empty{i}', empty, f'search_battle{i}', after_captures=(6, f'search_battle{i}')),
+            Frame(map_frame, empty, f'search_battle{i}'),
             Frame(f'search_battle{i}', evidence(('副本组队', '检测在战斗场景')), after_captures=(2, f'search_win{i}')),
             Frame(f'search_win{i}', evidence(('结算', 'settlements/通用胜利结算')),
                   f'empty{i + 1}' if i + 1 < searches else 'found'),
@@ -524,6 +535,10 @@ def test_qiling_unfound_target_searches_then_contracts(fake_clock, searches):
     assert handler.completed == 1
     assert handler.result.details['searches'] == searches
     assert handler.result.details['attacks'] == searches + 1
+    clicked = {name: tick for (name, _), tick in zip(device.actions, sorted(device.acted), strict=True)}
+    for i in range(1, searches):
+        map_frame = 'steady' if interruption else f'empty{i}'
+        assert clicked[map_frame] - clicked[f'search_win{i - 1}'] == search_frames
 
 
 def test_qiling_uses_the_investigation_preset_for_search_and_its_own_for_contract(fake_clock, monkeypatch):

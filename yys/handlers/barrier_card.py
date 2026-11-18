@@ -157,9 +157,10 @@ class BarrierCardHandler(Handler):
         return self.choose_card
 
     def choose_card(self, s, run):
+        filter_stable = False
         for card_type in self.settings.card_types:
             first_item = '首项太鼓' if card_type == '太鼓' else '首项名称'
-            choice = yield from self.find_card(s, card_type, first_item)
+            choice, filter_stable = yield from self.find_card(s, card_type, first_item, filter_stable=filter_stable)
             if choice is None:
                 continue
             run.card = choice
@@ -173,11 +174,11 @@ class BarrierCardHandler(Handler):
         yield from navigate(s, self.navigator, Scene.COURTYARD)
         return self.finish(Status.SKIPPED, f'所选卡种均无库存（{"、".join(missing)}）', missing_card_types=missing)
 
-    def find_card(self, s, card_type, first_item):
+    def find_card(self, s, card_type, first_item, *, filter_stable=False):
         filter_selected = '已筛' + card_type
         if seen(s.tick, CARDS, '卡种菜单') or not seen(s.tick, CARDS, filter_selected):
             yield from require_transition(s, CARDS, '打开卡种', lambda tick: seen(tick, CARDS, '卡种菜单'),
-                                          timeout=4_000)
+                                          timeout=4_000, first_target_stable=filter_stable)
             yield from require_transition(s, CARDS, '选' + card_type, lambda tick: (
                 not seen(tick, CARDS, '卡种菜单') and seen(tick, CARDS, filter_selected)), timeout=4_000)
 
@@ -187,7 +188,8 @@ class BarrierCardHandler(Handler):
             quantity = read_number(tick, CARDS, '库存数量', r'(\d{1,5})/10000')
             if not quantity:
                 if quantity == 0 and not seen(tick, CARDS, '首项时长'):
-                    return False, None, ()
+                    arrow = tick.match(locator(CARDS, '打开卡种'))
+                    return False, '打开卡种', (arrow.box,) if arrow.box else ()
                 if not read_card(tick, '首项', card_type):
                     return None
             descending = tick.match(locator(CARDS, '星级降序'))
@@ -195,27 +197,27 @@ class BarrierCardHandler(Handler):
                 return True, '星级降序', boxes(descending)
             return True, '星级升序', boxes(tick.match(locator(CARDS, '星级升序')))
 
-        sort_stable = False
+        control_stable = False
 
         def stock_agrees(previous, current):
-            nonlocal sort_stable
-            was_available, previous_order, previous_boxes = previous
-            available, order, positions = current
+            nonlocal control_stable
+            was_available, previous_control, previous_boxes = previous
+            available, control, positions = current
             if was_available != available:
                 return False
-            # Verify the sort control on the two frames that already confirm stock.
-            sort_stable = order == previous_order and steady_box(previous_boxes, positions) is not None
+            # The next control can be checked on the two frames that confirm stock.
+            control_stable = control == previous_control and steady_box(previous_boxes, positions) is not None
             return True
 
         available, order, _ = yield from wait_stable(s, inventory, f'{card_type}库存', agrees=stock_agrees)
         if not available:
-            return None
+            return None, control_stable
         if order == '星级降序':
             # Reset a list that might already be scrolled before selecting its first entry.
             yield from require_transition(s, CARDS, '星级降序', lambda tick: seen(tick, CARDS, '星级升序'),
-                                          timeout=4_000, first_target_stable=sort_stable)
+                                          timeout=4_000, first_target_stable=control_stable)
         yield from require_transition(s, CARDS, '星级升序', lambda tick: seen(tick, CARDS, '星级降序'),
-                                      timeout=4_000, first_target_stable=order == '星级升序' and sort_stable)
+                                      timeout=4_000, first_target_stable=order == '星级升序' and control_stable)
 
         def first(tick):
             if not (seen(tick, CARDS, '星级降序') and seen(tick, CARDS, filter_selected)):
@@ -225,7 +227,7 @@ class BarrierCardHandler(Handler):
 
         card, _ = yield from wait_stable(s, first, f'{card_type}库存首项', agrees=lambda previous, current: (
             previous[0] == current[0] and steady_box(previous[1], current[1]) is not None))
-        return card
+        return card, False
 
     def verify_public(self, s, run):
         yield from require_transition(s, CARDS, '公开选项', is_public, timeout=4_000)
@@ -233,9 +235,18 @@ class BarrierCardHandler(Handler):
                                       timeout=4_000)
         yield from require_transition(s, INVITES, '编辑', lambda tick: seen(tick, EDIT, '人数标题'),
                                       timeout=4_000)
-        count = yield from wait_stable(s, invite_count, '自动邀请人数')
+
+        def edit_observation(tick):
+            count = invite_count(tick)
+            if count is None:
+                return None
+            done = tick.match(locator(EDIT, '完成')).box
+            return count, (done,) if done else ()
+
+        count, _ = yield from wait_stable(s, edit_observation, '自动邀请人数和完成按钮', agrees=lambda a, b: (
+            a[0] == b[0] and steady_box(a[1], b[1]) is not None))
         yield from require_transition(s, EDIT, '完成', lambda tick: seen(tick, INVITES, '标题'),
-                                      timeout=4_000)
+                                      timeout=4_000, first_target_stable=True)
         yield from require_transition(s, INVITES, '关闭', lambda tick: (
             not seen(tick, INVITES, '标题') and card_slot(tick) == 'preview'), timeout=4_000)
         if count:

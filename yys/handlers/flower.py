@@ -13,8 +13,11 @@ class FlowerHandler(Handler):
         area(s.tick, '一键每日', '花合战任务页签区域')
         yield CONTINUE
         started = now(s.tick)
+        claim = locator('flower', '全部领取')
+        heading = locator('flower', '花合战问号')
         while now(s.tick) - started < 1500:
-            if self.task_page(s.tick) and s.tick.match(locator('flower', '全部领取')):
+            # The active claim button and Flower heading can both be visible before the EXP marker matches.
+            if s.tick.match(claim) and (s.tick.match(heading) or self.task_page(s.tick)):
                 break
             yield CONTINUE
         return self.claim

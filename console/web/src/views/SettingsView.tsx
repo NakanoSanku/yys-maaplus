@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, lazy, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Selector } from '@astryxdesign/core/Selector';
@@ -78,8 +78,21 @@ export function SettingsView({
     availableTabs.some(({ value }) => value === initialTab) ? initialTab : 'devices',
   );
   const [notificationHasDraft, setNotificationHasDraft] = useState(false);
+  const phoneCategories = useRef<HTMLDivElement>(null);
+  const scrollAfterCategoryChange = useRef(false);
   const tab = active ? (availableTabs.some(({ value }) => value === selectedTab) ? selectedTab : 'devices') : undefined;
-  const selectTab = (next: string) => setTab(next as SettingsTabKey);
+  const selectTab = (next: string) => {
+    if (next === tab) return;
+    scrollAfterCategoryChange.current = isPhone;
+    setTab(next as SettingsTabKey);
+  };
+
+  useLayoutEffect(() => {
+    if (!scrollAfterCategoryChange.current) return;
+    scrollAfterCategoryChange.current = false;
+    const scroller = phoneCategories.current?.closest<HTMLElement>('#astryx-app-shell-main');
+    if (scroller) scroller.scrollTop = 0;
+  }, [tab]);
 
   return (
     <div className={active ? 'console-page' : undefined} data-testid="settings-view" hidden={!active}>
@@ -92,14 +105,16 @@ export function SettingsView({
           </div>
 
           {isPhone ? (
-            <Selector label="设置分类" width="100%" presentation="bottom-sheet"
-              options={availableTabs} value={tab} onChange={selectTab}
-              renderOption={(option) => (
-                <span className="phone-selector-option-label settings-category-option">
-                  {option.label}
-                  {option.value === 'config' && hasConfigDraft && <small className="console-muted">未保存</small>}
-                </span>
-              )} />
+            <div className="mobile-control-dock settings-category-dock" ref={phoneCategories}>
+              <Selector label="设置分类" size="lg" width="100%" presentation="bottom-sheet"
+                options={availableTabs} value={tab} onChange={selectTab}
+                renderOption={(option) => (
+                  <span className="phone-selector-option-label settings-category-option">
+                    {option.label}
+                    {option.value === 'config' && hasConfigDraft && <small className="console-muted">未保存</small>}
+                  </span>
+                )} />
+            </div>
           ) : (
             <TabList value={tab} onChange={selectTab} overflow="scroll" hasDivider>
               {availableTabs.map(({ value, label }) => <Tab key={value} value={value} label={label} />)}

@@ -10,14 +10,14 @@ from yys.handlers.common import Status
 from .fakes import Frame, FakeDevice, evidence
 
 
-@pytest.mark.parametrize('case', ['ready', 'late', 'empty', 'ignored', 'briefly-hidden'])
+@pytest.mark.parametrize('case', ['ready', 'exp-marker-missing', 'late', 'empty', 'ignored', 'briefly-hidden'])
 def test_flower_only_claims_once_and_waits_for_the_claim_to_clear(fake_clock, case):
     settings = Settings()
     settings = replace(settings, flower=replace(settings.flower, wait_timeout_ms=2000))
     home = evidence(('庭院灯笼', '加成'))
     heading = evidence(('flower', '花合战问号'))
     page = heading | evidence(('flower', '花合战经验图色'))
-    claim = page | evidence(('flower', '全部领取'))
+    claim = (heading if case == 'exp-marker-missing' else page) | evidence(('flower', '全部领取'))
     first = {'late': 'loading', 'empty': 'finished'}.get(case, 'claim')
     after_claim = {'ignored': None, 'briefly-hidden': 'hidden'}.get(case, 'reward')
     device = FakeDevice([
@@ -49,7 +49,7 @@ def test_flower_only_claims_once_and_waits_for_the_claim_to_clear(fake_clock, ca
         assert actions == ['heading', 'claim']
     else:
         assert actions == ['heading', 'claim', 'reward', 'finished']
-        assert sorted(device.acted)[1] - sorted(device.acted)[0] == (1 if case == 'ready' else 3)
+        assert sorted(device.acted)[1] - sorted(device.acted)[0] == (3 if case == 'late' else 1)
 
 
 def test_mail_claim_only_then_graph_return(fake_clock):

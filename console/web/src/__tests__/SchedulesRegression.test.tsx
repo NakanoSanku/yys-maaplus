@@ -234,7 +234,9 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: '新建计划' }));
   const dialog = within(screen.getByTestId('schedule-dialog'));
   if (type === 'preset') fireEvent.click(dialog.getByRole('radio', { name: '组合方案' }));
-  fireEvent.click(dialog.getByRole('button', { name: new RegExp(`^选择${label}`) }));
+  const target = dialog.getByRole('button', { name: new RegExp(`^选择${label}`) });
+  expect(target.compareDocumentPosition(dialog.getByLabelText('执行时间')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(target);
 
   const search = await screen.findByPlaceholderText(`搜索${label}名称`);
   fireEvent.change(search, { target: { value: '没有此内容' } });
@@ -245,7 +247,7 @@ it.each([
   fireEvent.click(list.getByRole('option', { name }));
   fireEvent.click(dialog.getByRole('button', { name: '保存计划' }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    target_type: type, target_key: key,
+    name, target_type: type, target_key: key,
   })));
 });
 

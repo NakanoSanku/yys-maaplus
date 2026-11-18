@@ -57,18 +57,22 @@ def test_multicolor_scans_in_row_order_after_clipping_the_region():
     assert multi_color(image, roi, params) == (3, 4, 7, 4)
 
 
-def test_multicolor_continues_past_rejected_anchors_and_reads_across_scan_bands():
+@pytest.mark.parametrize('dense_first_color', [False, True])
+def test_multicolor_continues_past_rejected_anchors_and_reads_across_scan_bands(dense_first_color):
     from yys.recognition import _FIRST_MATCH_SCAN_ROWS
 
     boundary = 10 + _FIRST_MATCH_SCAN_ROWS
-    image = np.zeros((boundary * 2, 80, 3), dtype=np.uint8)
+    image = np.zeros((boundary * 2, 180, 3), dtype=np.uint8)
+    if dense_first_color:
+        image[..., 2] = 255  # The first color fills the ROI, so the offset is the selective check.
     image[14, 50, 2] = image[boundary, 26, 2] = image[boundary + 1, 8, 2] = 255
-    image[boundary - 2, 28, 1] = image[boundary - 1, 10, 1] = 255
+    image[12, 3] = 0
+    image[10, 5] = image[boundary - 2, 28] = image[boundary - 1, 10] = (0, 255, 0)
     params = {'first': '#ff0000', 'points': [(2, -2, '#00ff00')], 'tolerance': 0}
-    roi = (0, 10, 80, boundary)
+    roi = (0, 10, 180, boundary)
 
     assert multi_color(image, roi, params) == (26, boundary, 25, 25)
-    image[12, 52, 1] = 255
+    image[12, 52] = (0, 255, 0)
     assert multi_color(image, roi, params) == (50, 14, 25, 25)
 
 
@@ -182,7 +186,7 @@ def native_runtime():
     resource=load_resource()
     tasker=Tasker()
     assert tasker.bind(resource,controller)
-    runtime=Runtime(tasker=tasker,controller=controller)
+    runtime=Runtime(tasker=tasker,controller=controller,resource=resource)
     yield runtime
     runtime.stop()
 
@@ -203,6 +207,45 @@ def test_queue_resource_cache_reloads_if_a_bundle_file_changes(tmp_path, monkeyp
     assert replacement is not original
     assert cache() is replacement
     assert bootstrap.QueueResourceCache(tmp_path)() is not replacement
+
+
+@pytest.mark.native
+@pytest.mark.parametrize('group, key', [
+    ('单人挑战', '御魂满'), ('监听游戏异常', '无体力'), ('监听游戏异常', '断开游戏服务器'),
+    ('监听游戏异常', '战斗断线'), ('监听游戏异常', '继续战斗'), ('监听游戏异常', '正在连接'),
+])
+def test_popup_prefilter_preserves_native_detections_at_the_search_boundary(native_runtime, tmp_path, group, key):
+    from yys.failure_images import FailureFrames
+    from yys.task_runtime import TaskRuntime
+
+    marker = locator(group, key)
+    with Image.open(RESOURCE / 'image' / marker.template[0]) as photo:
+        template = np.asarray(photo.convert('RGB'))[..., ::-1]
+    trace = SimpleNamespace(assets_dir=tmp_path, run_id='popup-projection')
+    runtime = TaskRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
+                          resource=native_runtime.resource, debug=FailureFrames(trace), trace=None)
+    with Image.open('tests/fixtures/live/courtyard/20261112T151027_589417.png') as photo:
+        frame = np.asarray(photo.convert('RGB'))[..., ::-1].copy()
+    expected_miss = native_runtime.match(marker, frame)
+    assert runtime.popup_miss(marker, frame)
+    miss = runtime.match(marker, frame)
+    assert not miss.hit and miss.detail.reco_id > 0
+    assert (miss.box, miss.detail.raw_detail) == (expected_miss.box, expected_miss.detail.raw_detail)
+    assert runtime.popup_miss(marker, frame.copy())
+
+    x, y, width, height = marker.roi
+    template_height, template_width = template.shape[:2]
+    x += width - template_width
+    y += height - template_height
+    # Account for the game drawing a partly dimmed popup after the background.
+    dimmed = np.full_like(frame, 67)
+    dimmed[y:y + template_height, x:x + template_width] = template.astype(np.float32) * .65 + 24
+    expected = native_runtime.match(marker, dimmed)
+    assert not runtime.popup_miss(marker, dimmed)
+    hit = runtime.match(marker, dimmed)
+    assert expected.box == (x, y, template_width, template_height)
+    assert hit.hit and hit.box == expected.box and hit.detail.reco_id > 0
+    assert hit.score == pytest.approx(expected.score, abs=.001)
 
 
 @pytest.mark.native

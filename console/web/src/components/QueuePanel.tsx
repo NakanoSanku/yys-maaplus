@@ -265,11 +265,13 @@ export function QueuePanel({
   const { phoneView, failuresOnly, resultSort, currentSearch, resultSearch, currentLimit, resultLimit } = phoneFilters?.value ?? localFilters;
   const updatePhoneFilters = phoneFilters?.update ?? setLocalFilters;
   const phoneToolsRef = useRef<HTMLDivElement>(null);
+  const queueListRef = useRef<HTMLDivElement>(null);
   const currentRowRef = useRef<HTMLDivElement>(null);
   const revealedRowRef = useRef<HTMLDivElement>(null);
   const revealFocusPending = useRef(false);
   const [revealedId, setRevealedId] = useState<string | null>(null);
   const pendingLocation = useRef<QueueItem | null>(null);
+  const nextResultFocus = useRef<string | undefined>(undefined);
   const moveFeedback = useRef<(() => void) | null>(null);
   const selectedQueueItem = selectedResult && items.find((item) => item.id === selectedResult.id);
   const canRetryResult = !busy && selectedQueueItem?.status === 'failed'
@@ -322,6 +324,21 @@ export function QueuePanel({
     () => currentTerm ? currentItems.filter((item) => queueSearchLabels(item).some((label) => label.includes(currentTerm))) : currentItems,
     [currentItems, currentTerm],
   );
+  useLayoutEffect(() => {
+    const id = nextResultFocus.current;
+    if (id === undefined) return;
+    nextResultFocus.current = undefined;
+    const index = results.findIndex(({ item }) => item.id === id);
+    const result = queueListRef.current?.querySelectorAll<HTMLButtonElement>('.queue-result-open').item(index);
+    focusQueueTarget(result ?? phoneToolsRef.current);
+  }, [resultLimit, results]);
+
+  const showMore = () => {
+    if (showResults) nextResultFocus.current = results[resultLimit]?.item.id;
+    updatePhoneFilters((filters) => showResults
+      ? { ...filters, resultLimit: filters.resultLimit + PHONE_QUEUE_BATCH }
+      : { ...filters, currentLimit: filters.currentLimit + PHONE_QUEUE_BATCH });
+  };
   const clearRevealedTask = () => {
     revealFocusPending.current = false;
     setRevealedId(null);
@@ -534,7 +551,7 @@ export function QueuePanel({
           />
         </div>
       ) : (
-        <div className={isPhone ? 'queue-list queue-list-phone' : 'queue-list'} data-testid="queue-list">
+        <div ref={queueListRef} className={isPhone ? 'queue-list queue-list-phone' : 'queue-list'} data-testid="queue-list">
           {visibleItems.map((item, idx) => {
             const running = item.status === 'running' || item.status === 'paused';
             const isCurrentAttempt = running && currentItem?.id === item.id && currentItem.attempt_id === item.attempt_id;
@@ -733,10 +750,7 @@ export function QueuePanel({
         <div className="queue-phone-footer">
           {hasMore && (
             <Button label={showResults ? (resultSort === 'recent' ? '查看更早结果' : '查看更多结果') : '显示更多任务'}
-              variant="secondary"
-              onClick={() => updatePhoneFilters((filters) => showResults
-                ? { ...filters, resultLimit: filters.resultLimit + PHONE_QUEUE_BATCH }
-                : { ...filters, currentLimit: filters.currentLimit + PHONE_QUEUE_BATCH })} />
+              variant="secondary" onClick={showMore} />
           )}
           {showReturnToFilters && (
             <Button label="返回筛选" variant="ghost" icon={<ArrowUp size={15} />}
@@ -752,6 +766,7 @@ export function QueuePanel({
             pendingItems={currentItems.filter((item) => item.status === 'pending')} busy={busy} onClose={() => setManagement(null)}
             onMove={async (id, position) => {
               await onMove(id, position);
+              if (isPhone) locateQueuedItem(management.item);
               moveFeedback.current = toast({ body: `已移到待执行第 ${position} 位`, autoHideDuration: 3000 });
             }} />
         </Suspense>
@@ -910,6 +925,9 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
   }, [items]);
   const [selected, setSelected] = useState(() => new Set(candidates.map((item) => item.id)));
   const selectedItems = candidates.filter((item) => selected.has(item.id));
+  const failedItems = isPhone && !editing ? candidates.filter((item) => item.status === 'failed') : [];
+  const onlyFailuresSelected = selectedItems.length === failedItems.length && failedItems.every(({ id }) => selected.has(id));
+  const repeatList = useRef<HTMLDivElement>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [invalidTimes, setInvalidTimes] = useState(false);
@@ -922,6 +940,17 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
   const valid = editing ? !!spec && (!spec.takes_times || useDefault || countValid) : selectedItems.length > 0 && roundsValid;
   const numberInputLayout = isPhone ? { size: 'lg' as const, width: '100%', controlClassName: 'queue-phone-number-control' } : {};
   const close = () => { if (!submitting) onClose(); };
+  const selectFailures = () => {
+    setSelected(new Set(failedItems.map(({ id }) => id)));
+    const list = repeatList.current;
+    const row = list?.querySelector('.queue-repeat-option[data-status="failed"]');
+    if (!list || !row) return;
+    const viewport = list.getBoundingClientRect();
+    const target = row.getBoundingClientRect();
+    if (target.top < viewport.top || target.bottom > viewport.bottom) {
+      list.scrollTop += target.top - viewport.top;
+    }
+  };
 
   async function save() {
     if (submitting || stale || !valid) return;
@@ -973,12 +1002,17 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
               <Button label="全选" aria-label="全选任务" size="sm" variant="ghost"
                 isDisabled={stale || submitting || selectedItems.length === candidates.length}
                 onClick={() => setSelected(new Set(candidates.map(({ id }) => id)))} />
+              {failedItems.length > 0 && (
+                <Button label="仅选失败" size="sm" variant="ghost"
+                  isDisabled={stale || submitting || onlyFailuresSelected}
+                  onClick={selectFailures} />
+              )}
               <Button label="清空选择" size="sm" variant="ghost"
                 isDisabled={stale || submitting || selectedItems.length === 0} onClick={() => setSelected(new Set())} />
             </div>
           )}
-          <div className="queue-repeat-selection">
-            {candidates.map((item) => <label key={item.id} className="queue-repeat-option">
+          <div className="queue-repeat-selection" ref={repeatList}>
+            {candidates.map((item) => <label key={item.id} className="queue-repeat-option" data-status={item.status}>
               <input type="checkbox" checked={selected.has(item.id)} disabled={stale || submitting} onChange={(event) => {
                 const checked = event.currentTarget.checked;
                 setSelected((current) => {
@@ -988,6 +1022,7 @@ function QueueManagementDialog({ mode, items, tasks, isPhone, onClose, onUpdate,
                 });
               }} />
               <span>{item.task_name} · {item.times == null ? '配置默认次数' : `${item.times} 次`}</span>
+              {isPhone && item.status === 'failed' && <Badge label="失败" variant={queueResultStatus(item).badgeVariant} />}
             </label>)}
           </div>
           <Switch label="持续循环，直到手动停止" value={forever} onChange={setForever} />
