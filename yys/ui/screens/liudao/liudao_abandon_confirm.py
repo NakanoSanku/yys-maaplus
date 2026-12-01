@@ -15,6 +15,8 @@ FIXTURES = ()
 class LiudaoAbandonConfirmUI(UI):
     放弃弹窗 = JTemplateMatch(template=['六道椒图/放弃弹窗.png'], roi=(430, 223, 415, 166), threshold=[0.8])
     放弃前行确认 = JTemplateMatch(template=['六道椒图/放弃前行确认.png'], roi=(405, 299, 486, 231), threshold=[0.8])
+    试炼确认标题 = JTemplateMatch(template=['live/liudao_trial_abandon_title.png'],
+                              roi=(458, 253, 367, 112), threshold=[0.88])
 
 LOCATORS = LiudaoAbandonConfirmUI.locators()
 

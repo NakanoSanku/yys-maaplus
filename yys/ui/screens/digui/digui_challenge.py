@@ -74,4 +74,14 @@ SETTLEMENTS = {}
 DATA = {('地域鬼王', '挑战按钮点击区域'): [1104, 505, 1207, 583], ('地域鬼王', '难度一级滑动目标'): [47, 234, 120, 344]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
-FIXTURES = ('tests/fixtures/live/digui_preset/expected.json',)
+FIXTURES = ('tests/fixtures/live/digui_preset/expected.json', 'tests/fixtures/live/digui_level/expected.json')
+
+
+class DiguiChallengeUI(DiguiChallengeUI):
+    地点标题 = JOCR(roi=(113, 32, 450, 74), expected=[r'.+'], threshold=0.3, only_rec=True)
+    难度等级 = JOCR(roi=(319, 188, 54, 44), expected=[r'^[0-9]{1,2}$'], threshold=0.3, only_rec=True)
+    难度加号 = JTemplateMatch(template=['副本/地域鬼王/难度加号.png'], roi=(412, 167, 80, 76), threshold=[0.9])
+    难度减号 = JTemplateMatch(template=['副本/地域鬼王/难度减号.png'], roi=(203, 167, 80, 76), threshold=[0.9])
+
+
+LOCATORS.update(DiguiChallengeUI.locators())

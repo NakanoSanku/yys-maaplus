@@ -134,6 +134,16 @@
       57
     ]
   },
+  "peacock-empty-formation.png": {
+    "scene": null,
+    "review": "2026-11-19 MuMu。孔雀国空阵容上阵页，右下的开启按钮失去蓝色并呈灰色。",
+    "locators": {
+      "jue_entry/开启灰色": {
+        "hit": true
+      }
+    },
+    "crop": [1179, 607, 31, 25]
+  },
   "moon-lobby-rules.png": {
     "scene": null,
     "review": "2026-11-18 MuMu。月之海入口的玩法详情文字用于区分入口和已经付费的岛屿地图。",

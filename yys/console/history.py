@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from collections import Counter, deque
+from collections.abc import Iterator
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -11,13 +13,15 @@ from typing import Any
 import threading
 
 from ..bootstrap import ROOT
+from .logs import DEVELOPER_LOG_FILE, MAX_ARCHIVED_LOGS
 from .models import queue_outcome, read_json, write_json
 
 
 ALLOWED_ASSET_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp', '.txt', '.md', '.json'}
+_FAILURE_IMAGE_SUFFIXES = frozenset(('.png', '.jpg', '.jpeg', '.webp'))
+_FAILURE_IMAGE_ROLES = ('last-frame', 'last-input', 'defeat', 'last-hit')
 _HISTORY_LOCK = threading.Lock()
 MAX_EVENT_BYTES = 1024 * 1024        # raw Maa notifications can contain much larger payloads
-MAX_ARCHIVED_LOGS = 2000
 _TRACE_FIELDS = frozenset(('schema', 'run_id', 'sequence', 'timestamp', 'ts', 'event', 'task', 'level', 'message', 'key_log'))
 
 
@@ -58,41 +62,70 @@ def resolve_run_directory(workspace_dir: Path, run_id: str) -> Path | None:
     return None
 
 
-def resolve_failure_image(workspace_dir: Path, run_id: str, report_id: str) -> Path | None:
-    """Find the last screenshot retained by an exact failure report."""
+@dataclass(frozen=True, slots=True)
+class FailureImage:
+    index: int
+    path: Path
+
+    @property
+    def roles(self) -> tuple[str, ...]:
+        return tuple(role for role in _FAILURE_IMAGE_ROLES if f'-{role}-' in self.path.name)
+
+
+def _failure_images(workspace_dir: Path, run_id: str, report_id: str,
+                    image_index: int | None = None) -> Iterator[FailureImage]:
     directory = resolve_run_directory(workspace_dir, run_id)
     if directory is None or not report_id or report_id in ('.', '..') or any(c in report_id for c in '/\\:\0'):
-        return None
+        return
     report = directory / 'failures' / report_id
     manifest = report / 'summary.json'
     if manifest.resolve() != manifest or not manifest.is_file():
-        return None
+        return
     try:
         summary = read_json(manifest, {})
     except (OSError, ValueError):
-        return None
+        return
     if not isinstance(summary, dict) or summary.get('run_id') != run_id:
-        return None
+        return
     paths = summary.get('debug_paths')
     if not isinstance(paths, list):
-        return None
-    latest = None
-    for raw in reversed(paths):
+        return
+    if image_index is not None and not 0 <= image_index < len(paths):
+        return
+    indices = range(len(paths) - 1, -1, -1) if image_index is None else (image_index,)
+    for index in indices:
+        raw = paths[index]
         if not isinstance(raw, str):
             continue
         name = raw.replace('\\', '/').rsplit('/', 1)[-1]
         if any(c in name for c in ':\0'):
             continue
         image = report / 'images' / name
-        if image.suffix.lower() not in ('.png', '.jpg', '.jpeg', '.webp'):
+        if image.suffix.lower() not in _FAILURE_IMAGE_SUFFIXES:
             continue
         if image.resolve() != image or not image.is_file():
             continue
-        if '-last-frame-' in name:
-            return image
-        if latest is None:
-            latest = image
-    return latest
+        yield FailureImage(index, image)
+
+
+def resolve_failure_image(workspace_dir: Path, run_id: str, report_id: str,
+                          image_index: int | None = None) -> Path | None:
+    """Resolve a manifest index, or prefer the final screenshot for existing callers."""
+    images = _failure_images(workspace_dir, run_id, report_id, image_index)
+    first = next(images, None)
+    if first is None or image_index is not None or 'last-frame' in first.roles:
+        return first.path if first else None
+    return next((image.path for image in images if 'last-frame' in image.roles), first.path)
+
+
+def list_failure_images(workspace_dir: Path, run_id: str, report_id: str) -> list[FailureImage]:
+    images = []
+    seen = set()
+    for image in _failure_images(workspace_dir, run_id, report_id):
+        if image.path not in seen:
+            images.append(image)
+            seen.add(image.path)
+    return sorted(images, key=lambda image: 'last-frame' not in image.roles)
 
 
 _PARSE_CACHE_LOCK = threading.Lock()
@@ -175,6 +208,20 @@ def load_archived_run_logs(workspace_dir: Path, device_id: str, run_id: str) -> 
     directory = resolve_run_directory(workspace_dir, run_id)
     if directory is None:
         return []
+    archive = directory / DEVELOPER_LOG_FILE
+    if archive.resolve() == archive:
+        with suppress(OSError, ValueError):
+            saved = read_json(archive, [])
+            if isinstance(saved, list):
+                structured = [entry for entry in saved[-MAX_ARCHIVED_LOGS:]
+                              if isinstance(entry, dict) and entry.get('device_id') == device_id
+                              and entry.get('run_id') == run_id and type(entry.get('seq')) is int
+                              and isinstance(entry.get('fields'), dict)
+                              and all(isinstance(entry.get(key), str) for key in (
+                                  'ts', 'level', 'logger', 'task', 'message', 'kind', 'event',
+                              ))]
+                if structured:
+                    return structured
     trace = directory / 'run.jsonl'
     if trace.resolve() != trace or not trace.is_file():
         return []
@@ -407,10 +454,10 @@ def scan_run_history(workspace_dir: Path, *, limit: int | None = 100,
             })
 
     if task:
-        from ..tasks import find_task
+        from ..tasks import TASK_NAME_ALIASES, find_task
         try:
             spec = find_task(task)
-            task_names = {spec.key, spec.name}
+            task_names = {spec.key, spec.name} | {alias for alias, key in TASK_NAME_ALIASES.items() if key == spec.key}
         except ValueError:
             task_names = {task}
         records = [item for item in records if item['task'] in task_names]

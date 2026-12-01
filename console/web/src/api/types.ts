@@ -16,6 +16,23 @@ export type QueueStatus =
   | 'cancelled'
   | 'skipped';
 
+export type ChallengeValue = string | number | boolean;
+export type ChallengeOptionValue = ChallengeValue | string[];
+export type TaskDefaults = Record<string, Record<string, ChallengeOptionValue>>;
+
+type ChallengeCondition = { field: string } & ({ equals: ChallengeValue } | { one_of: ChallengeValue[] });
+
+export type ChallengeField = {
+  label: string;
+  description?: string;
+  visible_when?: { show_when_unset?: boolean } & (ChallengeCondition | { all_of: ChallengeCondition[] });
+} & (
+  | { kind?: 'choice'; values: ChallengeValue[]; value_labels?: Record<string, string> }
+  | { kind: 'multiple'; groups: Record<string, string[]>; group_labels?: Record<string, string>; all_value: string; value_labels: Record<string, string> }
+  | { kind: 'text'; max_length: number }
+  | { kind: 'number'; min_value: number; max_value?: number; unit: string; value_labels?: Record<string, string> }
+);
+
 export interface TaskCatalogEntry {
   key: string;
   name: string;
@@ -23,6 +40,7 @@ export interface TaskCatalogEntry {
   start_hint: string;
   enabled_by_default: boolean;
   takes_times: boolean;
+  times_label?: string;
   category: 'routine' | 'activity' | 'battle';
   summary?: string;
   stop_when?: string;
@@ -30,14 +48,24 @@ export interface TaskCatalogEntry {
   notes?: string;
   verified?: boolean;
   card_types?: string[];
-  /** Set for 一键日常 / 一键绘卷: adding it queues the tasks of that plan one by one. */
-  plan_id?: string;
+  supports_team_preset?: boolean;
+  supports_queue_remaining?: boolean;
+  /** Device maintenance run from Settings; not offered as a queue or schedule task. */
+  internal?: boolean;
+  challenge_options?: Record<string, ChallengeField>;
+  device_options?: Record<string, ChallengeField>;
+}
+
+export interface RosterCatalog {
+  updated_at: string;
+  groups: Array<{ name: string; teams: string[]; updated_at?: string }>;
 }
 
 export interface QueueEdit {
   task: string;
   times: number | null;
   options?: Record<string, unknown>;
+  expected_status?: QueueStatus;
 }
 
 export interface QueueItem {
@@ -49,6 +77,8 @@ export interface QueueItem {
   status: QueueStatus;
   completed: number;
   progress_target?: number | null;
+  confirmed_challenge?: Record<string, string | number | boolean> | null;
+  run_parameters?: { times: number | null; options: TaskDefaults[string] } | null;
   result: Record<string, unknown> | null;
   error: string;
   report_path: string;
@@ -56,8 +86,11 @@ export interface QueueItem {
   started_at: string;
   finished_at: string;
   schedule_id: string;
+  /** Added by a schedule that cut in ahead of the waiting queue. */
+  cut_in?: boolean;
   attempt_id?: string;
   run_id?: string;
+  archived?: boolean;
   /** Plan (组合方案) this item belongs to, and which round of it. */
   group_id?: string;
   group_name?: string;
@@ -72,9 +105,18 @@ export interface WorkerSnapshot {
   state: WorkerState;
   last_error: string;
   current_item: QueueItem | null;
+  current_phase?: string | null;
+  current_preset_step?: string | null;
   has_screenshot: boolean;
   last_screenshot_at: string;
 }
+
+export interface ManualQueueHold {
+  run_id: string;
+  task_name: string;
+  reason: string;
+}
+
 
 export interface Device {
   id: string;
@@ -89,9 +131,12 @@ export interface Device {
   last_error_run_id?: string;
   last_error_task?: string;
   worker: WorkerSnapshot;
+  manual_hold?: ManualQueueHold | null;
   queue_length: number;
   pending_count: number;
   next_schedule_at: string;
+  /** Finished tasks go back to the end of the queue. */
+  queue_loop?: boolean;
 }
 
 export interface DiscoveredAliasGroup {
@@ -118,7 +163,11 @@ export interface QueuePreset {
   description?: string;
 }
 
+export type SavePresetRequest = Pick<QueuePreset, 'name' | 'items'> & Partial<Pick<QueuePreset, 'id' | 'rounds' | 'rest' | 'description'>>;
+
 export type ScheduleKind = 'daily' | 'interval' | 'once';
+
+export type TaskScheduleSource = Pick<QueueItem, 'task' | 'task_name' | 'times' | 'options'> & { deviceId: string };
 
 export interface ScheduleRule {
   id: string;
@@ -144,19 +193,6 @@ export interface ScheduleRule {
   last_error: string;
 }
 
-export interface FosterState {
-  auto_refoster: boolean;
-  device_id: string;
-  auto_start: boolean;
-  last_triggered_due: string;
-  missed_due_at: string;
-  exists: boolean;
-  path: string;
-  next_due_epoch: number;
-  next_due_at: string;
-  reason: string;
-}
-
 export interface MissedScheduleEvent {
   kind: string;
   rule_id: string;
@@ -168,13 +204,13 @@ export interface MissedScheduleEvent {
 
 export interface SchedulesState {
   rules: ScheduleRule[];
-  foster: FosterState;
   missed: MissedScheduleEvent[];
 }
 
-export type UpcomingSchedule = { at: string; name: string; deviceId: string } & (
-  { kind: 'rule'; ruleId: string } | { kind: 'foster' }
-);
+export interface FailureImage {
+  index: number;
+  roles: string[];
+}
 
 export interface LogEntry {
   seq: number;
@@ -275,6 +311,7 @@ export interface ScreenshotCaptureResult {
   size?: number;
 }
 
+
 export interface SkipResult {
   skipped: boolean;
   mode: 'active' | 'pending' | 'empty';
@@ -296,11 +333,15 @@ export type ConsoleWsEvent =
   | { type: 'log'; device_id: string; entry: LogEntry }
   | { type: 'trace'; device_id: string; event: string; task: string; fields: Record<string, unknown> }
   | ({ type: 'device_state' } & WorkerSnapshot)
+  | { type: 'manual_hold_updated'; device_id: string; manual_hold: ManualQueueHold | null }
   | { type: 'queue_updated'; device_id: string; items: QueueItem[] }
   | { type: 'task_finished'; device_id: string; device_name: string; item: QueueItem }
   | { type: 'schedule_fired'; rule_id: string; name: string; device_id: string; ts?: string; due_at?: string }
   | ({ type: 'schedule_missed' } & MissedScheduleEvent)
   | { type: 'devices_updated' }
+  | { type: 'task_defaults_updated' }
+  | { type: 'presets_updated'; presets: QueuePreset[] }
+  | { type: 'schedules_updated'; schedules: SchedulesState }
   | { type: 'ui_config_updated'; ui_config: UiConfig }
   | { type: 'pong' };
 
@@ -324,6 +365,7 @@ export interface NotificationSettings {
   provider: PushProvider;
   on_success: boolean;
   on_failure: boolean;
+  task_keys: string[] | null;
   uid: string;
   has_token: boolean;
 }

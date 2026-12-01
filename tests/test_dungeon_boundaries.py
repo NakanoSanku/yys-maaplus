@@ -1,5 +1,6 @@
 from dataclasses import replace
-from maaplus import App, DONE, script
+import pytest
+from maaplus import App, CONTINUE, DONE, TaskFailedError, script
 from yys.settings import Settings
 from yys.steps import transition
 from yys.handlers.dungeon import fight
@@ -45,7 +46,7 @@ def test_unchanged_challenge_is_retried_exactly_six_times(fake_clock):
     assert 'unchanged' in results[0].reason
 
 
-def test_default_invite_after_battle_is_owned_by_global_guard(fake_clock):
+def test_default_invite_after_battle_stops_without_input(fake_clock):
     base = Settings()
     settings = replace(base,team=replace(base.team,role='leader',auto_invite=True))
     frames = [Frame('battle',after_captures=(1,'prompt')),
@@ -53,16 +54,12 @@ def test_default_invite_after_battle_is_owned_by_global_guard(fake_clock):
                     ('副本组队','组队确认'), ('副本组队','不再提醒')),'checked'),
               Frame('checked',evidence(('副本组队','组队确认')),'done'),Frame('done')]
     device = FakeDevice(frames,'battle',fake_clock)
-    def handler(tick):
-        tick.state['battle_phase'] = 'BATTLE'
-        return DONE if device.current == 'done' else None
-    # Native handlers require an explicit result, unlike scripts.
-    from maaplus import CONTINUE
     def run(tick):
-        result = handler(tick)
-        return result or CONTINUE
+        tick.state['battle_phase'] = 'BATTLE'
+        return CONTINUE
     with App.from_runtime(device) as app:
         register_guards(app,settings)
         app.task('组队战斗',run).submit()
-        app.run(interval=0,raise_on_failure=True)
-    assert [name for name,_ in device.actions] == ['prompt','checked']
+        with pytest.raises(TaskFailedError, match='组队邀请需手动处理'):
+            app.run(interval=0, raise_on_failure=True)
+    assert device.current == 'prompt' and not device.actions

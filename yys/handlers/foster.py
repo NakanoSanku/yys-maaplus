@@ -1,17 +1,20 @@
 """Task-local policies, state and execution for foster."""
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import re
 from datetime import datetime, timezone
 import time
 from maaplus import CONTINUE, TaskStatus
 from yys.handlers.common import Handler, HandlerRun, Status, navigate, press
-from yys.navigation import Scene
+from yys.navigation import Scene, scene_is
 from yys.persistence import FosterDeadline
+from yys.settings import FOSTER_SEARCH_SCOPES, FOSTER_STRATEGIES
 from yys.ui import locator
 from yys.ui.ocr import remaining_text
 from yys.steps import now, stable, wait_for
+from yys.ui.screens.foster.foster_countdown import FosterCountdownUI
 from yys.ui.screens.foster.foster_friends import FosterListUI, ROW_AREAS, ROW_CENTERS
+from yys.ui.screens.foster.foster_placement import FOSTER_ENTRY_AREA, FosterPlacementUI
 
 
 PRIORITY = ('太鼓76', '太鼓67', '斗鱼151', '太鼓59', '斗鱼143', '斗鱼134',
@@ -19,6 +22,9 @@ PRIORITY = ('太鼓76', '太鼓67', '斗鱼151', '太鼓59', '斗鱼143', '斗�
 CARDS = PRIORITY + ('斗鱼92',)
 REWARDS_BY_TYPE = {prefix: tuple(reward for reward in CARDS if reward.startswith(prefix))
                    for prefix in ('太鼓', '斗鱼')}
+PREFERRED_TYPES = {'taiko_only': '太鼓', 'douyu_only': '斗鱼'}
+REQUIRED_TYPES = {'taiko_required': '太鼓', 'douyu_required': '斗鱼'}
+PLACEMENT_PENDING = 'placement intent: outcome unknown'
 
 
 @dataclass(frozen=True)
@@ -30,19 +36,21 @@ class Candidate:
 
 
 def rank(candidates, strategy='all_cards'):
-    if strategy not in ('all_cards', 'taiko_only', 'douyu_only'):
+    if not isinstance(strategy, str) or strategy not in FOSTER_STRATEGIES:
         raise ValueError('Unknown foster strategy')
     candidates = [card for card in candidates if card.reward in CARDS]
-    prefix = {'taiko_only': '太鼓', 'douyu_only': '斗鱼'}.get(strategy)
+    required = REQUIRED_TYPES.get(strategy)
+    prefix = required or PREFERRED_TYPES.get(strategy)
     preferred = [card for card in candidates if card.reward.startswith(prefix)] if prefix else candidates
     # Old source falls back to the combined ranking; 斗鱼92 is recognized but
     # omitted from its priority table, so remains last (stable discovery order).
-    selected = preferred or candidates
+    selected = preferred if required else preferred or candidates
     return sorted(selected, key=lambda card: PRIORITY.index(card.reward) if card.reward in PRIORITY else 999)
 
 
 def direct(card, strategy):
-    rewards = ('斗鱼151', '斗鱼143') if strategy == 'douyu_only' else ('太鼓76', '太鼓67')
+    card_type = REQUIRED_TYPES.get(strategy) or PREFERRED_TYPES.get(strategy)
+    rewards = ('斗鱼151', '斗鱼143') if card_type == '斗鱼' else ('太鼓76', '太鼓67')
     return card.reward in rewards
 
 
@@ -102,19 +110,33 @@ def confirm_countdown(s, initial):
     return text, minutes
 
 
-STRATEGY_TEXT = {'all_cards': '全部结界卡按收益排序', 'taiko_only': '优先太鼓', 'douyu_only': '优先斗鱼'}
 TAB_TEXT = ('好友', '跨区好友')
+SCAN_TABS = {'all': (0, 1), 'friends': (0,), 'cross_region': (1,)}
 TAB_AREAS = ((224, 95, 94, 61), (341, 94, 98, 61))
 TAB_MARKERS = (FosterListUI.好友选中, FosterListUI.跨区选中)
 ROW_MARKERS = (FosterListUI.首行选中, FosterListUI.第二行选中, FosterListUI.第三行选中, FosterListUI.第四行选中)
+ROW_CARD_TYPES = {
+    kind: tuple(replace(marker, roi=(538, y - 37, 77, 72)) for y in ROW_CENTERS)
+    for kind, marker in (('太鼓', FosterListUI.好友行太鼓), ('斗鱼', FosterListUI.好友行斗鱼),
+                         ('伞室内', FosterListUI.好友行伞室内))
+}
 
 
 def ready_list(tick):
     return bool(tick.match(FosterListUI.列表已就绪) and tick.match(FosterListUI.列表标题))
 
 
+def empty_foster_slot(tick):
+    return bool(tick.match(FosterPlacementUI.可寄养式神) and not tick.match(FosterPlacementUI.已寄养))
+
+
 def active_tab(tick, tab):
     return ready_list(tick) and bool(tick.match(TAB_MARKERS[tab]))
+
+
+def list_at_top(tick):
+    thumb = tick.match(FosterListUI.列表顶部滑块)
+    return bool(thumb and thumb.box and abs(thumb.box[1] - 177) <= 1)
 
 
 def selected_slot(tick):
@@ -122,28 +144,48 @@ def selected_slot(tick):
 
 
 def page_signature(tick):
-    # Ignore animated avatars and the selection border while checking for scroll movement.
-    names = (tick.image[172:595:3, 332:471:3, 1] < 105).tobytes()
+    # The area between rows contains the purple selection border. Sample only the name bands.
+    names = b''.join((tick.image[y - 13:y + 15:2, 332:538:3, 1] < 105).tobytes() for y in ROW_CENTERS)
     scroll = (tick.image[163:592:3, 179:198:2, 1] < 104).tobytes()
     return names, scroll
 
 
-def read_reward(tick):
-    if tick.match(locator('foster_card', '未配置')):
-        return '未配置'
-    if tick.match(locator('foster_card', '太鼓')):
-        rewards = REWARDS_BY_TYPE['太鼓']
-    elif tick.match(locator('foster_card', '斗鱼')):
-        rewards = REWARDS_BY_TYPE['斗鱼']
-    else:
-        rewards = CARDS
-    markers = tuple(locator('foster_card', key) for key in rewards)
+def first_card_match(tick, keys, label):
+    markers = tuple(locator('foster_card', key) for key in keys)
     batch = getattr(tick.runtime, 'first_template_match', None)
     if batch is not None:
-        winner = batch(tick.image, markers, label='寄养收益')
+        winner = batch(tick.image, markers, label=label)
         if winner is not NotImplemented:
-            return rewards[winner] if winner is not None else None
-    return next((key for key, marker in zip(rewards, markers) if tick.match(marker)), None)
+            return keys[winner] if winner is not None else None
+    return next((key for key, marker in zip(keys, markers) if tick.match(marker)), None)
+
+
+def read_reward(tick):
+    card_type = first_card_match(tick, ('未配置', '太鼓', '斗鱼', '伞室内'), '寄养卡种')
+    if card_type in ('未配置', '伞室内'):
+        return card_type
+    keys = REWARDS_BY_TYPE.get(card_type, CARDS)
+    if card_type == '斗鱼':
+        keys += ('斗鱼67现版',)
+    reward = first_card_match(tick, keys, '寄养收益')
+    return '斗鱼67' if reward == '斗鱼67现版' else reward
+
+
+def row_shows_card_type(tick, slot, kind):
+    markers = ROW_CARD_TYPES.get(kind)
+    return slot is not None and markers is not None and bool(tick.match(markers[slot]))
+
+
+def row_shows_other_type(tick, tab, slot, required):
+    # Keep reading the available detail for the row that's already selected.
+    if not active_tab(tick, tab) or selected_slot(tick) == slot:
+        return False
+    if row_shows_card_type(tick, slot, '伞室内'):
+        return not any(row_shows_card_type(tick, slot, kind) for kind in REWARDS_BY_TYPE)
+    if required is None:
+        return False
+    other = '斗鱼' if required == '太鼓' else '太鼓'
+    return row_shows_card_type(tick, slot, other) and not row_shows_card_type(tick, slot, required)
 
 
 def where(card):
@@ -157,7 +199,13 @@ class FosterRun(HandlerRun):
     page: int = 0
     candidate_pages: dict[tuple[int, int], tuple[bytes, bytes]] = field(default_factory=dict)
     scanned_rows: int = 0
+    filtered_rows: int = 0
+    reconciling: bool = False
+    reused_list: bool = False
     scan_ms: dict[str, float] = field(default_factory=dict)
+
+    def scan_counts(self):
+        return {'scanned_rows': self.scanned_rows, 'filtered_rows': self.filtered_rows}
 
     @contextmanager
     def measure(self, phase):
@@ -176,55 +224,119 @@ class FosterHandler(Handler):
         self.deadline = deadline or FosterDeadline()
         self.clock = clock
 
+    @property
+    def current_phase(self):
+        phase = self.last_run.phase if self.last_run else None
+        return f'FOSTER_{phase.__name__.upper()}' if phase else None
+
+    def ready_to_reuse_list(self, tick, run):
+        return ready_list(tick) and empty_foster_slot(tick) and (run.reconciling or list_at_top(tick))
+
     def start(self, s, run):
-        if self.deadline.read().get('reason') == 'placement intent: outcome unknown':
-            raise RuntimeError('Previous foster placement outcome unknown; inspect before resuming')
-        # No 智能放入: changing the account team is outside this flow's scope.
-        s.tick.click_area((1151, 58, 64, 57))
-        yield CONTINUE
-        yield from s.wait_any(locator('foster_countdown', '剩余时间'), FosterListUI.列表标题,
-                              locator('guild', '进入结界2'))
-        if s.tick.match(locator('foster_countdown', '剩余时间')):
+        run.reconciling = self.deadline.read().get('reason') == PLACEMENT_PENDING
+        if s.tick.match(FosterCountdownUI.剩余时间) and scene_is(self.navigator, Scene.FOSTER_TIME, s.tick):
             return self.read_countdown
-        return self.select_card
+        if self.ready_to_reuse_list(s.tick, run):
+            yield CONTINUE
+            if self.ready_to_reuse_list(s.tick, run):
+                if run.reconciling:
+                    return self.record_empty
+                run.reused_list = True
+                return self.select_card
+        yield from navigate(s, self.navigator, Scene.FOSTER, self.settings.wait_timeout_ms)
+        return self.inspect_slot if run.reconciling else self.open_status
+
+    def inspect_slot(self, s, run):
+        if empty_foster_slot(s.tick):
+            yield CONTINUE
+            if scene_is(self.navigator, Scene.FOSTER, s.tick) and empty_foster_slot(s.tick):
+                return self.record_empty
+            yield from navigate(s, self.navigator, Scene.FOSTER, self.settings.wait_timeout_ms)
+        return self.open_status
+
+    def open_status(self, s, run):
+        # No 智能放入: changing the account team is outside this flow's scope.
+        if not s.tick.click_area(FOSTER_ENTRY_AREA):
+            raise RuntimeError('未能打开寄养入口')
+        yield CONTINUE
+        yield from s.wait_any(FosterCountdownUI.剩余时间, FosterListUI.列表标题, locator('guild', '进入结界2'),
+                              timeout=self.settings.wait_timeout_ms)
+        if s.tick.match(FosterCountdownUI.剩余时间):
+            return self.read_countdown
+        return self.confirm_empty_list if run.reconciling else self.select_card
+
+    def confirm_empty_list(self, s, run):
+        empty_seen = False
+
+        def checked(tick):
+            nonlocal empty_seen
+            if tick.match(FosterCountdownUI.剩余时间):
+                return True
+            # The timer may expire between checking the own panel and opening its entry.
+            empty = ready_list(tick) and empty_foster_slot(tick)
+            confirmed = empty and empty_seen
+            empty_seen = empty
+            return confirmed
+
+        if not (yield from wait_for(s, checked, self.settings.wait_timeout_ms)):
+            raise TimeoutError('寄养未确认倒计时或可寄养空位')
+        return self.read_countdown if s.tick.match(FosterCountdownUI.剩余时间) else self.record_empty
+
+    def record_empty(self, s, run):
+        self.deadline.save(0, 'no active foster observed')
+        self.explain(s, '已核对可寄养空位', reconciled_previous=run.reconciling)
+        yield from navigate(s, self.navigator, Scene.COURTYARD)
+        return self.finish(reason='no active foster observed', reconciled_previous=run.reconciling)
 
     def read_countdown(self, s, run):
-        first = remaining_text(s.tick)
-        initial = parse_remaining(first)
-        second, confirmed = yield from confirm_countdown(s, initial)
-        readings = [initial, confirmed]
+        try:
+            first = remaining_text(s.tick)
+            initial = parse_remaining(first)
+            second, confirmed = yield from confirm_countdown(s, initial)
+            due = self.clock() + delay_seconds([initial, confirmed])
+        except ValueError as error:
+            raise RuntimeError('寄养倒计时读数未能核对') from error
         texts = [first, second]
-        due = self.clock() + delay_seconds(readings)
         self.deadline.save(due, 'already fostering', readings=texts)
         at = datetime.fromtimestamp(due).strftime('%m-%d %H:%M')
-        self.explain(s, f'已在寄养，到期 {at}', readings=texts, next_due=due)
+        self.explain(s, f'已在寄养，到期 {at}', readings=texts, next_due=due, reconciled_previous=run.reconciling)
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        return self.finish(reason='existing foster countdown read', next_due=due, readings=texts)
+        return self.finish(reason='existing foster countdown read', next_due=due, readings=texts,
+                           reconciled_previous=run.reconciling)
 
     def select_card(self, s, run):
-        strategy = STRATEGY_TEXT.get(self.settings.strategy, self.settings.strategy)
+        strategy = FOSTER_STRATEGIES[self.settings.strategy]
+        scope = self.settings.search_scope
         try:
             candidates = yield from self.scan(s, run)
         finally:
             tab_ms, row_ms, page_ms = (round(run.scan_ms.get(phase, 0)) for phase in ('tab', 'row', 'page'))
-            self.explain(s, f'扫描 {run.scanned_rows} 行 · 页签 {tab_ms}ms · 详情 {row_ms}ms · 翻页 {page_ms}ms',
-                         rows=run.scanned_rows, tab_ms=tab_ms, row_ms=row_ms, page_ms=page_ms)
+            rows = f'扫描 {run.scanned_rows} 行'
+            if run.filtered_rows:
+                rows += f'，按卡种跳过 {run.filtered_rows} 行'
+            self.explain(s, f'{FOSTER_SEARCH_SCOPES[scope]} · {rows} · 页签 {tab_ms}ms · 详情 {row_ms}ms · 翻页 {page_ms}ms',
+                         search_scope=scope, rows=run.scanned_rows, filtered_rows=run.filtered_rows,
+                         tab_ms=tab_ms, row_ms=row_ms, page_ms=page_ms)
         ordered = rank(candidates, self.settings.strategy)
         if not ordered:
-            self.explain(s, f'未找到可确认的结界卡，{self.settings.retry_seconds // 60} 分钟后再试')
+            card_type = REQUIRED_TYPES.get(self.settings.strategy, '可确认的')
+            self.explain(s, f'未找到{card_type}结界卡，{self.settings.retry_seconds // 60} 分钟后再试')
             self.deadline.save(self.clock() + self.settings.retry_seconds, 'no usable cards')
             yield from navigate(s, self.navigator, Scene.COURTYARD)
-            return self.finish(Status.SKIPPED, 'no usable friend barriers')
+            return self.finish(Status.SKIPPED, 'no usable friend barriers', search_scope=scope, **run.scan_counts())
         run.chosen = chosen = ordered[0]
         self.explain(s, f'选中 {chosen.reward}（{where(chosen)}）', strategy=strategy, candidates=len(candidates))
-        yield from self.select(s, run, chosen)
+        return self.verify_candidate
+
+    def verify_candidate(self, s, run):
+        yield from self.select(s, run, run.chosen)
         yield from navigate(s, self.navigator, Scene.FOSTER_FRIEND)
         return self.confirm_placement
 
     def confirm_placement(self, s, run):
         chosen = run.chosen
         yield from self.open_confirmation(s)
-        self.deadline.save(self.clock() + 6 * 3600, 'placement intent: outcome unknown', candidate=chosen.__dict__)
+        self.deadline.save(self.clock() + 6 * 3600, PLACEMENT_PENDING, candidate=chosen.__dict__)
         self.explain(s, '寄养已记录待确认', candidate=chosen.reward)
         yield from press(s, 'foster_placement', '结界卡确认')
         return self.settlement
@@ -238,7 +350,8 @@ class FosterHandler(Handler):
         due = self.clock() + 6 * 3600
         self.deadline.save(due, 'placement confirmed', candidate=chosen.__dict__)
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        return self.finish(reason='placement confirmed', next_due=due, candidate=chosen.__dict__)
+        return self.finish(reason='placement confirmed', next_due=due, candidate=chosen.__dict__,
+                           search_scope=self.settings.search_scope, **run.scan_counts())
 
     def open_confirmation(self, s):
         # Live 2026-11-14: the friend foster page slides in (结界好友位 at x=1143, later 974);
@@ -286,6 +399,7 @@ class FosterHandler(Handler):
         if selected is None and before == '未配置':
             return before
 
+        before_type = before[:2] if before and row_shows_card_type(s.tick, selected, before[:2]) else None
         saw_loading = False
         previous = None
 
@@ -300,7 +414,14 @@ class FosterHandler(Handler):
             reward = read_reward(tick) if selected_slot(tick) == slot else None
             if not saw_loading and reward == before:
                 reward = None
-            confirmed = reward is not None and reward == previous
+            # Don't fast-confirm if the previous detail was still lagging behind
+            # its row. Both rows must agree with their detail's card type.
+            confirmed = reward is not None and (
+                reward == previous or (
+                    before_type is not None and reward[:2] != before_type
+                    and row_shows_card_type(tick, slot, reward[:2])
+                )
+            )
             previous = reward
             return confirmed
 
@@ -314,6 +435,13 @@ class FosterHandler(Handler):
             if (yield from wait_for(s, refreshed, 2_500)):
                 return previous
             if active_tab(s.tick, tab) and selected_slot(s.tick) == slot:
+                # wait_for has not read the frame that crossed the deadline.
+                if refreshed(s.tick):
+                    return previous
+                if previous is not None:
+                    yield CONTINUE
+                    if refreshed(s.tick):
+                        return previous
                 return None
         raise TimeoutError(f'未确认「{TAB_TEXT[tab]}」第 {slot + 1} 行结界卡')
 
@@ -344,9 +472,16 @@ class FosterHandler(Handler):
 
     def scan(self, s, run):
         candidates = []
-        for tab in range(2):
+        required = REQUIRED_TYPES.get(self.settings.strategy)
+        for tab in SCAN_TABS[self.settings.search_scope]:
             with run.measure('tab'):
                 yield from self.tab(s, tab)
+                if run.reused_list and not list_at_top(s.tick):
+                    # Switching tabs can restore an earlier scroll position.
+                    yield from navigate(s, self.navigator, Scene.FOSTER)
+                    yield from navigate(s, self.navigator, Scene.FOSTER_LIST)
+                    yield from self.tab(s, tab)
+                    run.reused_list = False
             run.tab = tab
             for page in range(self.settings.max_pages):
                 run.page = page
@@ -354,11 +489,14 @@ class FosterHandler(Handler):
                 for slot in range(len(ROW_AREAS)):
                     run.scanned_rows += 1
                     with run.measure('row'):
+                        if row_shows_other_type(s.tick, tab, slot, required):
+                            run.filtered_rows += 1
+                            continue
                         reward = yield from self.row(s, tab, slot)
                     if reward == '未配置':
                         end = True
                         break
-                    if reward:
+                    if reward in CARDS:
                         card = Candidate(reward, tab, page, slot)
                         candidates.append(card)
                         if direct(card, self.settings.strategy):

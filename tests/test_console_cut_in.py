@@ -12,13 +12,15 @@ from yys import bootstrap
 from yys.console import worker as worker_mod
 from dataclasses import dataclass
 
-from yys.console.models import FosterScheduleConfig, ScheduleRule
+from yys.console.models import ScheduleRule
 from yys.console.service import ConsoleService
 from yys.tasks import ALL_TASKS, INTERRUPT_PRIORITY, find_task
 
 from .test_console_worker_logs import _FakeRuntime, _wait_until
 
-FOSTER = FosterScheduleConfig(auto_refoster=True, device_id='d1', auto_start=True)
+# A user-made cut-in schedule for 寄养 (the built-in foster auto-renewal was removed).
+FOSTER = ScheduleRule(id='foster', name='寄养', device_id='d1', target_key='foster', times=1,
+                      options={}, cut_in=True, auto_start=True)
 
 
 @dataclass(frozen=True)
@@ -77,7 +79,7 @@ class Scenario:
         return {
             'exploration': (app.task('探索', play('exploration'), priority=10, retries=0), self.main),
             'spirit': (app.task('御灵', play('spirit'), priority=10, retries=0), self.spirit),
-            'mail': (app.task('领取邮箱', play('mail'), priority=10, retries=0), self.mail),
+            'mail': (app.task('一键领取邮箱奖励', play('mail'), priority=10, retries=0), self.mail),
             'solo': (app.task('单人副本', play('solo'), priority=10, retries=0), SimpleNamespace(completed=1, result=None)),
             'foster': (app.task('寄养', foster_tick, priority=INTERRUPT_PRIORITY, retries=0), self.foster),
         }
@@ -122,7 +124,7 @@ def test_foster_cuts_in_at_the_round_boundary_and_the_task_continues_its_count(c
     svc.start_device('d1')
     assert scenario.reached_round_two.wait(timeout=5.0)
 
-    svc._handle_foster_trigger(FOSTER, '2026-11-15T12:00:00+08:00', 'foster@1')
+    svc._handle_schedule_trigger(FOSTER, 'foster@1')
     during = by_task(svc)
     assert during['foster']['status'] == 'running' and during['exploration']['status'] == 'running'
     scenario.go_on.set()
@@ -133,6 +135,7 @@ def test_foster_cuts_in_at_the_round_boundary_and_the_task_continues_its_count(c
     items = by_task(svc)
     assert items['exploration']['status'] == 'done' and items['exploration']['completed'] == 6
     assert items['foster']['status'] == 'done' and items['foster']['schedule_id'] == 'foster'
+    assert items['foster']['options'] == {}
     assert items['foster']['run_id'] == items['exploration']['run_id']
     assert items['spirit']['status'] == 'done'
     history = {entry['task']: entry['outcome'] for entry in svc.list_history(device_id='d1')}
@@ -147,11 +150,34 @@ def test_same_occurrence_is_not_run_twice(console):
     svc.enqueue('d1', task='exploration', times=6)
     svc.start_device('d1')
     assert scenario.reached_round_two.wait(timeout=5.0)
-    svc._handle_foster_trigger(FOSTER, 'due', 'foster@1')
-    svc._handle_foster_trigger(FOSTER, 'due', 'foster@1')
+    svc._handle_schedule_trigger(FOSTER, 'foster@1')
+    svc._handle_schedule_trigger(FOSTER, 'foster@1')
     scenario.go_on.set()
     assert idle(svc)
     assert scenario.order.count('foster') == 1
+
+
+def test_scheduled_foster_applies_its_scan_options_when_cutting_in(console):
+    scenario = Scenario()
+    svc = console(scenario)
+    svc.enqueue('d1', task='exploration', times=6)
+    svc.start_device('d1')
+    assert scenario.reached_round_two.wait(timeout=5.0)
+
+    trigger = rule('foster', cut_in=True)
+    trigger.options = {'strategy': 'taiko_only', 'max_pages': 2, 'search_scope': 'friends'}
+    svc._handle_schedule_trigger(trigger, 'prefer-taiko')
+    assert by_task(svc)['foster']['options'] == trigger.options
+    assert scenario.foster.settings.strategy == 'taiko_only'
+    assert scenario.foster.settings.max_pages == 2
+    assert scenario.foster.settings.search_scope == 'friends'
+
+    scenario.go_on.set()
+    assert idle(svc)
+    assert scenario.order == ['exploration'] * 2 + ['foster'] + ['exploration'] * 4
+    assert by_task(svc)['foster']['run_parameters'] == {
+        'times': None, 'options': {**trigger.options},
+    }
 
 
 def test_foster_business_skip_has_a_reason_and_resumes_the_host(console):
@@ -162,7 +188,7 @@ def test_foster_business_skip_has_a_reason_and_resumes_the_host(console):
     svc.enqueue('d1', task='exploration', times=6)
     svc.start_device('d1')
     assert scenario.reached_round_two.wait(timeout=5)
-    svc._handle_foster_trigger(FOSTER, 'due', 'foster@1')
+    svc._handle_schedule_trigger(FOSTER, 'foster@1')
     scenario.go_on.set()
     assert idle(svc)
     items = by_task(svc)
@@ -179,7 +205,7 @@ def test_a_task_that_never_yields_is_not_cut_and_foster_runs_right_after_it(cons
     svc.enqueue('d1', task='spirit', times=1)
     svc.start_device('d1')
     assert scenario.reached_round_two.wait(timeout=5.0)
-    svc._handle_foster_trigger(FOSTER, 'due', 'foster@1')
+    svc._handle_schedule_trigger(FOSTER, 'foster@1')
     scenario.go_on.set()
     assert idle(svc)
     assert scenario.order == ['exploration'] * 6 + ['foster', 'spirit']
@@ -192,7 +218,7 @@ def test_with_nothing_running_foster_goes_to_the_front_of_the_queue(console):
     svc = console(scenario)
     svc.enqueue('d1', task='exploration', times=1)
     svc.enqueue('d1', task='spirit', times=1)
-    svc._handle_foster_trigger(FOSTER, 'due', 'foster@1')
+    svc._handle_schedule_trigger(FOSTER, 'foster@1')
     assert [item['task'] for item in svc.get_queue('d1')] == ['foster', 'exploration', 'spirit']
     assert idle(svc)                                       # auto_start started the device
     assert scenario.order == ['foster', 'exploration', 'spirit']
@@ -204,7 +230,7 @@ def test_failed_cut_in_is_reported_on_its_own_item_and_the_task_still_finishes(c
     svc.enqueue('d1', task='exploration', times=6)
     svc.start_device('d1')
     assert scenario.reached_round_two.wait(timeout=5.0)
-    svc._handle_foster_trigger(FOSTER, 'due', 'foster@1')
+    svc._handle_schedule_trigger(FOSTER, 'foster@1')
     scenario.go_on.set()
     assert idle(svc)
     items = by_task(svc)
@@ -307,6 +333,31 @@ def test_a_schedule_marked_cut_in_runs_inside_the_running_task_with_its_own_coun
     assert items['exploration']['status'] == 'done' and items['exploration']['completed'] == 6
 
 
+def test_awakening_cut_in_receives_the_rules_kirin_and_floor(console):
+    class AwakeningScenario(Scenario):
+        def register(self, app, settings, overrides=None):
+            tasks = super().register(app, settings, overrides)
+            handler = SimpleNamespace(completed=1, result=None, settings=settings.awakening)
+
+            def awaken(_tick):
+                self.order.append((handler.settings.kirin, handler.settings.difficulty, handler.settings.times))
+                return TaskResult.DONE
+
+            tasks['awakening'] = (app.task('单人觉醒', awaken, priority=10), handler)
+            return tasks
+
+    scenario = AwakeningScenario()
+    svc = start_exploration(console, scenario)
+    scheduled = rule('awakening', cut_in=True, times=1)
+    scheduled.options = {'kirin': '水麒麟', 'difficulty': 9}
+    svc._handle_schedule_trigger(scheduled, 'awakening@1')
+    scenario.go_on.set()
+    assert idle(svc)
+    assert scenario.order == ['exploration'] * 2 + [('水麒麟', 9, 1)] + ['exploration'] * 4
+    items = by_task(svc)
+    assert items['awakening']['run_id'] == items['exploration']['run_id']
+
+
 def test_a_schedule_without_cut_in_still_waits_at_the_end_of_the_queue(console):
     scenario = Scenario()
     svc = console(scenario)
@@ -350,7 +401,7 @@ def test_cut_in_with_invalid_count_is_rejected_before_enqueue(console):
 def test_only_one_cut_in_at_a_time_and_the_second_waits_at_the_front(console):
     scenario = Scenario()
     svc = start_exploration(console, scenario)
-    svc._handle_foster_trigger(FOSTER, 'due', 'foster@1')
+    svc._handle_schedule_trigger(FOSTER, 'foster@1')
     svc._handle_schedule_trigger(rule('spirit', cut_in=True, times=1), 'r1@1')
     scenario.go_on.set()
     assert idle(svc)

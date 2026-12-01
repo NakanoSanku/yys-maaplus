@@ -32,3 +32,14 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+OROCHI_CARD_AREA = (160, 192, 108, 115)
+
+
+class SoulSelectionUI(SoulSelectionUI):
+    虚无大蛇开启 = JOCR(roi=(310, 420, 680, 176), expected=['^虚无大蛇开启$'], threshold=0.9, only_rec=True)
+    御魂页标题 = JTemplateMatch(template=['副本/业原火/御魂页标题.png'], roi=(144, 10, 87, 54), threshold=[0.91])
+    业原火页签 = JOCR(roi=(25, 260, 42, 115), expected=['^业原火$'], threshold=0.9)
+
+
+LOCATORS = SoulSelectionUI.locators()

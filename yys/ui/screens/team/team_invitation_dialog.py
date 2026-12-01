@@ -55,3 +55,5 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+TEAM_INVITATION_KEYS = ('御魂邀请', '御魂邀请1', '觉醒邀请', '日轮邀请', '永生之海邀请')

@@ -34,5 +34,17 @@
       104,
       89
     ]
+  },
+  "spirit-floor-two-selected.png": {
+    "scene": "SPIRIT",
+    "review": "暗黑豹二层选中后，层数右侧出现红色底纹。",
+    "locators": {"spirit_challenge/二层选中底纹": {"hit": true}},
+    "crop": [180, 244, 32, 18]
+  },
+  "spirit-floor-two-unselected.png": {
+    "scene": "SPIRIT",
+    "review": "暗黑豹一层选中时，二层右侧的同一位置没有红色底纹。",
+    "locators": {"spirit_challenge/二层选中底纹": {"hit": false}},
+    "crop": [180, 244, 32, 18]
   }
 }

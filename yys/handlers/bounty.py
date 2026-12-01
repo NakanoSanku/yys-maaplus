@@ -1,12 +1,23 @@
 """Task-local policies, state and execution for bounty."""
 from dataclasses import dataclass, field
-from yys.ui import GROUPS, locator
+import re
+import numpy as np
+from yys.ui import GROUPS, click, locator
 from maaplus import CONTINUE
 from yys.decisions import steady_box
-from yys.handlers.common import center, press, Handler, HandlerRun, Status, navigate
-from yys.navigation import Scene
-from yys.steps import StableButton, auto_battle_step, now, prepare_step
-from yys.steps import Outcome, step
+from yys.dungeon_choices import BOUNTY_ROUTES
+from yys.handlers.common import center, press, Handler, HandlerRun, ScrollProgress, Status, navigate
+from yys.navigation import Scene, detect_scene_among
+from yys.steps import StableButton, auto_battle_step, now, ocr_rows, prepare_step
+from yys.steps import Outcome, step, wait_for
+from yys.steps import boxes as match_boxes
+from yys.ui.screens.bounty.bounty_locations import BountyTargetUI, LOCATION_ROW_LABELS, is_location
+
+
+CARD_COLUMNS = (244, 512, 780, 1048)
+LOCATION_SWIPE = ((730, 505), (730, 250))
+LOCATION_SWIPE_RETRY = ((880, 513), (880, 270))
+RETURN_SCENES = (Scene.BOUNTY_FRAGMENT, Scene.SECRET, Scene.EXPLORE, Scene.COURTYARD)
 
 
 def location(forwards, fragments, secrets):
@@ -14,7 +25,7 @@ def location(forwards, fragments, secrets):
         matched = []
         for marker in markers:
             row = center(marker)[1]
-            nearby = [box for box in forwards if abs(center(box)[1] - row) <= 55]
+            nearby = [box for box in forwards if abs(center(box)[1] - row) <= 28]
             if nearby:
                 matched.append(min(nearby, key=lambda box: abs(center(box)[1] - row)))
         if matched:
@@ -53,8 +64,7 @@ def may_accept(*, owned, currency, cost):
 
 
 def boxes(tick, key):
-    hit = tick.match(locator('悬赏封印', key))
-    return hit.boxes or ((hit.box,) if hit.box else ())
+    return match_boxes(tick.match(locator('悬赏封印', key)))
 
 
 def cards(tick):
@@ -66,79 +76,207 @@ def cards(tick):
                     offset=config['勾协图色']['cardOffset'], x_range=config['勾玉奖励完整卡片X范围'])
 
 
+def unfinished_progress(tick):
+    progress = {}
+    for text, box in ocr_rows(tick.match(locator('bounty_list', '委托进度'))):
+        ratio = re.fullmatch(r'([0-9]+)\s*/\s*([0-9]+)', text)
+        if ratio is None or int(ratio[1]) >= int(ratio[2]):
+            continue
+        x, _ = center(box)
+        column = next((column for column in CARD_COLUMNS if abs(x - column) <= 24), None)
+        if column is not None:
+            progress.setdefault(column, []).append((int(ratio[1]), int(ratio[2])))
+    return progress
+
+
+def unfinished_viewport(tick):
+    progress = unfinished_progress(tick)
+    if len(progress) == len(CARD_COLUMNS):
+        return tuple(tuple(sorted(progress[column])) for column in CARD_COLUMNS)
+
+
+def owned_cards(tick):
+    progress = unfinished_progress(tick)
+    full = boxes(tick, '悬赏_自己进度已满') if progress else ()
+    return [BountyCard(column, (column - 25, 235, 50, 60)) for column in CARD_COLUMNS
+            if len(progress.get(column, ())) == 1 and all(abs(center(box)[0] - column) > 120 for box in full)]
+
+
 def wait_for_claim(s):
-    """Use the opening frames for visible buttons and the settled frame for late ones."""
+    """Confirm a button or a rendered viewport, with a fallback for late controls."""
     claim = locator('bounty_list', '悬赏领取')
     panel = locator('bounty_list', '悬赏封印界面')
     receipt = locator('reward_dialog', '悬赏封印_获得奖励')
     deadline = now(s.tick) + 1500
     previous = ()
+    previous_progress = None
     while now(s.tick) < deadline:
         hit = s.tick.match(claim)
-        if not (hit and hit.box and s.tick.match(panel)) or s.tick.match(receipt):
-            break
-        current = (hit.box,)
-        if steady_box(previous, current) is not None:
-            return True
-        previous = current
+        ready = s.tick.match(panel) and not s.tick.match(receipt)
+        if ready and hit and hit.box:
+            current = (hit.box,)
+            if steady_box(previous, current) is not None:
+                return True
+            previous = current
+        else:
+            previous = ()
+        progress = unfinished_viewport(s.tick) if ready and not hit else None
+        if progress is not None and progress == previous_progress:
+            return False
+        previous_progress = progress
         yield CONTINUE
     # Keep the settled-page check for buttons that appear at the end of the animation.
-    while now(s.tick) < deadline:
-        yield CONTINUE
-    return bool(s.tick.match(claim))
+    return bool(s.tick.match(claim) and s.tick.match(panel) and not s.tick.match(receipt))
 
 
-def destination(tick):
-    return location(boxes(tick, '前往'), boxes(tick, '式神碎片'), boxes(tick, '秘闻挑战地点'))
+def destination(tick, route='auto'):
+    forwards = boxes(tick, '前往')
+    if not forwards:
+        return None
+    if route != 'secret':
+        fragments = match_boxes(tick.match(BountyTargetUI.式神碎片地点))
+        if selected := location(forwards, fragments, ()):
+            return selected
+    if route != 'fragment':
+        return location(forwards, (), match_boxes(tick.match(BountyTargetUI.秘闻地点)))
+    return None
 
 
-def visible_destination(tick):
+def location_is_open(tick):
     if tick.match(locator('bounty_locations', '现世')) or tick.match(locator('bounty_list', '线索')):
         raise RuntimeError('Present-world/locked-clue bounty: no verified exit; stopped')
-    return destination(tick) if tick.match(locator('bounty_locations', '发现地点')) else None
+    return is_location(tick)
 
 
-def wait_for_scrolled_destination(s):
-    deadline = now(s.tick) + 1000
+def location_rows(tick):
+    image = tick.image
+    if not isinstance(image, np.ndarray) or image.shape != (720, 1280, 3) or not boxes(tick, '前往'):
+        return None
+    # Sample the route labels and names between the animated portrait and buttons.
+    left, top, right, bottom = LOCATION_ROW_LABELS
+    return image[top:bottom:2, left:right:2, 1].astype(np.int16)
+
+
+def location_scroll_progress(before, previous, current):
+    if before is None or previous is None or current is None or np.abs(previous - current).mean() > 1:
+        return ScrollProgress.UNCONFIRMED
+    difference = np.abs(before - current).mean()
+    if difference >= 8:
+        return ScrollProgress.MOVED
+    if difference <= 1 and np.abs(before - previous).mean() <= 1:
+        return ScrollProgress.UNCHANGED
+    return ScrollProgress.UNCONFIRMED
+
+
+def wait_for_scrolled_destination(s, route, before, timeout):
+    return_deadline = now(s.tick) + max(timeout, 1000)
+    settle_deadline = None
     previous = None
+    previous_rows = None
     while True:
-        selected = visible_destination(s.tick)
-        if now(s.tick) >= deadline:
-            return selected
+        tick = s.tick
+        visible = location_is_open(tick)
+        if not visible or tick.state.pop('network_resumed_from', None) is not None:
+            before = previous = previous_rows = settle_deadline = None
+        moment = now(tick)
+        if not visible:
+            if moment >= return_deadline:
+                raise TimeoutError('滑动后未重新确认悬赏地点列表')
+            yield CONTINUE
+            continue
+        if settle_deadline is None:
+            settle_deadline = moment + 1000
+        selected = destination(tick, route)
         if selected and previous and selected[0] == previous[0]:
             if steady_box((previous[1],), (selected[1],)) is not None:
-                return selected
-        previous = selected
+                return selected, ScrollProgress.UNCONFIRMED
+        current_rows = location_rows(tick) if before is not None and selected is None else None
+        if moment >= settle_deadline:
+            return None, location_scroll_progress(before, previous_rows, current_rows)
+        previous, previous_rows = selected, current_rows
         yield CONTINUE
 
 
-def fight(s, kind, settings, navigator):
-    group, key = ('悬赏封印', '式神碎片挑战') if kind == 'fragment' else ('秘闻副本', '挑战')
-    yield from press(s, group, key)
+def open_destination(s, navigator, selected, timeout):
+    kind, box = selected
+    target = Scene.BOUNTY_FRAGMENT if kind == 'fragment' else Scene.SECRET
+    if not s.tick.click_area(box):
+        raise RuntimeError('悬赏地点「前往」点击失败')
+    yield CONTINUE
+    # The jump can briefly display the exploration map before the intended stage opens.
+    if not (yield from wait_for(s, lambda tick: detect_scene_among(navigator, tick, (target,)), timeout)):
+        raise TimeoutError(f'悬赏跳转后未确认「{target.value}」')
+
+
+def fight(s, kind, settings, navigator, run):
+    run.set_phase(s, 'START')
+    buttons = (('悬赏封印', '式神碎片挑战'),) if kind == 'fragment' else (
+        ('secret_challenge', '体力挑战'), ('秘闻副本', '秘闻挑战'), ('秘闻副本', '挑战'))
+    yield from s.wait_any(*(locator(group, key) for group, key in buttons), timeout=settings.wait_timeout_ms)
+    if not any(click(s.tick, group, key) for group, key in buttons):
+        raise RuntimeError('悬赏挑战按钮已消失')
+    run.set_phase(s, 'STARTING')
+    started = now(s.tick)
+    entry_limit = settings.start_wait_seconds * 1000 or settings.wait_timeout_ms
     prepare = StableButton()
     automatic = StableButton()
-    started = now(s.tick)
     outcome = Outcome.NONE
-    while now(s.tick) - started <= settings.battle_timeout_ms:
-        result = step(s.tick, success=('胜利结算', '通用达摩奖励'), failure=('失败结算通用',))
-        if result is not Outcome.NONE:
-            if result in (Outcome.SUCCESS, Outcome.FAILURE):
-                outcome = result
-            yield CONTINUE
-            continue
-        waiting_for_return = outcome is not Outcome.NONE
-        if waiting_for_return or now(s.tick) - started > settings.wait_timeout_ms:
-            scene = navigator.detect(s.tick)
-            if scene in (Scene.BOUNTY_FRAGMENT, Scene.SECRET, Scene.EXPLORE, Scene.COURTYARD):
-                if waiting_for_return:
-                    return outcome
-                raise RuntimeError('Bounty returned without settlement; attack already recorded')
-        if prepare_step(s.tick, prepare, settings.prepare_stable_ms):
-            yield CONTINUE
-            continue
-        auto_battle_step(s.tick, automatic)
+    entered = False
+    previous_return = None
+    while True:
         yield CONTINUE
-    raise TimeoutError('Bounty battle timed out')
+        tick = s.tick
+        moment = now(tick)
+        if (paused_at := tick.state.pop('network_resumed_from', None)) is not None:
+            started += max(0, moment - max(started, paused_at))
+            previous_return = None
+            prepare.since = automatic.since = None
+        if outcome is not Outcome.NONE and moment - started > settings.wait_timeout_ms:
+            run.reason = '悬赏结算后未确认返回'
+            return Outcome.NONE
+        if entered and outcome is Outcome.NONE and moment - started > settings.battle_timeout_ms:
+            run.reason = '悬赏入战后等候结算超时'
+            return Outcome.NONE
+
+        result = step(tick, success=('胜利结算', '通用达摩奖励'), failure=('失败结算通用',))
+        can_battle = result is Outcome.NONE and outcome is Outcome.NONE
+        preparing = can_battle and prepare_step(tick, prepare, settings.prepare_stable_ms)
+        in_battle = can_battle and (preparing or tick.match(locator('准备', '检测在战斗场景'))
+                                    or tick.match(locator('自动战斗', '战斗界面鬼火8')))
+        if not entered and (in_battle or result in (Outcome.SUCCESS, Outcome.FAILURE, Outcome.INTERMEDIATE)):
+            entered = True
+            started = moment
+            run.attacks += 1
+            run.confirmed_challenge = {'route': kind}
+            run.set_phase(s, 'BATTLE')
+            s.state['battle_attacks'] = run.attacks
+
+        if not entered and moment - started >= entry_limit:
+            run.reason = f'点击悬赏挑战后 {entry_limit / 1000:g} 秒内未确认入战'
+            return Outcome.NONE
+        if result is not Outcome.NONE:
+            previous_return = None
+            if outcome is Outcome.NONE and result in (Outcome.SUCCESS, Outcome.FAILURE):
+                outcome = result
+                started = moment
+                run.set_phase(s, 'SETTLEMENT' if outcome is Outcome.SUCCESS else 'FAILED_SETTLEMENT')
+            elif outcome is Outcome.NONE and result is Outcome.INTERMEDIATE:
+                run.set_phase(s, 'SETTLEMENT')
+            continue
+        if in_battle:
+            previous_return = None
+            run.set_phase(s, 'BATTLE')
+            if not preparing:
+                auto_battle_step(tick, automatic)
+            continue
+
+        if entered:
+            scene = detect_scene_among(navigator, tick, RETURN_SCENES)
+            if scene is not None and scene is previous_return:
+                if outcome is Outcome.NONE:
+                    run.reason = f'已确认悬赏入战，返回「{scene.value}」后未见结算'
+                return outcome
+            previous_return = scene
 
 
 @dataclass
@@ -153,31 +291,48 @@ class BountyRun(HandlerRun):
     card: BountyCard | None = None
     kind: str = ''
     outcome: Outcome = Outcome.NONE
+    battle_phase: str | None = None
+    confirmed_challenge: dict[str, str] | None = None
+    reason: str = ''
+
+    def set_phase(self, s, phase):
+        self.battle_phase = s.state['battle_phase'] = phase
 
 
 class BountyHandler(Handler):
     run_type = BountyRun
 
+    @property
+    def current_phase(self):
+        return self.last_run.battle_phase if self.last_run else None
+
     def start(self, s, run):
-        self.last_run = run
-        if run.attacks >= self.settings.times:
+        mode = self.settings.mode
+        attack_limit = run.attacks >= self.settings.times
+        if attack_limit and mode != 'fight_owned':
             return self.cleanup
-        s.state['battle_phase'] = 'DISCOVER'
+        run.set_phase(s, 'BOUNTY_DISCOVER')
         yield from navigate(s, self.navigator, Scene.BOUNTY)
         if run.viewport == 1 and run.panel_reopened:
             s.tick.swipe([(980, 280), (260, 280)], duration=900)
             yield CONTINUE
         run.panel_reopened = False
         if (yield from wait_for_claim(s)):
+            run.set_phase(s, 'BOUNTY_CLAIM')
             yield from press(s, 'bounty_list', '悬赏领取')
             yield from press(s, 'reward_dialog', '悬赏封印_获得奖励')
             run.claimed += 1
+            if self.settings.mode == 'claim_only':
+                run.completed = run.claimed
             return self.start
-        run.card = next((card for card in cards(s.tick) if (run.viewport, card.identity) not in run.skipped), None)
-        if run.card is not None:
-            s.tick.click_area(run.card.area)
-            yield CONTINUE
-            return self.select_location
+        if not attack_limit and mode != 'claim_only':
+            candidates = owned_cards(s.tick) if mode == 'fight_owned' else cards(s.tick)
+            run.card = next((card for card in candidates if (run.viewport, card.identity) not in run.skipped), None)
+            if run.card is not None:
+                if not s.tick.click_area(run.card.area):
+                    raise RuntimeError('悬赏委托点击失败')
+                yield CONTINUE
+                return self.select_location
         if run.viewport == 1:
             return self.cleanup
         yield from navigate(s, self.navigator, Scene.BOUNTY)
@@ -188,45 +343,72 @@ class BountyHandler(Handler):
         return self.start
 
     def select_location(self, s, run):
-        s.state['battle_phase'] = 'LOCATION'
-        yield from s.wait_any(locator('bounty_locations', '发现地点'),
-                              locator('bounty_locations', '现世'), locator('bounty_list', '线索'))
-        selected = visible_destination(s.tick)
-        for _ in range(self.settings.max_scrolls):
+        run.set_phase(s, 'BOUNTY_LOCATION')
+        timeout = self.settings.wait_timeout_ms
+        if not (yield from wait_for(s, location_is_open, timeout)):
+            raise TimeoutError('未确认悬赏地点列表')
+        route = self.settings.route
+        selected = destination(s.tick, route)
+        has_moved = False
+        unchanged = 0
+        for attempt in range(self.settings.max_scrolls):
             if selected:
                 break
-            s.tick.swipe([(730, 505), (730, 250)], duration=1200)
+            before = location_rows(s.tick)
+            points = LOCATION_SWIPE_RETRY if unchanged % 2 else LOCATION_SWIPE
+            accepted = s.tick.swipe(points, duration=1200)
             yield CONTINUE
-            selected = yield from wait_for_scrolled_destination(s)
+            selected, progress = yield from wait_for_scrolled_destination(s, route, before if accepted else None, timeout)
+            if progress is ScrollProgress.UNCHANGED:
+                unchanged += 1
+            else:
+                has_moved = progress is ScrollProgress.MOVED
+                unchanged = 0
+            if has_moved and unchanged >= 2:
+                self.explain(s, '悬赏地点列表连续两次滑动后位置未变', scrolls=attempt + 1)
+                break
         if selected is None:
             run.skipped.add((run.viewport, run.card.identity))
             yield from navigate(s, self.navigator, Scene.BOUNTY)
             return self.start
-        run.kind, box = selected
-        s.state['bounty_forward'] = box
-        target = Scene.BOUNTY_FRAGMENT if run.kind == 'fragment' else Scene.SECRET
-        yield from navigate(s, self.navigator, target)
+        yield from open_destination(s, self.navigator, selected, timeout)
+        run.kind = selected[0]
+        category = '式神碎片' if run.kind == 'fragment' else '秘闻挑战'
+        self.explain(s, f'已进入悬赏「{category}」地点')
         return self.battle
 
     def battle(self, s, run):
-        s.state['battle_phase'] = 'BATTLE'
-        run.attacks += 1
-        s.state['battle_attacks'] = run.attacks
-        run.outcome = yield from fight(s, run.kind, self.settings, self.navigator)
+        run.outcome = yield from fight(s, run.kind, self.settings, self.navigator, run)
+        if run.outcome is Outcome.NONE:
+            return self.finish(Status.FAILED, run.reason, attacks=run.attacks, victories=run.completed,
+                               claimed=run.claimed)
         return self.return_from_battle
 
     def return_from_battle(self, s, run):
-        s.state['battle_phase'] = 'RETURN'
+        run.set_phase(s, 'BOUNTY_RETURN')
         yield from navigate(s, self.navigator, Scene.COURTYARD)
         run.panel_reopened = True
         if run.outcome is Outcome.FAILURE:
-            return self.finish(Status.FAILED, 'bounty battle lost', attacks=run.attacks, victories=run.completed)
+            return self.finish(Status.FAILED, '悬赏挑战战败', attacks=run.attacks, victories=run.completed,
+                               claimed=run.claimed)
         run.completed += 1
+        if self.settings.mode == 'fight_owned' and run.attacks >= self.settings.times:
+            run.viewport = 0
         return self.start
 
     def cleanup(self, s, run):
+        run.set_phase(s, 'BOUNTY_RETURN')
         yield from navigate(s, self.navigator, Scene.COURTYARD)
         status = Status.COMPLETED if run.attacks or run.claimed else Status.SKIPPED
-        reason = ('已完成设定的悬赏进攻次数' if run.attacks >= self.settings.times
-                  else '没有剩余可执行的勾玉悬赏')
-        return self.finish(status, reason, attacks=run.attacks, victories=run.completed, claimed=run.claimed)
+        if self.settings.mode == 'claim_only':
+            reason = f'已领取 {run.claimed} 项悬赏奖励' if run.claimed else '没有可领取的悬赏奖励'
+            victories = 0
+        else:
+            exhausted = ('没有剩余可执行的已接悬赏' if self.settings.mode == 'fight_owned'
+                         else '没有剩余可执行的勾玉悬赏')
+            if self.settings.route != 'auto':
+                exhausted += f'（{BOUNTY_ROUTES[self.settings.route]}）'
+            reason = ('已完成设定的悬赏进攻次数' if run.attacks >= self.settings.times
+                      else exhausted)
+            victories = run.completed
+        return self.finish(status, reason, attacks=run.attacks, victories=victories, claimed=run.claimed)

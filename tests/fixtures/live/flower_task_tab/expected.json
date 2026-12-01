@@ -1,0 +1,20 @@
+{
+  "tasks-selected.png": {
+    "scene": "FLOWER",
+    "review": "任务页签浅色高亮，经验图标偶发识别不到时仍可确认选中的页签。",
+    "locators": {"flower/任务页签已选": {"hit": true}},
+    "crop": [1186, 306, 62, 114]
+  },
+  "rewards-selected.png": {
+    "scene": "FLOWER",
+    "review": "奖励页也显示全部领取，任务页签未高亮。",
+    "locators": {"flower/任务页签已选": {"hit": false}},
+    "crop": [1186, 306, 62, 114]
+  },
+  "task-progress.png": {
+    "scene": "FLOWER",
+    "review": "已领完任务奖励后今日进度栏仍显示，能与选中页签一起确认列表已加载。",
+    "locators": {"flower/今日任务进度栏": {"hit": true}},
+    "crop": [493, 539, 52, 57]
+  }
+}

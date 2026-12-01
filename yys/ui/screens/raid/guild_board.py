@@ -10,6 +10,7 @@ SCREEN_NAME = '寮突破对手列表'
 SCENARIO = 'raid'
 SCENARIO_NAME = '个人与寮突破'
 FIXTURES = ('tests/fixtures/live/guild/expected.json',)
+RAID_COUNT_PATTERN = r'([0-9]{1,3})\s*/\s*([0-9]{1,3})'
 
 
 class GuildBoardUI(UI):
@@ -104,6 +105,13 @@ class GuildCardUI(UI):
 
 
 LOCATORS.update(GuildCardUI.locators())
+
+
+class GuildBoardReadUI(UI):
+    击败次数 = JOCR(roi=(267, 558, 60, 37), expected=[rf'^{RAID_COUNT_PATTERN}$'], threshold=0.75, only_rec=True)
+
+
+LOCATORS.update(GuildBoardReadUI.locators())
 
 # BEGIN WORKBENCH CONFIGURATION
 WORKBENCH_CONFIG = {'寮突_已突破': {'click_area': None,

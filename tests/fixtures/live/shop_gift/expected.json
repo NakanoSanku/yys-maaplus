@@ -33,16 +33,14 @@
       "shop_gifts/首格魂玉标价": {
         "hit": false
       },
+      "shop_gifts/首格免费领取": {
+        "hit": false
+      },
       "shop_gifts/免费礼包": {
         "hit": false
       }
     },
-    "crop": [
-      146,
-      113,
-      207,
-      247
-    ]
+    "crop": [164, 126, 168, 211]
   },
   "paid-daily-gift.png": {
     "scene": "SHOP_GIFT",
@@ -54,6 +52,9 @@
       "shop_gifts/首格魂玉标价": {
         "hit": true
       },
+      "shop_gifts/首格免费领取": {
+        "hit": false
+      },
       "shop_gifts/免费礼包": {
         "hit": false
       }
@@ -64,5 +65,42 @@
       207,
       247
     ]
+  },
+  "claimed-daily-gift-dialog.png": {
+    "scene": "SHOP_GIFT_DIALOG",
+    "review": "免费礼包领奖后仍留在每日礼包弹窗。弹窗中央有付费按钮，关闭应点击弹窗外的空白区。",
+    "locators": {
+      "shop_gifts/每日礼包": {
+        "hit": true,
+        "box": [299, 142, 39, 18]
+      },
+      "shop_gifts/每日礼包弹窗边框": {"hit": true}
+    },
+    "crop": [219, 115, 840, 66]
+  },
+  "free-daily-gift.png": {
+    "scene": "SHOP_GIFT",
+    "review": "MuMu 日常货架首格显示每日礼包和不带魂玉标价的领取按钮。",
+    "locators": {
+      "shop_gifts/首格免费领取": {"hit": true, "box": [184, 298, 125, 30]},
+      "shop_gifts/首格魂玉标价": {"hit": false}
+    },
+    "crop": [164, 290, 160, 47]
+  },
+  "free-daily-gift-20261125.png": {
+    "scene": "SHOP_GIFT",
+    "review": "导航超时时日常页已打开，首格标题是每日礼包，下方为免费领取按钮。",
+    "locators": {
+      "shop_gifts/首格每日礼包": {"hit": true, "box": [201, 140, 83, 26]}
+    },
+    "crop": [198, 138, 89, 30]
+  },
+  "free-gift-reward.png": {
+    "scene": null,
+    "review": "从免费领取按钮提交后显示奖励及数量。",
+    "locators": {
+      "reward_dialog/商店购买_获得奖励": {"hit": true, "box": [641, 253, 50, 23]}
+    },
+    "crop": [631, 245, 70, 38]
   }
 }

@@ -62,6 +62,16 @@
       139
     ]
   },
+  "normal-difficulty-selected.png": {
+    "scene": "EXPLORE_CHAPTER",
+    "review": "2026-11-19 MuMu。第一章选择普通时，普通页签两侧能看到同一条红色笔刷。",
+    "locators": {
+      "explore_chapter/普通已选中": {
+        "hit": true
+      }
+    },
+    "crop": [21, 236, 125, 10]
+  },
   "returned-global-chest.png": {
     "scene": "EXPLORE",
     "review": "2026-11-18 MuMu 一键绘卷复测。第 4 次探索结算后，探索大地图显示新掉落的地图宝箱。",

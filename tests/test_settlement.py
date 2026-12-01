@@ -32,6 +32,13 @@ def test_failure_has_priority_over_success():
 
 @pytest.mark.parametrize('guard', GROUPS['结算'].DATA['exitGuards'])
 def test_modal_blocks_settlement_input(guard):
-    tick, device = tick_for(('结算','settlements/单人副本结算'), ('结算','guards/' + guard))
+    popup = ('bounty_invitation', '悬赏封印') if guard == '悬赏封印' else ('结算', 'guards/' + guard)
+    tick, device = tick_for(('结算', 'settlements/单人副本结算'), popup)
     assert step(tick, success=('单人副本结算',)) is Outcome.BLOCKED
     assert device.actions == []
+
+
+def test_legacy_bounty_checkmark_alone_does_not_block_settlement():
+    tick, device = tick_for(('结算', 'settlements/单人副本结算'), ('结算', 'guards/悬赏封印'))
+    assert step(tick, success=('单人副本结算',)) is Outcome.SUCCESS
+    assert len(device.actions) == 1

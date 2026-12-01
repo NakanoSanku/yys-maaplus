@@ -1,4 +1,6 @@
 """Terminal outcomes and provider contracts are tested with an offline transport."""
+import hashlib
+import json
 from threading import Event
 
 from fastapi.testclient import TestClient
@@ -59,7 +61,7 @@ def test_config_is_write_only_and_test_uses_saved_credentials(tmp_path, monkeypa
         path = '/api/notifications'
         assert client.get(path).json() == {
             'enabled': False, 'provider': 'wxpusher', 'on_success': True, 'on_failure': True,
-            'uid': '', 'has_token': False,
+            'on_preview': True, 'task_keys': None, 'uid': '', 'has_token': False,
         }
         assert client.post(path + '/test').status_code == 400
         assert client.put(path, json={'enabled': True, 'token': 'first-secret'}).status_code == 400
@@ -68,8 +70,12 @@ def test_config_is_write_only_and_test_uses_saved_credentials(tmp_path, monkeypa
         assert not updated['has_token'] and updated['uid'] == ''
         assert client.post(path + '/test').status_code == 400
 
-        saved = client.put(path, json={'token': '  fresh-secret  ', 'on_success': False}).json()
+        saved = client.put(path, json={'token': '  fresh-secret  ', 'on_success': False,
+                                       'on_preview': False, 'task_keys': []}).json()
         assert not saved['enabled'] and saved['has_token'] and 'token' not in saved
+        assert not saved['on_preview'] and saved['task_keys'] == []
+        for changes in ({'task_keys': 'mail'}, {'task_keys': [1]}, {'task_keys': ['领取邮箱']}, {'on_preview': 0}):
+            assert client.put(path, json=changes).status_code == 400
         patched = client.put(path, json={'on_failure': True}).json()
         assert patched == saved
         assert 'fresh-secret' not in client.get(path).text
@@ -80,6 +86,66 @@ def test_config_is_write_only_and_test_uses_saved_credentials(tmp_path, monkeypa
         assert requests[0][1]['token'] == 'fresh-secret'
         assert '测试' in requests[0][1]['title']
         assert client.put(path, json={'token': ''}).json()['has_token'] is False
+
+
+def test_existing_delivery_key_with_default_scope_and_preview_settings():
+    old = {'enabled': True, 'provider': 'pushplus', 'on_success': True, 'on_failure': False,
+           'uid': '', 'token': 'legacy-fixture'}
+    recorded_key = hashlib.sha256(json.dumps(old, sort_keys=True).encode()).hexdigest()
+    assert PushConfig(**old).delivery_key() == recorded_key
+    assert PushConfig(**old, task_keys=[]).delivery_key() != recorded_key
+    assert PushConfig(**old, on_preview=False).delivery_key() != recorded_key
+
+
+def test_cached_settings_follow_atomic_updates_corruption_and_removal(tmp_path):
+    primary, other = PushNotifications(tmp_path), PushNotifications(tmp_path)
+    try:
+        primary.save({'task_keys': ['solo', 'solo', 'mail'], 'on_preview': False})
+        original = primary._load()
+        assert original.task_keys == ('mail', 'solo') and primary._load() is original
+
+        other.save({'task_keys': ['duel', 'bond']})
+        assert primary.view()['task_keys'] == ['bond', 'duel']
+        primary.path.write_text('{invalid json', encoding='utf8')
+        with pytest.raises(PushError, match='无法读取消息推送配置'):
+            primary.view()
+        primary.path.unlink()
+        assert primary.view()['task_keys'] is None and primary.view()['on_preview'] is True
+        other.save({'task_keys': ['weekly_shop']})
+        assert primary.view()['task_keys'] == ['weekly_shop']
+    finally:
+        primary.close()
+        other.close()
+
+
+def test_console_filters_by_task_key_and_successful_preview_without_losing_history(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(notifications, '_post_json', lambda _url, payload: sent.append(payload) or {'code': 200})
+    service = ConsoleService(tmp_path, start_scheduler=False)
+    try:
+        service.add_device({'id': 'd1', 'serial': 'fake'})
+        service.notifications.save({'enabled': True, 'provider': 'pushplus', 'token': 'fixture',
+                                    'task_keys': ['hyakki', 'mail', 'barrier_card'], 'on_preview': False})
+        cases = [
+            ('weekly_shop', 'done', {}),
+            ('hyakki', 'done', {'previewed': True}),
+            ('hyakki', 'failed', {}),
+            ('mail', 'done', {}),
+            ('barrier_card', 'skipped', {'missing_card_types': ['太鼓']}),
+        ]
+        for task, status, details in cases:
+            service.enqueue('d1', task=task)
+            item = service._pop_next_pending('d1')
+            item.status, item.run_id = status, f'{task}-{status}'
+            item.result = {'details': details}
+            service._handle_item_finished('d1', item)
+        service.notifications.close(flush=True)
+        assert [payload['content'].split('运行编号 ')[-1].splitlines()[0] for payload in sent] == [
+            'hyakki-failed', 'mail-done', 'barrier_card-skipped',
+        ]
+        assert len(load_queue_history(tmp_path)) == len(cases)
+    finally:
+        service.close()
 
 
 def test_console_push_uses_durable_outcome_without_waiting_for_network(tmp_path, monkeypatch):
@@ -137,7 +203,8 @@ def test_console_push_uses_durable_outcome_without_waiting_for_network(tmp_path,
         svc.close()
 
 
-def test_disabling_config_invalidates_queued_sends(tmp_path, monkeypatch):
+@pytest.mark.parametrize('change', [{'enabled': False}, {'task_keys': []}, {'on_preview': False}])
+def test_disabling_config_invalidates_queued_sends(tmp_path, monkeypatch, change):
     began, release = Event(), Event()
     sent = []
 
@@ -154,8 +221,8 @@ def test_disabling_config_invalidates_queued_sends(tmp_path, monkeypatch):
         push.publish(TaskNotice('过滤掉的失败', 'failed', 'now'), pytest.fail)
         push.publish(TaskNotice('第一个任务', 'done', 'now'), pytest.fail)
         assert began.wait(2)
-        push.publish(TaskNotice('等待中的任务', 'done', 'now'), pytest.fail)
-        push.save({'enabled': False})
+        push.publish(TaskNotice('等待中的任务', 'done', 'now', task_key='hyakki', previewed=True), pytest.fail)
+        push.save(change)
     finally:
         release.set()
         push.close(flush=True)
@@ -169,7 +236,8 @@ def test_only_verified_empty_barrier_inventory_pushes_a_skip(tmp_path, monkeypat
     try:
         service.add_device({'id': 'd1', 'serial': 'fake'})
         service.notifications.save({'enabled': True, 'provider': 'pushplus', 'token': 'fixture', 'on_failure': False})
-        for error, details in (('', {'invite_count': 6}), ('skipped by user', {'missing_card_types': ['太鼓']}),
+        for error, details in (('', {'invite_count': 6}), ('', {'invite_list_nonempty': True}),
+                               ('skipped by user', {'missing_card_types': ['太鼓']}),
                                ('', {'missing_card_types': ['斗鱼', '太鼓']})):
             service.enqueue('d1', task='barrier_card')
             item = service._pop_next_pending('d1')
@@ -183,6 +251,27 @@ def test_only_verified_empty_barrier_inventory_pushes_a_skip(tmp_path, monkeypat
         assert '斗鱼 → 太鼓' in notice['content']
     finally:
         service.close()
+
+
+def test_completed_goal_notice_reports_why_investigation_stopped():
+    notice = ConsoleService._completion_notice({
+        'task': 'investigation', 'task_name': '探查', 'status': 'done', 'error': '',
+        'finished_at': 'now', 'completed': 0, 'progress_target': 3, 'device_name': 'MuMu', 'run_id': 'hunt-1',
+        'result': {'reason': '已发现「火灵」×2', 'details': {'goal_met': True}},
+    })
+    title, body = notice.message()
+    assert '探查 · 已完成' in title
+    assert '已发现「火灵」×2' in body and '0/3' not in body
+
+
+def test_card_preview_notice_names_the_operation_and_shows_the_reward():
+    notice = ConsoleService._completion_notice({
+        'task': 'barrier_card', 'task_name': '放置结界卡', 'status': 'done', 'error': '',
+        'finished_at': 'now', 'completed': 1, 'progress_target': 1, 'device_name': 'MuMu', 'run_id': 'preview-1',
+        'result': {'reason': '已预览太鼓 24 小时，勾玉 +8/小时', 'details': {'previewed': True}},
+    })
+    title, body = notice.message()
+    assert '仅预览' in title and '勾玉 +8/小时' in body
 
 
 @pytest.mark.parametrize('sending', [False, True], ids=['queued', 'interrupted-send'])

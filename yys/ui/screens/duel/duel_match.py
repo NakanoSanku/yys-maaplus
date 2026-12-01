@@ -36,8 +36,26 @@ DATA = {}
 # BEGIN SCREEN CUSTOMIZATIONS
 
 
+class DuelLobbyUI(UI):
+    斗技标题 = JTemplateMatch(template=['live/duel_title.png'], roi=(125, 5, 115, 66), threshold=[0.89])
+    斗技返回 = JTemplateMatch(template=['live/duel_back.png'], roi=(4, 5, 82, 71), threshold=[0.88])
+
+
+LOCATORS.update(DuelLobbyUI.locators())
+
+
+def is_lobby(tick):
+    return bool(tick.match(DuelLobbyUI.斗技标题) and any(
+        tick.match(marker) for marker in (
+            DuelMatchUI.斗技挑战, DuelMatchUI.斗技挑战一, DuelMatchUI.斗技练习, DuelMatchUI.名仕五角星,
+        )
+    ))
+
+
 def title_marker(label, *, task_key):
     """Configured literal title for this page; no task may supply a regex."""
+    if label == '斗技':
+        return DuelLobbyUI.斗技标题
     import re
     return type(f'Round5_{task_key}_UI', (UI,), {
         'title': JOCR(roi=(0, 0, 1280, 300), expected=[re.escape(label or '__title_required__')], threshold=0.85)

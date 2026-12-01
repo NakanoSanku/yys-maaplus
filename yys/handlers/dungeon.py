@@ -1,6 +1,6 @@
 """副本共用的挑战准备、战斗生命周期和结算。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import auto, Enum
 from maaplus import CONTINUE, Tick
 from ..decisions import steady_box
@@ -22,19 +22,25 @@ from ..ui import any_hit, click, click_any, locator
 from .common import CountedHandler, HandlerRun, navigate, Status
 
 
-# ── 组队战斗生命周期 ────────────────────────────────────────────
+# ── 战斗生命周期 ────────────────────────────────────────────────
 # One battle, shared settlement de-duplication and bounded missed-start retries.
 
 class Phase(Enum):
     START = auto()
+    STARTING = auto()
     BATTLE = auto()
     RESULT = auto()
+
+
+PRE_BATTLE = (Phase.START, Phase.STARTING)
+BATTLE_MARKERS = ('准备_检测在战斗场景', '自动战斗_战斗界面鬼火8', '副本组队_检测在战斗场景')
 
 
 class Hook(Enum):
     NONE = auto()
     HANDLED = auto()
     STOP = auto()
+    SUBMITTED = auto()
 
 
 @dataclass(frozen=True)
@@ -56,19 +62,37 @@ class BattleResult:
     attempts: int = 0
     entered: bool = False
     next_challenge: tuple[Tick, ChallengeButton] | None = None
+    phase: Phase = Phase.START
+    entry_timed_out: bool = False
+    selection: dict[str, str | int | bool] = field(default_factory=dict)
 
 
 def fight(s, settings, *, page, start, success, max_misses=6,
           hook=None, intermediate=('胜利结算',), member=False, confirm_return=False,
-          confirmed_start=None):
+          confirmed_start=None, defeat_marker=None, check_start=None,
+          progress=None, entry_timeout_ms=0, preparation_markers=(), submit=None):
     phase = Phase.START
-    result = BattleResult()
+    result = progress if progress is not None else BattleResult()
+    track_entry = progress is not None or entry_timeout_ms > 0
     started = now(s.tick)
     last_click = None
     prepare = StableButton()
     automatic = StableButton()
     victory_seen = False
     previous_return = None
+
+    def enter(next_phase, *, reset_clock=False):
+        nonlocal phase, started
+        phase = result.phase = next_phase
+        s.tick.state['battle_phase'] = phase.name
+        if reset_clock:
+            started = now(s.tick)
+
+    def entry_timeout():
+        result.entry_timed_out = True
+        result.reason = f'点击挑战后 {entry_timeout_ms / 1000:g} 秒内未确认入战'
+        return result
+
     while True:
         s.tick.state['battle_phase'] = phase.name
         paused_at = s.tick.state.pop('network_resumed_from', None)
@@ -76,25 +100,46 @@ def fight(s, settings, *, page, start, success, max_misses=6,
             started += max(0, now(s.tick) - max(started, paused_at))
             previous_return = None
             confirmed_start = None
-        limit = settings.wait_timeout_ms if phase is Phase.RESULT else settings.battle_timeout_ms
-        if now(s.tick) - started > limit:
+        waiting = phase is Phase.STARTING and entry_timeout_ms > 0
+        limit = (entry_timeout_ms if waiting else
+                 settings.wait_timeout_ms if phase is Phase.RESULT else settings.battle_timeout_ms)
+        expired = now(s.tick) - started > limit
+        if expired and not waiting:
             raise TimeoutError(f'Battle {phase.name} timed out')
         # Settlement is phase-local: no extra world recognition on idle ticks.
-        outcome = step(s.tick, success=success, intermediate=intermediate)
+        outcome = step(s.tick, success=success, intermediate=intermediate, defeat_marker=defeat_marker)
         if outcome is Outcome.INTERMEDIATE and phase is not Phase.RESULT:
             victory_seen = True
+            if phase is Phase.STARTING:
+                result.entered = True
+                enter(Phase.BATTLE, reset_clock=waiting)
         if outcome is not Outcome.NONE:
             previous_return = None
             if outcome in (Outcome.SUCCESS, Outcome.FAILURE) and phase is not Phase.RESULT:
                 result.entered = True
                 result.outcome = outcome
-                phase = Phase.RESULT
-                s.tick.state['battle_phase'] = phase.name
-                started = now(s.tick)
+                enter(Phase.RESULT, reset_clock=True)
+            elif outcome is Outcome.BLOCKED and expired:
+                return entry_timeout()
             yield CONTINUE
             continue
+        if waiting:
+            received = (any_hit(s.tick, '准备', ('准备', '准备一')) or any_hit(s.tick, 'battle', BATTLE_MARKERS)
+                        or any(s.tick.match(marker) for marker in preparation_markers))
+            if received:
+                result.entered = True
+                enter(Phase.BATTLE, reset_clock=True)
+            elif expired:
+                return entry_timeout()
         if hook and result.outcome is not Outcome.FAILURE:
             action = yield from hook(s, phase)
+            if action is Hook.SUBMITTED:
+                if track_entry:
+                    if entry_timeout_ms:
+                        last_click = now(s.tick)
+                    enter(Phase.STARTING, reset_clock=bool(entry_timeout_ms))
+                yield CONTINUE
+                continue
             if action is Hook.HANDLED:
                 previous_return = None
                 continue
@@ -117,18 +162,20 @@ def fight(s, settings, *, page, start, success, max_misses=6,
                 result.entered = True
                 result.reason = '断线期间战斗已结束，返回挑战页后未见结算'
                 return result
+        if phase in PRE_BATTLE and on_page and check_start is not None:
+            reason = check_start(s.tick)
+            if reason:
+                result.reason = reason
+                return result
         if prepare_step(s.tick, prepare, settings.prepare_stable_ms) or auto_battle_step(s.tick, automatic):
             result.entered = True
-            phase = Phase.BATTLE
-            s.tick.state['battle_phase'] = phase.name
+            enter(Phase.BATTLE)
             yield CONTINUE
             continue
         if not on_page:
-            if any_hit(s.tick, 'battle', (
-                    '准备_检测在战斗场景', '自动战斗_战斗界面鬼火8', '副本组队_检测在战斗场景')):
+            if any_hit(s.tick, 'battle', BATTLE_MARKERS):
                 result.entered = True
-                phase = Phase.BATTLE
-                s.tick.state['battle_phase'] = phase.name
+                enter(Phase.BATTLE)
             yield CONTINUE
             continue
         if member:
@@ -142,27 +189,27 @@ def fight(s, settings, *, page, start, success, max_misses=6,
                 result.outcome = Outcome.SUCCESS
                 if not confirm_return:
                     return result
-                phase = Phase.RESULT
-                s.tick.state['battle_phase'] = phase.name
-                started = now(s.tick)
+                enter(Phase.RESULT, reset_clock=True)
                 previous_return = on_page
                 yield CONTINUE
                 continue
             raise RuntimeError('Battle returned without a recognized settlement')
-        if last_click is not None and now(s.tick) - last_click < 3000:
+        if last_click is not None and (entry_timeout_ms or now(s.tick) - last_click < 3000):
             yield CONTINUE
             continue
         if result.attempts >= max_misses:
             result.reason = 'challenge unchanged after bounded retries'
             return result
         if confirmed_start is not None and confirmed_start[0] is s.tick and confirmed_start[1] == on_page:
-            clicked = click(s.tick, on_page.group, on_page.key)
+            clicked = (submit or click_any)(s.tick, on_page.group, (on_page.key,))
         else:
             clicked = yield from start(s)
         confirmed_start = None
         if clicked:
             result.attempts += 1
             last_click = now(s.tick)
+            if track_entry and phase is Phase.START:
+                enter(Phase.STARTING, reset_clock=bool(entry_timeout_ms))
         yield CONTINUE
 
 
@@ -188,13 +235,15 @@ def challenge_button(tick, group, keys):
     return None
 
 
-def challenge(s, group, keys):
+def challenge(s, group, keys, *, verify=None, submit=None):
     button = challenge_button(s.tick, group, keys)
     if button is None:
         return False
     target = yield from stable(s, locator(group, button.key), 3000)
     if target:
-        return click_any(s.tick, group, keys)
+        if verify is not None:
+            verify(s.tick)
+        return (submit or click_any)(s.tick, group, keys)
     return False
 
 
@@ -205,6 +254,7 @@ class HeroHook:
         self.group = group
         self.settings = settings
         self.stop_reason = ''
+        self.start_confirmed = False
 
     def run(self, s, phase):
         if phase is Phase.BATTLE and any_hit(s.tick, 'battle',
@@ -213,21 +263,52 @@ class HeroHook:
         action = yield from self.dialog(s, phase)
         if action is not Hook.NONE:
             return action
-        if phase is Phase.START and any_hit(s.tick, self.group, ('开始挑战',)):
-            click(s.tick, self.group, '开始挑战')
+        if phase in PRE_BATTLE and any_hit(s.tick, self.group, ('开始挑战',)):
+            if not (self.settings.start_wait_seconds and self.start_confirmed):
+                if click(s.tick, self.group, '开始挑战'):
+                    self.start_confirmed = True
+                    return Hook.SUBMITTED
             yield CONTINUE
             return Hook.HANDLED
         return Hook.NONE
 
 
 @dataclass
-class DungeonRun(HandlerRun):
+class BattleRun(HandlerRun):
     completed: int = 0
     attacks: int = 0
+    active_battle: BattleResult | None = None
+    last_confirmed_challenge: dict[str, str | int | bool] | None = None
+
+    @property
+    def confirmed_challenge(self):
+        if self.active_battle is not None and self.active_battle.entered:
+            return self.active_battle.selection or None
+        return self.last_confirmed_challenge
+
+    @property
+    def battle_phase(self):
+        battle = self.active_battle
+        if battle is None:
+            return 'START'
+        if battle.phase is Phase.RESULT:
+            return 'FAILED_SETTLEMENT' if battle.outcome is Outcome.FAILURE else 'SETTLEMENT'
+        return battle.phase.name
+
+    def record_battle(self, result):
+        if result.entered:
+            self.attacks += 1
+            self.last_confirmed_challenge = result.selection or None
+        self.active_battle = None
+
+
+@dataclass
+class DungeonRun(BattleRun):
     clicks: int = 0
     reason: str = ''
     failed: bool = False
     next_challenge: tuple[Tick, ChallengeButton] | None = None
+    applied_preset: str | None = None
 
 
 class DungeonHandler(CountedHandler):
@@ -236,16 +317,28 @@ class DungeonHandler(CountedHandler):
     max_misses = 6
     share_key = None
     preset_entry = None
+    preparation_markers = ()
 
     def __init__(self, settings, navigator, spec):
         super().__init__(settings, navigator)
         self.spec = spec
 
+    @property
+    def current_phase(self):
+        run = self.last_run
+        if run is None or run.phase is None:
+            return None
+        if run.phase == self.cleanup:
+            return 'CLEANUP'
+        if run.phase != self.battle:
+            return 'CONFIGURE'
+        return run.battle_phase
+
     def start(self, s, run):
         spec = self.spec
         config = self.settings
-        if config.preset_enabled:
-            yield from apply(s, config.preset, entry=self.preset_entry)
+        if config.preset_enabled and (yield from apply(s, config.preset, entry=self.preset_entry)):
+            run.applied_preset = config.preset
         yield from lock(s, spec.group, spec.unlocked, spec.locked, config.wait_timeout_ms,
                         allow_missing=self.allow_missing_lock)
         yield from switch_buffs(s, config.buffs, True, config.wait_timeout_ms)
@@ -256,7 +349,18 @@ class DungeonHandler(CountedHandler):
         return challenge_button(tick, spec.group, spec.challenges) or any_hit(tick, spec.group, spec.locked)
 
     def engage(self, s):
-        return challenge(s, self.spec.group, self.spec.challenges)
+        return challenge(s, self.spec.group, self.spec.challenges, submit=self.submit_challenge)
+
+    def observe_challenge(self, tick):
+        preset = self.last_run.applied_preset
+        return {'team_preset': preset} if preset else {}
+
+    def submit_challenge(self, tick, group, keys):
+        selection = self.observe_challenge(tick)
+        if not click_any(tick, group, keys):
+            return False
+        self.last_run.active_battle.selection = selection
+        return True
 
     def battle(self, s, run):
         spec, config = self.spec, self.settings
@@ -265,15 +369,21 @@ class DungeonHandler(CountedHandler):
         s.tick.state['battle_attacks'] = run.attacks
         hook = self.make_hook()
         confirmed_start, run.next_challenge = run.next_challenge, None
+        run.active_battle = BattleResult()
         result = yield from fight(
             s, config, page=self.challenge_page, start=self.engage,
             success=spec.success, hook=hook.run,
-            max_misses=self.max_misses, confirm_return=True, confirmed_start=confirmed_start)
-        run.attacks += int(result.entered)
+            max_misses=self.max_misses, confirm_return=True, confirmed_start=confirmed_start,
+            progress=run.active_battle, entry_timeout_ms=config.start_wait_seconds * 1000,
+            preparation_markers=self.preparation_markers, submit=self.submit_challenge)
+        run.record_battle(result)
         run.clicks += result.attempts
         if result.outcome is not Outcome.SUCCESS:
             run.failed = result.outcome is Outcome.FAILURE or not hook.stop_reason
             run.reason = hook.stop_reason or result.reason or f'{spec.name}出现失败结算'
+            if result.entry_timed_out:
+                # The game may still be opening the battle. Preserve this screen for review.
+                return self.finish_run(run)
             return self.cleanup
         run.completed += 1
         if run.completed < config.times:
@@ -286,6 +396,9 @@ class DungeonHandler(CountedHandler):
         if self.share_key and config.share_reward and run.completed and not run.failed:
             yield from share(s, spec.group, self.share_key, config.wait_timeout_ms)
         yield from navigate(s, self.navigator, Scene.EXPLORE, config.wait_timeout_ms)
+        return self.finish_run(run)
+
+    def finish_run(self, run):
         return self.finish(Status.FAILED if run.failed else Status.COMPLETED, run.reason,
                            completed=run.completed, attacks=run.attacks, challenge_clicks=run.clicks,
-                           target=config.times)
+                           target=self.settings.times)

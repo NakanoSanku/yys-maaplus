@@ -4,8 +4,10 @@ from datetime import datetime, timedelta, timezone
 from maaplus import DONE, GuardResult, script
 from .logic import explain
 from .steps import now
-from .ui import any_hit, click, click_any, GROUPS, locator
+from .ui import any_hit, click, GROUPS, locator
+from .ui.screens.battle.battle_reminder_dialog import qiling_stock_warning
 from .ui.screens.daily.illustration_download_dialog import IllustrationDownloadDialogUI
+from .ui.screens.team.team_invitation_dialog import TEAM_INVITATION_KEYS
 
 
 # ── 守卫 ────────────────────────────────────────────────────────
@@ -22,63 +24,54 @@ def maintenance_window():
 
 # Tasks where the generic guard may tick 不再提醒 / press 确定 (the legacy 单人挑战 behaviour).
 GENERIC_CONFIRM_TASKS = frozenset((
-    '单人副本', '业原火', '御灵', '单人觉醒', '个人突破', '寮突', '探索', '悬赏封印', '一键绘卷',
+    '单人副本', '业原火', '御灵', '单人觉醒', '个人突破', '寮突', '探索', '悬赏封印',
     # Non-battle tasks with the legacy generic confirmation behaviour.
-    '每日一签', '庭院事务', '领取邮箱', '分享蓝票', '羁绊', '花合战', '商店购买', '每周商店', '寄养',
-    '插画', '庭院加成', '一键每日',
+    '一键完成庭院事务', '一键领取邮箱奖励', '分享首领绘卷领取每日蓝票', '一键祝福吉闻', '领取每日免费礼包', '每周商店购买', '寄养',
 ))
 # Tasks whose own scoped guards/hooks decide every confirmation; the generic guard never clicks.
 # 六道椒图's 购买万相赐福 prompt must be ticked and *cancelled* (Auto.js 六道椒图.js:1211-1216);
 # the generic branch would buy it.
 OWN_CONFIRM_TASKS = frozenset((
     '组队战斗', '契灵', '英杰经验本', '英杰技能本', '地域鬼王', '秘闻副本', '六道椒图', '六道觉', '狭间暗域',
-    '探查', '斗技', '百鬼夜行', '超鬼王', '自动道馆', 'LBS现世', '每月活动', '黄金之河', '活动二阶段', '放置结界卡',
+    '探查', '斗技', '百鬼夜行', '超鬼王', '自动道馆', 'LBS现世', '每月活动', '放置结界卡',
+    '读取队伍预设', '阴界之门',
 ))
 
 # Purchase prompts and the only tasks allowed to see them. Anywhere else the run stops with the
 # dialog untouched: an unexpected purchase prompt is never answered.
 PURCHASE_PROMPTS = (
     (('六道椒图', '购买万相赐福'), frozenset({'六道椒图', '六道觉'})),
-    (('六道椒图', '是否购买'), frozenset({'六道椒图', '六道觉', '商店购买', '每周商店', '一键每日'})),
+    (('六道椒图', '是否购买'), frozenset({'六道椒图', '六道觉', '领取每日免费礼包', '每周商店购买'})),
     (('契灵', '购买鸣契石'), frozenset({'契灵'})),
 )
 
 
 def purchase_prompt_guard(tick):
     task = tick.context.task_name
-    for key, owners in PURCHASE_PROMPTS:
-        if task not in owners and tick.match(locator(*key)):
+    for (group, key), owners in PURCHASE_PROMPTS:
+        if task not in owners and _popup_present(tick, group, key):
             return GuardResult.ABORT
     return GuardResult.IGNORE
 
 
 def _popup_present(tick, group, key):
     marker = locator(group, key)
-    prefilter = getattr(tick.runtime, 'popup_miss', None)
+    prefilter = getattr(getattr(tick, 'runtime', None), 'template_miss', None)
     if prefilter is not None and prefilter(marker, tick.image):
         return False
     return bool(tick.match(marker))
 
 
-def fatal_guard(tick, settings=None):
+def fatal_guard(tick):
     # 自动奉纳会消耗资产，round 1 没有可验证的清理策略，明确停止。
     # The shared soul-capacity marker also covers the smaller settlement and hero search areas.
     if _popup_present(tick, '监听游戏异常', '无体力') or _popup_present(tick, '单人挑战', '御魂满'):
-        return GuardResult.ABORT
-    default_invite = bool(tick.match(locator('team_auto_invite_dialog', 'guards_默认邀请')))
-    tick.state['default_invite_visible'] = default_invite
-    if default_invite:
-        if settings is None or social_policy(tick, settings) is None:
-            return GuardResult.ABORT
-    # The same invitation may expose both the settlement-blocking title and accept button.
-    # Let the policy guard handle that case instead of aborting before it can run.
-    if tick.match(locator('bounty_invitation', 'guards_悬赏封印')) and not tick.match(locator('bounty_invitation', '悬赏封印')):
         return GuardResult.ABORT
     return GuardResult.IGNORE
 
 
 def invitation_guard(tick, policy):
-    if not tick.match(locator('bounty_invitation', '悬赏封印')):
+    if not _popup_present(tick, 'bounty_invitation', '悬赏封印'):
         return GuardResult.IGNORE
     accept = policy == 'accept' or (policy == 'jade_only' and bool(tick.match(locator('bounty_invitation', '勾协图色'))))
     click(tick, '悬赏协作', '悬赏封印接受' if accept else '悬赏封印拒绝')
@@ -86,14 +79,17 @@ def invitation_guard(tick, policy):
 
 
 def popup_guard(tick):
-    if click(tick, 'soul_choice_dialog', '单人挑战_自选御魂') or click(tick, 'collection_reward', '藏品获得'):
+    if (_popup_present(tick, 'soul_choice_dialog', '单人挑战_自选御魂')
+            and click(tick, 'soul_choice_dialog', '单人挑战_自选御魂')):
         return GuardResult.HANDLED
-    if tick.match(locator('soul_choice_dialog', 'guards_自选御魂')):
+    if click(tick, 'collection_reward', '藏品获得'):
+        return GuardResult.HANDLED
+    if _popup_present(tick, 'soul_choice_dialog', 'guards_自选御魂'):
         from .ui import GROUPS
         if not tick.click_area(GROUPS['单人挑战'].CLICK_AREAS['自选御魂']):
             raise RuntimeError('关闭自选御魂窗口失败')
         return GuardResult.HANDLED
-    if tick.match(locator('settlement_error_dialog', '结算失败')):
+    if _popup_present(tick, 'settlement_error_dialog', '结算失败'):
         click(tick, 'settlement_error_dialog', '结算失败确认')
         return GuardResult.HANDLED
     # Default deny: only tasks that opted in get the generic confirmation (see the sets above).
@@ -101,10 +97,11 @@ def popup_guard(tick):
         return GuardResult.IGNORE
     # 不再提醒1 alone also matches the 「!」 icon on the 庭院事务 领取万华牌 row (live 2026-11-13,
     # clicked 7 times); the real checkbox sits in a dialog with a 确定 button.
-    if tick.match(locator('battle_reminder_dialog', '单人挑战_不再提醒1')) and tick.match(locator('battle_reminder_dialog', '单人挑战_确定')):
+    if (_popup_present(tick, 'battle_reminder_dialog', '单人挑战_不再提醒1')
+            and tick.match(locator('battle_reminder_dialog', '单人挑战_确定'))):
         click(tick, 'battle_reminder_dialog', '单人挑战_不再提醒1')
         return GuardResult.HANDLED
-    if tick.match(locator('battle_reminder_dialog', '单人挑战_不再提醒2')):
+    if _popup_present(tick, 'battle_reminder_dialog', '单人挑战_不再提醒2'):
         click(tick, 'battle_reminder_dialog', '单人挑战_确定')
         return GuardResult.HANDLED
     return GuardResult.IGNORE
@@ -119,7 +116,7 @@ class RecoveryGuard:
         policy = self.settings.guards
         state = tick.state.setdefault('recovery', {})
         current = now(tick)
-        if tick.match(locator('account_kicked_dialog', '账号被顶')):
+        if _popup_present(tick, 'account_kicked_dialog', '账号被顶'):
             if not policy.auto_confirm_kicked:
                 return GuardResult.ABORT
             if 'script' in state:
@@ -163,7 +160,7 @@ class RecoveryGuard:
             click(tick, 'server_disconnected_dialog', '断开游戏服务器')
             state.update(script=make_recovery(self.settings), started=current)
             return GuardResult.HANDLED
-        if tick.match(locator('login', '监听游戏异常_游戏登录界面')):
+        if _popup_present(tick, 'login', '监听游戏异常_游戏登录界面'):
             if not policy.auto_login:
                 return GuardResult.ABORT
             state.update(script=make_recovery(self.settings), started=current)
@@ -172,7 +169,7 @@ class RecoveryGuard:
             state.update(script=make_recovery(self.settings), started=current)
             return GuardResult.HANDLED
         network = (_popup_present(tick, '监听游戏异常', '正在连接')
-                   or bool(tick.match(locator('监听游戏异常', '过场插画'))))
+                   or _popup_present(tick, '监听游戏异常', '过场插画'))
         restart = battle_disconnected
         if network:
             state.setdefault('network_at', current)
@@ -203,7 +200,7 @@ class IllustrationDownloadGuard:
         self.ticked = False
 
     def __call__(self, tick):
-        if not tick.match(IllustrationDownloadDialogUI.illustration_download_title):
+        if not _popup_present(tick, 'illustration_download_dialog', 'illustration_download_title'):
             self.ticked = False
             return GuardResult.IGNORE
         if not self.ticked and tick.match(IllustrationDownloadDialogUI.illustration_download_unchecked):
@@ -217,17 +214,22 @@ class IllustrationDownloadGuard:
 
 
 def register_guards(app, settings):
-    app.guard('致命弹窗', lambda tick: fatal_guard(tick, settings), priority=1000, cadence=0, max_consecutive=1)
-    app.guard('意外购买弹窗', purchase_prompt_guard, priority=990, cadence=0, max_consecutive=1)
-    app.guard('组队邀请策略', lambda tick: team_dialog_guard(tick, settings),
-              priority=950, cadence=0, max_consecutive=10)
+    from .handlers.ultra import observe_campaign_end
+
+    guard = app.guard
+
+    guard('致命弹窗', fatal_guard, priority=1000, cadence=0, max_consecutive=1)
+    guard('意外购买弹窗', purchase_prompt_guard, priority=990, cadence=0, max_consecutive=1)
+    guard('组队邀请需手动处理', lambda tick: team_dialog_guard(tick, settings), priority=950, cadence=0)
+    # The activity-ended toast can disappear while the connection overlay blocks the task.
+    guard('超鬼王结束提示', observe_campaign_end, priority=910, cadence=0)
     # Slow checks must still block every affected tick, so cadence=0 for modal conditions.
     # Recovery owns explicit deadlines; its waits legitimately exceed three ticks.
-    app.guard('登录与网络恢复', RecoveryGuard(settings), priority=900, cadence=0, max_consecutive=None)
-    app.guard('悬赏协作', lambda tick: invitation_guard(tick, settings.guards.invitations),
+    guard('登录与网络恢复', RecoveryGuard(settings), priority=900, cadence=0, max_consecutive=None)
+    guard('悬赏协作', lambda tick: invitation_guard(tick, settings.guards.invitations),
               priority=800, cadence=0, cooldown=0, max_consecutive=5)
-    app.guard('插画下载', IllustrationDownloadGuard(), priority=750, cadence=0, cooldown=0, max_consecutive=4)
-    app.guard('通用弹窗', popup_guard, priority=700, cadence=0, cooldown=0, max_consecutive=6)
+    guard('插画下载', IllustrationDownloadGuard(), priority=750, cadence=0, cooldown=0, max_consecutive=4)
+    guard('通用弹窗', popup_guard, priority=700, cadence=0, cooldown=0, max_consecutive=6)
 
 
 # ── 卡住恢复 ────────────────────────────────────────────────────
@@ -278,50 +280,33 @@ def make_recovery(settings, restart=False):
 
 
 # ── 组队守卫 ────────────────────────────────────────────────────
-# Task-scoped social dialogs, installed globally; UNVERIFIED live markers.
+def team_dialog_guard(tick, settings):
+    if _popup_present(tick, 'team_auto_invite_dialog', 'guards_默认邀请'):
+        return GuardResult.ABORT
+    if tick.state.get('battle_phase') == 'BATTLE':
+        return GuardResult.IGNORE
 
-def social_policy(tick, settings):
     name = tick.context.task_name
     if name == '组队战斗':
-        return settings.team, '副本组队', settings.team.role == 'leader'
-    if name == '契灵':
-        return settings.qiling, '契灵', settings.qiling.mode == 'leader'
-    return None
-
-
-def team_dialog_guard(tick, settings):
-    policy = social_policy(tick, settings)
-    pending = tick.state.get('team_confirm_until', 0) > now(tick)
-    if policy is None or (tick.state.get('battle_phase') == 'BATTLE'
-                         and not tick.state.get('default_invite_visible') and not pending):
-        return GuardResult.IGNORE
-    config, group, leader = policy
-    if group == '副本组队':
-        invite_keys = ('御魂邀请', '御魂邀请1', '觉醒邀请', '日轮邀请', '永生之海邀请')
-        confirm = any_hit(tick, group, ('组队确认',)) and (pending or any_hit(tick, group, ('默认邀请', '不再提醒')))
-    else:
+        member = settings.team.role == 'member'
+        group = '副本组队'
+        invite_keys = TEAM_INVITATION_KEYS
+        confirm = (tick.match(locator('副本组队', '组队确认'))
+                   and any_hit(tick, '副本组队', ('默认邀请', '不再提醒')))
+    elif name == '契灵':
+        member = settings.qiling.mode == 'member'
+        group = '契灵'
         invite_keys = ('契灵邀请', '契灵邀请1')
-        confirm = any_hit(tick, group, ('不再提醒1', '不再提醒2'))
-    invitation = any_hit(tick, group, invite_keys)
+        confirm = (settings.qiling.mode != 'single' and
+                   any(_popup_present(tick, group, key) for key in ('不再提醒1', '不再提醒2'))
+                   and not qiling_stock_warning(tick))
+    else:
+        return GuardResult.IGNORE
     if confirm:
-        allowed = config.auto_invite if leader else config.accept_invites
-        if not allowed or tick.state.get('team_finishing'):
-            # No source-backed refusal control exists for this modal. Never guess.
-            return GuardResult.ABORT
-        if group == '契灵':
-            click_any(tick, group, ('不再提醒1', '不再提醒2'))
-        elif click(tick, group, '不再提醒'):
-            tick.state['team_confirm_until'] = now(tick) + 5000
-        else:
-            click(tick, group, '组队确认')
-            tick.state.pop('team_confirm_until', None)
-        return GuardResult.HANDLED
-    if invitation:
-        if not config.accept_invites or tick.state.get('team_finishing'):
-            return GuardResult.ABORT
-        click_any(tick, group, ('自动接受邀请', '自动接受邀请1', '接受邀请1', '接受邀请2'))
-        tick.state['team_confirm_until'] = now(tick) + 5000
-        return GuardResult.HANDLED
-    if tick.state.get('default_invite_visible'):
+        return GuardResult.ABORT
+    invitation = any(_popup_present(tick, group, key) for key in invite_keys)
+    tick.state['team_invitation_visible'] = invitation
+    # A member's first phase only observes the room. Let the player use the prompt.
+    if invitation and not (member and tick.state.get('waiting_for_team_invite', True)):
         return GuardResult.ABORT
     return GuardResult.IGNORE

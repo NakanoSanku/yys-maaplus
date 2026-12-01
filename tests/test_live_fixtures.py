@@ -138,6 +138,25 @@ def test_solo_supports_verified_awakening_challenge(runtime):
     assert find_task('solo').on_page(Tick(runtime, image))
 
 
+def test_secret_race_uses_adjacent_rewards_to_verify_the_numbered_rows(runtime):
+    from maaplus import Tick
+    from yys.handlers.secret import race_rows, selected_race_floor
+
+    path = Path('tests/fixtures/live/secret/secret_challenge_20261113.png')
+    with Image.open(path) as source:
+        image = np.asarray(source.convert('RGB'))[..., ::-1].copy()
+    tick = Tick(runtime, image)
+    assert tuple(race_rows(tick)) == (1, 2, 3, 4)
+    assert selected_race_floor(tick) == 1
+
+    # Replay a conflicting number in the second card with all row positions intact.
+    changed = image.copy()
+    changed[370:388, 325:347] = image[505:523, 325:347]
+    tick = Tick(runtime, changed)
+    assert not race_rows(tick)
+    assert selected_race_floor(tick) is None
+
+
 def test_sougenbi_preset_selection_uses_the_named_rows(runtime):
     from maaplus import Tick
     from yys.steps import preset_label, preset_row_marker
@@ -175,6 +194,17 @@ def test_digui_counts_only_open_challenge_slots(runtime):
             frame.paste(slots, tuple(manifest[name]['crop'][:2]))
         tick = Tick(runtime, np.asarray(frame)[..., ::-1].copy())
         assert daily_slots(tick) == expected, name
+
+
+def test_bounty_progress_accounts_for_all_four_visible_cards_and_collaboration(runtime):
+    from maaplus import Tick
+    from yys.handlers.bounty import unfinished_viewport
+
+    with Image.open('tests/fixtures/live/bounty/bounty-open-7.png') as image:
+        frame = np.asarray(image)[..., ::-1].copy()
+    assert unfinished_viewport(Tick(runtime, frame)) == (((0, 8),), ((1, 12),), ((0, 10),), ((0, 6),))
+    frame[448:521, 945:1160] = 0
+    assert unfinished_viewport(Tick(runtime, frame)) is None
 
 
 def test_digui_rank_emblem_confirms_each_hot_list_layout(runtime):
@@ -305,6 +335,21 @@ def test_reviewed_fixture_sets(runtime):
                 assert_expected(result, expected, box_tolerance=2)
 
 
+def test_hyakki_reads_the_number_inside_the_live_slider(runtime):
+    from maaplus import Tick
+    from yys.ui.screens.hyakki.hyakki_throw import bean_slider
+
+    folder = Path('tests/fixtures/live/hyakki')
+    manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
+    for count, x in ((1, 228), (5, 402), (10, 576)):
+        name = f'slider-{count}-beans.png'
+        frame = Image.new('RGB', (1280, 720))
+        with Image.open(folder / name) as region:
+            frame.paste(region, tuple(manifest[name]['crop'][:2]))
+        tick = Tick(runtime, np.asarray(frame)[:, :, ::-1].copy())
+        assert bean_slider(tick) == (count, (x, 657))
+
+
 def test_exploration_preset_matches_names_and_gear_in_the_same_row(runtime):
     from maaplus import Tick
     from yys.steps import preset_label, preset_row_marker
@@ -330,7 +375,7 @@ def test_exploration_preset_matches_names_and_gear_in_the_same_row(runtime):
 def test_digui_resolves_full_team_name_and_distinguishes_popup_from_challenge(runtime):
     from maaplus import Tick
     from yys.handlers.digui import preset_challenge_page
-    from yys.steps import preset_label, preset_name, preset_row_marker
+    from yys.steps import numbered_teams_at_top, preset_label, preset_name, preset_row_marker
     from yys.ui import locator
     root = Path('tests/fixtures/live/digui_preset')
     records = json.loads((root / 'expected.json').read_text(encoding='utf-8'))
@@ -352,6 +397,11 @@ def test_digui_resolves_full_team_name_and_distinguishes_popup_from_challenge(ru
     assert group and preset_row_marker(tick, '地鬼选中小组边框', group)
     assert target and preset_row_marker(tick, '地鬼选中队伍边框', target) == (734, 340, 17, 26)
     assert preset_row_marker(tick, '地鬼御魂快捷更换', target) == (1072, 350, 29, 29)
+    anchor = tick.match(locator('preset', '地鬼预设滑块')).box
+    assert numbered_teams_at_top(tick, anchor)
+    scrolled = tick.image.copy()
+    scrolled[162:179, 772:784] = tick.image[258:275, 772:784]
+    assert not numbered_teams_at_top(Tick(runtime, scrolled), anchor)
     assert tick.match(locator('digui_challenge', '地鬼挑战按钮'))
     assert not preset_challenge_page(tick)
 
@@ -464,14 +514,20 @@ def test_matrix_stamp_placement_in_every_cell_native(runtime):
                 assert read_cells(tick) == (expected,) * len(areas)
 
 
-def test_scrolled_guild_boards_bind_stamps_and_clicks_to_full_cards(runtime):
+def test_scrolled_guild_boards_bind_stamps_and_clicks_to_full_cards(runtime, tmp_path):
     from dataclasses import replace
+    from types import SimpleNamespace
     from maaplus import Tick
+    from yys.failure_images import FailureFrames
     from yys.handlers.guild import guild
     from yys.handlers.raid import Action, Cell, read_guild_board
+    from yys.task_runtime import TaskRuntime
     from yys.ui import locator
     from yys.ui.screens.raid.guild_board import GuildStampUI
 
+    trace = SimpleNamespace(assets_dir=tmp_path, run_id='guild-stamps')
+    optimized = TaskRuntime(tasker=runtime.tasker, controller=runtime.controller, resource=runtime.resource,
+                            debug=FailureFrames(trace), trace=None)
     folder = Path('tests/fixtures/live/guild')
     manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
     mixed = (Cell.AVAILABLE,) * 3 + (Cell.DEFEATED,) * 3
@@ -481,6 +537,7 @@ def test_scrolled_guild_boards_bind_stamps_and_clicks_to_full_cards(runtime):
             frame.paste(region, tuple(manifest[name]['crop'][:2]))
         tick = Tick(runtime, np.asarray(frame)[:, :, ::-1].copy())
         cells, areas = read_guild_board(tick)
+        assert read_guild_board(Tick(optimized, tick.image)) == (cells, areas)
         assert cells == expected_cells
         decision = guild(cells)
         if name == 'scrolled-mixed.png':
@@ -502,14 +559,17 @@ def test_scrolled_guild_boards_bind_stamps_and_clicks_to_full_cards(runtime):
     assert tick.match(replace(marker, roi=(0, 0, 1280, 720))).box == (220, 320, w, h)
     assert not tick.match(marker)
 
-    # Keep the leftmost valid stamp placement for either status.
+    # A candidate in another column must not block an absent result. The first and
+    # last permitted starts in the correct card must reach the original matcher.
     for marker in (GuildStampUI.已突破印章, GuildStampUI.失败印章):
-        frame = Image.new('RGB', (1280, 720))
         with Image.open(Path('resource/image') / marker.template[0]) as stamp:
-            frame.paste(stamp, (660, 185))
-            expected = (660, 185, *stamp.size)
-        tick = Tick(runtime, np.asarray(frame)[:, :, ::-1].copy())
-        assert tick.match(marker).box == expected
+            for origin in ((660, 185), (730, 259)):
+                frame = Image.new('RGB', (1280, 720))
+                frame.paste(stamp, origin)
+                image = np.asarray(frame)[:, :, ::-1].copy()
+                assert Tick(runtime, image).match(marker).box == (*origin, *stamp.size)
+                assert optimized.template_miss_in(marker, image, ((1000, 185, 71, 75),))
+                assert not optimized.template_miss_in(marker, image, ((660, 185, 71, 75),))
 
 
 def test_personal_board_levels_select_keep_strategy(runtime):

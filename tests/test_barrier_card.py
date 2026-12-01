@@ -2,6 +2,7 @@
 from dataclasses import replace
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from maaplus import App, Tick
 import numpy as np
@@ -9,9 +10,9 @@ from PIL import Image
 import pytest
 
 from tests.fakes import FakeDevice, Frame, evidence
-from yys.handlers.barrier_card import BarrierCard, BarrierCardHandler, invite_count, is_public, read_card
+from yys.handlers.barrier_card import BarrierCard, BarrierCardHandler, is_public, read_card
 from yys.handlers.common import Status
-from yys.navigation import create_navigator
+from yys.navigation import Scene, create_navigator
 from yys.persistence import Journal
 from yys.settings import Settings
 from yys.ui import locator
@@ -19,7 +20,6 @@ from yys.ui import locator
 
 CARDS = 'barrier_cards'
 INVITES = 'barrier_invites'
-EDIT = 'barrier_invite_edit'
 ACTIVATE = (1010, 549, 160, 111)
 TAIKO = BarrierCard('太鼓', '太鼓', 24, 2400, 8)
 DOUYU = BarrierCard('斗鱼', '斗鱼', 24, 2400, 15)
@@ -44,26 +44,22 @@ def card_evidence(card, slot, *, running=False):
     return observed(CARDS, *names, **texts)
 
 
-def placement_frames(card, invites, receipt):
+def placement_frames(card, receipt=True):
     base_panel = observed(CARDS, '标题', '配置选中', '关闭')
     panel = base_panel | observed(CARDS, '已筛' + card.card_type)
-    empty = panel | observed(CARDS, '空卡槽', 库存数量='5/10000')
+    empty = panel | observed(CARDS, '空卡槽', '自动邀请', 库存数量='5/10000')
     draft = panel | observed(CARDS, '可激活', '公开选项', '自动邀请') | card_evidence(card, '卡槽')
     draft[id(locator(CARDS, '可激活'))] = ACTIVATE
     public = draft | observed(CARDS, '公开已选')
-    modal = observed(INVITES, '标题', '编辑', '关闭')
+    stocked = empty | observed(CARDS, '星级降序') | card_evidence(card, '首项')
     return [
         Frame('unfiltered', base_panel | observed(CARDS, '空卡槽', '打开卡种'), 'menu'),
         Frame('menu', base_panel | observed(CARDS, '空卡槽', '卡种菜单', '选' + card.card_type), 'open'),
         Frame('open', empty | observed(CARDS, '星级降序'), 'ascending'),
         Frame('ascending', empty | observed(CARDS, '星级升序'), 'inventory'),
-        Frame('inventory', empty | observed(CARDS, '星级降序') | card_evidence(card, '首项'), 'draft'),
-        Frame('draft', draft, 'public'),
-        Frame('public', public, 'invite_list'),
-        Frame('invite_list', modal, 'invite_editor'),
-        Frame('invite_editor', observed(EDIT, '人数标题', '完成', 人数=f'{invites}/30'), 'invite_return'),
-        Frame('invite_return', modal, 'ready'),
-        Frame('ready', public, 'claim' if invites else 'active' if receipt else 'ready'),
+        Frame('inventory', stocked, 'draft'),
+        Frame('draft', draft, 'ready'),
+        Frame('ready', public, 'active' if receipt else 'ready'),
         Frame('active', panel | card_evidence(card, '卡槽', running=True), 'claim'),
         Frame('claim', evidence(('寄养', '结界换肤'), ('寄养', '一键返回')), 'guild'),
         Frame('guild', evidence(('寄养', '进入结界'), ('庭院事务', '阴阳寮返回')), 'home'),
@@ -71,20 +67,19 @@ def placement_frames(card, invites, receipt):
     ]
 
 
-@pytest.mark.parametrize(('card', 'invites', 'receipt', 'expected'), [
-    (TAIKO, 6, False, Status.SKIPPED),
-    (TAIKO, 0, True, Status.COMPLETED),
-    (TAIKO, 0, False, None),
-    (DOUYU, 0, True, Status.COMPLETED),
-    (UMBRELLA, 0, True, Status.COMPLETED),
-    (MOON, 0, True, Status.COMPLETED),
-    (SPECIAL, 0, True, Status.COMPLETED),
+@pytest.mark.parametrize(('card', 'receipt'), [
+    (TAIKO, True),
+    (TAIKO, False),
+    (DOUYU, True),
+    (UMBRELLA, True),
+    (MOON, True),
+    (SPECIAL, True),
 ])
-def test_highest_card_public_placement_is_single_and_observed(tmp_path, fake_clock, card, invites, receipt, expected):
+def test_highest_card_public_placement_is_single_and_observed(tmp_path, fake_clock, card, receipt):
     settings = Settings()
     navigator = create_navigator(settings)
     journal = Journal('barrier_card', tmp_path)
-    device = FakeDevice(placement_frames(card, invites, receipt), 'unfiltered', fake_clock)
+    device = FakeDevice(placement_frames(card, receipt), 'unfiltered', fake_clock)
     original_click = device.click_area
 
     def click_area(area, **kwargs):
@@ -96,31 +91,52 @@ def test_highest_card_public_placement_is_single_and_observed(tmp_path, fake_clo
     handler = BarrierCardHandler(replace(settings.barrier_card, card_types=(card.card_type,)), navigator, journal)
     with App.from_runtime(device, navigator=navigator) as app:
         app.task('放置结界卡', handler, retries=0).submit()
-        app.run(raise_on_failure=expected is not None)
-        if expected is None:
+        app.run(raise_on_failure=receipt)
+        if not receipt:
             assert app.failures
-    if expected is not None:
-        assert handler.result.status is expected and device.current == 'home'
-    if invites:
-        assert not journal.path.exists()
-        assert handler.result.details == {'invite_count': invites}
-    elif receipt:
+    if receipt:
+        assert handler.result.status is Status.COMPLETED and device.current == 'home'
         assert journal.read()['state'] == 'active'
-        assert handler.result.details == {**card.details(), 'public': True}
+        assert handler.result.details == {**card.details(), 'public': True, 'card_stock': {card.card_type: 5}}
     else:
         assert journal.read()['state'] == 'pending'
-    assert device.actions.count(('ready', ACTIVATE)) == (0 if invites else 1)
+    assert device.actions.count(('ready', ACTIVATE)) == 1
+    assert not any(marker == id(locator(CARDS, '自动邀请')) for _, marker in device.matches)
     ticks = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
+    assert ticks['unfiltered'] == 2
+    assert ticks['menu'] - ticks['unfiltered'] == 1
     assert ticks['open'] - ticks['menu'] == 2
+    assert ticks['ascending'] - ticks['open'] == 1
     assert ticks['inventory'] - ticks['ascending'] == 2
-    assert ticks['invite_editor'] - ticks['invite_list'] == 2
+
+
+def test_placement_closes_an_open_nonempty_invite_panel_and_activates(tmp_path, fake_clock):
+    settings = Settings()
+    navigator = create_navigator(settings)
+    journal = Journal('barrier_card', tmp_path)
+    frames = placement_frames(TAIKO)
+    close = (931, 56, 44, 44)
+    listing = observed(INVITES, '标题', '编辑', '首位好友卡框', 首位好友名='示例好友')
+    listing[id(locator(INVITES, '关闭'))] = close
+    frames.append(Frame('invite_list', listing, 'unfiltered'))
+    device = FakeDevice(frames, 'invite_list', fake_clock)
+    handler = BarrierCardHandler(settings.barrier_card, navigator, journal)
+    with App.from_runtime(device, navigator=navigator) as app:
+        app.task('放置结界卡', handler, context=Scene.BARRIER_CARDS, retries=0).submit()
+        app.run(raise_on_failure=True)
+
+    assert handler.result.status is Status.COMPLETED
+    assert [action for action in device.actions if action[0] == 'invite_list'] == [('invite_list', close)]
+    assert not any(marker == id(locator(INVITES, '首位好友名')) for _, marker in device.matches)
+    assert device.actions.count(('ready', ACTIVATE)) == 1
+    assert device.current == 'home' and journal.read() == {'state': 'active'}
 
 
 @pytest.mark.parametrize('moving', [False, True], ids=['steady', 'moving'])
 def test_ascending_sort_uses_stock_frames_only_if_control_is_steady(tmp_path, fake_clock, moving):
     settings = Settings()
     navigator = create_navigator(settings)
-    frames = placement_frames(TAIKO, 0, True)
+    frames = placement_frames(TAIKO)
     menu = next(frame for frame in frames if frame.name == 'menu')
     ascending = next(frame for frame in frames if frame.name == 'ascending')
     menu.next_click = 'ascending'
@@ -141,15 +157,20 @@ def test_ascending_sort_uses_stock_frames_only_if_control_is_steady(tmp_path, fa
     assert ticks['ascending'] - ticks['menu'] == (3 if moving else 2)
 
 
-def test_card_selection_waits_for_the_first_row_to_stop_moving(tmp_path, fake_clock):
+@pytest.mark.parametrize('change', ['position', 'details'])
+def test_card_selection_waits_for_a_consistent_first_row(tmp_path, fake_clock, change):
     settings = Settings()
     navigator = create_navigator(settings)
-    frames = placement_frames(TAIKO, 0, True)
+    frames = placement_frames(TAIKO)
     ascending = next(frame for frame in frames if frame.name == 'ascending')
     inventory = next(frame for frame in frames if frame.name == 'inventory')
-    ascending.next_click = 'moving'
-    moving = {**inventory.hits, id(locator(CARDS, '首项太鼓')): (240, 20, 30, 40)}
-    frames.append(Frame('moving', moving, after_captures=(1, 'inventory')))
+    ascending.next_click = 'changing-row'
+    first_row = inventory.hits.copy()
+    if change == 'position':
+        first_row[id(locator(CARDS, '首项太鼓'))] = (240, 20, 30, 40)
+    else:
+        first_row.update(card_evidence(replace(TAIKO, bonus_per_hour=7), '首项'))
+    frames.append(Frame('changing-row', first_row, after_captures=(1, 'inventory')))
     device = FakeDevice(frames, 'unfiltered', fake_clock)
     handler = BarrierCardHandler(replace(settings.barrier_card, card_types=('太鼓',)), navigator,
                                  Journal('barrier_card', tmp_path))
@@ -159,7 +180,42 @@ def test_card_selection_waits_for_the_first_row_to_stop_moving(tmp_path, fake_cl
 
     assert handler.result.status is Status.COMPLETED
     ticks = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
-    assert 'moving' not in ticks and ticks['inventory'] - ticks['ascending'] == 3
+    assert 'changing-row' not in ticks and ticks['inventory'] - ticks['ascending'] == 3
+
+
+@pytest.mark.parametrize('surface', ['at_top', 'thumb_only', 'moved_row', 'large_inventory'])
+def test_descending_inventory_reuses_only_a_confirmed_top_row(tmp_path, fake_clock, surface):
+    settings = Settings()
+    navigator = create_navigator(settings)
+    frames = placement_frames(TAIKO)
+    initial = next(frame for frame in frames if frame.name == 'open')
+    menu = next(frame for frame in frames if frame.name == 'menu')
+    stock = initial.hits | card_evidence(TAIKO, '首项') | observed(CARDS, '库存滑块到顶')
+    if surface != 'thumb_only':
+        stock.update(observed(CARDS, '库存首行对齐'))
+    if surface == 'large_inventory':
+        stock.update(observed(CARDS, 库存数量='10000/10000'))
+    initial.hits = stock
+    if surface == 'at_top':
+        initial.next_click = 'draft'
+    elif surface == 'moved_row':
+        shifted = stock | {id(locator(CARDS, '首项太鼓')): (260, 20, 30, 40)}
+        frames.append(Frame('shifted', shifted, after_captures=(1, 'open')))
+        menu.next_click = 'shifted'
+    device = FakeDevice(frames, 'unfiltered', fake_clock)
+    handler = BarrierCardHandler(settings.barrier_card, navigator, Journal('barrier_card', tmp_path))
+
+    with App.from_runtime(device, navigator=navigator) as app:
+        app.task('放置结界卡', handler, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert handler.result.status is Status.COMPLETED
+    inputs = [page for page, _ in device.actions]
+    assert ('ascending' in inputs) == (surface != 'at_top')
+    assert 'shifted' not in inputs and inputs.count('ready') == 1
+    if surface == 'at_top':
+        ticks = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
+        assert ticks['open'] - ticks['menu'] == 2
 
 
 @pytest.mark.parametrize(('fallback', 'moving_arrow'), [(DOUYU, False), (DOUYU, True), (None, False)],
@@ -182,7 +238,7 @@ def test_card_priority_only_tries_requested_types(tmp_path, fake_clock, fallback
                   'moving_arrow' if moving_arrow else f'empty_{index}'),
             Frame(f'empty_{index}', empty, next_scene),
         ])
-    frames.extend(placement_frames(fallback or TAIKO, 0, True))
+    frames.extend(placement_frames(fallback or TAIKO))
     device = FakeDevice(frames, 'stock_start', fake_clock)
     handler = BarrierCardHandler(replace(settings.barrier_card, card_types=priorities), navigator, journal)
     with App.from_runtime(device, navigator=navigator) as app:
@@ -196,36 +252,37 @@ def test_card_priority_only_tries_requested_types(tmp_path, fake_clock, fallback
     if fallback:
         assert handler.result.status is Status.COMPLETED
         assert handler.result.details['card_type'] == '斗鱼'
+        assert list(handler.result.details['card_stock'].items()) == [('太鼓', 0), ('斗鱼', 5)]
         assert device.actions.count(('ready', ACTIVATE)) == 1
     else:
         assert handler.result.status is Status.SKIPPED
-        assert handler.result.details == {'missing_card_types': list(priorities)}
+        assert handler.result.details == {'missing_card_types': list(priorities), 'card_stock': dict.fromkeys(priorities, 0)}
         assert not journal.path.exists()
         assert not any(area == ACTIVATE for _, area in device.actions)
 
 
-def test_invite_check_waits_for_a_moving_done_button_before_leaving(tmp_path, fake_clock):
+def test_card_slot_is_rechecked_on_the_frame_that_confirms_the_first_row(tmp_path, fake_clock):
     settings = Settings()
     navigator = create_navigator(settings)
-    frames = placement_frames(TAIKO, 6, False)
-    next(frame for frame in frames if frame.name == 'invite_list').next_click = 'moving_done'
-    editor = next(frame for frame in frames if frame.name == 'invite_editor')
-    displaced = {**editor.hits, id(locator(EDIT, '完成')): (220, 20, 30, 40)}
-    frames.append(Frame('moving_done', displaced, after_captures=(1, 'invite_editor')))
+    journal = Journal('barrier_card', tmp_path)
+    frames = placement_frames(TAIKO)
+    inventory = next(frame for frame in frames if frame.name == 'inventory')
+    inventory.after_captures = (1, 'changed_slot')
+    changed = inventory.hits | card_evidence(TAIKO, '卡槽', running=True)
+    del changed[id(locator(CARDS, '空卡槽'))]
+    frames.append(Frame('changed_slot', changed, 'draft'))
     device = FakeDevice(frames, 'unfiltered', fake_clock)
-    handler = BarrierCardHandler(settings.barrier_card, navigator, Journal('barrier_card', tmp_path))
+    handler = BarrierCardHandler(settings.barrier_card, navigator, journal)
     with App.from_runtime(device, navigator=navigator) as app:
         app.task('放置结界卡', handler, retries=0).submit()
-        app.run(interval=0, raise_on_failure=True)
-    ticks = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
-    assert 'moving_done' not in ticks and ticks['invite_editor'] - ticks['invite_list'] == 3
-    assert handler.result.status is Status.SKIPPED
-    assert not any(area == ACTIVATE for _, area in device.actions)
+        app.run(interval=0)
+        assert str(app.failures[0].error) == '准备选卡时，结界卡库存首项或卡槽已变化'
+    assert not journal.path.exists()
+    assert not {'inventory', 'changed_slot', 'draft', 'ready'}.intersection(name for name, _ in device.actions)
 
 
-@pytest.mark.native
-def test_real_card_categories_public_permission_and_invite_count():
-    from yys.diagnostics import image_runtime
+@pytest.fixture
+def card_frame():
     root = Path('tests/fixtures/live/barrier_cards')
     records = json.loads((root / 'expected.json').read_text(encoding='utf-8'))
 
@@ -236,18 +293,67 @@ def test_real_card_categories_public_permission_and_invite_count():
             with Image.open(root / path) as crop:
                 image.paste(crop, tuple(records[path]['crop'][:2]))
         return np.asarray(image)[..., ::-1].copy()
+    return frame
 
+
+@pytest.mark.native
+def test_real_card_categories_and_public_permission(card_frame):
+    from yys.diagnostics import image_runtime
     with image_runtime() as runtime:
-        assert read_card(Tick(runtime, frame('inventory-first')), '首项', '太鼓') == TAIKO
-        selected = Tick(runtime, frame('taiko-preview', 'public-checked', 'activation-ready'))
+        assert read_card(Tick(runtime, card_frame('inventory-first')), '首项', '太鼓') == TAIKO
+        selected = Tick(runtime, card_frame('taiko-preview', 'public-checked', 'activation-ready'))
         assert read_card(selected, '卡槽', '太鼓') == TAIKO and is_public(selected)
         assert selected.match(locator(CARDS, '可激活'))
-        assert not Tick(runtime, frame('activation-disabled')).match(locator(CARDS, '可激活'))
-        assert invite_count(Tick(runtime, frame('invite-count', 'invite-edit-done'))) == 6
+        assert not Tick(runtime, card_frame('activation-disabled')).match(locator(CARDS, '可激活'))
 
         for fixture, card in (('douyu', DOUYU), ('umbrella', UMBRELLA), ('moon', MOON), ('special', SPECIAL)):
-            first = Tick(runtime, frame(fixture + '-inventory'))
-            tray = Tick(runtime, frame(fixture + '-preview'))
+            first = Tick(runtime, card_frame(fixture + '-inventory'))
+            tray = Tick(runtime, card_frame(fixture + '-preview'))
             assert read_card(first, '首项', card.card_type) == card
             assert read_card(tray, '卡槽', card.card_type) == card
             assert read_card(tray, '卡槽', '太鼓') is None
+
+
+@pytest.mark.native
+def test_real_card_ocr_batch_reuses_field_details_and_preserves_misses(card_frame, tmp_path, monkeypatch):
+    from maa.pipeline import JAnd, JOCR, JTemplateMatch
+    from yys.diagnostics import image_runtime
+    from yys.failure_images import FailureFrames
+    from yys.task_runtime import TaskRuntime
+
+    frame = card_frame('inventory-first')
+    frame.setflags(write=False)
+    bonus = locator(CARDS, '首项收益')
+
+    with image_runtime() as native:
+        def record_runtime():
+            debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='card-ocr'))
+            runtime = TaskRuntime(tasker=native.tasker, controller=native.controller, resource=native.resource,
+                                  trace=None, debug=debug)
+            calls = []
+            match = runtime._recognizer.match
+
+            def recorded(marker, image):
+                calls.append(type(marker))
+                return match(marker, image)
+
+            runtime._recognizer = SimpleNamespace(match=recorded)
+            runtime.observe_frame(frame, '放置结界卡')
+            return runtime, calls
+
+        runtime, calls = record_runtime()
+        assert read_card(Tick(runtime, frame), '首项', '太鼓') == TAIKO
+        assert calls == [JTemplateMatch, JAnd]
+        expected = Tick(native, frame).match(bonus)
+        cached = Tick(runtime, frame).match(bonus)
+        assert (cached.text, cached.box, cached.detail.raw_detail) == (expected.text, expected.box, expected.detail.raw_detail)
+
+        assert read_card(Tick(runtime, frame), '首项', '太鼓') == TAIKO
+        assert calls == [JTemplateMatch, JAnd]
+
+        monkeypatch.setattr(bonus, 'expected', ['从未出现在卡片上的文字'])
+        assert read_card(Tick(runtime, frame), '首项', '太鼓') is None
+        assert calls == [JTemplateMatch, JAnd, JOCR]
+        fresh, attempts = record_runtime()
+        assert read_card(Tick(fresh, frame), '首项', '太鼓') is None
+        assert attempts == [JTemplateMatch, JAnd]

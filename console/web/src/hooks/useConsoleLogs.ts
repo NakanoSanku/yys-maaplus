@@ -18,7 +18,7 @@ interface ArchiveRead {
   error?: string;
 }
 
-export function useConsoleLogs(deviceId: string, open: boolean, runId = '') {
+export function useConsoleLogs(deviceId: string, open: boolean, runId = '', task = '') {
   const [logsByDevice, setLogsByDevice] = useState<Record<string, LogEntry[]>>({});
   const [loaded, setLoaded] = useState(() => new Map<string, string>());
   const [failure, setFailure] = useState<{ deviceId: string; runId: string; message: string } | null>(null);
@@ -33,8 +33,8 @@ export function useConsoleLogs(deviceId: string, open: boolean, runId = '') {
   const historyLoaded = loadedRunId === '' || loadedRunId === runId;
   const deviceLogs = logsByDevice[deviceId];
   const needsArchive = useMemo(
-    () => Boolean(runId && historyLoaded && !deviceLogs?.some((entry) => entry.run_id === runId)),
-    [deviceLogs, historyLoaded, runId],
+    () => Boolean(runId && historyLoaded && !deviceLogs?.some((entry) => entry.run_id === runId && (!task || entry.task === task))),
+    [deviceLogs, historyLoaded, runId, task],
   );
   const archiveRead = needsArchive && archive?.deviceId === deviceId && archive.runId === runId ? archive : undefined;
 

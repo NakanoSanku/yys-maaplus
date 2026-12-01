@@ -178,27 +178,23 @@ def test_queued_but_auto_start_failed_counts_as_delivered(tmp_path, now_box):
         svc.close()
 
 
-def test_foster_hand_off_error_is_visible_instead_of_swallowed(tmp_path, now_box):
-    write_json(tmp_path / '.maaplus/console/devices.json', {
-        'devices': [{'id': 'dev1', 'name': 'Dev 1', 'serial': '127.0.0.1:16384'}],
-    })
+def test_removed_foster_auto_renewal_is_ignored_and_its_notices_are_dropped(tmp_path, now_box):
     write_json(tmp_path / '.maaplus/console/schedules.json', {
-        'rules': [], 'foster': {'auto_refoster': True, 'device_id': 'dev1', 'auto_start': False},
+        'rules': [],
+        'foster': {'auto_refoster': True, 'device_id': 'dev1', 'auto_start': False},
+        'missed': [{'kind': 'foster', 'rule_id': 'foster', 'name': '寄养到期自动续期', 'missed_at': 'x', 'reason': 'x'}],
+        'pending': [{'occurrence_id': 'foster@x', 'kind': 'foster', 'rule_id': 'foster', 'name': '寄养', 'due_at': 'x'}],
     })
     due = datetime(2026, 5, 10, 12, 0, tzinfo=TZ)
     FosterDeadline(device_state_root(tmp_path, '127.0.0.1:16384')).save(due.timestamp(), 'placed')
     svc = _service(tmp_path, now_box)
     try:
         _due(now_box)
-
-        def refuse(cfg, due_iso, occurrence_id):
-            raise ValueError('队列已锁定')
-        svc.scheduler._on_foster_trigger = refuse
-        assert svc.scheduler.tick() == []  # used to raise out of tick() and vanish in the loop
-        state = svc.list_schedules()
-        assert state['missed'][0]['kind'] == 'foster' and '队列已锁定' in state['missed'][0]['reason']
-        assert state['foster']['missed_due_at']
         assert svc.scheduler.tick() == []
+        state = svc.list_schedules()
+        assert 'foster' not in state and state['missed'] == []
+        assert all(not queue for queue in svc._queues.values())
+        assert 'foster' not in read_json(tmp_path / '.maaplus/console/schedules.json', {})
     finally:
         svc.close()
 

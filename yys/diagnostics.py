@@ -1,9 +1,14 @@
 """Read-only native recognition and deliberately single-step navigation."""
+from __future__ import annotations
+
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
+from io import BytesIO
 import json
 from pathlib import Path
 import time
+from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image
@@ -14,8 +19,20 @@ from maaplus import DONE, GuardResult, Runtime, Tick
 
 from .bootstrap import ROOT, create_app, load_resource, resolution_guard
 from .navigation import Scene, create_navigator
+from .settings import Settings
 from .ui import GROUPS, SCREENS, locator
 from .ui.live import LiveUI
+
+if TYPE_CHECKING:
+    from .handlers.common import HandlerResult
+
+
+_SCREEN_OVERLAYS = (('庭院事务', '领取成功界面'), ('一键每日', '获得奖励'),
+                    ('监听游戏异常', '正在连接'), ('监听游戏异常', '过场插画'))
+
+
+def _overlay_on_screen(tick):
+    return any(tick.match(locator(group, key)) for group, key in _SCREEN_OVERLAYS)
 
 
 class ImageController(CustomController):
@@ -45,12 +62,12 @@ class ImageController(CustomController):
 
 
 @contextmanager
-def image_runtime():
-    Toolkit.init_option(str(ROOT / '.maaplus/native-inspect'), {'save_on_error': True})
+def image_runtime(*, native_dir=None, resource_loader=load_resource):
+    Toolkit.init_option(str(native_dir or ROOT / '.maaplus/native-inspect'), {'save_on_error': True})
     controller = ImageController()
     if not controller.post_connection().wait().succeeded:
         raise RuntimeError('Memory controller connection failed')
-    resource = load_resource()
+    resource = resource_loader()
     tasker = Tasker()
     if not tasker.bind(resource, controller):
         raise RuntimeError('Memory resource binding failed')
@@ -59,6 +76,48 @@ def image_runtime():
         yield runtime
     finally:
         runtime.stop()
+
+
+@dataclass(frozen=True)
+class ManualResumeCheck:
+    reason: str = ''
+
+
+def _inspection_image(png):
+    with Image.open(BytesIO(png)) as source:
+        if source.width * 9 != source.height * 16:
+            return None
+        rgb = source.convert('RGB')
+        if rgb.size != (1280, 720):
+            rgb = rgb.resize((1280, 720), Image.Resampling.BILINEAR)
+        return np.asarray(rgb)[..., ::-1].copy()
+
+
+def check_manual_resume(capture, *, resource_loader=load_resource) -> ManualResumeCheck:
+    """Read fresh screenshots with a controller that cannot send game input."""
+    from .handlers.mail import mailbox_handoff_reason
+
+    frame = capture()
+    navigator = create_navigator(Settings())
+    first_scene = None
+    with image_runtime(native_dir=ROOT / '.maaplus/native', resource_loader=resource_loader) as runtime:
+        for _ in range(2):
+            image = _inspection_image(frame)
+            if image is None:
+                return ManualResumeCheck('画面比例无法识别，请将游戏切回横屏再核对')
+            tick = Tick(runtime, image)
+            if _overlay_on_screen(tick):
+                return ManualResumeCheck('游戏仍显示回执或加载画面，请等页面恢复后再核对')
+            scene = navigator.detect(tick)
+            if scene in (Scene.MAIL, Scene.CHAT_ORNAMENT_REWARD) and (reason := mailbox_handoff_reason(tick)):
+                return ManualResumeCheck(reason)
+            if scene is None or (first_scene is not None and scene is not first_scene):
+                return ManualResumeCheck('暂未确认游戏已回到稳定画面，请等画面稳定后再核对')
+            if first_scene is None:
+                first_scene = scene
+                time.sleep(0.2)
+                frame = capture()
+    return ManualResumeCheck()
 
 
 def save_capture(image, scene):
@@ -106,13 +165,10 @@ def validate_live_settings(settings, spec, times):
     if spec.key in ACTIVITY_KEYS:
         config = getattr(settings, spec.key)
         sensitive = {'liudao_jue': ('shop_buy', 'summon_shop', 'double_chest'),
-                     'ultra': ('auto_summon', 'preset_enabled'),
-                     'lbs': ('create_room', 'preset_enabled')}.get(spec.key, ('preset_enabled',))
+                     'ultra': ('auto_summon', 'preset_enabled')}.get(spec.key, ('preset_enabled',))
         for key in sensitive:
             if getattr(config, key, False) and f'{spec.key}.{key}' not in settings.explicit_keys:
                 raise ValueError(f'--live-check requires explicit [{spec.key}].{key}=true for this action')
-        if spec.key in ('golden', 'event_phase2') and f'{spec.key}.enabled' not in settings.explicit_keys:
-            raise ValueError(f'--live-check requires explicit [{spec.key}].enabled=true')
     if guards.invitations != 'refuse' or guards.auto_login or guards.auto_confirm_kicked or guards.restart_on_disconnect:
         raise ValueError('--live-check 要求 refuse 邀请，关闭登录/重启/被顶恢复')
     if any(getattr(settings, task).buffs for task in ('solo', 'sougenbi', 'spirit', 'awakening')):
@@ -122,33 +178,30 @@ def validate_live_settings(settings, spec, times):
         raise ValueError('--live-check forbids manual keep/drop strategies and fodder replacement')
     if spec.key == 'bounty' and not settings.bounty.owned_only:
         raise ValueError('--live-check bounty requires owned-only')
-    if spec.key == 'daily' and (settings.daily.bounty or settings.daily.exploration or settings.daily.digui):
-        raise ValueError('--live-check daily excludes combat; run bounded battles separately')
     if spec.key in ('team', 'digui', 'secret', 'qiling', 'hero_experience', 'hero_skill'):
         config = getattr(settings, spec.key)
         if config.buffs:
             raise ValueError('--live-check requires buffs=[]')
         sensitive = ['preset_enabled']
         if spec.key == 'team':
-            sensitive += ['create_room', 'invite_friends', 'accept_invites']
-            if config.role == 'leader':
-                sensitive.append('auto_invite')
+            sensitive.append('create_room')
         if spec.key == 'qiling':
-            sensitive += ['auto_summon', 'intermediate_compass']
+            sensitive = ['preset_enabled', 'intermediate_compass']
+            if config.summon_enabled:
+                sensitive.append('auto_summon')
             if config.mode == 'leader':
-                sensitive += ['create_room', 'invite_friends', 'auto_invite']
-            if config.mode == 'member':
-                sensitive += ['accept_invites']
+                sensitive.append('create_room')
         if spec.key == 'hero_skill':
             sensitive += ['upgrade_skill']
         if spec.key == 'hero_experience':
             sensitive += ['suppress_boost_reminder']
+            if config.experience_mode != 'normal':
+                raise ValueError('--live-check 英杰经验本要求使用普通倍率')
         for key in sensitive:
             if getattr(config, key) and f'{spec.key}.{key}' not in settings.explicit_keys:
                 raise ValueError(f'--live-check requires explicit [{spec.key}].{key}=true for this action')
-    raid_keys = ('personal', 'guild') if spec.key == 'scroll' else (spec.key,)
-    for key in raid_keys:
-        if key in ('personal', 'guild') and getattr(settings, key).preset_enabled and f'{key}.preset_enabled' not in settings.explicit_keys:
+    for key in (spec.key,):
+        if key in ('personal', 'guild', 'yinjie') and getattr(settings, key).preset_enabled and f'{key}.preset_enabled' not in settings.explicit_keys:
             raise ValueError(f'--live-check requires explicit [{key}].preset_enabled=true')
 
 
@@ -162,12 +215,6 @@ def install_live_observer(app, spec):
 
     def observe(tick):
         active_spec = spec
-        if spec.key in ('daily', 'scroll'):
-            from .tasks import find_task
-            try:
-                active_spec = find_task(tick.context.task_name)
-            except ValueError:
-                pass
         run = tick.state.get('battle')
         phase = run.phase.name.lower() if run else tick.state.get('battle_phase', 'navigation').lower()
         label = f'{active_spec.key}_{phase}'
@@ -207,9 +254,7 @@ def navigation_step(app, target):
     def overlay_guard(tick):
         # Round 3: the agency summary and connecting overlay left background
         # scene markers visible. Diagnostic navigation must not act behind them.
-        blocked = (('庭院事务', '领取成功界面'), ('一键每日', '获得奖励'),
-                   ('监听游戏异常', '正在连接'), ('监听游戏异常', '过场插画'))
-        if any(tick.match(locator(group, key)) for group, key in blocked):
+        if _overlay_on_screen(tick):
             raise RuntimeError('Diagnostic navigation blocked by overlay; no graph input')
         return GuardResult.IGNORE
 

@@ -13,6 +13,8 @@ FIXTURES = ('tests/fixtures/live/courtyard/expected.json',)
 
 
 class CourtyardUI(UI):
+    式神录入口 = JTemplateMatch(template=['live/courtyard_roster.png'], roi=(1081, 646, 113, 54), threshold=[0.89])
+    式神录文字 = JOCR(roi=(1088, 653, 98, 38), expected=['^式神录$'], threshold=0.70, only_rec=True)
     一键每日_庭院加成 = JTemplateMatch(template=['一键每日/庭院加成.png'], roi=(322, 1, 137, 129), threshold=[0.8])
     一键每日_加号按钮 = JCustomRecognition(roi=(813, 3, 100, 72), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#e76f2e', 'points': [[3, 4, '#b73a20'], [15, 4, '#ec5026'], [13, 2, '#f7772f'], [13, 10, '#fa6828'], [14, 16, '#d74924'], [6, 4, '#dc3228'], [6, 6, '#f17028'], [10, 5, '#d81a20'], [3, 6, '#d9682c']], 'tolerance': 15})
     加号按钮_好友 = JCustomRecognition(roi=(813, 3, 100, 72), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#e76f2e', 'points': [[3, 4, '#b73a20'], [15, 4, '#ec5026'], [13, 2, '#f7772f'], [13, 10, '#fa6828'], [14, 16, '#d74924'], [6, 4, '#dc3228'], [6, 6, '#f17028'], [10, 5, '#d81a20'], [3, 6, '#d9682c']], 'tolerance': 15})
@@ -445,8 +447,10 @@ FIXTURES += ('tests/fixtures/live/bounty/expected.json', 'tests/fixtures/live/hy
 
 class CourtyardEntryUI(UI):
     町中招牌 = JTemplateMatch(template=['live/courtyard_town_sign.png'], roi=(400, 180, 655, 270), threshold=[0.88])
-    # The luminous ring rotates around the badge. Match the stationary glyph inside it.
-    悬赏封印入口 = JTemplateMatch(template=['live/bounty_seal_center.png'], roi=(229, 87, 112, 84), threshold=[0.94])
+    版本活动入口 = JOCR(roi=(1174, 172, 59, 28), expected=['^活动$'], threshold=0.5, only_rec=True)
+    # The ring is animated, and the glyph changes to a check mark when a bounty is ready.
+    悬赏封印入口 = JTemplateMatch(template=['live/bounty_seal_center.png', 'live/bounty_claim_badge.png'],
+                                roi=(229, 87, 112, 84), threshold=[0.94, 0.94])
 
 
 LOCATORS.update(CourtyardEntryUI.locators())

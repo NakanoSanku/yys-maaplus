@@ -85,6 +85,8 @@ DATA = {}
 
 class FosterCardTypeUI(UI):
     太鼓 = JTemplateMatch(template=['live/foster_card_taiko_type.png'], roi=(839, 349, 89, 42), threshold=[0.92])
+    伞室内 = JTemplateMatch(template=['live/foster_card_umbrella_type.png'], roi=(825, 348, 112, 47), threshold=[0.94])
+    斗鱼67现版 = JTemplateMatch(template=['live/foster_douyu_67_reward.png'], roi=FosterCardUI.斗鱼67.roi, threshold=[0.95])
 
 
 LOCATORS.update(FosterCardTypeUI.locators())

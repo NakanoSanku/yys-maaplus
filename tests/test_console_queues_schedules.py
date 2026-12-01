@@ -1,4 +1,4 @@
-"""Queue persistence/recovery, presets, task catalog, scheduling & DST, and foster timer tests."""
+"""Queue persistence/recovery, presets, task catalog, scheduling & DST tests."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -71,8 +71,7 @@ def test_task_catalog_and_queue_lifecycle(tmp_path):
         assert tasks['solo']['name'] == '单人副本'
         assert tasks['solo']['takes_times'] is True
         assert tasks['foster']['takes_times'] is False
-        assert tasks['daily']['takes_times'] is False
-        for key in ('illustration', 'courtyard_bonus'):
+        for key in ('mail', 'agency'):
             assert tasks[key]['category'] == 'routine'
             assert tasks[key]['takes_times'] is False
 
@@ -195,7 +194,7 @@ def test_schedule_computation_across_weekdays_and_dst_boundaries():
     assert int((nxt_iv.astimezone(timezone.utc) - at_130.astimezone(timezone.utc)).total_seconds()) == 3600
 
 
-def test_missed_schedules_reported_not_executed_and_foster_due_triggers_once(tmp_path):
+def test_missed_schedules_reported_not_executed_and_old_foster_auto_renewal_never_fires(tmp_path):
     tz = _SHANGHAI
     now_box = {'dt': datetime(2026, 5, 10, 12, 0, tzinfo=tz)}
 
@@ -227,8 +226,9 @@ def test_missed_schedules_reported_not_executed_and_foster_due_triggers_once(tmp
     svc = _make_service(tmp_path, clock=lambda: now_box['dt'])
     try:
         state = svc.list_schedules()
-        # Both missed schedule and missed foster reported, NEITHER enqueued retroactively!
-        assert len(state['missed']) == 2
+        # The missed schedule is reported, not enqueued retroactively. The removed built-in
+        # foster auto-renewal left in old files is ignored: no notice, nothing queued.
+        assert [m['kind'] for m in state['missed']] == ['schedule']
         assert svc.get_queue('dev1') == []
 
         # Schedule a future foster due and interval rule, advance clock, verify tick triggers once
@@ -249,14 +249,7 @@ def test_missed_schedules_reported_not_executed_and_foster_due_triggers_once(tmp
 
         now_box['dt'] = datetime(2026, 5, 10, 14, 5, tzinfo=tz)
         fired = svc.scheduler.tick()
-        assert 'iv-rule' in fired
-        assert 'foster' in fired
-        q = svc.get_queue('dev1')
-        # 寄养 is time-critical: it goes ahead of what is still waiting.
-        assert [item['task'] for item in q] == ['foster', 'awakening']
-
-        # Second tick at same foster deadline must not duplicate foster enqueue
-        fired2 = svc.scheduler.tick()
-        assert 'foster' not in fired2
+        assert fired == ['iv-rule']
+        assert [item['task'] for item in svc.get_queue('dev1')] == ['awakening']
     finally:
         svc.close()

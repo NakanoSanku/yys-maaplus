@@ -221,13 +221,18 @@ DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 
+from ....dungeon_choices import CHAPTER_TITLE_PATTERN
+
 # Hand-reviewed screenshot/OCR definitions. Kept by the importer.
 class ExploreUI(ExploreUI):
+    主线章节列表 = JOCR(roi=(1066, 204, 168, 349), threshold=0.45, expected=[CHAPTER_TITLE_PATTERN])
     explore_back = JTemplateMatch(
         template=['live/explore_back.png'], roi=(0, 0, 80, 80), threshold=[0.9]
     )
     六道快捷入口 = JTemplateMatch(template=['live/six_paths_explore_shortcut.png'],
                          roi=(891, 674, 125, 46), threshold=[0.91])
+    御灵地图招牌 = JTemplateMatch(template=['副本/御灵/地图御灵招牌.png'],
+                           roi=(340, 174, 476, 302), threshold=[0.91])
 
 setattr(ExploreUI, LEGACY['进入突破界面', '返回庭院'], ExploreUI.explore_back)
 

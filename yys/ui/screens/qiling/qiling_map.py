@@ -5,6 +5,7 @@
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
+from ....decisions import parse_qiling_count
 from ..common.reward_dialog import RewardDialogUI
 
 SCREEN_ID = 'qiling_map'
@@ -77,6 +78,7 @@ class QilingMapUI(QilingMapUI):
     qiling_title = JTemplateMatch(
         template=['live/qiling_title.png'], roi=(130, 10, 190, 60), threshold=[0.85]
     )
+    地域页标题 = JTemplateMatch(template=['副本/契灵/地域页标题.png'], roi=(128, 15, 95, 58), threshold=[0.91])
     qiling_search = JTemplateMatch(
         template=['live/qiling_search.png'], roi=(1120, 570, 140, 90), threshold=[0.85]
     )
@@ -94,9 +96,27 @@ class QilingMapUI(QilingMapUI):
                               roi=(545, 124, 190, 64), threshold=[0.9])
     五倍已选 = JTemplateMatch(template=['live/qiling_fivefold_checked.png'],
                          roi=(883, 637, 50, 43), threshold=[0.9])
+    五倍未选 = JTemplateMatch(template=['live/qiling_fivefold_unchecked.png'],
+                         roi=(883, 637, 50, 43), threshold=[0.94])
     强力探查符为零 = JOCR(roi=(650, 19, 99, 38), expected=[r'^0\s*/\s*200$'], threshold=0.75)
 
 LOCATORS = QilingMapUI.locators()
+
+
+def target_count(tick, index):
+    hit = tick.match(getattr(QilingMapUI, f'qiling_count_{index}'))
+    return parse_qiling_count(hit.text if hit else '')
+
+
+def confirmed_target_count(tick, index):
+    count = target_count(tick, index)
+    if count or tick.match(getattr(QilingMapUI, f'qiling_empty_{index}')):
+        return count
+    return None
+
+
+def dismiss_search_card_prompt(tick):
+    return bool(tick.match(QilingMapUI.强力探查符标题) and tick.click_area((940, 345, 80, 80)))
 
 
 def map_overlay_open(tick):

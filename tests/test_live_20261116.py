@@ -1,41 +1,11 @@
 """Regressions from the live run of 2026-11-16 (每日一签, 寄养, 探索 ×30)."""
-from dataclasses import replace
-from types import SimpleNamespace
 
 from maaplus import App, CONTINUE
 import pytest
 
-from yys.navigation import Scene, create_navigator
+from yys.navigation import create_navigator
 from yys.settings import Settings
 from .fakes import Frame, FakeDevice, evidence
-
-
-def test_closing_the_sign_in_card_confirms_the_claim(monkeypatch):
-    # Live: 每日一签 showed only the sign-in card (no 获得奖励); the flow closed it, never counted it
-    # as the reward and timed out on the agency page.
-    import yys.handlers.claims as claims
-    from yys.steps import Outcome
-    from yys.handlers.signin import SigninHandler
-    clock = [0]
-    shown = ['签到界面红叉']
-
-    def fake_click(tick, group, key):
-        if shown and key == shown[0]:
-            shown.pop()
-            return True
-        return False
-
-    monkeypatch.setattr(claims, 'now', lambda tick: clock[0])
-    monkeypatch.setattr(claims, 'step', lambda *a, **kw: Outcome.NONE)
-    monkeypatch.setattr(claims, 'click', fake_click)
-    navigator = SimpleNamespace(detect=lambda tick: Scene.COURTYARD_AGENCY)
-    handler = SigninHandler(Settings().signin, navigator)
-    steps = 0
-    for value in handler.reward(SimpleNamespace(tick=None)):
-        assert value is CONTINUE
-        clock[0] += 500
-        steps += 1
-        assert steps < 10, 'the closed sign-in card was not taken as the claim'
 
 
 def _foster_frames(first_entry):
@@ -120,17 +90,3 @@ def test_foster_refuses_to_reenter_from_an_unknown_page(fake_clock, tmp_path, mo
         app.run(interval=0, raise_on_failure=False)
         assert 'did not settle' in str(app.failures[0].error)
     assert [frame for frame, _ in device.actions].count('list') == 1
-
-
-def test_exploration_reports_ticket_full_without_removed_count_limits():
-    from yys.handlers.exploration import ExitReason
-    from yys.handlers.exploration import ExploreRun
-    from yys.handlers.exploration import ExplorationHandler
-    settings = replace(Settings().exploration, times=30)
-    handler = ExplorationHandler(None, settings, None)
-    run = ExploreRun(attacks=3, entries=1, exit_reason=ExitReason.LIMIT)
-    assert handler._stop_reason(run, False) == ''
-    assert '突破券已满' in handler._stop_reason(run, True)
-    run = ExploreRun(attacks=1, entries=1, exit_reason=ExitReason.BOSS, completed=1)
-    assert handler._stop_reason(run, False) == ''
-    assert handler._stop_reason(replace(run, completed=30), False) == ''

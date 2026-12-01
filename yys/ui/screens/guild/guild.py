@@ -47,3 +47,11 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+class GuildTodoUI(UI):
+    阴界之门入口 = JTemplateMatch(template=['live/yinjie_guild_entry.png'], roi=(18, 153, 150, 318), threshold=[0.92])
+
+
+LOCATORS.update(GuildTodoUI.locators())
+
+# BEGIN SCREEN CUSTOMIZATIONS

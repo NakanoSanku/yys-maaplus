@@ -21,6 +21,7 @@ from uuid import uuid4
 import zipfile
 
 from .history import resolve_run_directory, trace_steps
+from .logs import DEVELOPER_LOG_FILE
 
 FEEDBACK_EMAIL = os.environ.get('YYS_FEEDBACK_EMAIL', 'KateTseng.dev@gmail.com')
 MAX_BYTES = 20 * 1024 * 1024          # most mail providers refuse attachments over 25 MB
@@ -168,6 +169,9 @@ def build_feedback(service, device_id: str, description: str = '', *, now: datet
             run_dir = resolve_run_directory(workspace, run_id)
             if run_dir is None:
                 continue
+            developer_log = run_dir / DEVELOPER_LOG_FILE
+            if developer_log.resolve() == developer_log and developer_log.is_file():
+                add(developer_log, f'runs/{run_id}/{DEVELOPER_LOG_FILE}')
             trace = run_dir / 'run.jsonl'
             if trace.is_file():
                 summary_name = f'runs/{run_id}/steps.txt'

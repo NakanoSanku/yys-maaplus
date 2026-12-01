@@ -153,6 +153,7 @@ LOCATORS.update(WeeklyShopCategoryUI.locators())
 
 class WeeklyShopStockUI(UI):
     剩余购买次数 = JOCR(roi=(150, 85, 866, 500), expected=[r'剩余购买次数\s*[:：]\s*[1-9][0-9]*$'])
+    货架文字 = JOCR(roi=(145, 94, 948, 537), expected=['.+'], threshold=0.56)
     # Includes the sold-out stamp, dimmed key artwork and the 御灵境之钥 name.
     御灵门票售罄 = JCustomRecognition(
         roi=(137, 81, 876, 538), custom_recognition='LegacyColorTemplate',

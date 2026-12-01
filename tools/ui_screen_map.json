@@ -127,6 +127,10 @@
       "title": "藏品获得页",
       "scenario": "activities"
     },
+    "chat_ornament_reward": {
+      "title": "聊天挂件获得回执",
+      "scenario": "mail"
+    },
     "courtyard": {
       "title": "庭院",
       "fixtures": [
@@ -187,8 +191,16 @@
       "title": "道馆挑战页",
       "scenario": "dungeons"
     },
+    "dojo_overview": {
+      "title": "道馆突破总览",
+      "scenario": "dungeons"
+    },
     "duel_match": {
       "title": "斗技匹配页",
+      "scenario": "duel"
+    },
+    "duel_matching": {
+      "title": "斗技匹配确认",
       "scenario": "duel"
     },
     "duel_prepare": {
@@ -199,9 +211,21 @@
       "title": "斗技晋升提示",
       "scenario": "duel"
     },
+    "duel_ranking_prompt": {
+      "title": "斗技排名展示询问",
+      "scenario": "duel"
+    },
     "duel_result": {
       "title": "斗技专用结算页",
       "scenario": "duel"
+    },
+    "duel_win_reward": {
+      "title": "斗技胜场奖励",
+      "scenario": "duel"
+    },
+    "activity_overview": {
+      "title": "活动总览",
+      "scenario": "activities"
     },
     "event_map": {
       "title": "活动关卡地图",
@@ -374,6 +398,10 @@
     },
     "hero_experience_challenge": {
       "title": "英杰经验挑战页",
+      "scenario": "hero"
+    },
+    "hero_experience_cost": {
+      "title": "英杰五倍勾玉确认",
       "scenario": "hero"
     },
     "hero_max_level": {
@@ -640,6 +668,10 @@
       "title": "月活动挑战页样式三",
       "scenario": "activities"
     },
+    "monthly_genji": {
+      "title": "源氏秘造挑战",
+      "scenario": "activities"
+    },
     "network_dialog": {
       "title": "网络连接提示",
       "scenario": "common"
@@ -683,6 +715,10 @@
     "qiling_compass": {
       "title": "结契罗盘设置页",
       "fixtures": ["tests/fixtures/live/qiling/expected.json"],
+      "scenario": "qiling"
+    },
+    "qiling_compass_exchange": {
+      "title": "万象式盘兑换面板",
       "scenario": "qiling"
     },
     "qiling_friend_invite": {
@@ -950,6 +986,10 @@
       "title": "町中模式设置",
       "scenario": "courtyard"
     },
+    "ultra_campaign": {
+      "title": "祸至无日",
+      "scenario": "activities"
+    },
     "ultra_challenge": {
       "title": "超鬼王挑战页",
       "scenario": "activities"
@@ -978,6 +1018,14 @@
       "title": "杂货铺商品列表",
       "scenario": "shop"
     },
+    "yinjie_challenge": {
+      "title": "阴界之门挑战窗口",
+      "scenario": "guild"
+    },
+    "yinjie_map": {
+      "title": "狩猎战·阴界之门地图",
+      "scenario": "guild"
+    },
     "yokai_seal": {
       "title": "妖气封印页",
       "scenario": "team"
@@ -985,6 +1033,10 @@
     "mail_delete_confirm": {
       "title": "邮箱删除已读确认弹窗",
       "scenario": "mail"
+    },
+    "martial_hall": {
+      "title": "町中武馆",
+      "scenario": "courtyard"
     },
     "confirmation_dialog": {
       "title": "通用确认弹窗",

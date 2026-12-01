@@ -14,6 +14,71 @@ from yys.console.models import now_dt
 from yys.console.service import ConsoleService
 
 
+def test_device_history_retains_attempts_and_scoped_logs_after_clearing(tmp_path, monkeypatch):
+    import json
+    from yys.console import service as service_module
+    from yys.console.auth import LanAuthManager
+    from yys.console.history import load_queue_history
+    from yys.console.models import QueueItem
+
+    def no_run_scan(*args, **kwargs):
+        raise AssertionError('Loading the result list should not scan run directories')
+
+    monkeypatch.setattr(service_module, 'scan_run_history', no_run_scan)
+    svc = ConsoleService(tmp_path, start_scheduler=False, discovery_runner=lambda *args, **kwargs: None)
+    svc.add_device({'id': 'd1', 'serial': 'fake1'})
+    svc.add_device({'id': 'd2', 'serial': 'fake2'})
+    run_id = 'af1234567890abcd'
+    recorded = {'times': 2, 'options': {'chapter': 28, 'difficulty_mode': 'hard'}}
+    failed = QueueItem(id='same', task='exploration', task_name='探索', status='failed', completed=1,
+                       progress_target=2, error='探索点击首领后 5 秒内未确认入战',
+                       started_at='2026-11-20T05:00:00+07:00', finished_at='2026-11-20T05:00:10+07:00',
+                       run_id=run_id, attempt_id='first', run_parameters=recorded,
+                       confirmed_challenge={'chapter': 28, 'difficulty_mode': 'hard'})
+    second = QueueItem(id=failed.id, task='mail', task_name='领取邮箱', status='done', attempt_id='second')
+    foreign = QueueItem(id='foreign', task='mail', task_name='领取邮箱', status='done', attempt_id='outside')
+    own_run = tmp_path / '.maaplus/runs' / run_id
+    own_run.mkdir(parents=True)
+    (own_run / 'run.jsonl').write_text(json.dumps({
+        'timestamp': failed.finished_at, 'task': failed.task_name, 'event': 'task.failed', 'level': 'ERROR',
+        'key_log': True, 'message': failed.error,
+    }) + '\n', encoding='utf8')
+
+    auth = LanAuthManager(lan=True)
+    app = create_app(svc, lan=True, lan_ips=['192.168.1.10'], auth_manager=auth, owns_service=True)
+    with TestClient(app, client=('192.168.1.50', 1234)) as client:
+        base = '/api/devices/d1'
+        assert client.get(f'{base}/history').status_code == 401
+        assert client.post('/api/auth/pair', json={'token': auth.pairing_token}).status_code == 200
+        with svc._lock:
+            svc._queues['d1'] = [failed]
+            svc._record_completion_locked('d1', failed, notify=False)
+            svc._record_completion_locked('d2', foreign, notify=False)
+        provisional, = client.get(f'{base}/history').json()['items']
+        assert provisional['id'] == 'same-first' and provisional['archived'] is True
+        svc._drain_completions()
+        old = load_queue_history(tmp_path)
+        assert client.post(f'{base}/queue/clear', json={'only_finished': True}).json()['items'] == []
+        with svc._lock:
+            svc._record_completion_locked('d1', second, notify=False)
+        svc._drain_completions()
+
+        history = client.get(f'{base}/history').json()['items']
+        assert [item['id'] for item in history] == ['same-second', 'same-first']
+        saved = history[1]
+        assert saved == provisional and saved['run_parameters'] == recorded and saved['completed'] == 1
+        assert saved['confirmed_challenge'] == {'chapter': 28, 'difficulty_mode': 'hard'}
+        assert load_queue_history(tmp_path)[-1] == old[-1]
+        assert client.get(f'{base}/queue').json()['items'] == []
+        assert len(client.get('/api/devices/d2/history').json()['items']) == 1
+        assert client.get('/api/devices/missing/history').status_code == 404
+        query = {'archive': 'true', 'run_id': run_id, 'task': '探索'}
+        own_logs = client.get(f'{base}/logs', params=query).json()['entries']
+        assert [entry['message'] for entry in own_logs] == [failed.error]
+        assert client.get('/api/devices/d2/logs', params=query).json()['entries'] == []
+        assert svc.pool.get('d1').status_snapshot()['state'] == 'idle'
+
+
 def test_deferred_phone_preview_and_original_use_one_captured_frame(tmp_path, monkeypatch):
     from yys.console import worker as worker_module
 

@@ -1,5 +1,5 @@
 /** Clipboard API needs a secure context; the opt-in LAN console uses HTTP. */
-export async function copyText(text: string): Promise<void> {
+export async function copyText(text: string, trigger?: HTMLElement): Promise<void> {
   if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
@@ -9,15 +9,19 @@ export async function copyText(text: string): Promise<void> {
     }
   }
   const previousFocus = document.activeElement;
+  const dialog = (trigger?.isConnected ? trigger : previousFocus)?.closest('dialog, [role="dialog"]');
   const input = document.createElement('textarea');
   input.value = text;
+  input.readOnly = true;
   input.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
-  document.body.appendChild(input);
+  (dialog ?? document.body).appendChild(input);
   try {
     input.focus({ preventScroll: true });
     input.select();
     input.setSelectionRange(0, text.length);
-    if (!document.execCommand?.('copy')) throw new Error('复制失败，请手动选择文本复制');
+    if (document.activeElement !== input || !document.execCommand?.('copy')) {
+      throw new Error('复制失败，请手动选择文本复制');
+    }
   } finally {
     input.remove();
     if (previousFocus instanceof HTMLElement) previousFocus.focus({ preventScroll: true });

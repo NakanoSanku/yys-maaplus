@@ -63,3 +63,13 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+from ....dungeon_choices import QILING_TARGETS
+
+
+class QilingChallengeUI(QilingChallengeUI):
+    契灵名称 = JOCR(roi=(315, 203, 73, 140), expected=['^(?:' + '|'.join(QILING_TARGETS) + ')$'],
+                  threshold=0.25)
+
+
+LOCATORS = QilingChallengeUI.locators()

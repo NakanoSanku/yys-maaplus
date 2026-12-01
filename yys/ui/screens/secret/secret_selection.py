@@ -37,3 +37,12 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+class SecretSelectionUI(SecretSelectionUI):
+    副本名称 = JOCR(roi=(283, 139, 524, 485), expected=[r'^[一-龥]{3,8}$'], threshold=0.32)
+    选中副本右上角 = JTemplateMatch(template=['副本/秘闻副本/选中副本右上角.png'],
+                             roi=(426, 133, 397, 491), threshold=[0.90])
+    竞速卡片 = JTemplateMatch(template=['副本/秘闻副本/竞速目录标记.png'], roi=(1070, 121, 116, 106), threshold=[0.86])
+
+
+LOCATORS.update(SecretSelectionUI.locators())

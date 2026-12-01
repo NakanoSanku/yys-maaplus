@@ -4,7 +4,7 @@ from itertools import product, permutations
 from datetime import datetime, timezone, timedelta
 import pytest
 from yys.decisions import team_ready, choose_digui, daily_target, rest_rounds, rest_range, qiling_map
-from yys.decisions import mark_region, merge, onmyoji, formation
+from yys.decisions import mark_region, merge
 from yys.settings import Settings, load
 from yys.diagnostics import validate_live_settings
 from yys.tasks import find_task
@@ -27,7 +27,10 @@ def test_all_digui_card_states_and_bounty_priority():
         for bounty_only in (False, True):
             eligible = [i for i, visible, bounty in cards if visible and i not in selected | rejected
                         and (bounty if bounty_only else i not in known)]
-            assert choose_digui(cards, selected, rejected, known, bounty_only=bounty_only) == (eligible[0] if eligible else None)
+            bounty_indices = {i for i, _, bounty in cards if bounty} if bounty_only else known
+            choice = choose_digui(range(len(cards)), lambda index: cards[index][1], selected, rejected,
+                                  bounty_indices, bounty_only=bounty_only)
+            assert choice == (eligible[0] if eligible else None)
     for requested, available in product(range(1, 8), range(4)):
         assert daily_target(requested, available) == min(requested, available)
 
@@ -62,26 +65,32 @@ def test_marking_all_positions_permutation_and_missing_center_inference():
 
 def test_source_defaults_and_safe_profile():
     defaults = Settings()
-    assert defaults.daily.digui
+    assert defaults.digui.normal_level == 1
     assert defaults.personal.strategy == 'auto'
     assert defaults.team.role == 'member' and not defaults.team.create_room
-    assert defaults.team.accept_invites and defaults.team.auto_invite
+    assert not defaults.team.accept_invites and not defaults.team.auto_invite
     # 式盘 choice follows the in-game 结契设置 by user decision (2026-11-13): no compass clicks.
     assert defaults.qiling.auto_summon and not defaults.qiling.intermediate_compass
+    assert not any((defaults.qiling.invite_friends, defaults.qiling.auto_invite, defaults.qiling.accept_invites))
     assert not hasattr(defaults.qiling, 'max_searches')
-    assert defaults.scroll.random_rest and not defaults.scroll.guild
-    assert defaults.scroll.times == defaults.team.times == defaults.qiling.times == 520
+    assert defaults.team.times == defaults.qiling.times == 520
     safe = load(SAFE_CONFIG)
-    for key in ('team', 'digui', 'secret', 'qiling', 'hero_experience', 'hero_skill', 'scroll'):
+    for key in ('team', 'digui', 'secret', 'qiling', 'hero_experience', 'hero_skill'):
         validate_live_settings(safe, find_task(key), 1)
     load('config.example.toml')
 
 
+def test_digui_safe_mode_uses_the_device_trial_count_when_unset():
+    from yys.console.config_store import prepare_task_settings
+
+    settings = load(SAFE_CONFIG)
+    settings = replace(settings, digui=replace(settings.digui, times=1))
+    _, overrides = prepare_task_settings(settings, find_task('digui'), None, safe_mode=True)
+    assert overrides == {'digui': {'times': 1}}
+
+
 @pytest.mark.parametrize('key,options,flag', [
-    ('team', {'role': 'leader'}, 'create_room'), ('team', {'role': 'leader'}, 'invite_friends'),
-    ('team', {'role': 'leader'}, 'auto_invite'), ('team', {}, 'accept_invites'),
-    ('qiling', {'mode': 'leader'}, 'create_room'), ('qiling', {'mode': 'leader'}, 'invite_friends'),
-    ('qiling', {'mode': 'leader'}, 'auto_invite'), ('qiling', {'mode': 'member'}, 'accept_invites'),
+    ('team', {'role': 'leader'}, 'create_room'), ('qiling', {'mode': 'leader'}, 'create_room'),
     ('digui', {}, 'preset_enabled'), ('secret', {}, 'preset_enabled'), ('qiling', {}, 'preset_enabled'),
     ('personal', {}, 'preset_enabled'), ('guild', {}, 'preset_enabled'),
     ('qiling', {}, 'auto_summon'), ('qiling', {}, 'intermediate_compass'),

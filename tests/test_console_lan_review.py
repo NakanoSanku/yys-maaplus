@@ -21,21 +21,14 @@ ADMIN = {
     ('POST', '/api/config'), ('POST', '/api/config/from-example'), ('PUT', '/api/ui-config'),
     ('PUT', '/api/maintenance'), ('POST', '/api/maintenance/run'),
     ('GET', '/api/notifications'), ('PUT', '/api/notifications'), ('POST', '/api/notifications/test'),
-    ('GET', '/api/developer/screens'), ('GET', '/api/developer/screens/{screen_id}'),
-    ('POST', '/api/developer/screens/{screen_id}/save'),
-    ('POST', '/api/developer/screens/{screen_id}/test'),
-    ('POST', '/api/developer/screens/{screen_id}/fixture'),
-    ('POST', '/api/developer/screens/{screen_id}/crop'),
-    ('GET', '/api/developer/templates'), ('POST', '/api/developer/images'),
-    ('GET', '/api/developer/templates/catalog'), ('POST', '/api/developer/screens/{screen_id}/templates'),
-    ('GET', '/api/developer/images/{image_id}'),
-    ('POST', '/api/developer/devices/{device_id}/capture'),
 }
 READS = {
     '/api/auth/status', '/api/health', '/api/snapshot', '/api/tasks', '/api/devices',
-    '/api/devices/{device_id}/queue', '/api/presets', '/api/devices/{device_id}/screenshot',
+    '/api/devices/{device_id}/queue', '/api/devices/{device_id}/history', '/api/presets', '/api/devices/{device_id}/screenshot',
+    '/api/devices/{device_id}/screenshot/gift',
+    '/api/devices/{device_id}/roster-presets', '/api/devices/{device_id}/task-defaults',
     '/api/devices/{device_id}/logs', '/api/devices/{device_id}/logs/download', '/api/feedback/{filename}',
-    '/api/devices/{device_id}/logs/failure-image',
+    '/api/devices/{device_id}/logs/failure-image', '/api/devices/{device_id}/logs/failure-images',
     '/api/schedules', '/api/config', '/api/ui-config', '/api/maintenance',
 }
 

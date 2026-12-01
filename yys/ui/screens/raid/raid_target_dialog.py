@@ -2,6 +2,9 @@
 
 旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
 """
+from dataclasses import replace
+from functools import lru_cache
+
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -61,3 +64,42 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+# The personal opponent popup follows its cell. In the recorded 1280x720
+# board, the 110x38 attack button moves 332 px per column and 135 px per row.
+PersonalAttackUI = type('PersonalAttackUI', (UI,), {
+    f'slot_{index + 1}': replace(RaidTargetDialogUI.个突_进攻,
+                                roi=(315 + (index % 3) * 332, 353 + (index // 3) * 135, 142, 70))
+    for index in range(9)
+})
+PERSONAL_ATTACK_BUTTONS = tuple(getattr(PersonalAttackUI, f'slot_{index + 1}') for index in range(9))
+LOCATORS.update(PersonalAttackUI.locators())
+
+
+class GuildAttackUI(UI):
+    左列进攻 = replace(RaidTargetDialogUI.进攻, roi=(576, 163, 174, 521))
+    右列进攻 = replace(RaidTargetDialogUI.进攻, roi=(913, 163, 174, 521))
+    组队文字 = JTemplateMatch(template=['live/guild_popup_team_label.png'], threshold=[0.86])
+
+
+LOCATORS.update(GuildAttackUI.locators())
+GUILD_ATTACK_BUTTONS = (GuildAttackUI.左列进攻, GuildAttackUI.右列进攻)
+
+
+@lru_cache(maxsize=48)
+def guild_team_label(x, y):
+    return replace(GuildAttackUI.组队文字, roi=(x - 152, y - 5, 116, 54))
+
+
+def guild_solo_attack(tick, column, marker):
+    attack = None
+    if marker == RaidTargetDialogUI.进攻:
+        attack = tick.match(GUILD_ATTACK_BUTTONS[column])
+    if not attack:
+        attack = tick.match(marker)
+    if not attack or not attack.box:
+        return None
+    x, y, width, _ = attack.box
+    if x < 152 or y < 5 or (x + width / 2 >= 820) != bool(column) or not tick.match(guild_team_label(x, y)):
+        return None
+    return attack

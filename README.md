@@ -7,7 +7,7 @@
 ```
 yys/                    Python 主程序
 ├─ tasks.py             任务清单：每个任务的名字、起始页、识别项，以及注册入口
-├─ handlers/            每个任务键对应同名文件，含一键每日与一键绘卷的任务编排
+├─ handlers/            每个任务键对应同名文件
 ├─ steps.py             各任务共用的小步骤：结算、准备、自动战斗、锁阵容、撤退、标记、预设、加成
 ├─ decisions.py         跨任务共用的纯判断规则（副本组队/休息、标记位置、探索找怪）
 ├─ navigation.py        场景识别与导航图
@@ -33,7 +33,7 @@ config.live.toml        这台设备实际使用的配置
 
 任务专用规则放在 `handlers/<任务键>.py`。相关任务复用同目录中的战斗生命周期、领奖和活动处理，通用操作与纯判断分别见 `steps.py` 和 `decisions.py`。[任务与文件索引](docs/tasks/README.md)
 
-UI 按游戏画面分文件。WebUI 的队列编辑、循环设置与排序集中在 `QueuePanel.tsx`，模板选择集中在 `DeveloperWorkbench.tsx`。
+UI 按游戏画面分文件。WebUI 的队列与「即将到点」在 `console/web/src/components/QueueCard.tsx`，顶栏运行控制在 `RunControls.tsx`，挂机页布局在 `console/web/src/views/HomeView.tsx`。
 
 运行时数据都在 `.maaplus/`（不入库）：`console/` 设备与队列、`state/` 寄养到期时间和购买记录、`runs/` 每次运行的记录和失败截图。
 
@@ -56,7 +56,7 @@ uv run --locked --no-sync pytest -q
 uv run yys console --host 127.0.0.1 --port 8765
 ```
 
-浏览器打开 http://127.0.0.1:8765 。首页从上到下是：设备状态与运行控制、任务队列、画面预览、定时计划、日志。功能细节见 [docs/CONSOLE.md](docs/CONSOLE.md)。
+浏览器打开 http://127.0.0.1:8765 。左侧导航分挂机、定时、设置三页；顶栏是设备切换与运行控制。挂机页上方是当前任务进度，左栏是任务队列和即将到点的定时，右栏是画面预览和日志。功能细节见 [docs/CONSOLE.md](docs/CONSOLE.md)。
 
 在「设置 → 消息推送」配置 WxPusher 或 pushplus，即可在微信接收任务结果。支持在页面上发送测试消息。 [配置方式](docs/CONSOLE.md#消息推送设置--消息推送)
 
@@ -73,13 +73,13 @@ uv run yys clean                     # 清理 .maaplus 下旧的调试截图和�
 
 运行任务时，终端默认显示关键日志。任务返回的结构化结果在重定向标准输出时保留，也可以用 `--json` 在终端查看。失败行附现场报告路径。需要逐次核对识别与输入时，加 `--verbose` 将原始事件保存到本次运行的 `run.jsonl`。
 
-单人副本需要先手动停在挑战页；业原火、御灵、觉醒、探索、突破等会自己从庭院导航过去。
+单人副本可以从庭院自动进入指定的八岐大蛇关卡。选择「当前挑战页」时，先手动进入支持的单人挑战页。
 
 ## 配置与安全确认
 
 - 配置项都在 [config.example.toml](config.example.toml)，有中文说明。未知字段、类型不对都会直接报错，不会悄悄回退默认值。
-- 任务按 `times` 目标运行，已取消额外的进攻、战斗、入场和契灵探查次数上限；试运行也不再缩减次数。商店、每周商店和寄养会实际领取、购买或放入。旧配置中的 `max_attacks`、`max_battles`、`max_entries`、`max_searches` 和任务 `read_only` 字段会被忽略。
-- **会花资源、会社交、会自动恢复的开关**（例如庭院事务 `one_click`、羁绊 `blessing`、自动登录）打开后，必须确认一次才能运行：在控制台的配置编辑器里确认保存（与文件内容绑定，改了要重新确认），或命令行加 `--confirm-risky`（只对这一次运行有效）。
+- 任务按 `times` 目标运行。个人突破和寮突也可设置 `attack_limit`，0 表示不限，1–30 按实际入战计。试运行使用所填次数。商店、每周商店和寄养会实际领取、购买或放入。旧配置中的 `max_attacks`、`max_battles`、`max_entries`、`max_searches` 和任务 `read_only` 字段可移除。
+- **会花资源、会社交、会自动恢复的开关**（例如自动登录）打开后，必须确认一次才能运行：在控制台的配置编辑器里确认保存（与文件内容绑定，改了要重新确认），或命令行加 `--confirm-risky`（只对这一次运行有效）。
 - 守卫会在没体力、御魂满、出现不属于当前任务的购买弹窗时直接停止任务；**不会自动奉纳御魂**。
 
 ## 文档
@@ -88,7 +88,8 @@ uv run yys clean                     # 清理 .maaplus 下旧的调试截图和�
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | [docs/tasks/](docs/tasks/README.md)    | **每个任务的逻辑说明**：步骤、判断规则、结束条件、和旧版的差异、已知问题，链接到代码行。改任务前先读 |
 | [docs/CONSOLE.md](docs/CONSOLE.md)     | 控制台功能、接口、手机访问                                                                                 |
-| [docs/TODO.md](docs/TODO.md)           | 各任务的实测状态                                                                                           |
+| [docs/PROGRESS.md](docs/PROGRESS.md)   | 持续更新的任务实测、性能对照、配置与双端界面进度                                                           |
+| [docs/TODO.md](docs/TODO.md)           | 早期移植待办与当时的实测状态                                                                               |
 | [docs/PORTING.md](docs/PORTING.md)     | 从旧版移植时逐个任务记下的差异                                                                             |
 | [docs/LIVE_TEST.md](docs/LIVE_TEST.md) | 历次真机测试记录（含 2026-11-12 庭院事务事故）                                                             |
 

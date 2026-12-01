@@ -20,22 +20,19 @@ MAX_COPY_LENGTH = 500
 
 ALL_TASK_BY_KEY = {spec.key: spec for spec in ALL_TASKS}
 
-DEFAULT_ACTION_LABELS: dict[str, str] = {
-    'daily': '一键日常',
-}
+DEFAULT_ACTION_LABELS: dict[str, str] = {}
 
 DEFAULT_UI_CONFIG: dict[str, Any] = {
     'guide_enabled': True,
     'tips_enabled': True,
     'quick_actions': [
-        {'task_key': 'daily', 'label': '一键日常', 'default_count': 1},
         {'task_key': 'exploration', 'label': '探索', 'default_count': 1},
         {'task_key': 'personal', 'label': '个人突破', 'default_count': 1},
         {'task_key': 'foster', 'label': '寄养', 'default_count': 1},
         {'task_key': 'awakening', 'label': '单人觉醒', 'default_count': 1},
         {'task_key': 'liudao', 'label': '六道椒图', 'default_count': 1},
     ],
-    'guide_try_task': {'task_key': 'mail', 'label': '领取邮箱', 'default_count': 1},
+    'guide_try_task': {'task_key': 'mail', 'label': ALL_TASK_BY_KEY['mail'].name, 'default_count': 1},
     'guide_try_secondary': {'task_key': 'awakening', 'label': '单人觉醒', 'default_count': 1},
     'guide_steps': [],
     'tips': [],

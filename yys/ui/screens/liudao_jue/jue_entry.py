@@ -42,6 +42,15 @@ FIXTURES = ('tests/fixtures/live/six_paths/expected.json',)
 
 class ObservedJueEntryUI(JueEntryUI):
     孔雀国标题 = JTemplateMatch(template=['live/six_paths_peacock_lobby_title.png'], roi=(83, 12, 132, 57), threshold=[0.87])
+    上阵提示 = JTemplateMatch(template=['六道觉/上阵提示.png'], roi=(505, 16, 335, 46), threshold=[0.90])
+    开启灰色 = JCustomRecognition(
+        roi=(1179, 607, 31, 25), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={
+            'first': '#d5d5d5', 'points': [[3, 11, '#d7d7d7'], [16, 15, '#d3d3d3'], [23, 2, '#d8d8d8']],
+            'tolerance': 4, 'macMax': 1, 'estimateWidth': 24, 'estimateHeight': 16,
+        },
+    )
+    御魂不全提示 = JOCR(roi=(433, 280, 416, 41), expected=[r'^队伍中存在御魂装配不全的式神[，,]?$'], threshold=0.35)
 
 
 LOCATORS = ObservedJueEntryUI.locators()

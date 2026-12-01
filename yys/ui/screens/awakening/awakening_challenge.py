@@ -4,6 +4,8 @@
 """
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ....dungeon_choices import AWAKENING_KIRINS
+from ...challenge_tabs import CHALLENGE_TAB_AREAS, selected_challenge_row_params, selected_challenge_tab_params
 
 SCREEN_ID = 'awakening_challenge'
 SCREEN_NAME = '觉醒副本挑战页'
@@ -12,18 +14,21 @@ SCENARIO_NAME = '觉醒副本'
 FIXTURES = ('tests/fixtures/live/awakening/expected.json',)
 
 
+KIRIN_TABS = dict(zip(AWAKENING_KIRINS, CHALLENGE_TAB_AREAS, strict=True))
+
+
 class AwakeningChallengeUI(UI):
     觉醒挑战界面 = JTemplateMatch(template=['副本/觉醒副本/觉醒挑战界面.png'], roi=(120, 0, 300, 90), threshold=[0.8])
     觉醒挑战按钮 = JTemplateMatch(template=['副本/觉醒副本/觉醒挑战按钮.png'], roi=(1080, 520, 200, 200), threshold=[0.8])
     觉醒阵容解锁 = JTemplateMatch(template=['副本/觉醒副本/觉醒阵容解锁.png'], roi=(665, 620, 95, 100), threshold=[0.8])
     觉醒阵容上锁 = JTemplateMatch(template=['副本/觉醒副本/觉醒阵容上锁.png'], roi=(665, 620, 95, 100), threshold=[0.8])
     觉醒界面返回 = JTemplateMatch(template=['副本/觉醒副本/觉醒界面返回.png'], roi=(0, 0, 100, 85), threshold=[0.8])
+    火麒麟已选 = JCustomRecognition(**selected_challenge_tab_params(0))
+    风麒麟已选 = JCustomRecognition(**selected_challenge_tab_params(1))
+    水麒麟已选 = JCustomRecognition(**selected_challenge_tab_params(2))
+    雷麒麟已选 = JCustomRecognition(**selected_challenge_tab_params(3))
     层数列表 = JOCR(roi=(127, 90, 78, 600), expected=['^[壹贰叁肆伍陆柒捌玖拾]层$'], threshold=0.3)
-    选中层数色带 = JCustomRecognition(
-        roi=(187, 96, 34, 589), custom_recognition='LegacyMultiColor',
-        custom_recognition_param={'first': '#812718', 'points': [(12, 0, '#812718'), (0, 12, '#812718'),
-                                  (12, 12, '#812718'), (6, 6, '#812718')], 'tolerance': 21},
-    )
+    选中层数色带 = JCustomRecognition(**selected_challenge_row_params())
 
 LOCATORS = AwakeningChallengeUI.locators()
 

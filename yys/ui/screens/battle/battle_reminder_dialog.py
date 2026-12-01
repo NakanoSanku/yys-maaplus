@@ -61,3 +61,16 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+class BattleReminderDialogUI(BattleReminderDialogUI):
+    契灵式盘余量提示 = JOCR(roi=(425, 246, 428, 104),
+                      expected=['自动结契所需|影响契灵结契'], threshold=0.65)
+    契灵_获取式盘 = JOCR(roi=(445, 415, 167, 49), expected=['^获取式盘$'], threshold=0.75)
+
+
+LOCATORS.update(BattleReminderDialogUI.locators())
+
+
+def qiling_stock_warning(tick):
+    return bool(tick.match(BattleReminderDialogUI.契灵_继续挑战)
+                and tick.match(BattleReminderDialogUI.契灵式盘余量提示))

@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import logging
 from threading import Lock
+from weakref import ReferenceType, ref
 
 import numpy as np
 from maaplus.debug import Debug
@@ -12,6 +13,7 @@ from PIL import Image, PngImagePlugin
 
 
 FRAME_LIMIT = 4
+FRAME_SAMPLE_STEP = 4096
 
 
 @dataclass(eq=False)
@@ -31,19 +33,40 @@ class _TaskFrames:
     last_hit: _Frame | None = None
     last_input: _Frame | None = None
     defeat: _Frame | None = None
+    source: ReferenceType | None = None
 
     def remember(self, image):
-        if self.current is not None and self.current.pixels is image:
+        if self.source is not None and self.source() is image:
             return self.current
-        digest = sha256(np.ascontiguousarray(image)).hexdigest()
-        frame = self.recent.pop(digest, None)
+        return self.capture(image)
+
+    def capture(self, image):
+        shape, dtype = image.shape, image.dtype
+        current = self.current
+        if current is not None and current.pixels.shape == shape and current.pixels.dtype == dtype:
+            previous = current.pixels
+            # A sparse sample rules out changed screens cheaply. Reuse requires full equality.
+            if previous is image or (dtype == np.uint8
+                                     and np.array_equal(previous.flat[::FRAME_SAMPLE_STEP], image.flat[::FRAME_SAMPLE_STEP])
+                                     and np.array_equal(previous, image)):
+                self.source = ref(image)
+                return current
+        # MaaFramework's captures are owned and read-only. Snapshot other sources before hashing.
+        if image.flags.owndata and not image.flags.writeable and image.flags.c_contiguous:
+            pixels = image
+        else:
+            pixels = image.copy(order='C')
+            pixels.setflags(write=False)
+        digest = sha256(pixels).hexdigest()
+        key = (shape, dtype, digest)
+        frame = self.recent.pop(key, None)
         if frame is None:
-            frame = next((anchor for anchor in (self.last_hit, self.last_input, self.defeat)
-                          if anchor is not None and anchor.digest == digest), None)
+            frame = next((anchor for anchor in (self.last_hit, self.last_input, self.defeat) if anchor is not None
+                          and (anchor.pixels.shape, anchor.pixels.dtype, anchor.digest) == key), None)
         if frame is None:
-            frame = _Frame(image, digest)
-        frame.pixels = image
-        self.recent[digest] = frame
+            frame = _Frame(pixels, digest)
+        self.recent[key] = frame
+        self.source = ref(image)
         self.current = frame
         if len(self.recent) > FRAME_LIMIT:
             self.recent.popitem(last=False)
@@ -66,7 +89,7 @@ class FailureFrames(Debug):
                 self._active_task = task_name
                 if task_name:
                     self._tasks.pop('', None)  # Named captures supersede any unassigned startup frame.
-            return self._tasks[self._active_task].remember(image).digest
+            return self._tasks[self._active_task].capture(image).digest
 
     def _match(self, image, locator, result, label):
         hit = result.hit

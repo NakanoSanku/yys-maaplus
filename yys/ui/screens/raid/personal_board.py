@@ -91,7 +91,8 @@ DATA = {('个人突破', '个人突破矩阵'): [[250, 144, 470, 270],
 
 
 from copy import deepcopy
-from .guild_board import GuildBoardUI
+from dataclasses import replace
+from .guild_board import GuildBoardUI, RAID_COUNT_PATTERN
 
 PERSONAL_AREAS = tuple((x, y, r-x, b-y) for x, y, r, b in DATA['个人突破', '个人突破矩阵'])
 _cells = {}
@@ -103,3 +104,33 @@ for index, area in enumerate(PERSONAL_AREAS):
         _cells[f'{status}_{index}'] = marker
 PersonalCells = type('PersonalCells', (UI,), _cells)
 LOCATORS.update({f'cell_{key}':value for key,value in PersonalCells.locators().items()})
+
+
+class PersonalBoardReadUI(UI):
+    刷新窄区 = replace(PersonalBoardUI.刷新, roi=(942, 547, 217, 100))
+    突破券数量 = JOCR(roi=(1151, 15, 86, 34), expected=[rf'^{RAID_COUNT_PATTERN}$'], threshold=0.75, only_rec=True)
+
+
+PersonalCardUI = type('PersonalCardUI', (UI,), {
+    f'corner_{i + 1}': JTemplateMatch(template=['live/personal_board_card_corner.png'],
+                                     roi=(142 + (i % 3) * 332, 139 + (i // 3) * 135, 30, 28), threshold=[0.84])
+    for i in range(9)
+})
+PERSONAL_CARD_CORNERS = tuple(getattr(PersonalCardUI, f'corner_{i + 1}') for i in range(9))
+LOCATORS.update({**PersonalBoardReadUI.locators(), **PersonalCardUI.locators()})
+
+
+def opponent_name_pixels(tick):
+    image = tick.image
+    if getattr(image, 'shape', ())[:2] != (720, 1280):
+        return None
+    # The name text stays still while the opponent portraits and badges animate.
+    return b''.join(image[y:y + 22, x:x + 115].tobytes()
+                    for y in (174, 309, 444) for x in (250, 582, 914))
+
+
+def refresh_button(tick):
+    marker = LOCATORS['刷新']
+    if marker == PersonalBoardUI.刷新 and (local := tick.match(PersonalBoardReadUI.刷新窄区)):
+        return local
+    return tick.match(marker)

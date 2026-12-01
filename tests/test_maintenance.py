@@ -1,6 +1,7 @@
 """Automatic cleanup of `.maaplus` debug output."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 
@@ -10,6 +11,8 @@ import pytest
 from yys import cli
 from yys.console.api import create_app
 from yys.console.auth import LanAuthManager
+from yys.console.cleanup import CleanupManager, FIRST_RUN_DELAY_SECONDS
+from yys.console.models import write_json
 from yys.console.service import ConsoleService
 from yys.maintenance import GB, CleanupPolicy, run_cleanup
 
@@ -137,6 +140,34 @@ def test_policy_validation() -> None:
 def _service(tmp_path: Path) -> ConsoleService:
     (tmp_path / 'config.example.toml').write_text('[device]\nserial = "127.0.0.1:16384"\n', encoding='utf-8')
     return ConsoleService(tmp_path, start_scheduler=False)
+
+
+def test_background_cleanup_uses_the_recorded_interval_after_restart(tmp_path, monkeypatch):
+    last_finished = NOW - 3 * 3600
+    countdown_start = NOW
+    waited = []
+    completed = []
+    clock = [countdown_start]
+    maaplus = tmp_path / '.maaplus'
+    old = _make_run(maaplus, _rid(1), 5)
+    write_json(maaplus / 'console/cleanup.json', {
+        'last_result': {'dry_run': False, 'finished_at': datetime.fromtimestamp(last_finished, timezone.utc).isoformat()},
+    })
+    manager = CleanupManager(tmp_path, clock=lambda: clock[0], on_finished=completed.append)
+
+    def wait(delay):
+        waited.append(delay)
+        if len(waited) <= 2:
+            assert (old / 'images').is_dir()
+        clock[0] += delay
+        return len(waited) == 3
+
+    monkeypatch.setattr(manager._stop, 'wait', wait)
+    manager._loop()
+
+    assert waited == [FIRST_RUN_DELAY_SECONDS, last_finished + DAY - countdown_start - FIRST_RUN_DELAY_SECONDS, DAY]
+    assert len(completed) == 1 and completed[0]['images_removed'] == 1
+    assert not (old / 'images').exists()
 
 
 def test_maintenance_api_status_save_run_and_admin_only(tmp_path: Path, monkeypatch) -> None:

@@ -9,12 +9,6 @@ from ..settings import Settings
 def active_safety_warnings(settings: Settings, task: str | None = None) -> list[dict[str, Any]]:
     """Include inherited defaults: omission is not consent to resource or social actions."""
     sections = None if task is None else {'guards', task}
-    if task == 'daily':
-        sections.update(key for key in settings.daily.order if getattr(settings.daily, key))
-    if task == 'scroll':
-        sections.update(('exploration', 'personal'))
-        if settings.scroll.guild:
-            sections.add('guild')
     warnings = []
     for section in fields(settings):
         if sections is not None and section.name not in sections:
@@ -23,6 +17,10 @@ def active_safety_warnings(settings: Settings, task: str | None = None) -> list[
         if not is_dataclass(value):
             continue
         for field in fields(value):
+            if section.name == 'qiling' and field.name == 'auto_summon' and not value.summon_enabled:
+                continue
+            if section.name == 'lbs' and field.name == 'create_room':
+                continue
             current = getattr(value, field.name)
             risky = (
                 (field.name in RISKY_TRUE_FIELDS and current is True)
@@ -58,17 +56,11 @@ def require_config_approval(path: Path, raw: str, settings: Settings, task: str)
     raise ValueError(f'需要在配置编辑器明确确认并保存后运行 (confirmation required): {keys}')
 
 RISKY_TRUE_FIELDS = {
-    'one_click',
-    'blessing',
-    'confirm_enable',
     'auto_summon',
     'shop_buy',
     'summon_shop',
     'double_chest',
     'create_room',
-    'invite_friends',
-    'auto_invite',
-    'accept_invites',
     'preset_enabled',
     'intermediate_compass',
     'upgrade_skill',
@@ -87,16 +79,11 @@ SECTION_LABELS = {
     'device': '设备与基础',
     'guards': '守护与弹窗处理',
     'shop': '商店',
-    'weekly_shop': '每周商店',
+    'weekly_shop': '每周商店购买',
     'foster': '结界寄养',
-    'signin': '签到',
-    'daily': '每日一键队列',
     'guild': '阴阳寮',
-    'agency': '代办与分享',
     'personal': '个人突破',
     'exploration': '探索',
-    'golden': '黄金爪活动',
-    'event_phase2': '爬塔二阶段',
 }
 
 
@@ -137,10 +124,10 @@ def detect_safety_warnings(old_settings: Settings, new_settings: Settings) -> li
             if sec_name == 'guards' and fname == 'invitations' and old_val == 'refuse' and new_val != 'refuse':
                 warnings.append({
                     'key': 'guards.invitations',
-                    'label': '组队邀请处理改为非拒绝模式',
+                    'label': '悬赏协作邀请策略已变更',
                     'old_value': old_val,
                     'new_value': new_val,
-                    'reason': '自动接受或等待邀请会改变当前流程执行路径。',
+                    'reason': '此策略允许自动接受符合条件的悬赏协作邀请。',
                 })
             if sec_name == 'personal' and fname == 'strategy' and old_val not in ('keep', 'drop') and new_val in ('keep', 'drop'):
                 warnings.append({

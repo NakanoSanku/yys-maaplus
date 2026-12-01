@@ -8,6 +8,18 @@ def evidence(*pairs):
     return {id(locator(*pair)): (10, 20, 30, 40) for pair in pairs}
 
 
+def chapter_preview(title='第二十八章'):
+    return evidence(('探索', '探索按钮'), ('探索', '探索退出按钮')) | {
+        id(locator('explore_chapter', '章节标题')): {'box': (150, 10, 173, 43), 'text': title},
+    }
+
+
+def chapter_list(title='第二十八章', box=(1066, 454, 109, 32)):
+    return evidence(('加成管理', '探索主界面加成')) | {
+        id(locator('explore', '主线章节列表')): {'box': box, 'text': title},
+    }
+
+
 def guild_card_row():
     return {id(locator('guild_board', '左列亮卡')): (418, 135, 20, 13),
             id(locator('guild_board', '右列亮卡')): (755, 135, 20, 13)}
@@ -58,12 +70,14 @@ class FakeDevice:
         self.matches.append((image['capture'], id(locator)))
         box = image['hits'].get(id(locator))
         text = None
+        results = []
         if isinstance(box, dict):
             # OCR evidence: {'box': ..., 'text': ...}
+            results = [SimpleNamespace(**result) for result in box.get('results', ())]
             text = box.get('text')
             box = box.get('box', (10, 20, 30, 40))
         best = SimpleNamespace(text=text, box=box) if text is not None else None
-        detail = SimpleNamespace(hit=box is not None, box=box, best_result=best, filtered_results=[])
+        detail = SimpleNamespace(hit=box is not None, box=box, best_result=best, filtered_results=results)
         return MatchResult(detail, self.click_area)
 
     def click_area(self, area, **kwargs):
@@ -97,4 +111,6 @@ HERO_LABELS = {'hero_experience': 'hero_experience_label', 'hero_skill': 'hero_s
 
 def page_label(key):
     """Page-specific LiveUI label a hero challenge page needs besides its lock marker."""
+    if key == 'hero_experience':
+        return live(HERO_LABELS[key]) | evidence(('hero_experience_challenge', '五倍未选'))
     return live(HERO_LABELS[key]) if key in HERO_LABELS else {}

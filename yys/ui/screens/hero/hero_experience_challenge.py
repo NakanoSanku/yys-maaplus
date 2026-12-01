@@ -78,5 +78,7 @@ class HeroExperienceChallengeUI(HeroExperienceChallengeUI):
     hero_experience_label = JTemplateMatch(
         template=['live/hero_experience_label.png'], roi=(10, 385, 230, 65), threshold=[0.85]
     )
+    五倍未选 = JTemplateMatch(template=['live/hero_exp_normal_check.png'], roi=(875, 636, 67, 55), threshold=[0.92])
+    五倍已选 = JTemplateMatch(template=['live/hero_exp_fivefold_check.png'], roi=(875, 636, 67, 55), threshold=[0.92])
 
 LOCATORS = HeroExperienceChallengeUI.locators()

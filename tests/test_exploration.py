@@ -1,12 +1,44 @@
 from dataclasses import replace
 import pytest
-from maaplus import App, ExecutionContext, TaskFailedError, TaskStatus, Tick
-from yys.handlers.exploration import BattleProgress, ExploreRun, ExplorationHandler, Monster, Phase
-from yys.navigation import create_navigator
+from maaplus import App, DONE, ExecutionContext, NavigationState, TaskFailedError, TaskStatus, Tick
+from yys.handlers.exploration import (
+    BattleProgress, ChapterEntry, ChapterNavigation, ChapterPhase, ExitReason, ExploreRun, ExplorationHandler, Monster, Phase,
+    ensure_exploration_map, exit_step,
+)
+from yys.navigation import Scene, create_navigator
 from yys.settings import Settings
+from yys.steps import Outcome
 from yys.tasks import find_task, register_tasks
 from yys.ui import locator
-from .fakes import FakeDevice, Frame, evidence
+from .fakes import FakeDevice, Frame, chapter_list, chapter_preview, evidence
+
+
+def test_exploration_transition_waits_for_its_own_pages_on_an_unrelated_screen(fake_clock):
+    settings = Settings()
+    navigator = create_navigator(settings)
+    request = (settings.exploration.chapter, settings.exploration.difficulty_mode)
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    route = ChapterNavigation(request, phase=ChapterPhase.LOADING, entry_input=(0, 1))
+    context.state['exploration_chapter_navigation'] = route
+    mailbox = locator('mail', '一键领取')
+    device = FakeDevice([
+        Frame('unrelated', {id(mailbox): (80, 590, 65, 45)}),
+        Frame('map', evidence(('探索', '探索界面'), ('探索', '式神录'))),
+    ], 'unrelated')
+    tick = Tick(device, device.screenshot(), context)
+    assert ensure_exploration_map(tick, navigator, *request) is NavigationState.WAITING
+    assert exit_step(tick, navigator) is None
+    assert (device.captures, id(mailbox)) not in device.matches
+    assert route.phase is ChapterPhase.LOADING and route.entry_input == (0, 1)
+
+    device.current = 'map'
+    assert ensure_exploration_map(Tick(device, device.screenshot(), context), navigator, *request) is NavigationState.READY
+    assert route.entry_input is None
+
+    device.current = 'unrelated'
+    assert ensure_exploration_map(Tick(device, device.screenshot(), context), navigator, *request) is NavigationState.WAITING
+    assert context.state['last_observed_scene'] is Scene.MAIL
+    assert not device.actions
 
 
 def pending_exploration_boss(fake_clock):
@@ -91,91 +123,186 @@ def test_exploration_victory_animation_without_final_result_keeps_the_chapter_pe
     assert run.completed == 4 and run.victories == 12
 
 
-@pytest.mark.parametrize(('interruption', 'before_attack', 'attack_at'), [
-    ('none', 600, 900), ('hidden', 1200, 1500), ('reconnected', 900, 1200),
-])
-def test_exploration_counts_the_locked_map_toward_the_search_wait(
-        fake_clock, interruption, before_attack, attack_at):
+@pytest.mark.parametrize('response', ['absent', 'prepare', 'combat', 'animation', 'victory', 'blocked'])
+def test_timed_exploration_wait_uses_the_first_confirmation_frame_and_keeps_progress(fake_clock, monkeypatch, response):
     settings = Settings()
-    handler = ExplorationHandler(find_task('exploration'), replace(settings.exploration, preset_enabled=False),
-                                 create_navigator(settings))
+    options = replace(settings.exploration, times=6, start_wait_seconds=5, battle_timeout_ms=6_000)
+    handler = ExplorationHandler(find_task('exploration'), options, create_navigator(settings))
     device = FakeDevice([
         Frame('map', evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'), ('探索', '大怪'))),
-        Frame('hidden'),
+        Frame('formation', evidence(('battle_prepare', '探索站位蓝圈'))),
+        Frame('absent'),
+        Frame('prepare', evidence(('准备', '准备一'))),
+        Frame('combat', evidence(('准备', '检测在战斗场景'))),
+        Frame('animation', evidence(('结算', 'settlements/通用胜利结算'))),
+        Frame('victory', evidence(('结算', 'settlements/探索结算'))),
+        Frame('blocked', evidence(('结算', 'settlements/探索结算'), ('结算', 'guards/默认邀请'))),
     ], 'map')
     start = fake_clock[0]
     context = ExecutionContext('探索', started_monotonic=start)
+    run = context.state['battle'] = ExploreRun(phase=Phase.SEARCH, stable_since=0, completed=4, victories=12, attacks=12)
 
-    def observe(at, frame='map'):
-        fake_clock[0] = start + at / 1000
+    def observe(seconds, frame):
+        fake_clock[0] = start + seconds
         device.current = frame
+        handler(Tick(device, device.screenshot(), context))
+
+    observe(1, 'map')
+    observe(1.5, 'formation')
+    match = device.match
+
+    def slow_match(*args, **kwargs):
+        fake_clock[0] = start + 6.2
+        return match(*args, **kwargs)
+
+    with monkeypatch.context() as delayed:
+        delayed.setattr(device, 'match', slow_match)
+        observe(5.8, 'map')
+    assert (handler.current_phase, run.completed, run.victories, run.attacks) == ('STARTING', 4, 12, 12)
+    assert [name for name, _ in device.actions] == ['map']
+
+    if response in ('absent', 'blocked'):
+        reason = '5 秒内未确认入战' if response == 'absent' else '结算界面被弹窗遮挡'
+        with pytest.raises(TimeoutError, match=reason):
+            observe(6.5, response)
+        assert (run.completed, run.victories, run.attacks) == (4, 12, 12)
+        assert [name for name, _ in device.actions] == ['map']
+        return
+
+    observe(6.5, response)
+    assert run.attacks == 13
+    if response == 'victory':
+        assert handler.current_phase == 'SETTLEMENT'
+        assert (run.completed, run.victories) == (4, 12)
+        observe(7, 'map')
+        assert (run.completed, run.victories) == (5, 13)
+    else:
+        assert handler.current_phase == 'BATTLE'
+        observe(9, 'combat')
+        assert (run.phase, run.completed, run.attacks) == (Phase.BATTLE, 4, 13)
+
+
+@pytest.mark.parametrize('obstruction', ['loading', 'preset', 'fodder', 'unlocked'])
+def test_exploration_waits_for_the_map_and_formation_before_searching(fake_clock, obstruction):
+    settings = Settings()
+    handler = ExplorationHandler(find_task('exploration'), replace(settings.exploration, preset_enabled=False),
+                                 create_navigator(settings))
+    target = (962, 389, 45, 48)
+    monster = {id(locator('explore_map', '小怪')): target}
+    base = evidence(('探索', '探索界面'), ('探索', '式神录')) | monster
+    locked = base | evidence(('探索', '探索阵容上锁'))
+    blocked = {
+        'loading': monster,
+        'preset': locked | evidence(('preset', '预设滑块')),
+        'fodder': locked | evidence(('explore_fodder', '标题')),
+        'unlocked': base | evidence(('探索', '阵容未上锁')),
+    }[obstruction]
+    device = FakeDevice([
+        Frame('blocked', blocked, 'map' if obstruction == 'unlocked' else None), Frame('map', locked),
+    ], 'blocked', fake_clock)
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    context.state['battle'] = ExploreRun()
+
+    handler(Tick(device, device.screenshot(), context))
+    lock_clicks = [('blocked', (10, 20, 30, 40))] if obstruction == 'unlocked' else []
+    assert device.actions == lock_clicks
+    assert (1, id(locator('explore_map', '小怪'))) not in device.matches
+
+    device.current = 'map'
+    handler(Tick(device, device.screenshot(), context))
+    assert context.state['battle'].phase is Phase.STARTING
+    assert device.actions == lock_clicks + [('map', target)]
+
+
+@pytest.mark.parametrize('transition', ['chapter-entry', 'battle-result'])
+def test_exploration_clicks_the_small_enemy_on_the_first_ready_frame(fake_clock, transition):
+    settings = Settings()
+    handler = ExplorationHandler(find_task('exploration'), replace(settings.exploration, preset_enabled=False),
+                                 create_navigator(settings))
+    hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'))
+    marker = id(locator('探索', '小怪'))
+    target = (962, 389, 45, 48)
+    incoming = (
+        chapter_preview() if transition == 'chapter-entry'
+        else hits | evidence(('结算', 'settlements/探索结算'))
+    )
+    device = FakeDevice([
+        Frame('before-map', incoming | {marker: (1000, 394, 45, 48)}, 'map'),
+        Frame('map', hits | {marker: target}),
+    ], 'before-map', fake_clock)
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    after_battle = transition == 'battle-result'
+    if after_battle:
+        context.state['battle'] = ExploreRun(phase=Phase.RESULT, outcome=Outcome.SUCCESS, attacks=1)
+
+    handler(Tick(device, device.screenshot(), context))
+    assert [name for name, _ in device.actions] == ['before-map']
+    handler(Tick(device, device.screenshot(), context))
+
+    assert [capture for capture, matched in device.matches if matched == marker] == [2]
+    assert device.actions[-1] == ('map', target)
+    run = handler.last_run
+    assert run.phase is Phase.STARTING and run.victories == int(after_battle)
+    assert run.attacks == 1 + int(after_battle) and run.completed == 0
+
+
+def test_exploration_only_waits_to_slide_when_no_target_is_visible(fake_clock):
+    settings = Settings()
+    handler = ExplorationHandler(find_task('exploration'), settings.exploration, create_navigator(settings))
+    hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'))
+    target = (962, 389, 45, 48)
+    device = FakeDevice([
+        Frame('empty', hits, 'panning'),
+        Frame('panning', hits, after_captures=(1, 'target')),
+        Frame('target', hits | {id(locator('探索', '小怪')): target}),
+    ], 'empty')
+    start = fake_clock[0]
+    context = ExecutionContext('探索', started_monotonic=start)
+    context.state['battle'] = ExploreRun()
+
+    def observe(ms):
+        fake_clock[0] = start + ms / 1000
         handler(Tick(device, device.screenshot(), context))
 
     observe(0)
-    if interruption == 'reconnected':
-        context.state['network_resumed_from'] = 0
-    observe(300, 'hidden' if interruption == 'hidden' else 'map')
-    observe(600)
-    if before_attack > 600:
-        observe(before_attack)
+    observe(500)
     assert not device.actions
+    observe(800)
+    observe(1100)
+    assert device.actions == [('empty', ((1120, 160), (400, 160)))]
+    observe(1400)
+    assert device.actions[-1] == ('target', target)
+    assert handler.last_run.phase is Phase.STARTING and handler.last_run.swipes == 0
 
-    observe(attack_at)
-    assert context.state['battle'].phase is Phase.BATTLE
-    assert len(device.actions) == 1
 
-
-@pytest.mark.parametrize('moves', [False, True])
-def test_exploration_observes_small_enemy_during_settle_without_tapping_a_moving_box(fake_clock, moves):
+def test_missed_small_enemy_tap_retries_on_the_next_search_tick(fake_clock):
     settings = Settings()
     handler = ExplorationHandler(find_task('exploration'), replace(settings.exploration, preset_enabled=False),
                                  create_navigator(settings))
-    hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'), ('探索', '小怪'))
+    hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'))
     marker = id(locator('探索', '小怪'))
-    target = (110, 220, 30, 40) if moves else hits[marker]
-    device = FakeDevice([Frame('previous', hits), Frame('current', {**hits, marker: target})], 'previous')
+    target = (962, 389, 45, 48)
+    device = FakeDevice([
+        Frame('map', {**hits, marker: (1000, 394, 45, 48)}),
+        Frame('moved', {**hits, marker: target}),
+    ], 'map')
     start = fake_clock[0]
     context = ExecutionContext('探索', started_monotonic=start)
-
-    def observe(ms, frame):
-        fake_clock[0] = start + ms / 1000
-        device.current = frame
-        handler(Tick(device, device.screenshot(), context))
-
-    for ms in (0, 300, 600):
-        observe(ms, 'previous')
-    assert not device.actions
-    observe(900, 'current')
-    if moves:
-        assert not device.actions
-        observe(1200, 'current')
-    assert device.actions == [('current', target)]
-    assert context.state['battle'].phase is Phase.BATTLE
-
-
-def test_missed_small_enemy_tap_reuses_map_stability_and_confirms_new_target(fake_clock):
-    settings = Settings()
-    handler = ExplorationHandler(find_task('exploration'), replace(settings.exploration, preset_enabled=False),
-                                 create_navigator(settings))
-    hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '小怪'))
-    device = FakeDevice([Frame('map', hits)], 'map')
-    start = fake_clock[0]
-    context = ExecutionContext('探索', started_monotonic=start)
-    run = context.state['battle'] = ExploreRun(phase=Phase.BATTLE, attacks=1, stable_since=0)
+    run = context.state['battle'] = ExploreRun(phase=Phase.STARTING, attacks=1, stable_since=0)
 
     def observe(ms):
         fake_clock[0] = start + ms / 1000
         handler(Tick(device, device.screenshot(), context))
 
     observe(1900)
-    assert run.phase is Phase.BATTLE
+    assert run.phase is Phase.STARTING
     observe(2100)
     assert run.phase is Phase.SEARCH and run.attacks == 0
-    observe(2400)
     assert not device.actions
-    observe(2700)
-    assert device.actions == [('map', hits[id(locator('探索', '小怪'))])]
-    assert run.phase is Phase.BATTLE and run.attacks == 1
+    device.current = 'moved'
+    observe(2400)
+    assert device.actions == [('moved', target)]
+    assert run.phase is Phase.STARTING and run.attacks == 1
 
 
 @pytest.mark.parametrize('outcome', ['ready', 'ignored_once', 'still_covered', 'map_missing', 'souls_unknown'])
@@ -197,6 +324,7 @@ def test_exploration_requires_verified_souls_and_uncovered_map_before_attacking(
     toast = {} if outcome == 'souls_unknown' else evidence(('preset', '预设御魂已使用'))
     after_dismiss = {'still_covered': 'covered', 'ignored_once': 'covered', 'map_missing': 'unknown'}.get(outcome, 'map')
     device = FakeDevice([
+        Frame('preview', chapter_preview(), 'entry'),
         Frame('entry', {**map_hits, id(locator('explore_map', '队伍预设')): entry}, 'panel'),
         Frame('panel', panel, 'verified'),
         Frame('verified', panel | toast, after_dismiss),
@@ -209,7 +337,7 @@ def test_exploration_requires_verified_souls_and_uncovered_map_before_attacking(
         Frame('confirm', evidence(('探索', '探索退出战斗'), ('探索', '探索_退出确认')), 'chapter'),
         Frame('chapter', evidence(('探索', '探索按钮'), ('探索', '探索退出按钮')), 'end'),
         Frame('end', evidence(('加成管理', '探索主界面加成'), ('探索', '第二十八章'))),
-    ], 'entry', fake_clock)
+    ], 'preview', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
         task, handler = register_tasks(app, settings)['exploration']
         task.submit()
@@ -221,8 +349,8 @@ def test_exploration_requires_verified_souls_and_uncovered_map_before_attacking(
             with pytest.raises(TaskFailedError, match=reason):
                 app.run(interval=0, raise_on_failure=True)
             assert handler.last_run.attacks == 0
-    assert device.actions[0] == ('entry', entry)
-    assert device.actions[1] == ('panel', (827, 237, 29, 29))
+    assert device.actions[1] == ('entry', entry)
+    assert device.actions[2] == ('panel', (827, 237, 29, 29))
     dismissals = [area for frame, area in device.actions if frame in ('verified', 'covered')]
     count = {'ignored_once': 2, 'still_covered': 2, 'souls_unknown': 0}.get(outcome, 1)
     assert dismissals == [(300, 145, 10, 10)] * count
@@ -235,7 +363,8 @@ def test_exploration_rechecks_equipment_after_interruption(interruption, fake_cl
     handler = ExplorationHandler(find_task('exploration'), config, create_navigator(settings))
     map_hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'),
                         ('探索', '大怪'), ('explore_map', '队伍预设'))
-    device = FakeDevice([Frame('map', map_hits, 'panel'), Frame('panel')], 'map', fake_clock)
+    device = FakeDevice([Frame('preview', chapter_preview(), 'map'), Frame('map', map_hits, 'panel'), Frame('panel')],
+                        'preview' if interruption == 'home' else 'map', fake_clock)
     context = ExecutionContext('探索')
     run = ExploreRun(phase=Phase.SEARCH, completed=3, suspended_seconds_at_preset=0.0)
     context.state.update(battle=run, preset_application={'done': True})
@@ -246,13 +375,15 @@ def test_exploration_rechecks_equipment_after_interruption(interruption, fake_cl
         context.state['network_resumed_from'] = 0
     else:
         context.state['recovered_to_home'] = True
-    for _ in range(3):
+    for _ in range(4):
         handler(Tick(device, device.screenshot(), context))
-        if device.actions:
+        if device.current == 'panel':
             break
     assert run.completed == 3 and run.attacks == 0
     assert run.phase is Phase.PRESET
-    assert device.actions == [('map', (10, 20, 30, 40))]
+    assert device.actions == ([('preview', (10, 20, 30, 40))] if interruption == 'home' else []) + [
+        ('map', (10, 20, 30, 40)),
+    ]
 
 
 def test_exploration_does_not_open_another_pages_preset_or_attack_on_missing_entry(fake_clock):
@@ -260,24 +391,125 @@ def test_exploration_does_not_open_another_pages_preset_or_attack_on_missing_ent
     settings = replace(settings, exploration=replace(settings.exploration, preset_enabled=True))
     map_hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '大怪'),
                         ('探索', '探索阵容上锁'), ('预设阵容', '个突寮突预设'))
-    device = FakeDevice([Frame('map', map_hits)], 'map', fake_clock)
+    device = FakeDevice([Frame('preview', chapter_preview(), 'map'), Frame('map', map_hits)], 'preview', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
         task, handler = register_tasks(app, settings)['exploration']
         task.submit()
         with pytest.raises(TaskFailedError, match='explore_map/队伍预设'):
             app.run(interval=0, raise_on_failure=True)
-    assert handler.last_run.attacks == 0 and not device.actions
+    assert handler.last_run.attacks == 0 and [frame for frame, _ in device.actions] == ['preview']
+
+
+def test_exploration_checks_the_requested_chapter_on_a_shared_navigator(fake_clock):
+    defaults = Settings()
+    settings = replace(defaults.exploration, chapter=14)
+    handler = ExplorationHandler(find_task('exploration'), settings, create_navigator(defaults))
+    map_hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'))
+    back = (20, 24, 42, 34)
+    back_marker = id(locator('探索', '探索退出按钮'))
+    boss = (1020, 300, 80, 80)
+    frames = [
+        Frame('unknown-map', map_hits | {back_marker: back}, 'exit'),
+        Frame('exit', evidence(('探索', '探索退出战斗'), ('探索', '探索_退出确认')), 'old-preview'),
+        Frame('old-preview', chapter_preview('第一章') | {back_marker: back}, 'list'),
+        Frame('list', chapter_list('第十四章'), 'wrong-preview'),
+        Frame('wrong-preview', chapter_preview('第十五章') | {back_marker: back}, 'list-again'),
+        Frame('list-again', chapter_list('第十四章'), 'right-preview'),
+        Frame('right-preview', chapter_preview('第十四章！'), 'loading-list'),
+        Frame('loading-list', chapter_list('第十四章'), 'wrong-preview', after_captures=(2, 'target-map')),
+        Frame('target-map', map_hits | {id(locator('探索', '大怪')): boss}),
+    ]
+    device = FakeDevice(frames, 'unknown-map', fake_clock)
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    for _ in range(15):
+        handler(Tick(device, device.screenshot(), context))
+        if handler.last_run.attacks:
+            break
+    assert handler.last_run.entries == 1 and handler.last_run.attacks == 1
+    assert device.actions == [
+        ('unknown-map', back), ('exit', (10, 20, 30, 40)), ('old-preview', back),
+        ('list', (1066, 454, 109, 32)), ('wrong-preview', back),
+        ('list-again', (1066, 454, 109, 32)), ('right-preview', (10, 20, 30, 40)),
+        ('target-map', boss),
+    ]
+
+
+def test_exploration_retries_difficulty_input_and_waits_for_the_selected_tab(fake_clock):
+    defaults = Settings()
+    settings = replace(defaults.exploration, chapter=14, difficulty_mode='normal')
+    handler = ExplorationHandler(find_task('exploration'), settings, create_navigator(defaults))
+    normal = id(locator('explore_chapter', '普通页签'))
+    normal_tab = (70, 226, 63, 36)
+    preview = chapter_preview('第十四章') | {normal: normal_tab}
+    hard = evidence(('explore_chapter', '困难已选中'))
+    ordinary = evidence(('explore_chapter', '普通已选中'))
+    map_hits = evidence(('探索', '探索界面'), ('探索', '式神录'))
+    frames = [
+        Frame('unsettled', preview, after_captures=(1, 'hard')),
+        Frame('hard', preview | hard, 'input-ignored'),
+        Frame('input-ignored', preview | hard, 'switching'),
+        Frame('switching', preview | hard | ordinary, after_captures=(1, 'normal')),
+        Frame('normal', preview | ordinary, 'map'),
+        Frame('map', map_hits),
+    ]
+    device = FakeDevice(frames, 'unsettled', fake_clock)
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    observed_phases = []
+    for _ in range(15):
+        handler(Tick(device, device.screenshot(), context))
+        observed_phases.append(handler.current_phase)
+        if handler.last_run.entries:
+            break
+
+    assert handler.last_run.entries == 1
+    assert observed_phases[0] == 'EXPLORATION_DIFFICULTY' and 'EXPLORATION_MAP_LOADING' in observed_phases
+    assert handler.last_run.chapter_observation == {'chapter': 14, 'difficulty_mode': 'normal'}
+    assert handler.last_run.confirmed_challenge is None
+    assert device.actions == [('hard', normal_tab), ('input-ignored', normal_tab), ('normal', (10, 20, 30, 40))]
+
+
+def test_exploration_never_enters_the_other_difficulty_when_the_requested_tab_is_locked(fake_clock):
+    defaults = Settings()
+    settings = replace(defaults.exploration, difficulty_mode='hard')
+    handler = ExplorationHandler(find_task('exploration'), settings, create_navigator(defaults))
+    hard_tab = (70, 314, 63, 36)
+    hits = chapter_preview() | evidence(('explore_chapter', '普通已选中')) | {
+        id(locator('explore_chapter', '困难页签')): hard_tab,
+    }
+    device = FakeDevice([Frame('normal', hits)], 'normal', fake_clock)
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    with pytest.raises(TimeoutError, match='未确认切换到困难'):
+        for _ in range(12):
+            handler(Tick(device, device.screenshot(), context))
+    assert handler.last_run.entries == 0
+    assert device.actions == [('normal', hard_tab), ('normal', hard_tab)]
+
+
+def test_exploration_waits_for_the_requested_row_to_settle_after_scrolling(fake_clock):
+    settled = (1066, 211, 67, 30)
+    device = FakeDevice([
+        Frame('bottom', chapter_list(), 'moving'),
+        Frame('moving', chapter_list('第一章', (1066, 256, 67, 30)), after_captures=(1, 'stopped')),
+        Frame('stopped', chapter_list('第一章', settled)),
+    ], 'bottom', fake_clock)
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    select = ChapterEntry(1)
+    actions = [select(Tick(device, device.screenshot(), context)) for _ in range(4)]
+    assert actions == [True, False, False, True]
+    assert device.actions == [('bottom', ((1168, 219), (1168, 630))), ('stopped', settled)]
 
 
 def test_exploration_fake_small_boss_chest_and_graph_exit(fake_clock):
     settings = Settings()
     settings = replace(settings, exploration=replace(settings.exploration, times=1))
     map_hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'), ('探索', '探索退出按钮'))
-    chapter = evidence(('探索', '探索按钮'), ('探索', '探索退出按钮'))
-    main = evidence(('加成管理', '探索主界面加成'), ('探索', '第二十八章'))
+    chapter = chapter_preview()
+    main = chapter_list()
     frames = [
         Frame('main', main, 'chapter'),
-        Frame('chapter', chapter, 'small'),
+        Frame('chapter', chapter, 'map_chest'),
+        Frame('map_chest', map_hits | evidence(('探索', '局内宝箱'), ('探索', '大怪'), ('探索', '小怪')), 'map_reward'),
+        Frame('map_reward', evidence(('结算', 'settlements/宝箱奖励')), 'small'),
         Frame('small', {**map_hits, **evidence(('探索', '小怪'))}, 'prepare'),
         Frame('prepare', evidence(('准备', '准备')), 'fight'),
         Frame('fight', evidence(('准备', '检测在战斗场景')), after_captures=(2, 'small_result')),
@@ -308,8 +540,92 @@ def test_exploration_fake_small_boss_chest_and_graph_exit(fake_clock):
         assert handler.last_run.victories == 2
         assert device.current == 'end'
     actions = dict(device.actions)
+    captures = {name: capture for (name, _), capture in zip(device.actions, sorted(device.acted), strict=True)}
+    assert captures['map_chest'] == captures['chapter'] + 1
+    assert captures['map_return'] == captures['duplicate'] + 1
+    assert captures['confirm'] == captures['map_return'] + 1
+    assert actions['map_chest'] == (10, 20, 30, 40)
     assert actions['boss'] == (10, 20, 30, 40)
     assert len([name for name, _ in device.actions if name == 'empty_map']) == 1
+
+
+@pytest.mark.parametrize('first_position, first_frames, expected_click', [
+    ('stable', 1, 2), ('moving', 1, 3), ('missing', 2, 4), ('missing', 4, 6),
+])
+def test_exploration_collects_a_stable_list_chest_and_waits_out_the_disappearing_icon(
+    fake_clock, first_position, first_frames, expected_click,
+):
+    defaults = Settings()
+    handler = ExplorationHandler(find_task('exploration'), defaults.exploration, create_navigator(defaults))
+    main = chapter_list()
+    marker = id(locator('explore', '宝箱'))
+    target = (517, 329, 25, 25)
+    ready = main | {marker: target}
+    first = {'stable': ready, 'moving': main | {marker: (467, 329, 25, 25)}, 'missing': main}[first_position]
+    device = FakeDevice([
+        Frame('return', first, after_captures=(first_frames, 'ready')),
+        Frame('ready', ready, 'receipt'),
+        Frame('receipt', main | evidence(('结算', 'settlements/宝箱奖励')), 'fading'),
+        Frame('fading', ready, after_captures=(2, 'clear')),
+        Frame('clear', main),
+    ], 'return', fake_clock, max_captures=16)
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    context.state['battle'] = ExploreRun(phase=Phase.EXIT, exit_reason=ExitReason.BOSS, completed=1)
+
+    while handler(Tick(device, device.screenshot(), context)) is not DONE:
+        pass
+
+    assert device.current == 'clear'
+    assert device.actions[0] == ('ready', target)
+    assert min(device.acted) == expected_click
+    assert [frame for frame, _ in device.actions] == ['ready', 'receipt']
+
+
+@pytest.mark.parametrize('stop', (False, True))
+def test_exploration_keeps_the_stop_reason_from_a_single_full_ticket_frame(fake_clock, stop):
+    defaults = Settings()
+    settings = replace(defaults.exploration, times=2, stop_when_tickets_full=stop)
+    handler = ExplorationHandler(find_task('exploration'), settings, create_navigator(defaults))
+    main = chapter_list()
+    device = FakeDevice([
+        Frame('full', main | evidence(('raid_ticket_full_dialog', '突破满票')), after_captures=(1, 'clear')),
+        Frame('clear', main, 'next-chapter'),
+        Frame('next-chapter', chapter_preview()),
+    ], 'full', fake_clock, max_captures=10)
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    context.state['battle'] = ExploreRun(phase=Phase.EXIT, exit_reason=ExitReason.BOSS, completed=1)
+
+    for _ in range(6):
+        if handler(Tick(device, device.screenshot(), context)) is DONE:
+            break
+
+    assert handler.completed == 1
+    if stop:
+        assert handler.last_run.phase is Phase.FINISHED
+        assert handler.last_run.reason == '突破券已满，按设置停止探索'
+        assert not device.actions
+    else:
+        assert handler.last_run.phase is Phase.ENTER
+        assert not handler.last_run.reason
+        assert device.current == 'next-chapter'
+
+
+@pytest.mark.parametrize('outcome', (Outcome.SUCCESS, Outcome.FAILURE))
+def test_exploration_observes_a_full_ticket_return_from_a_small_monster(fake_clock, outcome):
+    defaults = Settings()
+    settings = replace(defaults.exploration, times=2, stop_when_tickets_full=True)
+    handler = ExplorationHandler(find_task('exploration'), settings, create_navigator(defaults))
+    scene = evidence(('探索', '探索界面'), ('探索', '式神录'), ('raid_ticket_full_dialog', '结界挑战券满'))
+    device = FakeDevice([Frame('map', scene)], 'map', fake_clock)
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    context.state['battle'] = ExploreRun(phase=Phase.RESULT, outcome=outcome)
+
+    handler(Tick(device, device.screenshot(), context))
+
+    assert handler.completed == 0
+    assert handler.last_run.phase is Phase.EXIT
+    assert handler.last_run.exit_reason is (ExitReason.TICKETS_FULL if outcome is Outcome.SUCCESS else ExitReason.FAILURE)
+    assert not device.actions
 
 
 @pytest.mark.parametrize('chapters', [1, 30])
@@ -318,9 +634,9 @@ def test_exploration_finishes_requested_chapters_without_battle_or_entry_caps(fa
     settings = replace(settings, exploration=replace(settings.exploration, times=chapters))
     map_hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'),
                         ('探索', '探索退出按钮'), ('探索', '小怪'))
-    chapter_hits = evidence(('探索', '探索按钮'), ('探索', '探索退出按钮'))
-    main_hits = evidence(('加成管理', '探索主界面加成'), ('探索', '第二十八章'))
-    frames = []
+    chapter_hits = chapter_preview()
+    main_hits = chapter_list()
+    frames = [Frame('initial-preview', chapter_hits, 'c0_map0')]
     for chapter in range(chapters):
         prefix = f'c{chapter}_'
         for i in range(3):
@@ -337,7 +653,7 @@ def test_exploration_finishes_requested_chapters_without_battle_or_entry_caps(fa
             Frame(prefix+'main', main_hits, prefix+'enter' if chapter < chapters-1 else None),
             Frame(prefix+'enter', chapter_hits, f'c{chapter+1}_map0'),
         ])
-    device = FakeDevice(frames, 'c0_map0', fake_clock, max_captures=chapters * 100)
+    device = FakeDevice(frames, 'initial-preview', fake_clock, max_captures=chapters * 100)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
         handle, handler = register_tasks(app, settings)['exploration']
         handle.submit()

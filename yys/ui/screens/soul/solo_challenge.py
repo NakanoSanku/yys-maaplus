@@ -63,3 +63,15 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+from ...challenge_tabs import selected_challenge_row_params, selected_challenge_tab_params
+
+
+class SoloChallengeUI(SoloChallengeUI):
+    八岐大蛇已选 = JCustomRecognition(**selected_challenge_tab_params(0))
+    御魂层数列表 = JOCR(roi=(127, 90, 78, 600), threshold=0.3,
+                       expected=['^(?:[壹贰叁肆伍陆柒捌玖拾]层|悲鸣|神罚|虚无)$'])
+    选中层数色带 = JCustomRecognition(**selected_challenge_row_params())
+
+
+LOCATORS = SoloChallengeUI.locators()

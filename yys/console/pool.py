@@ -52,20 +52,6 @@ def encode_screenshot_preview(image: Any) -> bytes:
     return buffer.getvalue()
 
 
-class ManagedAppProxy:
-    """Routes DailyQueue/ScrollQueue `.run()` calls through InstanceManager."""
-
-    def __init__(self, real_app: Any, run_step_fn: Callable[[int, bool], None]) -> None:
-        self._real = real_app
-        self._run_step_fn = run_step_fn
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._real, name)
-
-    def run(self, *, interval: int = 0, raise_on_failure: bool = True) -> None:
-        self._run_step_fn(interval, raise_on_failure)
-
-
 class WorkerPool:
     """Coordinates one DeviceWorker per configured device using one shared InstanceManager."""
 

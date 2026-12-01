@@ -7,7 +7,7 @@ from maaplus import App, CONTINUE, ExecutionContext, TaskFailedError, Tick
 from tests.fakes import FakeDevice, Frame, evidence
 from tests.safe_config import SAFE_CONFIG
 from yys.console.config_store import prepare_task_settings
-from yys.settings import Settings, load
+from yys.settings import Settings, load, parse_toml
 from yys.tasks import find_task
 
 
@@ -19,28 +19,24 @@ def test_all_retired_settings_are_ignored_in_old_profiles(tmp_path):
         'qiling': 'max_attacks=1\nmax_searches=0',
         'bounty': 'max_battles=1',
         'exploration': 'max_battles=1\nmax_entries=1',
-        'shop': 'read_only=true', 'weekly_shop': 'read_only=true',
+        'shop': 'read_only=true\nend_location="gift"', 'weekly_shop': 'read_only=true',
         'foster': 'read_only=true',
     }
     path.write_text('\n'.join(f'[{key}]\n{values}' for key, values in sections.items()), encoding='utf-8')
     settings = load(path)
-    retired = {'max_attacks', 'max_battles', 'max_entries', 'max_searches', 'read_only'}
+    retired = {'max_attacks', 'max_battles', 'max_entries', 'max_searches', 'read_only', 'end_location'}
     for values in asdict(settings).values():
         if isinstance(values, dict):
             assert not retired.intersection(values)
     assert not settings.explicit_keys
 
 
-@pytest.mark.parametrize('key', ['personal', 'guild', 'bounty', 'team', 'qiling', 'ultra', 'scroll'])
+@pytest.mark.parametrize('key', ['personal', 'guild', 'bounty', 'team', 'qiling', 'ultra'])
 @pytest.mark.parametrize('safe_mode', [False, True])
 def test_large_targets_survive_console_preparation(key, safe_mode):
     original = load(SAFE_CONFIG)
     settings, overrides = prepare_task_settings(original, find_task(key), 30, safe_mode=safe_mode)
-    if key == 'scroll':
-        assert settings.scroll.times == 30
-        assert settings.personal.times == original.scroll.personal_times
-        assert settings.guild.times == original.guild.times
-    elif key == 'bounty':
+    if key == 'bounty':
         assert settings.bounty.times == 30
     else:
         assert overrides[key]['times'] == 30
@@ -77,14 +73,16 @@ def test_bounty_repeats_same_target_past_old_per_target_and_session_caps(kind, f
     def navigate(*args, **kwargs):
         yield CONTINUE
 
-    def fight(*args, **kwargs):
+    def fight(s, kind, settings, navigator, run):
+        run.attacks += 1
         yield CONTINUE
         return Outcome.SUCCESS
 
     monkeypatch.setattr('yys.handlers.bounty.navigate', navigate)
+    monkeypatch.setattr('yys.handlers.bounty.open_destination', navigate)
     monkeypatch.setattr('yys.handlers.bounty.fight', fight)
     monkeypatch.setattr('yys.handlers.bounty.cards', lambda tick: [BountyCard(300, (200, 200, 80, 120))])
-    monkeypatch.setattr('yys.handlers.bounty.destination', lambda tick: (kind, (10, 20, 30, 40)))
+    monkeypatch.setattr('yys.handlers.bounty.destination', lambda tick, route: (kind, (10, 20, 30, 40)))
     device = FakeDevice([Frame('panel', evidence(('悬赏封印', '发现地点')))], 'panel', fake_clock)
     with App.from_runtime(device) as app:
         handler = BountyHandler(replace(Settings().bounty, times=8), None)
@@ -93,49 +91,95 @@ def test_bounty_repeats_same_target_past_old_per_target_and_session_caps(kind, f
     assert handler.last_run.completed == handler.last_run.attacks == 8
 
 
-def test_old_daily_read_only_result_does_not_skip_actual_gift_claim(fake_clock, tmp_path):
-    from yys.handlers.daily import DailyQueue
-    from yys.handlers.shop import GiftHandler
-    from yys.navigation import create_navigator
-    from yys.persistence import Journal
-
-    settings = Settings()
-    config = replace(settings.daily, order=('shop',), shop=True)
-    journal = Journal('daily', tmp_path)
-    journal.write({'day': '2026-11-16', 'order': ['shop'], 'current': None,
-                   'results': {'shop': {'status': 'read_only', 'reason': 'login gift inspected'}}})
-    frames = [Frame('gift', evidence(('shop_gifts', '免费礼包')), 'loading'),
-              Frame('loading', after_captures=(2, 'reward')),
-              Frame('reward', evidence(('reward_dialog', '商店购买_获得奖励')), 'back'),
-              Frame('back', evidence(('商店购买', '礼包屋'), ('商店购买', '返回庭院')), 'home'),
-              Frame('home', evidence(('庭院灯笼', '加成')))]
-    device = FakeDevice(frames, 'gift', fake_clock)
-    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handler = GiftHandler(settings.shop, app.navigator)
-        task = app.task('shop', handler)
-        state = DailyQueue(config, journal).run(app, {'shop': (task, handler)}, interval=0, day='2026-11-16')
-        assert state['results']['shop']['status'] == 'completed'
-        assert handler.result.details['claimed'] is True
-        assert [name for name, _ in device.actions] == ['gift', 'reward', 'back']
-        actions = device.actions.copy()
-        DailyQueue(config, journal).run(app, {'shop': (task, handler)}, interval=0, day='2026-11-16')
-        assert device.actions == actions
-
-
-def test_free_gift_without_reward_stops_with_unknown_result(fake_clock):
+@pytest.mark.parametrize('landed_on_paid_shelf', [False, True])
+def test_free_gift_without_reward_stops_with_unknown_result(fake_clock, landed_on_paid_shelf):
+    from yys.handlers.common import Status
     from yys.handlers.shop import GiftHandler
     from yys.navigation import create_navigator
 
     settings = Settings()
     handler = GiftHandler(replace(settings.shop, wait_timeout_ms=5000), create_navigator(settings))
-    device = FakeDevice([Frame('gift', evidence(('shop_gifts', '免费礼包')))], 'gift', fake_clock)
+    device = FakeDevice([
+        Frame('gift', evidence(('shop_gifts', '首格每日礼包'), ('shop_gifts', '首格免费领取')),
+              'paid' if landed_on_paid_shelf else None),
+        Frame('paid', evidence(('shop_gifts', '首格每日礼包'), ('shop_gifts', '首格魂玉标价'))),
+    ], 'gift', fake_clock)
     with App.from_runtime(device) as app:
         app.task('shop', handler).submit()
-        with pytest.raises(TaskFailedError, match='领取结果未知'):
-            app.run(interval=0, raise_on_failure=True)
+        app.run(interval=0, raise_on_failure=True)
     assert handler.completed == 0
-    assert handler.last_run.claimed is None
+    assert handler.result.status is Status.FAILED and '领取结果未知' in handler.result.reason
+    assert handler.result.details == {'gift_state': 'claimable', 'available': True, 'claimed': None}
     assert len(device.actions) == 1
+
+
+@pytest.mark.parametrize('profile', ['', '[shop]\nend_location = "gift"'], ids=['default', 'legacy-gift'])
+def test_free_gift_returns_home_after_confirming_the_claimed_stamp(fake_clock, profile):
+    from yys.handlers.shop import GiftHandler
+    from yys.navigation import create_navigator
+
+    settings = parse_toml(profile, source='config.toml')
+    offer = evidence(('shop_gifts', '每日礼包'), ('shop_gifts', '每日礼包弹窗边框'))
+    stamp = evidence(('shop_gifts', '免费一列已领取'))
+    device = FakeDevice([
+        Frame('free', evidence(('shop_gifts', '首格每日礼包'), ('shop_gifts', '首格免费领取')), 'unrelated'),
+        Frame('unrelated', stamp, after_captures=(2, 'one-stamp-frame')),
+        Frame('one-stamp-frame', offer | stamp, after_captures=(1, 'no-stamp')),
+        Frame('no-stamp', offer, after_captures=(1, 'claimed')),
+        Frame('claimed', offer | stamp, 'paid'),
+        Frame('paid', evidence(('shop_gifts', '首格每日礼包'), ('shop_gifts', '首格魂玉标价'),
+                               ('商店购买', '返回庭院')), 'home'),
+        Frame('home', evidence(('庭院灯笼', '加成'))),
+    ], 'free', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = GiftHandler(settings.shop, app.navigator)
+        app.task('shop', handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert handler.result.details == {'gift_state': 'claimable', 'available': True, 'claimed': True,
+                                      'receipt': 'claimed_stamp', 'end_location': 'courtyard'}
+    assert [name for name, _ in device.actions] == ['free', 'claimed', 'paid']
+    assert device.actions[1][1] == (1131, 445, 121, 152)
+    assert device.current == 'home'
+
+
+def test_free_gift_preserves_the_confirmed_receipt_when_exit_fails(fake_clock):
+    from yys.handlers.common import Status
+    from yys.handlers.shop import GiftHandler
+    from yys.navigation import create_navigator
+
+    settings = Settings()
+    device = FakeDevice([
+        Frame('free', evidence(('shop_gifts', '首格每日礼包'), ('shop_gifts', '首格免费领取')), 'reward'),
+        Frame('reward', evidence(('reward_dialog', '商店购买_获得奖励')), 'unrecognized'),
+        Frame('unrecognized'),
+    ], 'free', fake_clock)
+    config = replace(settings.shop, wait_timeout_ms=3000)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = GiftHandler(config, app.navigator)
+        app.task('shop', handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert handler.result.status is Status.FAILED
+    assert handler.result.details == {'gift_state': 'claimable', 'available': True, 'claimed': True, 'receipt': 'reward'}
+    assert [name for name, _ in device.actions] == ['free', 'reward']
+
+
+@pytest.mark.parametrize('conflicting_price', [False, True])
+def test_free_gift_button_requires_a_confirmed_first_card_without_price(fake_clock, conflicting_price):
+    from yys.handlers.shop import GiftHandler
+    from yys.navigation import create_navigator
+
+    settings = Settings()
+    hits = evidence(('shop_gifts', '首格免费领取'))
+    if conflicting_price:
+        hits.update(evidence(('shop_gifts', '首格每日礼包'), ('shop_gifts', '首格魂玉标价')))
+    device = FakeDevice([Frame('unclear', hits)], 'unclear', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        config = replace(settings.shop, wait_timeout_ms=2000)
+        handle = app.task('shop', GiftHandler(config, app.navigator))
+        handle.submit()
+        with pytest.raises(TaskFailedError, match='Navigation to SHOP_GIFT timed out'):
+            app.run(interval=0, raise_on_failure=True)
+    assert device.actions == []
 
 
 def test_gift_tab_must_open_before_reporting_no_free_gift(fake_clock):

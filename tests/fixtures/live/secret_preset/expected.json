@@ -1,44 +1,159 @@
 {
   "challenge-entry.png": {
     "scene": null,
-    "crop": [1105, 443, 151, 198],
+    "crop": [
+      1105,
+      443,
+      151,
+      198
+    ],
     "review": "山兔大暴走挑战面板。右侧式神录可在支付体力前打开，挑战按钮显示消耗 3 体力。",
     "locators": {
-      "secret_challenge/秘闻式神录": {"hit": true, "box": [1205, 459, 41, 38]},
-      "secret_challenge/体力挑战": {"hit": true, "box": [1118, 562, 92, 74]}
+      "secret_challenge/秘闻式神录": {
+        "hit": true,
+        "box": [
+          1205,
+          459,
+          41,
+          38
+        ]
+      },
+      "secret_challenge/体力挑战": {
+        "hit": true,
+        "box": [
+          1118,
+          562,
+          92,
+          74
+        ]
+      }
     }
   },
   "roster-team.png": {
     "scene": null,
-    "crop": [572, 405, 673, 84],
+    "crop": [
+      572,
+      405,
+      673,
+      84
+    ],
     "review": "在式神录的秘闻组中，第三行山兔和御魂快捷更换处于同一行。",
     "locators": {
-      "preset/式神录御魂快捷更换": {"hit": true, "box": [972, 449, 38, 36]},
-      "preset/式神录选中小组边框": {"hit": true, "box": [1089, 414, 25, 25]}
+      "preset/式神录御魂快捷更换": {
+        "hit": true,
+        "box": [
+          972,
+          449,
+          38,
+          36
+        ]
+      },
+      "preset/式神录选中小组边框": {
+        "hit": true,
+        "box": [
+          1089,
+          414,
+          25,
+          25
+        ]
+      }
     }
   },
   "selected-only.png": {
     "scene": null,
-    "crop": [177, 466, 477, 51],
+    "crop": [
+      177,
+      466,
+      477,
+      51
+    ],
     "review": "备战中山兔队显示紫色选中边框，原有出战标记仍在另一行。",
     "locators": {
-      "preset/备战选中队伍边框": {"hit": true, "box": [181, 470, 18, 29]},
-      "preset/备战预设已出战": {"hit": false}
+      "preset/备战选中队伍边框": {
+        "hit": true,
+        "box": [
+          181,
+          470,
+          18,
+          29
+        ]
+      },
+      "preset/备战预设已出战": {
+        "hit": false
+      }
     }
   },
   "verified-deployed.png": {
     "scene": null,
-    "crop": [177, 466, 477, 112],
+    "crop": [
+      177,
+      466,
+      477,
+      112
+    ],
     "review": "按出战后重新打开面板，红色双刀出现在同一个山兔预设行。",
     "locators": {
-      "preset/备战选中队伍边框": {"hit": true, "box": [181, 470, 18, 29]},
-      "preset/备战预设已出战": {"hit": true, "box": [610, 475, 40, 37]}
+      "preset/备战第3队编号": {
+        "hit": true,
+        "box": [231, 487, 14, 18]
+      },
+      "preset/备战第2队编号": {
+        "hit": false
+      },
+      "preset/备战选中队伍边框": {
+        "hit": true,
+        "box": [
+          181,
+          470,
+          18,
+          29
+        ]
+      },
+      "preset/备战预设已出战": {
+        "hit": true,
+        "box": [
+          610,
+          475,
+          40,
+          37
+        ]
+      }
     }
   },
   "equipped-roster.png": {
     "scene": null,
-    "crop": [1090, 272, 190, 403],
+    "crop": [
+      1090,
+      272,
+      190,
+      403
+    ],
     "review": "第二层备战红色标记缺失时，通过调整御魂查看真实上阵的五人。式神顺序与队伍预设不同。",
-    "locators": {"secret_challenge/体力挑战": {"hit": false}}
+    "locators": {
+      "secret_challenge/体力挑战": {
+        "hit": false
+      }
+    }
+  },
+  "compact-roster-entry.png": {
+    "scene": null,
+    "review": "MuMu 荒川之怒一层。式神录图标在紧凑挑战页右侧，位置比山兔大暴走的式神录图标靠左上。",
+    "locators": {
+      "secret_challenge/秘闻式神录": {
+        "hit": true,
+        "box": [
+          1159,
+          416,
+          41,
+          38
+        ]
+      }
+    },
+    "crop": [
+      1157,
+      414,
+      45,
+      42
+    ]
   }
 }

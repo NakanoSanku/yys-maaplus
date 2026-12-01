@@ -1,13 +1,29 @@
-from dataclasses import replace
 import pytest
 from yys.cli import main
-from yys.settings import BattleSettings, GuardSettings, Settings, load
+from yys.settings import Settings, load
 
 
 def test_example_is_valid():
     settings = load('config.example.toml')
     assert settings.awakening.difficulty == 10
     assert settings.solo.times == 10
+
+
+@pytest.mark.parametrize(('key', 'old', 'new'), [
+    ('mail', '领取邮箱', '一键领取邮箱奖励'),
+    ('agency', '庭院事务', '一键完成庭院事务'),
+    ('bond', '羁绊', '一键祝福吉闻'),
+    ('shop', '商店购买', '领取每日免费礼包'),
+    ('share', '分享蓝票', '分享首领绘卷领取每日蓝票'),
+    ('share', '每日分享首领绘卷领取蓝票', '分享首领绘卷领取每日蓝票'),
+    ('weekly_shop', '每周商店', '每周商店购买'),
+])
+def test_renamed_tasks_have_new_labels_and_keep_old_cli_names(key, old, new):
+    from yys.tasks import find_task
+
+    spec = find_task(key)
+    assert spec.name == new
+    assert find_task(old) is find_task(new) is spec
 
 
 def test_old_exploration_and_bounty_caps_are_ignored(tmp_path):
@@ -24,21 +40,39 @@ def test_old_exploration_and_bounty_caps_are_ignored(tmp_path):
     assert 'max_battles' not in asdict(settings.bounty)
 
 
-@pytest.mark.parametrize('task', ['exploration', 'scroll'])
 @pytest.mark.parametrize('safe_mode', [False, True])
-def test_console_task_preparation_does_not_restore_exploration_battle_cap(task, safe_mode):
+def test_console_task_preparation_does_not_restore_exploration_battle_cap(safe_mode):
     from dataclasses import asdict
     from types import SimpleNamespace
     from yys.console.config_store import prepare_task_settings
     from tests.safe_config import SAFE_CONFIG
     original = load(SAFE_CONFIG)
-    settings, overrides = prepare_task_settings(original, SimpleNamespace(key=task), 30 if task == 'exploration' else 1, safe_mode=safe_mode)
+    settings, overrides = prepare_task_settings(original, SimpleNamespace(key='exploration'), 30, safe_mode=safe_mode)
     assert 'max_battles' not in asdict(settings.exploration)
     assert 'max_entries' not in asdict(settings.exploration)
-    if task == 'exploration':
-        assert overrides['exploration']['times'] == 30
-    else:
-        assert settings.exploration.times == original.scroll.exploration_times
+    assert overrides['exploration']['times'] == 30
+
+
+@pytest.mark.parametrize(('task', 'options'), [
+    ('mail', {}), ('exploration', {}), ('qiling', {'target_policy': 'existing_only'}), ('lbs', {'page_title': '现世挑战'}),
+])
+def test_console_safe_mode_resolves_omitted_count_without_changing_config(task, options):
+    from tests.safe_config import SAFE_CONFIG
+    from yys.console.config_store import prepare_task_settings
+    from yys.diagnostics import validate_live_settings
+    from yys.tasks import find_task
+
+    stored = load(SAFE_CONFIG)
+    spec = find_task(task)
+    with pytest.raises(ValueError, match='显式指定'):
+        validate_live_settings(stored, spec, None)
+    effective, overrides = prepare_task_settings(stored, spec, None, safe_mode=True, options=options)
+    assert overrides is None
+    config = getattr(effective, task)
+    if hasattr(config, 'times'):
+        assert config.times == getattr(stored, task).times
+    for key, value in options.items():
+        assert getattr(config, key) == value
 
 
 @pytest.mark.parametrize('text', ['[soloo]\ntimes=2', '[solo]\ntime=2', '[solo]\ntimes=true',
@@ -60,8 +94,6 @@ def test_cli_list_and_doctor_never_discover_devices(capsys):
 
 def test_every_task_has_its_own_handler_module():
     from maaplus import App
-    from yys.handlers.daily import DailyQueue
-    from yys.handlers.scroll import ScrollQueue
     from yys.navigation import create_navigator
     from yys.tasks import ALL_TASKS, register_tasks
     from .fakes import FakeDevice
@@ -69,7 +101,6 @@ def test_every_task_has_its_own_handler_module():
     settings = Settings()
     with App.from_runtime(FakeDevice([], 'idle'), navigator=create_navigator(settings)) as app:
         modules = {key: type(handler).__module__ for key, (_, handler) in register_tasks(app, settings).items()}
-    modules.update(daily=DailyQueue.__module__, scroll=ScrollQueue.__module__)
     assert modules == {spec.key: f'yys.handlers.{spec.key}' for spec in ALL_TASKS}
 
 
@@ -106,46 +137,57 @@ def test_cli_task_uses_the_compact_log_and_keeps_result_json(tmp_path, monkeypat
         assert json.loads(streams.out)['details'] == {'claimed': False}
     else:
         assert streams.out == ''
-    assert streams.err.count('[领取邮箱] 完成') == 1
+    assert streams.err.count('[一键领取邮箱奖励] 完成') == 1
     assert '阶段 CHECK_MAIL' in streams.err
 
 
-def test_cli_composite_failure_records_the_parent_outcome(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(('task_keys', 'on_preview', 'expect_notice'), [
+    (['hyakki'], True, True),
+    (['hyakki'], False, False),
+    (['weekly_shop'], True, False),
+])
+def test_cli_preview_uses_the_same_notification_scope(tmp_path, monkeypatch, fake_clock,
+                                                      task_keys, on_preview, expect_notice):
     from contextlib import contextmanager
-    from maaplus import TaskResult
+
+    from maaplus import App, DONE
     from yys import bootstrap, cli, notifications
-    from yys.console.history import _parse_run_jsonl
-    from yys.handlers.daily import DailyQueue
+    from yys.handlers.common import HandlerResult, Status
+    from yys.logic import traced_handler
+    from yys.tasks import find_task
     from tests.safe_config import SAFE_CONFIG
+    from .fakes import FakeDevice, Frame
 
     @contextmanager
     def create_app(settings, *, serial, debug_images, trace):
-        yield trace
+        device = FakeDevice([Frame('entry', {})], 'entry', fake_clock)
+        device.trace = trace
+        with App.from_runtime(device, trace=trace) as app:
+            yield app
 
-    def run_daily(self, trace, tasks, *, interval):
-        trace.write('task.tick', task='领取邮箱', result=TaskResult.DONE)
-        raise RuntimeError('商店未返回预期画面')
+    class Preview:
+        result = HandlerResult(Status.COMPLETED, '当前有 20 张百鬼夜行门票', {'previewed': True})
+
+        def __call__(self, tick):
+            return DONE
+
+    def register(app, settings, **kwargs):
+        handler = Preview()
+        return {'hyakki': (app.task(find_task('hyakki').name, traced_handler(handler)), handler)}
 
     monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
     monkeypatch.setattr(bootstrap, 'create_app', create_app)
-    monkeypatch.setattr(cli, 'register_tasks', lambda *args, **kwargs: {})
-    monkeypatch.setattr(DailyQueue, 'run', run_daily)
+    monkeypatch.setattr(cli, 'register_tasks', register)
     push = notifications.PushNotifications(tmp_path)
-    push.save({'enabled': True, 'provider': 'pushplus', 'token': 'fixture-token'})
+    push.save({'enabled': True, 'provider': 'pushplus', 'token': 'fixture',
+               'task_keys': task_keys, 'on_preview': on_preview})
     push.close()
     sent = []
-    monkeypatch.setattr(notifications, '_post_json',
-                        lambda url, payload: sent.append(payload) or {'code': 200})
-    assert main(['run', 'daily', '--config', str(SAFE_CONFIG), '--confirm-risky']) == 1
-    assert capsys.readouterr().err.count('商店未返回预期画面') == 1
-    path, = (tmp_path / '.maaplus/runs').glob('*/run.jsonl')
-    info = _parse_run_jsonl(path)
-    assert (info['task'], info['outcome']) == ('一键每日', 'failed')
-    message, = sent
-    assert '一键每日 · 失败' in message['title']
-    assert path.parent.name in message['content'] and '商店未返回预期画面' not in message['content']
-    traceback_path, = path.parent.glob('failures/*/traceback.txt')
-    assert 'in run_daily' in traceback_path.read_text(encoding='utf-8')
+    monkeypatch.setattr(notifications, '_post_json', lambda url, payload: sent.append(payload) or {'code': 200})
+    assert main(['run', 'hyakki', '--config', str(SAFE_CONFIG), '--confirm-risky']) == 0
+    assert len(sent) == int(expect_notice)
+    if expect_notice:
+        assert '百鬼夜行（仅预览）' in sent[0]['title'] and '当前有 20 张百鬼夜行门票' in sent[0]['content']
 
 
 def test_cli_initialization_error_preserves_task_name_and_original_traceback(tmp_path, monkeypatch, capsys):
@@ -163,48 +205,10 @@ def test_cli_initialization_error_preserves_task_name_and_original_traceback(tmp
     assert capsys.readouterr().err.count('设备配置记录缺失') == 1
     path, = (tmp_path / '.maaplus/runs').glob('*/run.jsonl')
     rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
-    assert [(r['task'], r['event']) for r in rows] == [('领取邮箱', 'task.started'), ('领取邮箱', 'task.failed')]
+    assert [(r['task'], r['event']) for r in rows] == [('一键领取邮箱奖励', 'task.started'), ('一键领取邮箱奖励', 'task.failed')]
     report, = path.parent.glob('failures/*/summary.md')
     assert Path(rows[-1]['report_path']) == report
     assert 'in fail_before_scheduler' in report.with_name('traceback.txt').read_text(encoding='utf-8')
-
-
-def test_cli_composite_reuses_report_from_failing_child(tmp_path, monkeypatch):
-    from contextlib import contextmanager
-    import json
-    from pathlib import Path
-    from maaplus import App
-    from yys import bootstrap, cli
-    from yys.handlers.daily import DailyQueue
-    from tests.safe_config import SAFE_CONFIG
-    from .fakes import FakeDevice, Frame
-
-    @contextmanager
-    def create_app(settings, *, serial, debug_images, trace):
-        device = FakeDevice([Frame('idle')], 'idle')
-        device.trace = trace
-        with App.from_runtime(device, trace=trace) as app:
-            yield app
-
-    def fail_child(tick):
-        raise LookupError('领取按钮未出现')
-
-    def run_daily(self, app, tasks, *, interval):
-        tasks['mail'].submit()
-        app.run(raise_on_failure=True)
-
-    monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
-    monkeypatch.setattr(bootstrap, 'create_app', create_app)
-    monkeypatch.setattr(cli, 'register_tasks', lambda app, *a, **kw: {'mail': app.task('领取邮箱', fail_child, retries=0)})
-    monkeypatch.setattr(DailyQueue, 'run', run_daily)
-    assert main(['run', 'daily', '--config', str(SAFE_CONFIG), '--confirm-risky']) == 1
-    path, = (tmp_path / '.maaplus/runs').glob('*/run.jsonl')
-    rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
-    errors = [r for r in rows if r['event'] == 'task.failed']
-    assert [r['task'] for r in errors] == ['领取邮箱', '一键每日']
-    report, = path.parent.glob('failures/*/summary.md')
-    assert {Path(r['report_path']) for r in errors} == {report}
-    assert 'in fail_child' in report.with_name('traceback.txt').read_text(encoding='utf-8')
 
 
 def test_run_invalid_times_rejected_before_bootstrap():

@@ -4,11 +4,12 @@ from datetime import datetime
 import pytest
 from maaplus import App, TaskStatus
 from yys.handlers.common import HandlerResult, Status
-from yys.handlers.weekly_shop import purchase_summary, WeeklyShopHandler
+from yys.handlers.weekly_shop import PRODUCTS, purchase_summary, WeeklyShopHandler
 from yys.handlers.foster import schedule
-from yys.persistence import Journal, FosterDeadline
+from yys.persistence import Journal, FosterDeadline, journal_scope
 from yys.navigation import create_navigator
 from yys.settings import Settings
+from yys.tasks import register_tasks
 from yys.ui import locator
 from .fakes import FakeDevice, Frame, evidence
 
@@ -45,6 +46,71 @@ def purchase_frames(*, page='特殊', title='御灵境之钥', currency='金币�
             Frame('grocery', evidence(('每周商店', '特殊'), ('每周商店', '一键返回')), 'shop'),
             Frame('shop', evidence(('商店购买', '礼包屋'), ('商店购买', '返回')), 'home'),
             Frame('home', evidence(('庭院灯笼', '加成')))]
+
+
+def test_registered_weekly_shop_finishes_from_courtyard_when_all_pages_are_recorded(fake_clock, tmp_path, monkeypatch):
+    monkeypatch.setattr('yys.handlers.weekly_shop.purchase_day', lambda: '2026-11-19')
+    settings = Settings()
+    journal = Journal('purchases', tmp_path)
+    records = {f'2026-11-19/{page}/{product}': 'purchased'
+               for page in settings.weekly_shop.pages for product in PRODUCTS[page]}
+    records['2026-11-19/特殊/御灵门票'] = 'intent: outcome unknown'
+    journal.write(records)
+    device = FakeDevice([Frame('home', evidence(('庭院灯笼', '加成')))], 'home', fake_clock)
+
+    with journal_scope(tmp_path), App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handle, handler = register_tasks(app, settings)['weekly_shop']
+        handle.submit()
+        app.run(interval=0, raise_on_failure=True)
+        result = handler.result
+
+    assert result.status is Status.COMPLETED
+    assert '先前购买结果待核对 特殊（御灵境之钥）' in result.reason
+    assert result.details['products'] == [
+        {'page': page, 'product': product, 'status': 'already recorded: ' + records[f'2026-11-19/{page}/{product}']}
+        for page in settings.weekly_shop.pages for product in PRODUCTS[page]
+    ]
+    assert journal.read() == records
+    assert device.captures == 1 and not device.actions
+
+
+def test_weekly_shop_skips_when_the_shelf_excludes_every_selected_product(fake_clock):
+    class UnusedJournal:
+        def read(self):
+            raise AssertionError('no selected product needs a purchase record')
+
+    settings = Settings()
+    config = replace(settings.weekly_shop, shelf='勋章', products=('友情页/奉为达摩',))
+    device = FakeDevice([Frame('home', evidence(('庭院灯笼', '加成')))], 'home', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = WeeklyShopHandler(config, app.navigator, UnusedJournal())
+        app.task('shop', handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert handler.result.status is Status.SKIPPED
+    assert handler.result.reason == '所选货架没有勾选的商品'
+    assert not device.actions
+
+
+def test_weekly_shop_skips_the_recorded_page_and_still_checks_older_records(fake_clock, tmp_path, monkeypatch):
+    monkeypatch.setattr('yys.handlers.weekly_shop.purchase_day', lambda: '2026-11-19')
+    config = replace(Settings().weekly_shop, pages=('功勋商店', '特殊'))
+    settings = replace(Settings(), weekly_shop=config)
+    journal = Journal('purchases', tmp_path)
+    journal.write({**{f'2026-11-19/功勋商店/{product}': 'purchased' for product in PRODUCTS['功勋商店']},
+                   '2026-11-18/特殊/御灵门票': 'purchased'})
+    device = FakeDevice(purchase_frames(multiple=False), 'page', fake_clock)
+
+    with journal_scope(tmp_path), App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handle, handler = register_tasks(app, settings)['weekly_shop']
+        handle.submit()
+        app.run(interval=0, raise_on_failure=True)
+        results = handler.result.details['products']
+
+    assert [result['status'] for result in results[:-1]] == ['already recorded: purchased'] * len(PRODUCTS['功勋商店'])
+    assert results[-1] == {'page': '特殊', 'product': '御灵门票', 'status': 'purchased'}
+    assert journal.read()['2026-11-19/特殊/御灵门票'] == 'purchased'
+    assert [name for name, _ in device.actions] == ['page', 'product', 'buy', 'reward', 'grocery', 'shop']
 
 
 def test_purchase_commits_only_after_reward_and_journals_before_buy(fake_clock, tmp_path):
@@ -86,14 +152,31 @@ def test_purchase_missing_reward_retains_intent_and_does_not_repeat(fake_clock, 
     assert len([name for name, _ in device.actions if name == 'buy']) == 1
 
 
-@pytest.mark.parametrize('retry_works', [True, False])
-def test_missed_all_rechecks_dialog_quantity_before_spending(fake_clock, tmp_path, retry_works):
+@pytest.mark.parametrize(('retry_works', 'unknown_first', 'retry_frames'), [
+    (True, False, 2), (False, False, 2), (True, True, 3),
+])
+def test_missed_all_rechecks_dialog_quantity_before_spending(fake_clock, tmp_path, retry_works, unknown_first,
+                                                            retry_frames):
     settings = Settings()
     config = replace(settings.weekly_shop, pages=('特殊',), wait_timeout_ms=6500)
     frames = purchase_frames()
     frames[2].next_click = 'still_one'
     frames.append(Frame('still_one', frames[2].hits, 'buy' if retry_works else None))
+    if unknown_first:
+        frames[2].next_click = 'unknown'
+        no_number = frames[2].hits.copy()
+        del no_number[id(locator('shop_purchase_dialog', '购买数量'))]
+        frames.append(Frame('unknown', no_number, after_captures=(1, 'still_one')))
     device = FakeDevice(frames, 'page', fake_clock)
+    click_area = device.click_area
+    all_clicks = []
+
+    def record_click(area, **kwargs):
+        if device.current in ('all', 'still_one'):
+            all_clicks.append(device.captures)
+        return click_area(area, **kwargs)
+
+    device.click_area = record_click
     journal = Journal('shop', tmp_path)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
         app.task('shop', WeeklyShopHandler(config, app.navigator, journal)).submit()
@@ -104,6 +187,7 @@ def test_missed_all_rechecks_dialog_quantity_before_spending(fake_clock, tmp_pat
                 app.run(interval=0, raise_on_failure=True)
     assert all(area == (790, 428, 36, 28) for scene, area in device.actions if scene == 'still_one')
     assert any(scene == 'still_one' for scene, _ in device.actions)
+    assert all_clicks[1] - all_clicks[0] == retry_frames
     assert sum(scene == 'buy' for scene, _ in device.actions) == int(retry_works)
     assert list(journal.read().values()) == (['purchased'] if retry_works else [])
 
@@ -124,9 +208,11 @@ def test_bulk_dialog_with_only_a_neighbouring_shelf_limit_never_spends(fake_cloc
     assert not journal.read()
 
 
-def test_single_medal_talisman_bought_after_title_and_currency_match(fake_clock, tmp_path):
+@pytest.mark.parametrize('restrict_products', (False, True))
+def test_single_medal_talisman_bought_after_title_and_currency_match(fake_clock, tmp_path, restrict_products):
     settings = Settings()
-    config = replace(settings.weekly_shop, pages=('勋章',))
+    config = (replace(settings.weekly_shop, products=('勋章/神秘符咒',)) if restrict_products
+              else replace(settings.weekly_shop, pages=('勋章',)))
     journal = Journal('shop', tmp_path)
     frames = purchase_frames(page='勋章', title='神秘的符咒', currency='勋章购买', multiple=False)
     device = FakeDevice(frames, 'page', fake_clock)
@@ -135,6 +221,8 @@ def test_single_medal_talisman_bought_after_title_and_currency_match(fake_clock,
         app.task('shop', handler).submit()
         app.run(interval=0, raise_on_failure=True)
     assert handler.result.details['products'][0] == {'page': '勋章', 'product': '神秘符咒', 'status': 'purchased'}
+    if restrict_products:
+        assert len(handler.result.details['products']) == 1
     assert [action for action in device.actions if action[0] in ('all', 'buy')] == [('buy', (604, 498, 35, 30))]
     assert list(journal.read().values()) == ['purchased']
 
@@ -467,6 +555,134 @@ def test_foster_direct_hit_reuses_the_verified_row_after_a_missed_tap(fake_clock
     assert device.actions == [('first', (324, 319, 289, 16))] * 2
 
 
+@pytest.mark.parametrize('icons, selected, skips_first', [
+    (('斗鱼',), 1, True),
+    (('斗鱼', '太鼓'), 1, False),
+    ((), 1, False),
+    (('斗鱼',), 0, False),
+])
+def test_foster_required_type_skips_only_unambiguous_unselected_rows(
+        fake_clock, tmp_path, monkeypatch, icons, selected, skips_first):
+    from maaplus import script
+    from yys.handlers import foster
+
+    board = evidence(('foster_friends', '列表已就绪'), ('foster_friends', '列表标题'),
+                     ('foster_friends', '好友选中'))
+    for icon in icons:
+        board[id(foster.ROW_CARD_TYPES[icon][0])] = (548, 206, 50, 26)
+    first = board | evidence(('foster_friends', '首行选中'), ('foster_card', '斗鱼151'))
+    second = board | evidence(('foster_friends', '第二行选中'), ('foster_card', '太鼓76'))
+    device = FakeDevice([Frame('first', first, 'second'), Frame('second', second, 'first')],
+                        ('first', 'second')[selected], fake_clock)
+    settings = replace(Settings().foster, strategy='taiko_required')
+    handler = foster.FosterHandler(settings, object(), foster.FosterDeadline(tmp_path))
+
+    @script
+    def scan(s):
+        run = foster.FosterRun()
+        assert (yield from handler.scan(s, run)) == [foster.Candidate('太鼓76', 0, 0, 1)]
+        assert run.scanned_rows == 2 and run.filtered_rows == int(skips_first)
+
+    monkeypatch.setattr(foster, 'page_signature', lambda _: (b'names', b'scroll'))
+    with App.from_runtime(device) as app:
+        app.task('strict foster search', scan, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    selections = ['second', 'first'] if selected == 1 else ['first']
+    assert [frame for frame, _ in device.actions] == ([] if skips_first else selections)
+
+
+@pytest.mark.parametrize('icon', ['confirmed', 'absent', 'conflicting'])
+def test_foster_skips_umbrella_cards_without_waiting_for_a_ranked_reward(fake_clock, tmp_path, monkeypatch, icon):
+    from maaplus import script
+    from yys.handlers import foster
+
+    board = evidence(('foster_friends', '列表已就绪'), ('foster_friends', '列表标题'), ('foster_friends', '好友选中'))
+    if icon != 'absent':
+        board[id(foster.ROW_CARD_TYPES['伞室内'][1])] = (552, 306, 47, 37)
+    if icon == 'conflicting':
+        board[id(foster.ROW_CARD_TYPES['太鼓'][1])] = (549, 307, 50, 34)
+    device = FakeDevice([
+        Frame('douyu', board | evidence(('foster_friends', '首行选中'), ('foster_card', '斗鱼126')),
+              'taiko' if icon == 'confirmed' else 'umbrella'),
+        Frame('umbrella', board | evidence(('foster_friends', '第二行选中'), ('foster_card', '伞室内')), 'taiko'),
+        Frame('taiko', board | evidence(('foster_friends', '第三行选中'), ('foster_card', '太鼓76'))),
+    ], 'douyu', fake_clock)
+    handler = foster.FosterHandler(Settings().foster, object(), FosterDeadline(tmp_path))
+    monkeypatch.setattr(foster, 'page_signature', lambda _: (b'names', b'position'))
+
+    @script
+    def scan(s):
+        run = foster.FosterRun()
+        assert (yield from handler.scan(s, run)) == [foster.Candidate('太鼓76', 0, 0, 2)]
+        assert run.scan_counts() == {'scanned_rows': 3, 'filtered_rows': int(icon == 'confirmed')}
+
+    with App.from_runtime(device) as app:
+        app.task('寄养卡种过滤', scan).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert [frame for frame, _ in device.actions] == (['douyu'] if icon == 'confirmed' else ['douyu', 'umbrella'])
+    if icon != 'confirmed':
+        first, second = sorted(device.acted)
+        assert second - first == 2
+
+
+def test_foster_page_signature_ignores_selection_edges_and_checks_names_and_scroll():
+    import numpy as np
+    from yys.handlers import foster
+
+    initial = np.full((720, 1280, 3), 172, dtype=np.uint8)
+    initial[209:232, 340:367] = 35
+    with_highlight = initial.copy()
+    with_highlight[172:181, 211:625] = (240, 43, 120)
+    with_highlight[260:272, 211:625] = (240, 43, 120)
+    new_friend = initial.copy()
+    new_friend[209:232, 367:384] = 35
+    new_scroll = initial.copy()
+    new_scroll[190:221, 179:198] = 70
+
+    def signature(image):
+        return foster.page_signature(SimpleNamespace(image=image))
+
+    assert signature(initial) == signature(with_highlight)
+    assert signature(initial) != signature(new_friend)
+    assert signature(initial) != signature(new_scroll)
+
+
+@pytest.mark.parametrize('scope, start, tabs', [
+    ('all', 0, (0, 1)),
+    ('friends', 0, (0,)),
+    ('friends', 1, (0,)),
+    ('cross_region', 0, (1,)),
+    ('cross_region', 1, (1,)),
+])
+def test_foster_scans_only_the_selected_friend_tabs(fake_clock, tmp_path, monkeypatch, scope, start, tabs):
+    from maaplus import script
+    from yys.handlers import foster
+
+    ready = evidence(('foster_friends', '列表标题'), ('foster_friends', '列表已就绪'),
+                     ('foster_friends', '首行选中'), ('foster_card', '未配置'))
+    frames = [Frame('friends', ready | evidence(('foster_friends', '好友选中')), 'cross'),
+              Frame('cross', ready | evidence(('foster_friends', '跨区选中')), 'friends')]
+    device = FakeDevice(frames, frames[start].name, fake_clock)
+    settings = replace(Settings().foster, search_scope=scope, max_pages=1)
+    handler = foster.FosterHandler(settings, object(), foster.FosterDeadline(tmp_path))
+    monkeypatch.setattr(foster, 'page_signature', lambda tick: (b'empty', b'top'))
+
+    @script
+    def scan(s):
+        run = foster.FosterRun()
+        assert (yield from handler.scan(s, run)) == []
+        assert run.scanned_rows == len(tabs)
+        assert run.tab == tabs[-1]
+
+    with App.from_runtime(device) as app:
+        app.task('scoped foster search', scan, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    expected_switches = [foster.TAB_AREAS[tab] for previous, tab in zip((start, *tabs), tabs) if tab != previous]
+    assert [area for _, area in device.actions] == expected_switches
+
+
 @pytest.mark.parametrize('returned_page', ['retained', 'changed', 'ignored'])
 def test_foster_reuses_a_scanned_page_only_when_the_returned_tab_matches(fake_clock, tmp_path, monkeypatch, returned_page):
     from maaplus import script
@@ -550,6 +766,63 @@ def test_foster_highlight_alone_cannot_confirm_previous_rows_reward(fake_clock, 
     assert len(device.actions) == 1
 
 
+@pytest.mark.parametrize(('reward', 'icon', 'old_icon', 'frames_needed'), [
+    ('斗鱼134', '斗鱼', '太鼓', 1),
+    ('斗鱼134', '太鼓', '太鼓', 2),
+    ('斗鱼134', '斗鱼', '斗鱼', 2),
+    ('太鼓50', '太鼓', '太鼓', 2),
+])
+def test_foster_confirms_a_changed_card_type_only_with_the_matching_row_icon(
+        fake_clock, tmp_path, reward, icon, old_icon, frames_needed):
+    from maaplus import script
+    from yys.handlers import foster
+
+    board = evidence(('foster_friends', '列表已就绪'), ('foster_friends', '列表标题'),
+                     ('foster_friends', '好友选中'))
+    first = evidence(('foster_friends', '首行选中'), ('foster_card', '太鼓76'))
+    first[id(foster.ROW_CARD_TYPES[old_icon][0])] = (548, 206, 50, 26)
+    second = evidence(('foster_friends', '第二行选中'), ('foster_card', reward))
+    second[id(foster.ROW_CARD_TYPES[icon][1])] = (548, 313, 50, 26)
+    device = FakeDevice([Frame('first', board | first, 'second'), Frame('second', board | second)],
+                        'first', fake_clock)
+    handler = foster.FosterHandler(Settings().foster, object(), foster.FosterDeadline(tmp_path))
+
+    @script
+    def read(s):
+        assert (yield from handler.row(s, 0, 1)) == reward
+        assert device.scene_captures == frames_needed
+
+    with App.from_runtime(device) as app:
+        app.task('核对寄养卡种刷新', read, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+
+def test_foster_checks_the_first_ready_frame_at_the_row_deadline(fake_clock, tmp_path):
+    from maaplus import script
+    from yys.handlers import foster
+
+    loading = evidence(('foster_friends', '列表标题'), ('foster_friends', '好友选中'),
+                       ('foster_friends', '第二行选中'))
+    ready = evidence(('foster_friends', '列表已就绪'), ('foster_friends', '列表标题'),
+                     ('foster_friends', '好友选中'))
+    device = FakeDevice([
+        Frame('first', ready | evidence(('foster_friends', '首行选中'), ('foster_card', '太鼓76')), 'loading'),
+        Frame('loading', loading, after_captures=(6, 'fresh')),
+        Frame('fresh', ready | evidence(('foster_friends', '第二行选中'), ('foster_card', '斗鱼134'))),
+    ], 'first', fake_clock)
+    handler = foster.FosterHandler(Settings().foster, object(), foster.FosterDeadline(tmp_path))
+
+    @script
+    def read(s):
+        assert (yield from handler.row(s, 0, 1)) == '斗鱼134'
+        assert device.scene_captures == 2
+
+    with App.from_runtime(device) as app:
+        app.task('核对寄养等待上限', read, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert len(device.actions) == 1
+
+
 def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monkeypatch):
     from yys.handlers.foster import FosterHandler
     from yys.handlers.foster import Candidate
@@ -571,6 +844,8 @@ def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monke
 
     class Navigator:
         def detect(self, tick):
+            if tick.runtime.current == 'foster':
+                return Scene.FOSTER
             return Scene.COURTYARD if tick.runtime.current == 'home' else Scene.FOSTER_FRIEND
 
         def ensure(self, target, tick):
@@ -610,47 +885,133 @@ def test_foster_persists_before_placement_by_default(fake_clock, tmp_path, monke
     assert deadline.read()['reason'] == 'placement confirmed'
 
 
-@pytest.mark.parametrize('settles', [True, False])
-def test_bounty_checks_return_after_settlement_or_wait_timeout(settles, fake_clock):
-    from maaplus import DONE, TaskFailedError, script
-    from yys.handlers.bounty import fight
-    from yys.navigation import Scene
-    from yys.steps import Outcome
+@pytest.mark.parametrize(('starting_frame', 'mode', 'pending', 'expected'), [
+    ('countdown', 'place', True, 'already fostering'),
+    ('empty-panel', 'place', True, 'no active foster observed'),
+    ('ready-list', 'place', True, 'no active foster observed'),
+    ('expiring-panel', 'place', True, 'no active foster observed'),
+    ('unstable-list', 'place', True, None),
+])
+def test_foster_checks_existing_state_without_placing(
+    fake_clock, tmp_path, monkeypatch, starting_frame, mode, pending, expected,
+):
+    from maaplus import TaskFailedError
+    from yys.handlers.foster import FosterHandler, PLACEMENT_PENDING
+    from yys.ui.screens.foster.foster_placement import FOSTER_ENTRY_AREA
 
-    config = replace(Settings().bounty, wait_timeout_ms=1500)
+    settings = Settings()
+    config = replace(settings.foster, wait_timeout_ms=1600)
+    deadline = FosterDeadline(tmp_path)
+    deadline.save(22600, PLACEMENT_PENDING if pending else 'placement confirmed')
+    before = deadline.path.read_bytes()
+    monkeypatch.setattr('yys.handlers.foster.remaining_text',
+                        lambda tick: '' if expected is None else '剩余时间：1小时43分钟43秒')
+    panel = evidence(('寄养', '寄养界面'))
+    open_slot = evidence(('寄养', '可寄养式神'))
+    active_slot = evidence(('寄养', '已寄养'))
+    list_title = evidence(('foster_friends', '列表标题'), ('寄养', '寄养返回'))
+    list_ready = evidence(('foster_friends', '列表已就绪'))
     frames = [
-        Frame('challenge', evidence(('悬赏封印', '式神碎片挑战')), 'battle'),
-        Frame('battle', after_captures=(2, 'reward' if settles else 'returned')),
+        Frame('countdown', panel | active_slot | evidence(('寄养', '剩余时间')), 'back-panel'),
+        Frame('expiring-panel', panel | active_slot, 'ready-list'),
+        Frame('ready-list', list_title | list_ready | open_slot, 'back-panel'),
+        Frame('unstable-list', panel | active_slot, 'ambiguous'),
+        Frame('ambiguous', list_title | list_ready | open_slot | active_slot),
+        Frame('empty-panel', panel | open_slot, 'barrier'),
+        Frame('back-panel', panel | active_slot, 'barrier'),
+        Frame('barrier', evidence(('寄养', '结界换肤'), ('寄养', '一键返回')), 'home'),
+        Frame('home', evidence(('庭院灯笼', '加成'))),
+    ]
+    device = FakeDevice(frames, starting_frame, fake_clock)
+    handler = FosterHandler(config, create_navigator(settings), deadline, clock=lambda: 1000)
+    with App.from_runtime(device) as app:
+        app.task('寄养', handler, retries=0).submit()
+        if expected is None:
+            with pytest.raises(TaskFailedError, match='寄养.*未能核对|寄养未确认'):
+                app.run(interval=0, raise_on_failure=True)
+            assert deadline.path.read_bytes() == before
+        else:
+            app.run(interval=0, raise_on_failure=True)
+            assert handler.result.status is Status.COMPLETED
+            assert handler.result.details['reconciled_previous'] is pending
+            assert deadline.read()['reason'] == expected
+            assert deadline.due() == (7240 if expected == 'already fostering' else 0)
+            assert device.current == 'home'
+    opens = ['expiring-panel', 'unstable-list']
+    assert [frame for frame, area in device.actions if area == FOSTER_ENTRY_AREA] == (
+        [starting_frame] if starting_frame in opens else [])
+    assert not {'ambiguous', 'home'} & {frame for frame, _ in device.actions}
+    assert handler.last_run.scanned_rows == 0
+
+
+@pytest.mark.parametrize(('case', 'wait', 'elapsed'), [
+    ('no-entry', 0, 1500),
+    ('no-entry', 5, 5000),
+    ('no-settlement', 0, 2000),
+    ('late-settlement', 0, 3000),
+    ('reconnect', 0, 3500),
+    ('settlement-only', 0, 1500),
+])
+def test_bounty_requires_entry_and_stable_return_before_reporting_settlement(case, wait, elapsed, fake_clock):
+    from maaplus import DONE, script
+    from yys.handlers.bounty import BountyRun, fight
+    from yys.navigation import Scene
+    from yys.steps import Outcome, now
+
+    config = replace(Settings().bounty, wait_timeout_ms=1500, start_wait_seconds=wait)
+    entered = case != 'no-entry'
+    settles = case in ('late-settlement', 'reconnect', 'settlement-only')
+    first = 'reward' if case == 'settlement-only' else 'battle' if entered else None
+    late = case in ('late-settlement', 'reconnect')
+    frames = [
+        Frame('challenge', evidence(('悬赏封印', '式神碎片挑战')), first),
+        Frame('battle', evidence(('准备', '检测在战斗场景')), after_captures=(2, 'early-return' if late else 'returned')),
+        Frame('early-return', after_captures=(2 if case == 'reconnect' else 1, 'reward')),
         Frame('reward', evidence(('结算', 'settlements/通用达摩奖励')), 'returned'),
         Frame('returned'),
     ]
     device = FakeDevice(frames, 'challenge', fake_clock)
     checks = []
+    run = BountyRun()
 
     def detect(tick):
         checks.append((tick.image['frame'], tick.image['capture']))
-        return Scene.EXPLORE if tick.image['frame'] == 'returned' else None
+        return Scene.EXPLORE if tick.image['frame'] in ('early-return', 'returned') else None
 
     @script
     def battle(s):
-        assert (yield from fight(s, 'fragment', config, SimpleNamespace(detect=detect))) is Outcome.SUCCESS
-        yield DONE
+        started = now(s.tick)
+        outcome = yield from fight(s, 'fragment', config, SimpleNamespace(detect=detect), run)
+        assert outcome is (Outcome.SUCCESS if settles else Outcome.NONE)
+        assert now(s.tick) - started == pytest.approx(elapsed)
+        assert s.state['battle_phase'] == ('SETTLEMENT' if settles else 'BATTLE' if entered else 'STARTING')
+        return DONE
 
     with App.from_runtime(device) as app:
-        app.task('bounty', battle).submit()
-        if settles:
-            app.run(interval=0, raise_on_failure=True)
-        else:
-            with pytest.raises(TaskFailedError, match='Bounty returned without settlement'):
-                app.run(interval=0, raise_on_failure=True)
+        if case == 'reconnect':
+            def resumed(tick):
+                if tick.image['frame'] == 'early-return' and device.scene_captures == 2:
+                    tick.state['network_resumed_from'] = now(tick) - 500
+            app.guard('恢复后的首帧', resumed)
+        app.task('bounty', battle, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
 
-    assert len(checks) == 1
-    assert checks[0][0] == 'returned'
-    assert checks[0][1] > 4
+    assert run.attacks == int(entered)
+    assert run.confirmed_challenge == ({'route': 'fragment'} if entered else None)
+    expected_return = ['returned', 'returned'] if entered else []
+    assert [name for name, _ in checks] == ['early-return'] * (2 if case == 'reconnect' else int(late)) + expected_return
+    if case == 'no-entry':
+        assert run.reason == f'点击悬赏挑战后 {elapsed / 1000:g} 秒内未确认入战'
+    elif not settles:
+        assert run.reason == '已确认悬赏入战，返回「探索主界面」后未见结算'
+    else:
+        assert not run.reason
     assert [name for name, _ in device.actions] == (['challenge', 'reward'] if settles else ['challenge'])
 
 
-@pytest.mark.parametrize(('opening', 'claim_capture'), [('steady', 2), ('moving', 3), ('late', 4)])
+@pytest.mark.parametrize(('opening', 'claim_capture'), [
+    ('steady', 2), ('moving', 3), ('short-loading', 3), ('briefly-hidden', 4), ('late', 4),
+])
 def test_bounty_claim_checks_stable_button_before_the_settle_deadline(opening, claim_capture, fake_clock):
     from yys.handlers.bounty import BountyHandler
 
@@ -669,8 +1030,13 @@ def test_bounty_claim_checks_stable_button_before_the_settle_deadline(opening, c
     if opening == 'moving':
         frames.append(Frame('opening', {**panel, claim: (457, 399, 80, 32)}, after_captures=(1, 'claim')))
         initial = 'opening'
-    elif opening == 'late':
-        frames.append(Frame('opening', panel, after_captures=(3, 'claim')))
+    elif opening in ('short-loading', 'late'):
+        captures = 1 if opening == 'short-loading' else 3
+        frames.append(Frame('opening', panel, after_captures=(captures, 'claim')))
+        initial = 'opening'
+    elif opening == 'briefly-hidden':
+        frames.append(Frame('opening', {**panel, claim: target}, after_captures=(1, 'gap')))
+        frames.append(Frame('gap', panel, after_captures=(1, 'claim')))
         initial = 'opening'
 
     class ClaimReplay(FakeDevice):
@@ -689,10 +1055,40 @@ def test_bounty_claim_checks_stable_button_before_the_settle_deadline(opening, c
     assert [name for name, _ in device.actions] == ['claim', 'receipt', 'first', 'second']
     _, receipt_capture, swiped, closed = sorted(device.acted)
     assert closed - swiped == 4  # One 1.5-second settle window after the horizontal swipe.
-    # Two empty viewports, each checked at opening and after settling.
-    assert sum(capture > receipt_capture and locator_id == claim for capture, locator_id in device.matches) == 4
+    # Two empty viewports, each checked throughout the bounded settle window.
+    assert sum(capture > receipt_capture and locator_id == claim for capture, locator_id in device.matches) == 8
     progress = id(locator('bounty_list', '悬赏_自己进度已满'))
     assert all(locator_id != progress for _, locator_id in device.matches)
+
+
+@pytest.mark.parametrize('has_reward', [False, True])
+def test_bounty_claim_only_finds_right_side_rewards_without_opening_targets(fake_clock, monkeypatch, has_reward):
+    from yys.handlers.bounty import BountyHandler
+    from yys.progress import task_counts
+
+    settings = Settings()
+    panel = evidence(('bounty_list', '悬赏封印界面'))
+    claim = {id(locator('bounty_list', '悬赏领取')): (906, 400, 84, 32)}
+    frames = [
+        Frame('first', panel, 'claim' if has_reward else 'last'),
+        Frame('claim', panel | claim, 'receipt'),
+        Frame('receipt', evidence(('reward_dialog', '悬赏封印_获得奖励')), 'last'),
+        Frame('last', panel, 'home'),
+        Frame('home', evidence(('庭院灯笼', '加成'))),
+    ]
+    device = FakeDevice(frames, 'first', fake_clock)
+    monkeypatch.setattr('yys.handlers.bounty.cards', lambda _tick: pytest.fail('opened combat candidate scan'))
+    monkeypatch.setattr('yys.handlers.bounty.unfinished_viewport', lambda _tick: (((0, 6),),) * 4)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = BountyHandler(replace(settings.bounty, mode='claim_only', route='secret'), app.navigator)
+        app.task('悬赏封印', handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert handler.result.status is (Status.COMPLETED if has_reward else Status.SKIPPED)
+    assert handler.result.details == {'attacks': 0, 'victories': 0, 'claimed': int(has_reward)}
+    assert task_counts(handler) == (int(has_reward), None)
+    assert device.current == 'home'
+    assert sorted(device.acted)[0] == 2
+    assert [name for name, _ in device.actions] == (['first', 'claim', 'receipt', 'last'] if has_reward else ['first', 'last'])
 
 
 @pytest.mark.parametrize('response', ['steady', 'moving', 'blocked'])
@@ -702,7 +1098,7 @@ def test_bounty_uses_fresh_location_evidence_after_swiping(fake_clock, response)
 
     title = evidence(('bounty_locations', '发现地点'))
     forward = id(locator('bounty_locations', '前往'))
-    fragment = id(locator('bounty_locations', '式神碎片'))
+    fragment = id(locator('bounty_locations', '式神碎片地点'))
     target = (1050, 400, 94, 35)
     settled = {**title, forward: target, fragment: (650, 405, 70, 26)}
     device = FakeDevice([
@@ -737,13 +1133,149 @@ def test_bounty_uses_fresh_location_evidence_after_swiping(fake_clock, response)
         assert sorted(device.acted) == [1, 3 if response == 'steady' else 4]
 
 
+@pytest.mark.parametrize(('route', 'available', 'selected'), [
+    ('auto', 'both', 'fragment'), ('fragment', 'both', 'fragment'),
+    ('secret', 'both', 'secret'), ('secret', 'fragment', None), ('fragment', 'secret', None),
+])
+def test_bounty_selects_only_allowed_location_before_entering_challenge(fake_clock, monkeypatch, route, available, selected):
+    from maaplus import DONE, script
+    from yys.handlers.bounty import BountyCard, BountyHandler, BountyRun
+    from yys.navigation import Scene
+
+    buttons = {'fragment': (1054, 356, 96, 43), 'secret': (1054, 506, 96, 43)}
+    tags = {'fragment': ('式神碎片地点', (636, 359, 116, 35)), 'secret': ('秘闻地点', (636, 510, 73, 35))}
+    hits = evidence(('bounty_locations', '悬赏目标'))
+    hits[id(locator('bounty_locations', '前往'))] = {'results': [{'box': box} for box in buttons.values()]}
+    for kind, (marker, rect) in tags.items():
+        if available in (kind, 'both'):
+            hits[id(locator('bounty_locations', marker))] = rect
+    transit = evidence(('加成管理', '探索主界面加成'))
+    challenge = evidence(('悬赏封印', '式神碎片挑战'))
+    if selected == 'secret':
+        challenge = evidence(('秘闻副本', '秘闻挑战'))
+    device = FakeDevice([Frame('location', hits, 'transit' if selected else 'location'),
+                         Frame('transit', transit, after_captures=(2, 'challenge')),
+                         Frame('challenge', challenge)], 'location', fake_clock)
+    settings = Settings()
+    handler = BountyHandler(replace(settings.bounty, route=route, max_scrolls=1), create_navigator(settings))
+
+    if not selected:
+        def no_jump(_session, _navigator, target, *args):
+            assert target is Scene.BOUNTY
+            yield from ()
+        monkeypatch.setattr('yys.handlers.bounty.navigate', no_jump)
+
+    @script
+    def run(s):
+        state = BountyRun(card=BountyCard(244, (219, 235, 50, 60)))
+        next_phase = yield from handler.select_location(s, state)
+        assert next_phase == (handler.battle if selected else handler.start)
+        assert state.kind == (selected or '')
+        assert state.skipped == (set() if selected else {(0, 244)})
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('悬赏目标地点', run, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert device.actions == [('location', buttons[selected] if selected else ((730, 505), (730, 250)))]
+    other_tag = '式神碎片地点' if route == 'secret' else '秘闻地点'
+    assert id(locator('bounty_locations', other_tag)) not in {marker_id for _, marker_id in device.matches}
+
+
+@pytest.mark.parametrize(('swipe_results', 'entered', 'expected_scrolls'), [
+    (('lower',), False, 3),
+    (('first', 'available'), True, 2),
+    (('lower', 'lower', 'failed'), False, 5),
+])
+def test_bounty_requires_confirmed_scroll_before_stopping_at_repeated_location(
+        fake_clock, monkeypatch, swipe_results, entered, expected_scrolls):
+    from maaplus import DONE, script
+    import numpy as np
+    from yys.handlers.bounty import BountyCard, BountyHandler, BountyRun
+
+    title = evidence(('bounty_locations', '悬赏目标'))
+    target = (1066, 365, 77, 28)
+    available = {**title, id(locator('bounty_locations', '前往')): target,
+                 id(locator('bounty_locations', '式神碎片地点')): (635, 359, 116, 35)}
+    results = iter(swipe_results)
+
+    class LocationReplay(FakeDevice):
+        def swipe(self, points, duration):
+            super().swipe(points, duration)
+            response = next(results, self.current)
+            if response == 'failed':
+                return False
+            self.current = response
+            return True
+
+    device = LocationReplay([Frame('first', title), Frame('lower', title),
+                             Frame('available', available, 'challenge'),
+                             Frame('challenge', evidence(('悬赏封印', '式神碎片挑战')))], 'first', fake_clock)
+    monkeypatch.setattr('yys.handlers.bounty.location_rows', lambda tick: np.array(
+        [[200 if tick.image['frame'] == 'first' else 175]], dtype=np.int16))
+    monkeypatch.setattr('yys.handlers.bounty.navigate', lambda *_args: iter(()))
+    settings = Settings()
+    handler = BountyHandler(replace(settings.bounty, route='fragment'), create_navigator(settings))
+
+    @script
+    def check(s):
+        run = BountyRun(card=BountyCard(244, (219, 235, 50, 60)))
+        assert (yield from handler.select_location(s, run)) == (handler.battle if entered else handler.start)
+        assert run.skipped == (set() if entered else {(0, 244)})
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('悬赏地点翻页', check, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+    swipes = device.actions[:-1] if entered else device.actions
+    assert len(swipes) == expected_scrolls
+    assert swipes[0] == ('first', ((730, 505), (730, 250)))
+    first_retry = 1 if entered else 2
+    assert swipes[first_retry][1] == ((880, 513), (880, 270))
+    if entered:
+        assert device.actions[-1] == ('available', target)
+
+
+@pytest.mark.parametrize('reappears', [True, False])
+def test_bounty_location_scan_waits_for_the_dialog_to_reappear_before_input(fake_clock, reappears):
+    from maaplus import DONE, TaskFailedError, script
+    from yys.handlers.bounty import BountyHandler, BountyRun
+
+    title = evidence(('bounty_locations', '悬赏目标'))
+    target = (1066, 365, 77, 28)
+    available = {**title, id(locator('bounty_locations', '前往')): target,
+                 id(locator('bounty_locations', '式神碎片地点')): (635, 359, 116, 35)}
+    device = FakeDevice([Frame('first', title, 'missing'),
+                         Frame('missing', after_captures=(4, 'available') if reappears else None),
+                         Frame('available', available, 'challenge'),
+                         Frame('challenge', evidence(('悬赏封印', '式神碎片挑战')))], 'first', fake_clock)
+    settings = Settings()
+    handler = BountyHandler(replace(settings.bounty, wait_timeout_ms=4000), create_navigator(settings))
+
+    @script
+    def check(s):
+        run = BountyRun()
+        assert (yield from handler.select_location(s, run)) == handler.battle
+        assert run.kind == 'fragment'
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('悬赏地点重新确认', check, retries=0).submit()
+        if reappears:
+            app.run(interval=0, raise_on_failure=True)
+        else:
+            with pytest.raises(TaskFailedError, match='滑动后未重新确认悬赏地点列表'):
+                app.run(interval=0, raise_on_failure=True)
+    assert device.actions == [('first', ((730, 505), (730, 250)))] + ([('available', target)] if reappears else [])
+
+
 def test_bounty_one_battle_duplicate_rewards_count_once(fake_clock, monkeypatch):
     from yys.handlers.bounty import BountyCard
     from yys.handlers.bounty import BountyHandler
     settings = Settings()
     config = replace(settings.bounty, times=1)
     monkeypatch.setattr('yys.handlers.bounty.cards', lambda tick: [BountyCard(300, (200, 200, 80, 120))])
-    monkeypatch.setattr('yys.handlers.bounty.destination', lambda tick: ('fragment', (10, 20, 30, 40)))
+    monkeypatch.setattr('yys.handlers.bounty.destination', lambda tick, route: ('fragment', (10, 20, 30, 40)))
     frames = [Frame('panel', evidence(('悬赏封印', '悬赏封印界面')), 'location'),
               Frame('location', evidence(('悬赏封印', '发现地点'), ('悬赏封印', '前往')), 'challenge'),
               Frame('challenge', evidence(('悬赏封印', '式神碎片挑战')), 'battle'),
@@ -763,3 +1295,50 @@ def test_bounty_one_battle_duplicate_rewards_count_once(fake_clock, monkeypatch)
         assert handler.last_run.attacks == handler.last_run.completed == 1
         assert handler.result.details['victories'] == 1
     assert device.current == 'home'
+
+
+def test_owned_bounty_waits_through_map_hop_and_claims_after_final_attack(fake_clock):
+    from yys.handlers.bounty import BountyHandler
+
+    settings = Settings()
+    config = replace(settings.bounty, mode='fight_owned', times=1)
+    board = evidence(('bounty_list', '悬赏封印界面'))
+    ratio = id(locator('bounty_list', '委托进度'))
+    destination = (1066, 363, 77, 28)
+    location = evidence(('bounty_locations', '悬赏目标')) | {
+        id(locator('bounty_locations', '前往')): destination,
+        id(locator('bounty_locations', '式神碎片地点')): (665, 365, 52, 23),
+    }
+    explore = evidence(('加成管理', '探索主界面加成'), ('进入突破界面', '返回庭院'))
+    challenge = evidence(('悬赏封印', '式神碎片挑战'))
+    courtyard = evidence(('庭院灯笼', '加成'), ('courtyard', '悬赏封印入口'))
+    more = board | {ratio: {'box': (486, 475, 49, 22), 'text': '6/12'}}
+    device = FakeDevice([
+        Frame('board', board | {ratio: {'box': (217, 475, 49, 22), 'text': '6/12'}}, 'location'),
+        Frame('location', location, 'transit'),
+        Frame('transit', explore, after_captures=(3, 'challenge')),
+        Frame('challenge', challenge, 'battle'),
+        Frame('battle', evidence(('准备', '检测在战斗场景')), after_captures=(2, 'reward')),
+        Frame('reward', evidence(('结算', 'settlements/通用达摩奖励')), 'fragment_return'),
+        Frame('fragment_return', challenge | evidence(('进入突破界面', '返回庭院')), 'explore'),
+        Frame('explore', explore, 'courtyard'),
+        Frame('courtyard', courtyard, 'claim'),
+        Frame('claim', board | evidence(('bounty_list', '悬赏领取')), 'receipt'),
+        Frame('receipt', evidence(('reward_dialog', '悬赏封印_获得奖励')), 'more'),
+        Frame('more', more, 'last_view'),
+        Frame('last_view', more, 'home'),
+        Frame('home', courtyard),
+    ], 'board', fake_clock)
+
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = BountyHandler(config, app.navigator)
+        app.task('悬赏封印', handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert handler.result.status is Status.COMPLETED
+    assert handler.result.details == {'attacks': 1, 'victories': 1, 'claimed': 1}
+    assert device.current == 'home'
+    assert device.actions[:2] == [('board', (219, 235, 50, 60)), ('location', destination)]
+    assert [name for name, _ in device.actions[2:]] == [
+        'challenge', 'reward', 'fragment_return', 'explore', 'courtyard', 'claim', 'receipt', 'more', 'last_view',
+    ]

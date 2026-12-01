@@ -78,10 +78,23 @@ FIXTURES += ('tests/fixtures/live/shop_gift/expected.json',)
 
 
 class GiftShelfUI(UI):
-    首格每日礼包 = JTemplateMatch(template=['一键每日/商店/日常首格礼包标题.png'],
-                             roi=(160, 126, 172, 56), threshold=[0.93])
+    首格每日礼包 = JTemplateMatch(
+        template=['一键每日/商店/日常首格礼包标题.png', 'live/shop_free_gift_title.png'],
+        roi=(160, 126, 172, 56), threshold=[0.93, 0.93],
+    )
+    首格免费领取 = JTemplateMatch(template=['一键每日/商店/登录礼包.png'],
+                             roi=(164, 290, 160, 47), threshold=[0.85])
     首格魂玉标价 = JTemplateMatch(template=['一键每日/商店/魂玉标价.png'],
                              roi=(164, 293, 160, 42), threshold=[0.94])
+    每日礼包弹窗边框 = JCustomRecognition(
+        roi=(221, 166, 2, 2), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={
+            'first': '#cd8457', 'tolerance': 16,
+            'points': [[834, 0, '#cd8355'], [4, 12, '#e2ad76'], [834, 12, '#dda26e']],
+        },
+    )
+    免费一列已领取 = JTemplateMatch(template=['live/shop_free_gift_claimed_stamp.png'],
+                                roi=(261, 309, 160, 106), threshold=[0.90])
 
 
 LOCATORS.update(GiftShelfUI.locators())

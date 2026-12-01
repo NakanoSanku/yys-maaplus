@@ -10,6 +10,7 @@ SCREEN_NAME = '寄养式神选择页'
 SCENARIO = 'foster'
 SCENARIO_NAME = '结界寄养'
 FIXTURES = ()
+FOSTER_ENTRY_AREA = (1151, 58, 64, 57)
 
 
 class FosterPlacementUI(UI):

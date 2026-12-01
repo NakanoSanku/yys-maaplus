@@ -235,6 +235,115 @@ def test_preset_search_reads_rows_early_only_after_the_list_moves_and_settles(sa
     assert [name for name, _ in device.actions] == ['picker']
 
 
+@pytest.mark.parametrize(('same_badge', 'same_rows'), [(True, True), (False, True), (True, False)])
+def test_named_preset_skips_the_upward_scan_only_at_a_stable_top(same_badge, same_rows, monkeypatch, fake_clock):
+    import numpy as np
+    from yys import steps
+
+    panel = evidence(('preset', '预设滑块'))
+    target = (592, 293, 96, 24)
+    key = '预设队名'
+    visible = {**panel, id(locator('preset', key)): {'box': target, 'text': '【目标预设】'}}
+    frames = [Frame('first', panel, after_captures=(1, 'second')),
+              Frame('second', panel, 'found'), Frame('found', visible)]
+    first = np.zeros((720, 1280, 3), dtype=np.uint8)
+    second = first if same_rows else np.full_like(first, 48)
+
+    class CapturedDevice(FakeDevice):
+        def screenshot(self):
+            self.observed = super().screenshot()
+            return first if self.current == 'first' else second
+
+        def match(self, marker, image, **kwargs):
+            return super().match(marker, self.observed, **kwargs)
+
+    device = CapturedDevice(frames, 'first', fake_clock)
+    monkeypatch.setattr(steps, 'numbered_teams_at_top', lambda _tick, _anchor: device.current == 'first' or same_badge)
+
+    @script
+    def run(s):
+        assert (yield from steps.find_preset_label(s, key, '目标预设', scrolls=10, verify_team_top=True)) == target
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('命名预设搜索', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    [(scene, (start, end))] = device.actions
+    assert scene == 'second'
+    assert (start[1] > end[1]) == (same_badge and same_rows)
+
+
+@pytest.mark.parametrize(('miss_first_swipe', 'swipe_directions'), [
+    (False, [True]),
+    (True, [True, False, False, False, False, True]),
+])
+def test_ready_group_order_guides_one_swipe_and_keeps_the_fallback(fake_clock, miss_first_swipe, swipe_directions):
+    from maaplus import MatchResult
+    from yys.steps import select_preset_group
+
+    panel = evidence(('preset', '备战预设滑块'))
+    group_key = locator('preset', '备战预设组名')
+    target = (56, 329, 92, 31)
+    selected = panel | {id(locator('preset', '备战选中小组边框')): (36, 323, 25, 25)}
+
+    class ReadyGroups(FakeDevice):
+        def match(self, marker, image, **kwargs):
+            if marker is not group_key:
+                return super().match(marker, image, **kwargs)
+            assert image['capture'] not in self.acted
+            rows = [('【活动】', (54, 246, 90, 30)), ('【斗技】', (54, 310, 90, 30))]
+            if self.current != 'top':
+                rows = [('【六道】', (54, 263, 90, 30)), ('【秘闻】', target)]
+            return MatchResult(SimpleNamespace(hit=True, box=rows[0][1], best_result=None,
+                               filtered_results=[SimpleNamespace(text=text, box=box) for text, box in rows]))
+
+        def swipe(self, points, *args, **kwargs):
+            ok = super().swipe(points, *args, **kwargs)
+            if points[0][1] > points[-1][1] and (not miss_first_swipe or len(self.actions) > 1):
+                self.current = 'visible'
+            return ok
+
+    device = ReadyGroups([Frame('top', panel), Frame('visible', panel, 'selected'), Frame('selected', selected)],
+                         'top', fake_clock)
+
+    @script
+    def run(s):
+        yield from select_preset_group(s, '秘闻', prefix='备战', panel_key='备战预设滑块',
+                                      group_order=('活动', '斗技', '六道', '秘闻'))
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('备战选组', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert [start[1] > end[1] for _, (start, end) in device.actions[:-1]] == swipe_directions
+    assert device.actions[-1] == ('visible', target)
+    assert device.current == 'selected'
+
+
+def test_group_click_cannot_be_confirmed_by_a_different_row_moving_under_the_highlight(fake_clock):
+    from yys.steps import select_preset_group
+
+    panel = evidence(('preset', '备战预设滑块'))
+    key = id(locator('preset', '备战预设组名'))
+    target = (56, 329, 92, 31)
+    before = panel | {key: {'box': target, 'text': '【秘闻】'}}
+    after = panel | {key: {'box': target, 'text': '【英杰】'},
+                     id(locator('preset', '备战选中小组边框')): (36, 323, 25, 25)}
+    device = FakeDevice([Frame('first', before, 'shifted'), Frame('shifted', after)], 'first', fake_clock)
+
+    @script
+    def run(s):
+        yield from select_preset_group(s, '秘闻', prefix='备战', panel_key='备战预设滑块')
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('备战选组', run).submit()
+        with pytest.raises(TaskFailedError, match='没有确认已切换到预设组'):
+            app.run(interval=0, raise_on_failure=True)
+    assert device.actions == [('first', target)]
+
+
 @pytest.mark.parametrize(('names', 'target', 'index'), [
     (('【探查】', '【镇墓兽】因幡锁3瑰锁1'), '镇墓兽', 1),
     (('【镇墓兽】一队', '【镇墓兽】'), '镇墓兽', 1),
@@ -246,6 +355,18 @@ def test_named_presets_allow_unique_annotations_and_preserve_composite_names(nam
     boxes = tuple((10, 50 * i, 90, 25) for i in range(len(names)))
     tick = SimpleNamespace(match=lambda _: SimpleNamespace(texts=names, boxes=boxes))
     assert preset_label(tick, '结契预设队名', target) == (boxes[index] if index is not None else None)
+
+
+def test_numbered_secret_preset_disambiguates_same_named_rows_with_the_ready_badge():
+    team = locator('preset', '备战预设队名')
+    named_rows = ((270, 362, 103, 29), (269, 481, 106, 25))
+    labels = SimpleNamespace(texts=('山兔待测试', '山兔待测试'), boxes=named_rows)
+    badge = SimpleNamespace(boxes=((231, 487, 14, 18),))
+    tick = SimpleNamespace(match=lambda marker: labels if marker is team else badge)
+    assert preset_label(tick, '备战预设队名', '山兔待测试') is None
+    assert preset_label(tick, '备战预设队名', '山兔待测试', row_marker='备战第3队编号') == named_rows[1]
+    labels.texts = ('山兔待测试', '【山兔待测试】另一队')
+    assert preset_label(tick, '备战预设队名', '山兔待测试', row_marker='备战第3队编号') is None
 
 
 def test_hero_skill_logs_a_confirmed_upgrade_once_across_repeated_frames(fake_clock):
@@ -357,9 +478,42 @@ def test_hero_skill_uses_the_first_confirmed_choice_after_loading(fake_clock):
     assert [frame for frame, _ in device.actions] == ['choice', 'selected']
 
 
-@pytest.mark.parametrize('deployed', [True, False])
-def test_secret_preparation_verifies_the_deployed_row_before_releasing_the_drum(fake_clock, deployed):
-    from yys.handlers.secret import deploy_ready_preset
+@pytest.mark.parametrize(('after_tap', 'confirmation_gap'), [('selected', 1), ('legacy', 2), ('applying', None)])
+def test_hero_skill_observes_legacy_selection_before_the_settle_deadline(fake_clock, after_tap, confirmation_gap):
+    from yys.handlers.hero_skill import select_reward
+
+    confirm = evidence(('英杰技能本', '技能确定'))
+    selected = confirm | evidence(('hero_skill_upgrade', '首张奖励已选'))
+    applying = confirm | evidence(('hero_skill_upgrade', '首张奖励提交中'))
+    area = (88, 426, 190, 150)
+    device = FakeDevice([
+        Frame('opening', confirm, after_tap), Frame('selected', selected, 'finished'),
+        Frame('legacy', confirm, 'finished'), Frame('applying', applying, after_captures=(1, 'uncovered')),
+        Frame('uncovered', selected, after_captures=(3, 'finished')), Frame('finished'),
+    ], 'opening', fake_clock)
+
+    @script
+    def run(session):
+        yield from select_reward(session, '英杰技能本', area, 4000)
+
+    with App.from_runtime(device) as app:
+        app.task('英杰技能本', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert device.current == 'finished'
+    assert device.actions[0] == ('opening', area)
+    if confirmation_gap is None:
+        assert len(device.actions) == 1
+    else:
+        assert device.actions[1:] == [(after_tap, (10, 20, 30, 40))]
+        first, second = sorted(device.acted)
+        assert second - first == confirmation_gap
+
+
+@pytest.mark.parametrize('case', ['already-deployed', 'newly-deployed', 'wrong-row'])
+@pytest.mark.parametrize('numbered', [False, True])
+def test_secret_preparation_verifies_the_deployed_row_before_releasing_the_drum(fake_clock, case, numbered):
+    from yys.handlers.secret import RosterPreset, deploy_ready_preset
 
     lamp = evidence(('preset', '备战预设灯笼'))
     picker = evidence(('preset', '备战预设滑块'), ('preset', '备战预设出战'))
@@ -368,29 +522,87 @@ def test_secret_preparation_verifies_the_deployed_row_before_releasing_the_drum(
         id(locator('preset', '备战预设队名')): {'box': (269, 481, 202, 25), 'text': '【山兔】[待测试]'},
         id(locator('preset', '备战选中小组边框')): (36, 326, 25, 25),
         id(locator('preset', '备战选中队伍边框')): (181, 470, 18, 29),
-        id(locator('preset', '备战预设已出战')): (610, 234, 40, 37),
+        id(locator('preset', '备战预设已出战')): (610, 475 if case == 'already-deployed' else 234, 40, 37),
+        id(locator('preset', '备战第3队编号')): (231, 487, 14, 18),
     })
     confirmation = dict(picker)
-    if deployed:
+    if case == 'newly-deployed':
         confirmation[id(locator('preset', '备战预设已出战'))] = (610, 475, 40, 37)
-    frames = [Frame('prep', lamp, 'picker'), Frame('picker', picker, 'back'),
+    frames = [Frame('prep', lamp, 'picker'), Frame('picker', picker, 'ready' if case == 'already-deployed' else 'back'),
               Frame('back', lamp, 'verify'), Frame('verify', confirmation, 'ready'), Frame('ready', lamp)]
     device = FakeDevice(frames, 'prep', fake_clock)
 
     @script
     def run(s):
-        yield from deploy_ready_preset(s, '秘闻/山兔待测试')
+        value = RosterPreset('8-3' if numbered else '秘闻/山兔待测试', '秘闻', '山兔待测试', 3 if numbered else None)
+        yield from deploy_ready_preset(s, value)
         return DONE
 
     with App.from_runtime(device) as app:
         app.task('备战出战', run).submit()
-        if deployed:
-            app.run(interval=0, raise_on_failure=True)
-        else:
+        if case == 'wrong-row':
             with pytest.raises(TaskFailedError, match='未确认秘闻备战'):
                 app.run(interval=0, raise_on_failure=True)
+        else:
+            app.run(interval=0, raise_on_failure=True)
     clicks = [name for name, _ in device.actions]
-    assert clicks == ['prep', 'picker', 'back'] + (['verify'] if deployed else [])
+    assert clicks == {
+        'already-deployed': ['prep', 'picker'],
+        'newly-deployed': ['prep', 'picker', 'back', 'verify'],
+        'wrong-row': ['prep', 'picker', 'back'],
+    }[case]
+
+
+def test_numbered_secret_preparation_exposes_a_clipped_fourth_row_before_checking_deployment(fake_clock):
+    from yys.handlers.secret import RosterPreset, deploy_ready_preset
+
+    lamp = evidence(('preset', '备战预设灯笼'))
+    group = evidence(('preset', '备战预设滑块')) | {
+        id(locator('preset', '备战预设组名')): {'box': (55, 329, 88, 36), 'text': '【秘闻】'},
+        id(locator('preset', '备战选中小组边框')): (36, 326, 25, 25),
+    }
+
+    def picker(y):
+        return group | {
+            id(locator('preset', '备战预设队名')): {'box': (269, y, 202, 25), 'text': '【青行灯】[待测试]'},
+            id(locator('preset', '备战第4队编号')): (231, y + 7, 14, 18),
+            id(locator('preset', '备战选中队伍边框')): (181, y - 11, 18, 29),
+        }
+
+    visible = picker(505) | {id(locator('preset', '备战预设已出战')): (610, 499, 40, 37)}
+    device = FakeDevice([Frame('prep', lamp, 'clipped'), Frame('clipped', picker(601), 'visible'),
+                         Frame('visible', visible, 'ready'), Frame('ready', lamp)], 'prep', fake_clock)
+
+    @script
+    def run(s):
+        yield from deploy_ready_preset(s, RosterPreset('8-4', '秘闻', '青行灯待测试', 4))
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('备战核对第四队', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert [frame for frame, _ in device.actions] == ['prep', 'clipped', 'visible']
+    start, end = device.actions[1][1]
+    assert start[1] > end[1]
+
+
+def test_secret_numbered_preset_rejects_an_aligned_group_list_when_every_swipe_is_ignored(fake_clock, monkeypatch):
+    from yys.handlers import secret
+
+    rows = {str(index): (1120, 100 + index * 70, 99, 38) for index in range(8)}
+    monkeypatch.setattr(secret, 'roster_labels', lambda *_: rows)
+    device = FakeDevice([Frame('scrolled')], 'scrolled', fake_clock)
+
+    @script
+    def run(s):
+        yield from secret.numbered_roster_group(s, 8)
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('式神录分组回顶', run).submit()
+        with pytest.raises(TaskFailedError, match='未确认预设分组已回到顶部'):
+            app.run(interval=0, raise_on_failure=True)
+    assert device.actions and all(len(points) == 2 for _, points in device.actions)
 
 
 @pytest.mark.parametrize(('acknowledged', 'ocr_team', 'configured'), [
@@ -428,6 +640,44 @@ def test_named_preset_needs_positive_soul_confirmation_before_deploy(fake_clock,
     assert device.actions[0] == ('panel', (872, 293, 29, 29))
 
 
+@pytest.mark.parametrize('requested_team_selected', [False, True])
+def test_named_preset_checks_the_team_name_again_after_the_list_moves(fake_clock, requested_team_selected):
+    from yys.steps import choose_named_preset
+
+    team_name = id(locator('preset', '预设队名'))
+    selected = id(locator('preset', '选中队伍边框'))
+    shortcut = id(locator('preset', '御魂快捷更换'))
+    panel = evidence(('preset', '预设滑块')) | {
+        id(locator('preset', '预设组名')): {'box': (430, 168, 69, 30), 'text': '【日常】'},
+        id(locator('preset', '选中小组边框')): (411, 163, 22, 22),
+    }
+    before = panel | {team_name: {'text': '【觉醒】5s', 'box': (590, 291, 99, 29)},
+                      selected: (534, 182, 17, 26), shortcut: (872, 293, 29, 29)}
+    moved_soul = (872, 192, 29, 29)
+    after = panel | {
+        team_name: {'results': [{'text': '【觉醒】5s', 'box': (590, 190, 99, 29)},
+                                {'text': '【其他】', 'box': (590, 291, 72, 29)}]},
+        selected: (534, 182 if requested_team_selected else 283, 17, 26),
+        shortcut: {'results': [{'box': moved_soul}, {'box': (872, 293, 29, 29)}]},
+    }
+    device = FakeDevice([Frame('picker', before, 'moved'), Frame('moved', after)], 'picker', fake_clock)
+
+    @script
+    def run(s):
+        assert (yield from choose_named_preset(s, '日常/觉醒5s')) == moved_soul
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('预设', run).submit()
+        if requested_team_selected:
+            app.run(interval=0, raise_on_failure=True)
+        else:
+            with pytest.raises(TaskFailedError, match='没有确认已选中预设队伍'):
+                app.run(interval=0, raise_on_failure=True)
+
+    assert device.actions == [('picker', (784, 291, 20, 29))]
+
+
 @pytest.mark.parametrize('case', ['already-selected', 'newly-selected', 'wrong-row-gear'])
 def test_numbered_preset_reuses_an_observed_selection_and_requires_its_shortcut(fake_clock, case):
     group = {id(locator('preset', '预设滑块')): (924, 182, 25, 26),
@@ -458,6 +708,90 @@ def test_numbered_preset_reuses_an_observed_selection_and_requires_its_shortcut(
             app.run(interval=0, raise_on_failure=True)
     expected = ['start', 'group'] + ([] if case == 'already-selected' else ['other-team'])
     assert [name for name, _ in device.actions] == expected
+
+
+@pytest.mark.parametrize('stays_at_top', [True, False])
+def test_numbered_preset_changes_team_without_resetting_a_confirmed_top(fake_clock, monkeypatch, stays_at_top):
+    from yys import steps
+
+    anchor = (924, 182, 25, 26)
+    team_area = offset(steps.TEAM_REGIONS[0], anchor)
+    group = {id(locator('preset', '预设滑块')): anchor,
+             id(locator('preset', '地鬼选中小组边框')): (411, 167, 25, 25)}
+    edge = id(locator('preset', '地鬼选中队伍边框'))
+    gear = id(locator('preset', '地鬼御魂快捷更换'))
+    shortcut = (880, 176, 29, 29)
+    unselected = {**group, edge: (534, 263, 17, 26), gear: shortcut}
+    selected = {**group, edge: (534, 168, 17, 26), gear: shortcut}
+    device = FakeDevice([Frame('start', unselected, 'top'),
+                         Frame('top', unselected, 'selected'),
+                         Frame('selected', selected)], 'start', fake_clock)
+    # The viewport loses its top marker after the tap in the transient case.
+    monkeypatch.setattr(steps, 'numbered_teams_at_top', lambda tick, _: tick.image['frame'] == 'top' or stays_at_top)
+
+    @script
+    def run(s):
+        assert (yield from choose_numbered_preset(s, '1-1', verify_prefix='地鬼')) == shortcut
+
+    with App.from_runtime(device) as app:
+        app.task('编号预设换队', run, retries=0).submit()
+        if stays_at_top:
+            app.run(interval=0, raise_on_failure=True)
+        else:
+            with pytest.raises(TaskFailedError, match='第 1 队与同排御魂按钮'):
+                app.run(interval=0, raise_on_failure=True)
+    assert device.actions == [('start', ((466, 230), (466, 680))), ('top', team_area)]
+
+
+@pytest.mark.parametrize('team', [1, 4])
+def test_standard_numbered_preset_reuses_a_confirmed_team_at_the_top(fake_clock, monkeypatch, team):
+    from yys import steps
+
+    row = offset(steps.TEAM_REGIONS[team - 1], (924, 182))
+    box = (873, row[1], 26, 21)
+    key = '第四队御魂按钮' if team == 4 else '御魂快捷更换'
+    # A short team list can draw the thumb at the bottom even when team one is visible.
+    slider = (925, 434 if team == 1 else 182, 25, 26)
+    panel = {id(locator('preset', '预设滑块')): slider,
+             id(locator('preset', '紧凑预设边框')): (923, 512, 34, 26),
+             id(locator('preset', '选中小组边框')): (415, 167, 25, 25),
+             id(locator('preset', '选中队伍边框')): (534, row[1] - 10, 17, 26),
+             id(locator('preset', key)): box}
+    device = FakeDevice([Frame('panel', panel)], 'panel', fake_clock)
+    monkeypatch.setattr(steps, 'numbered_teams_at_top', lambda _tick, anchor: anchor == (924, 182))
+
+    @script
+    def run(s):
+        assert (yield from choose_numbered_preset(s, f'1-{team}')) == box
+
+    with App.from_runtime(device) as app:
+        app.task('标准编号预设', run, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert device.actions == [('panel', ((466, 230), (466, 680)))]
+
+
+def test_standard_numbered_preset_refuses_a_row_when_the_team_scroll_did_not_reach_the_top(fake_clock, monkeypatch):
+    from yys import steps
+
+    panel = {id(locator('preset', '预设滑块')): (925, 434, 25, 26),
+             id(locator('preset', '紧凑预设边框')): (923, 512, 34, 26),
+             id(locator('preset', '选中小组边框')): (415, 167, 25, 25),
+             id(locator('preset', '选中队伍边框')): (534, 168, 17, 26),
+             id(locator('preset', '御魂快捷更换')): (872, 165, 29, 29)}
+    device = FakeDevice([Frame('scrolled', panel)], 'scrolled', fake_clock)
+    monkeypatch.setattr(steps, 'numbered_teams_at_top', lambda *_args: False)
+
+    @script
+    def run(s):
+        yield from choose_numbered_preset(s, '1-1')
+
+    with App.from_runtime(device) as app:
+        app.task('未到首队的预设列表', run, retries=0).submit()
+        with pytest.raises(TaskFailedError, match='未确认队伍列表首队'):
+            app.run(interval=0, raise_on_failure=True)
+
+    assert device.actions == [('scrolled', ((466, 230), (466, 680))), ('scrolled', ((735, 208), (735, 654)))]
 
 
 @pytest.mark.parametrize('enabled', [False, True])
@@ -617,15 +951,26 @@ def test_qiling_compass_left_to_game_settings_by_default(fake_clock):
     ('组队战斗','team','副本组队',('默认邀请','组队确认','不再提醒')),
     ('契灵','qiling','契灵',('不再提醒1',)),
 ])
-def test_auto_invite_global_guard_obeys_setting(name,key,group,markers):
+def test_default_invite_confirmation_requires_manual_input(name, key, group, markers):
     base = Settings()
-    config = replace(getattr(base,key), **({'role':'leader'} if key == 'team' else {'mode':'leader'}), auto_invite=False)
+    role = {'role': 'leader'} if key == 'team' else {'mode': 'leader'}
+    config = replace(getattr(base, key), **role, auto_invite=True)
     settings = replace(base, **{key: config})
     device = FakeDevice([Frame('prompt', evidence(*((group, marker) for marker in markers)))], 'prompt')
     tick = Tick(device, device.screenshot(), execution=ExecutionContext(task_name=name))
     assert team_dialog_guard(tick, settings) is GuardResult.ABORT
     assert not device.actions
-    settings = replace(settings, **{key: replace(config, auto_invite=True)})
-    tick = Tick(device, device.screenshot(), execution=ExecutionContext(task_name=name))
-    assert team_dialog_guard(tick, settings) is GuardResult.HANDLED
-    assert len(device.actions) == 1
+
+
+@pytest.mark.parametrize('mode', ['single', 'leader', 'member'])
+def test_qiling_only_leaves_the_prompt_visible_during_manual_member_wait(mode):
+    base = Settings()
+    settings = replace(base, qiling=replace(base.qiling, mode=mode, accept_invites=True))
+    prompt = evidence(('契灵', '契灵邀请'), ('契灵', '接受邀请1'))
+    device = FakeDevice([Frame('invitation', prompt)], 'invitation')
+    tick = Tick(device, device.screenshot(), execution=ExecutionContext(task_name='契灵'))
+    assert team_dialog_guard(tick, settings) is (GuardResult.IGNORE if mode == 'member' else GuardResult.ABORT)
+    assert tick.state['team_invitation_visible'] and not device.actions
+    tick.state['waiting_for_team_invite'] = False
+    assert team_dialog_guard(tick, settings) is GuardResult.ABORT
+    assert not device.actions

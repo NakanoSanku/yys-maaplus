@@ -32,7 +32,7 @@ _SCENE = re.compile(r"context <[\w.]+: '([^']+)'> exceeded navigation timeout (\
 _NAV_NAME = re.compile(r'Navigation to (\w+) timed out')
 _SUBTASK = re.compile(r"^Tasks failed: '([^']+)': (?:\w+: )?")
 _FRAMEWORK_DUPLICATES = ('task tick failed', 'task failed', 'failure report task=', 'invalid task result')
-_PROGRESS_UNITS = {'探索': '章', '个人突破': '胜', '寮突': '胜', '一键绘卷': '轮', '一键每日': '项',
+_PROGRESS_UNITS = {'探索': '章', '个人突破': '胜', '寮突': '胜', '探查': '胜',
                    '百鬼夜行': '局', '六道椒图': '轮极评分', '六道觉': '轮极评分', '契灵': '次捕获'}
 _TARGET_REACHED = {'requested victories reached', 'requested games reached', 'requested 极 clears reached',
                    'requested count reached', 'requested challenge count reached'}
@@ -42,6 +42,7 @@ _RESULT_TEXT = {'no claimable mail': '邮箱没有可领取的邮件', 'claimed'
                 'individual free row reward observed': '已确认单项免费奖励',
                 'no guild attempts': '寮突次数已用完', 'no guild selected': '未选择对手寮',
                 'placement confirmed': '已确认寄养成功', 'existing foster countdown read': '已读取寄养倒计时',
+                'no active foster observed': '已核对可寄养空位',
                 'no usable friend barriers': '没有可寄养的好友结界',
                 'three low ratings in a row': '连续三轮未获「极」评分'}
 
@@ -130,6 +131,11 @@ class StepNarrator:
     @property
     def current_task(self):
         return self._task
+
+    def preset_step(self, task):
+        with self._lock:
+            if state := self._running.get(task):
+                return state.preset_step or None
 
     def feed(self, event, fields):
         handler = getattr(self, '_on_' + event.replace('.', '_'), None)
@@ -399,14 +405,17 @@ class StepNarrator:
         state = self._running.get(task)
         completed = fields.get('completed', state.completed if state else None)
         target = fields.get('target', state.target if state else None)
-        message = {'done': '完成', 'failed': '失败', 'skipped': '跳过', 'cancelled': '已停止'}.get(status, status)
+        goal_met = status == 'done' and fields.get('goal_met') is True
+        previewed = status == 'done' and fields.get('previewed') is True
+        message = '预览完成' if previewed else {'done': '完成', 'failed': '失败', 'skipped': '跳过',
+                                            'cancelled': '已停止'}.get(status, status)
         counts = dict(state.counts) if state else {}
         counts.update({key: fields[key] for key in ('attacks', 'victories', 'settlements', 'give_ups') if key in fields})
-        empty_skip = status == 'skipped' and not completed and not any(counts.values())
-        if not empty_skip and completed is not None and (target is not None or counts or task in _PROGRESS_UNITS or completed > 1):
-            progress = f'{completed}/{target}' if target is not None else str(completed)
+        hide_progress = previewed or (status == 'skipped' and not completed and not any(counts.values()))
+        if not hide_progress and completed is not None and (target is not None or counts or task in _PROGRESS_UNITS or completed > 1):
+            progress = f'{completed}/{target}' if target is not None and not goal_met else str(completed)
             message += f' {progress} {_PROGRESS_UNITS.get(task, "次")}'
-        if not empty_skip and 'attacks' in counts:
+        if not hide_progress and 'attacks' in counts:
             if task == '百鬼夜行':
                 if counts['attacks'] != completed:
                     message += f"，确认开局 {counts['attacks']} 次"
@@ -427,10 +436,12 @@ class StepNarrator:
             message += self._context_text(context)
         if context.get('report_path'):
             message += ' · 报告 ' + context['report_path']
-        early_stop = status == 'done' and target and completed is not None and completed < target
+        early_stop = status == 'done' and not (goal_met or previewed) and target and completed is not None and completed < target
         level = 'ERROR' if status == 'failed' else 'WARNING' if early_stop else 'INFO'
         self._say(f'task.{status}', task, message, level=level,
-                  status=status, completed=completed, target=target, reason=reason, **counts, **context)
+                  status=status, completed=completed, target=target, reason=reason,
+                  **{key: True for key, value in (('goal_met', goal_met), ('previewed', previewed)) if value},
+                  **counts, **context)
         self._running.pop(task, None)
         if self._task == task:
             self._task = ''
@@ -463,9 +474,11 @@ class _TaskEvidence:
 class TaskTraceSession(TraceSession):
     """Persist key diagnostics and retain a bounded window of raw failure evidence."""
 
-    def __init__(self, root, *, emit, task_name='', verbose=False, run_id=None):
+    def __init__(self, root, *, emit, task_name='', verbose=False, run_id=None, emit_event=None):
         super().__init__(root, run_id=run_id)
         self._emit = emit
+        self._emit_event = emit_event
+        self._default_task = task_name
         self._verbose = verbose
         self._evidence = {}
         self.reporting_task = None
@@ -476,6 +489,9 @@ class TaskTraceSession(TraceSession):
     @property
     def verbose(self):
         return self._verbose
+
+    def preset_step(self, task):
+        return self._narrator.preset_step(task)
 
     def _record(self, *, event, task, level, message, fields):
         if event == 'task.failed' and not fields.get('report_path'):
@@ -519,6 +535,8 @@ class TaskTraceSession(TraceSession):
                     evidence = self._evidence[owner] = _TaskEvidence()
                 evidence.append(event, entry)
         self._narrator.feed(event, fields)
+        if self._emit_event is not None:
+            self._emit_event(event, fields, self._narrator.current_task or self._default_task)
 
     def failure_report(self, task_name, error, *, attempts):
         with self._report_lock:

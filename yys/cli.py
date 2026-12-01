@@ -94,49 +94,38 @@ def _run_task(args, settings, spec, trace, policy, reports, notifications, *, ov
     # App.close() also closes its trace. Record failures while the app still owns it.
     with ExitStack() as stack:
         try:
-            workspace = {'workspace_dir': args.config_dir} if args.config_dir else {}
+            app_options = {'workspace_dir': args.config_dir} if args.config_dir else {}
             app = stack.enter_context(create_app(settings, serial=args.serial, debug_images=policy,
-                                                 trace=trace, **workspace))
+                                                 trace=trace, **app_options))
             tasks = register_tasks(app, settings, overrides=overrides)
             if args.live_check:
                 from .diagnostics import install_live_observer
                 install_live_observer(app, spec)
 
-            if spec.key == 'scroll':
-                from .handlers.scroll import ScrollQueue
-                results = ScrollQueue(settings.scroll).run(app, tasks, interval=settings.device.interval_ms)
-                trace.write('task.done', task=spec.name, completed=results['completed_rounds'], target=settings.scroll.times)
-            elif spec.key == 'daily':
-                from .handlers.daily import DailyQueue
-                results = DailyQueue(settings.daily).run(app, tasks, interval=settings.device.interval_ms)
-                completed = sum(r['status'] == Status.COMPLETED for r in results['results'].values())
-                trace.write('task.done', task=spec.name, completed=completed)
+            handle, handler = tasks[spec.key]
+            if args.command == 'schedule':
+                from maaplus import TaskStatus
+                from .handlers.foster import schedule as run_schedule
+                run_schedule(app, handle, handler, interval=settings.device.interval_ms,
+                             max_duration=args.max_duration * 1000 if args.max_duration else None)
+                if handle.status is TaskStatus.CANCELLED:
+                    trace.write('task.cancelled', task=spec.name, reason='寄养计划结束，已取消待完成的寄养')
             else:
-                handle, handler = tasks[spec.key]
-                if args.command == 'schedule':
-                    from maaplus import TaskStatus
-                    from .handlers.foster import schedule as run_schedule
-                    run_schedule(app, handle, handler, interval=settings.device.interval_ms,
-                                 max_duration=args.max_duration * 1000 if args.max_duration else None)
-                    if handle.status is TaskStatus.CANCELLED:
-                        trace.write('task.cancelled', task=spec.name, reason='寄养计划结束，已取消待完成的寄养')
-                else:
-                    handle.submit()
-                    app.run(interval=settings.device.interval_ms, raise_on_failure=True)
-                result = getattr(handler, 'result', None)
-                if result is not None:
-                    if spec.key == 'barrier_card' and result.status is Status.SKIPPED:
-                        from .notifications import TaskNotice, missing_barrier_card_types
-                        if missing := missing_barrier_card_types(result.details):
-                            notifications.publish(TaskNotice(
-                                task_name=spec.name, status='skipped', missing_card_types=missing,
-                                finished_at=datetime.now().astimezone().isoformat(timespec='seconds'),
-                                run_id=trace.run_id,
-                            ), lambda reason: _print_task_log(task=spec.name, level='WARNING', message=f'消息推送失败 · {reason}'))
-                    _print_result(result.json(), show_json=args.json)
-                    return int(result.status is Status.FAILED)
-                return 0
-            _print_result(results, show_json=args.json)
+                handle.submit()
+                app.run(interval=settings.device.interval_ms, raise_on_failure=True)
+            result = getattr(handler, 'result', None)
+            if result is not None:
+                if spec.key == 'barrier_card' and result.status is Status.SKIPPED:
+                    from .notifications import TaskNotice, missing_barrier_card_types
+                    if missing := missing_barrier_card_types(result.details):
+                        notifications.publish(TaskNotice(
+                            task_name=spec.name, task_key=spec.key, status='skipped', missing_card_types=missing,
+                            finished_at=datetime.now().astimezone().isoformat(timespec='seconds'),
+                            run_id=trace.run_id,
+                        ), lambda reason: _print_task_log(task=spec.name, level='WARNING', message=f'消息推送失败 · {reason}'))
+                _print_result(result.json(), show_json=args.json)
+                return int(result.status is Status.FAILED)
+            return 0
         except Exception as exc:
             report = reports.for_exception(trace, spec.name, exc)
             trace.write('task.failed', task=spec.name, error=exc, report_path=report)
@@ -258,10 +247,14 @@ def main(argv=None):
         def emit(*, event, task, level, message, fields):
             _print_task_log(task=task, level=level, message=message)
             if task == spec.name and event in ('task.done', 'task.failed'):
+                previewed = fields.get('previewed') is True
+                goal_met = fields.get('goal_met') is True
                 notifications.publish(TaskNotice(
-                    task_name=task, status=event.split('.')[1],
+                    task_name=task, task_key=spec.key, status=event.split('.')[1], previewed=previewed,
                     finished_at=datetime.now().astimezone().isoformat(timespec='seconds'),
-                    completed=fields.get('completed'), target=fields.get('target'), run_id=trace.run_id,
+                    completed=None if previewed else fields.get('completed'),
+                    target=None if goal_met or previewed else fields.get('target'), run_id=trace.run_id,
+                    reason=(fields.get('reason') or '') if goal_met or previewed else '',
                 ), lambda reason: _print_task_log(task=task, level='WARNING', message=f'消息推送失败 · {reason}'))
 
         reports = FailureReports(emit)

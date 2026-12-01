@@ -5,21 +5,50 @@ import asyncio
 from collections import deque
 from contextlib import contextmanager
 from datetime import datetime
+import json
 import logging
 from pathlib import Path
 import queue
 import threading
+import time
+import traceback
 from typing import Any
 import uuid
 
 from ..logic import FailureReports
-from ..narration import TaskTraceSession, diagnostic_record
+from ..narration import TaskTraceSession, decision_name, diagnostic_record
+from .models import write_json
 
 
 _LOG_CONTEXT = threading.local()
 _THREAD_ROUTES_LOCK = threading.Lock()
 _THREAD_ROUTES: dict[int, tuple[str, str, 'DeviceLogStore', str]] = {}
 _LOGGER_NAMES = ('maaplus', 'yys')
+DEVELOPER_LOG_FILE = 'developer-log.json'
+MAX_ARCHIVED_LOGS = 2000
+_TRACEBACK_LIMIT = 16000
+_TRACE_SAMPLE_INTERVAL = 5
+_MAX_TRACE_KEYS = 2048
+_TRACE_FIELDS = {
+    'recognition': ('name', 'type', 'hit', 'box', 'elapsed_ms', 'image_sha256', 'scope'),
+    'controller.action': ('action', 'point', 'duration_ms', 'pre_delay_ms', 'post_delay_ms', 'image_sha256'),
+    'task.requested': ('priority', 'trigger'),
+    'task.tick': ('attempt', 'result', 'handler_ms', 'tick_ms'),
+    'task.phase': ('phase',),
+    'task.progress': ('completed', 'target', 'attacks', 'victories', 'settlements', 'give_ups'),
+    'navigation.scene': ('scene',),
+    'preset.observed': ('step',),
+    'guard.checked': ('guard', 'decision', 'priority'),
+    'guard.handled': ('guard', 'decision', 'consecutive'),
+    'battle.defeat': ('name', 'hit', 'box', 'image_sha256'),
+}
+
+
+def exception_log_fields(error: BaseException) -> dict[str, str]:
+    return {
+        'error_type': type(error).__name__,
+        'traceback': ''.join(traceback.format_exception(type(error), error, error.__traceback__))[-_TRACEBACK_LIMIT:],
+    }
 
 
 def _safe_json_value(value: Any) -> Any:
@@ -51,8 +80,11 @@ def filter_log_entries(entries: list[dict[str, Any]], *, after_seq: int = 0, lim
         if run_filter and entry.get('run_id') != run_filter:
             continue
         if needle:
-            haystack = f"{entry['message']} {entry['logger']} {entry['task']} {entry['event']}".lower()
-            if needle not in haystack:
+            context = json.dumps(entry.get('fields', {}), ensure_ascii=False, separators=(',', ':'))
+            haystack = ' '.join(str(entry.get(key, '')) for key in (
+                'message', 'logger', 'task', 'event', 'run_id', 'device_id', 'kind', 'level', 'ts',
+            )) + ' ' + context
+            if needle not in haystack.lower():
                 continue
         filtered.append(entry)
     if limit > 0 and len(filtered) > limit:
@@ -64,7 +96,15 @@ def format_log_text(entries: list[dict[str, Any]]) -> str:
     lines = []
     for entry in entries:
         task_tag = f"[{entry['task']}] " if entry['task'] else ''
-        lines.append(f"{entry['ts']} {entry['level']:<7} {entry['logger']} {task_tag}{entry['message']}")
+        event_tag = f" [{entry['event']}]" if entry['event'] else ''
+        run_tag = f" run={entry['run_id']}" if entry.get('run_id') else ''
+        lines.append(f"{entry['ts']} {entry['level']:<8} #{entry['seq']} {entry['logger']}{event_tag}"
+                     f" device={entry['device_id']}{run_tag} {task_tag}{entry['message']}")
+        fields = {key: value for key, value in entry.get('fields', {}).items() if key != 'traceback'}
+        if fields:
+            lines.append('  ' + json.dumps(fields, ensure_ascii=False))
+        if stack := entry.get('fields', {}).get('traceback'):
+            lines.append(str(stack).rstrip())
     return '\n'.join(lines) + ('\n' if lines else '')
 
 
@@ -300,13 +340,13 @@ class _ThreadContextLogHandler(logging.Handler):
             if not diagnostic_record(record):
                 return
             message = record.getMessage()
-            fields = {}
+            fields = {'file': record.pathname, 'line': record.lineno, 'thread': record.threadName}
             if record.exc_info and record.exc_info[1] is not None:
                 error = record.exc_info[1]
                 cause = f'{type(error).__name__}: {error}'
                 if cause not in message:
                     message += f' · {cause}'
-                fields['traceback'] = record.exc_text or logging.Formatter().formatException(record.exc_info)
+                fields.update(exception_log_fields(error))
             store.append(
                 device_id,
                 level=record.levelname,
@@ -315,6 +355,7 @@ class _ThreadContextLogHandler(logging.Handler):
                 message=message,
                 kind='log',
                 fields=fields,
+                ts=datetime.fromtimestamp(record.created).astimezone().isoformat(timespec='milliseconds'),
                 run_id=run_id,
             )
         except Exception:
@@ -339,7 +380,7 @@ def ensure_log_capture_installed() -> _ThreadContextLogHandler:
 
 
 class ConsoleTraceSession(TaskTraceSession):
-    """Forward the same entries written to disk to the device's live log."""
+    """Stream task steps and sampled developer events, then save the run's log tail."""
 
     def __init__(
         self,
@@ -352,11 +393,93 @@ class ConsoleTraceSession(TaskTraceSession):
     ) -> None:
         self._device_id = device_id
         self._log_store = log_store
+        self._samples: dict[tuple[str, str, str], tuple[Any, float]] = {}
+        self._sample_lock = threading.Lock()
         self.reports = FailureReports(self._step)
-        super().__init__(root, emit=self.reports, task_name=task_name, run_id=run_id)
+        super().__init__(root, emit=self.reports, task_name=task_name, run_id=run_id, emit_event=self._event)
 
     def _step(self, *, level: str, task: str, message: str, event: str, fields: dict[str, Any]) -> None:
         self._log_store.append(
             self._device_id, level=level, logger_name='yys.step', task=task,
             message=message, kind='step', event=event, fields=fields, run_id=self.run_id,
         )
+
+    def _sample(self, task: str, event: str, key: str, value: Any) -> bool:
+        sample = (task, event, key)
+        now = time.monotonic()
+        with self._sample_lock:
+            previous = self._samples.get(sample)
+            if previous and previous[0] == value and now - previous[1] < _TRACE_SAMPLE_INTERVAL:
+                return False
+            if sample not in self._samples and len(self._samples) >= _MAX_TRACE_KEYS:
+                self._samples.pop(next(iter(self._samples)))
+            self._samples[sample] = (value, now)
+            return True
+
+    def _publish_trace(self, event: str, task: str, message: str, fields: dict[str, Any],
+                       *, level: str = 'DEBUG') -> None:
+        self._log_store.append(self._device_id, level=level, logger_name='yys.trace', task=task,
+                               message=message, kind='trace', event=event, fields=fields, run_id=self.run_id)
+
+    def _event(self, event: str, fields: dict[str, Any], default_task: str) -> None:
+        keys = _TRACE_FIELDS.get(event)
+        if keys is None:
+            return
+        task = str(fields.get('task') or default_task)
+        data = {key: fields[key] for key in keys if fields.get(key) is not None}
+        level = 'DEBUG'
+        if event == 'recognition':
+            name = str(fields.get('name') or fields.get('type') or 'recognition')
+            hit = bool(fields.get('hit'))
+            if not self._sample(task, event, name, hit):
+                return
+            result = 'HIT' if hit else 'MISS'
+            elapsed = data.get('elapsed_ms')
+            message = f'{name} {result}' + (f' · {elapsed} ms' if elapsed is not None else '')
+        elif event == 'controller.action':
+            action = data.get('action')
+            if action == 'swipe' and (points := fields.get('points')):
+                data['points'] = [points[0], points[-1]]
+                message = f'swipe {points[0]} → {points[-1]}'
+            else:
+                message = ' '.join(str(data[key]) for key in ('action', 'point') if key in data)
+        elif event == 'task.tick':
+            result = data['result'] = decision_name(fields.get('result'))
+            if not self._sample(task, event, '', (result, data.get('attempt'))):
+                return
+            elapsed = data.get('tick_ms')
+            message = result + (f' · {elapsed} ms' if elapsed is not None else '')
+        elif event.startswith('guard.'):
+            decision = data['decision'] = decision_name(fields.get('decision'))
+            guard = str(data.get('guard') or '')
+            if event == 'guard.checked' and decision != 'ABORT':
+                return
+            level = 'WARNING' if decision == 'ABORT' else 'DEBUG'
+            message = f'{guard} {decision}'.strip()
+        else:
+            if not data or not self._sample(task, event, '', data):
+                return
+            message = ' · '.join(f'{key}={value}' for key, value in data.items())
+        self._publish_trace(event, task, message, data, level=level)
+
+    def failure_report(self, task_name: str, error: BaseException, *, attempts: int) -> Path:
+        fields = {**exception_log_fields(error), 'attempts': attempts}
+        try:
+            report = super().failure_report(task_name, error, attempts=attempts)
+            fields['report_path'] = str(report)
+            return report
+        finally:
+            self._publish_trace('task.exception', task_name, f'{type(error).__name__}: {error}', fields, level='ERROR')
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        try:
+            super().close()
+        finally:
+            entries = self._log_store.query(self._device_id, limit=MAX_ARCHIVED_LOGS, run_id=self.run_id)
+            if entries:
+                try:
+                    write_json(self.directory / DEVELOPER_LOG_FILE, entries, compact=True)
+                except OSError:
+                    logging.getLogger(__name__).warning('保存开发日志归档失败', exc_info=True)

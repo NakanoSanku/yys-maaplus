@@ -42,6 +42,7 @@ class ShrineEntranceUI(UI):
         custom_recognition_param={'templates': ['一键每日/每周商店/神社功勋商品入口.png'],
                                   'thresholds': [0.9], 'tolerance': 14, 'samples': 25, 'ratio': 0.84},
     )
+    道馆卡片 = JOCR(roi=(437, 159, 147, 69), expected=['^道馆$'], threshold=.76)
 
 
 LOCATORS.update(ShrineEntranceUI.locators())

@@ -7,6 +7,7 @@ from ..logic import explain
 from ..navigation import Scene, navigate_six_paths, other_six_paths_lobby
 from ..steps import now, withdraw_stable, Withdrawal
 from ..ui import locator
+from ..ui.screens.liudao_jue.jue_entry import ObservedJueEntryUI
 from ..ui.screens.liudao_jue.jue_shop import JueShopUI
 from .liudao import BossAction, chest, finish_rating, in_battle, record_low, Round, Run
 
@@ -200,6 +201,9 @@ class Screens:
 
     def overlays(self):
         r = self.r
+        if (self.hit('确定按钮') and self.tick.match(ObservedJueEntryUI.上阵提示)
+                and self.tick.match(ObservedJueEntryUI.御魂不全提示)):
+            raise RuntimeError('孔雀国队伍御魂装配不全，请确认御魂后再启动试炼')
         # This prompt precedes every generic confirmation, even a pending checkbox.
         if self.hit('购买万相赐福'):
             r.reminder_pending = False
@@ -290,6 +294,15 @@ class Screens:
         if legacy_navigation and self.hit('六道之门入口'):
             self.press('六道之门入口')
             return self.owned('entry')
+        if self.hit('二次开启') and self.tick.match(ObservedJueEntryUI.上阵提示):
+            if self.tick.match(ObservedJueEntryUI.开启灰色):
+                self.owned('formation_blocked')
+                if now(self.tick) - self.run.phase_at >= 800:
+                    raise RuntimeError('孔雀国「开启」处于禁用状态，请检查阵容和体力')
+                return True
+            if self.press('二次开启'):
+                self.r.opened, self.r.skill_checked = True, True
+            return self.owned('formation')
         if self.hit('攻略'):
             keys = ('继续', '开启', '二次开启', '确定')
             for key in (*keys, '孔雀国') if legacy_navigation else keys:
@@ -342,12 +355,15 @@ class Screens:
             if name in ('神秘', '宁息', '绽放'):
                 keys.append(name + '岛屿_图片')
             for key in keys:
-                if self.hit(key):
+                hit = self.hit(key)
+                if hit and hit.box:
                     if name == '宁息' and not r.thunder and self.settings.shop_buy and not r.shop_verified:
                         r.skill_checked, r.resumed = False, True
                         r.skill_check_for = 'shop'
                         return True
-                    if self.press(key):
+                    # The camera moves the labels. Confirm their identity and size on two frames,
+                    # then use the position from the newest frame for the tap.
+                    if self.run.gate.target(self.tick, (GROUP, key), hit.box[2:], hit.box):
                         r.normal_chosen = False
                         r.refreshes = 0
                     return self.owned('islands')
@@ -526,7 +542,9 @@ class JueHandler:
         return self.last_run.completed if self.last_run else 0
 
     def __call__(self, tick):
-        run = tick.state.setdefault('liudao_jue', JueRun())
+        if 'liudao_jue' not in tick.state:
+            tick.state['liudao_jue'] = JueRun(low_rating_limit=self.settings.low_rating_limit)
+        run = tick.state['liudao_jue']
         self.last_run = run
         if run.started is None:
             run.started = run.phase_at = now(tick)
@@ -540,7 +558,7 @@ class JueHandler:
         if run.completed >= self.settings.times or (run.stop_pending and not run.round.abandoned):
             run.finishing = True
             run.finish_reason = ('requested 极 clears reached' if run.completed >= self.settings.times
-                                 else 'three low ratings in a row')
+                                 else run.low_rating_reason)
             run.phase_at = now(tick)
             return CONTINUE
         if self.navigator and other_six_paths_lobby(tick, Scene.LIUDAO_JUE):

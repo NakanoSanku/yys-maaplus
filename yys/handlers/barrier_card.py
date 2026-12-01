@@ -1,5 +1,5 @@
 """Place the highest-star card in the selected inventory category with public fostering."""
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from operator import eq
 import re
 
@@ -14,8 +14,6 @@ from ..ui import click, locator
 
 
 CARDS = 'barrier_cards'
-INVITES = 'barrier_invites'
-EDIT = 'barrier_invite_edit'
 HOURLY_BONUSES = {
     '太鼓': ('勾玉', 'jade_per_hour'),
     '斗鱼': ('体力', 'stamina_per_hour'),
@@ -23,6 +21,9 @@ HOURLY_BONUSES = {
     '特殊变异': ('随机奖励', 'random_rewards_per_hour'),
 }
 RATE_SUFFIX = r'[+＋]([1-9]\d{0,5})[/／]h'
+# With over 400 px of thumb travel and at most one row per card, this
+# leaves more than a pixel of movement for a complete row at 1280x720.
+MAX_STOCK_FOR_TOP_MARKER = 300
 
 
 def seen(tick, screen, key):
@@ -37,12 +38,6 @@ def read_text(tick, screen, key):
 def read_number(tick, screen, key, pattern):
     match = re.fullmatch(pattern, read_text(tick, screen, key), re.IGNORECASE)
     return int(match.group(1)) if match else None
-
-
-def invite_count(tick):
-    if not seen(tick, EDIT, '人数标题') or not seen(tick, EDIT, '完成'):
-        return None
-    return read_number(tick, EDIT, '人数', r'(30|[12]\d|\d)/30')
 
 
 @dataclass(frozen=True)
@@ -66,6 +61,14 @@ class BarrierCard:
         return result
 
 
+@dataclass(frozen=True)
+class InventoryReading:
+    quantity: int | None
+    control: str
+    positions: tuple
+    first_row: tuple | None = None
+
+
 def read_card(tick, slot, card_type, *, running=False):
     if card_type == '太鼓':
         name = '太鼓' if seen(tick, CARDS, slot + '太鼓') else ''
@@ -76,6 +79,13 @@ def read_card(tick, slot, card_type, *, running=False):
             return None
     elif name != card_type:
         return None
+    batch = getattr(getattr(tick, 'runtime', None), 'cache_ocr_fields', None)
+    if batch is not None:
+        fields = [] if running else ['时长']
+        fields.append('经验')
+        if card_type in HOURLY_BONUSES:
+            fields.append('收益')
+        batch(tick.image, tuple(locator(CARDS, slot + field) for field in fields))
     hours = None if running else read_number(tick, CARDS, slot + '时长', r'([1-9]\d?)小时')
     if not running and hours is None:
         return None
@@ -112,6 +122,18 @@ def card_slot(tick):
     return None
 
 
+def first_inventory_row(tick, card_type, key):
+    if (not seen(tick, CARDS, '已筛' + card_type) or not seen(tick, CARDS, '星级降序')
+            or seen(tick, CARDS, '卡种菜单')):
+        return None
+    card = read_card(tick, '首项', card_type)
+    return (card, boxes(tick.match(locator(CARDS, key)))) if card else None
+
+
+def same_inventory_row(previous, current):
+    return previous[0] == current[0] and steady_box(previous[1], current[1]) is not None
+
+
 def wait_stable(s, read, label, timeout=5_000, *, agrees=eq):
     started = now(s.tick)
     previous = None
@@ -127,6 +149,7 @@ def wait_stable(s, read, label, timeout=5_000, *, agrees=eq):
 @dataclass
 class BarrierCardRun(HandlerRun):
     card: BarrierCard | None = None
+    card_stock: dict[str, int | None] = field(default_factory=dict)
 
 
 class BarrierCardHandler(Handler):
@@ -157,102 +180,105 @@ class BarrierCardHandler(Handler):
         return self.choose_card
 
     def choose_card(self, s, run):
-        filter_stable = False
+        filter_stable = seen(s.tick, CARDS, '打开卡种')
         for card_type in self.settings.card_types:
             first_item = '首项太鼓' if card_type == '太鼓' else '首项名称'
-            choice, filter_stable = yield from self.find_card(s, card_type, first_item, filter_stable=filter_stable)
+            choice, filter_stable, quantity = yield from self.find_card(s, card_type, first_item,
+                                                                        filter_stable=filter_stable)
+            run.card_stock[card_type] = quantity
             if choice is None:
                 continue
             run.card = choice
-            yield from require_transition(s, CARDS, first_item, lambda tick: (
-                card_slot(tick) == 'preview' and read_card(tick, '卡槽', card_type) == choice),
-                timeout=4_000, first_target_stable=True)
-            self.explain(s, f'已核对库存首张{choice.describe()}')
-            return self.verify_public
+            return self.preview_card
 
-        missing = list(self.settings.card_types)
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        return self.finish(Status.SKIPPED, f'所选卡种均无库存（{"、".join(missing)}）', missing_card_types=missing)
+        missing = list(run.card_stock)
+        return self.finish(Status.SKIPPED, f'所选卡种均无库存（{"、".join(missing)}）',
+                           missing_card_types=missing, card_stock=run.card_stock)
 
     def find_card(self, s, card_type, first_item, *, filter_stable=False):
         filter_selected = '已筛' + card_type
         if seen(s.tick, CARDS, '卡种菜单') or not seen(s.tick, CARDS, filter_selected):
             yield from require_transition(s, CARDS, '打开卡种', lambda tick: seen(tick, CARDS, '卡种菜单'),
                                           timeout=4_000, first_target_stable=filter_stable)
-            yield from require_transition(s, CARDS, '选' + card_type, lambda tick: (
-                not seen(tick, CARDS, '卡种菜单') and seen(tick, CARDS, filter_selected)), timeout=4_000)
+            option = '选' + card_type
+            yield from require_transition(s, CARDS, option, lambda tick: (
+                not seen(tick, CARDS, '卡种菜单') and seen(tick, CARDS, filter_selected)),
+                timeout=4_000, first_target_stable=seen(s.tick, CARDS, option))
+
+        def first(tick):
+            return first_inventory_row(tick, card_type, first_item)
 
         def inventory(tick):
             if not seen(tick, CARDS, filter_selected) or seen(tick, CARDS, '卡种菜单'):
                 return None
             quantity = read_number(tick, CARDS, '库存数量', r'(\d{1,5})/10000')
-            if not quantity:
-                if quantity == 0 and not seen(tick, CARDS, '首项时长'):
-                    arrow = tick.match(locator(CARDS, '打开卡种'))
-                    return False, '打开卡种', (arrow.box,) if arrow.box else ()
+            empty = quantity == 0 and not seen(tick, CARDS, '首项时长')
+            if not quantity and not empty:
                 if not read_card(tick, '首项', card_type):
                     return None
+                quantity = None
+            if empty:
+                arrow = tick.match(locator(CARDS, '打开卡种'))
+                return InventoryReading(quantity, '打开卡种', boxes(arrow))
             descending = tick.match(locator(CARDS, '星级降序'))
             if descending:
-                return True, '星级降序', boxes(descending)
-            return True, '星级升序', boxes(tick.match(locator(CARDS, '星级升序')))
+                # A thumb at the upper stop and a full row at the top both
+                # have to be visible before reusing an existing descending sort.
+                top = (quantity is not None and 0 < quantity <= MAX_STOCK_FOR_TOP_MARKER
+                       and seen(tick, CARDS, '库存滑块到顶') and seen(tick, CARDS, '库存首行对齐'))
+                return InventoryReading(quantity, '星级降序', boxes(descending), first(tick) if top else None)
+            return InventoryReading(quantity, '星级升序', boxes(tick.match(locator(CARDS, '星级升序'))))
 
         control_stable = False
+        confirmed_first = None
+        confirmed_quantity = None
 
         def stock_agrees(previous, current):
-            nonlocal control_stable
-            was_available, previous_control, previous_boxes = previous
-            available, control, positions = current
-            if was_available != available:
+            nonlocal control_stable, confirmed_first, confirmed_quantity
+            if (previous.quantity == 0) != (current.quantity == 0):
                 return False
+            if previous.quantity == current.quantity and (current.quantity or 0) <= 10_000:
+                confirmed_quantity = current.quantity
             # The next control can be checked on the two frames that confirm stock.
-            control_stable = control == previous_control and steady_box(previous_boxes, positions) is not None
+            control_stable = (current.control == previous.control
+                              and steady_box(previous.positions, current.positions) is not None)
+            if previous.first_row and current.first_row and same_inventory_row(previous.first_row, current.first_row):
+                confirmed_first = current.first_row[0]
             return True
 
-        available, order, _ = yield from wait_stable(s, inventory, f'{card_type}库存', agrees=stock_agrees)
-        if not available:
-            return None, control_stable
+        stock = yield from wait_stable(s, inventory, f'{card_type}库存', agrees=stock_agrees)
+        if stock.quantity == 0:
+            return None, control_stable, 0
+        if confirmed_first:
+            return confirmed_first, False, confirmed_quantity
+        order = stock.control
         if order == '星级降序':
             # Reset a list that might already be scrolled before selecting its first entry.
             yield from require_transition(s, CARDS, '星级降序', lambda tick: seen(tick, CARDS, '星级升序'),
                                           timeout=4_000, first_target_stable=control_stable)
+            control_stable = True  # The current frame just confirmed the ascending control.
         yield from require_transition(s, CARDS, '星级升序', lambda tick: seen(tick, CARDS, '星级降序'),
-                                      timeout=4_000, first_target_stable=order == '星级升序' and control_stable)
+                                      timeout=4_000, first_target_stable=control_stable)
 
-        def first(tick):
-            if not (seen(tick, CARDS, '星级降序') and seen(tick, CARDS, filter_selected)):
-                return None
-            card = read_card(tick, '首项', card_type)
-            return (card, boxes(tick.match(locator(CARDS, first_item)))) if card else None
+        card, _ = yield from wait_stable(s, first, f'{card_type}库存首项', agrees=same_inventory_row)
+        return card, False, confirmed_quantity
 
-        card, _ = yield from wait_stable(s, first, f'{card_type}库存首项', agrees=lambda previous, current: (
-            previous[0] == current[0] and steady_box(previous[1], current[1]) is not None))
-        return card, False
+    def preview_card(self, s, run):
+        choice = run.card
+        first_item = '首项太鼓' if choice.card_type == '太鼓' else '首项名称'
+        # find_card already confirmed this row across stock or sort observations.
+        row = first_inventory_row(s.tick, choice.card_type, first_item)
+        if row is None or row[0] != choice or card_slot(s.tick) != 'empty':
+            raise RuntimeError('准备选卡时，结界卡库存首项或卡槽已变化')
+        yield from require_transition(s, CARDS, first_item, lambda tick: (
+            card_slot(tick) == 'preview' and read_card(tick, '卡槽', choice.card_type) == choice),
+            timeout=4_000, first_target_stable=True)
+        self.explain(s, f'已核对库存首张{choice.describe()}')
+        return self.verify_public
 
     def verify_public(self, s, run):
         yield from require_transition(s, CARDS, '公开选项', is_public, timeout=4_000)
-        yield from require_transition(s, CARDS, '自动邀请', lambda tick: seen(tick, INVITES, '标题'),
-                                      timeout=4_000)
-        yield from require_transition(s, INVITES, '编辑', lambda tick: seen(tick, EDIT, '人数标题'),
-                                      timeout=4_000)
-
-        def edit_observation(tick):
-            count = invite_count(tick)
-            if count is None:
-                return None
-            done = tick.match(locator(EDIT, '完成')).box
-            return count, (done,) if done else ()
-
-        count, _ = yield from wait_stable(s, edit_observation, '自动邀请人数和完成按钮', agrees=lambda a, b: (
-            a[0] == b[0] and steady_box(a[1], b[1]) is not None))
-        yield from require_transition(s, EDIT, '完成', lambda tick: seen(tick, INVITES, '标题'),
-                                      timeout=4_000, first_target_stable=True)
-        yield from require_transition(s, INVITES, '关闭', lambda tick: (
-            not seen(tick, INVITES, '标题') and card_slot(tick) == 'preview'), timeout=4_000)
-        if count:
-            yield from navigate(s, self.navigator, Scene.COURTYARD)
-            return self.finish(Status.SKIPPED, f'自动邀请名单有 {count} 位好友，公开放卡已跳过',
-                               invite_count=count)
         return self.activate
 
     def activate(self, s, run):
@@ -279,4 +305,5 @@ class BarrierCardHandler(Handler):
         yield from wait_stable(s, confirmed, '结界卡激活回执', timeout=12_000)
         self.journal.write({'state': 'active'})
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        return self.finish(reason=f'已公开激活{run.card.describe()}', public=True, **run.card.details())
+        return self.finish(reason=f'已公开激活{run.card.describe()}', public=True, card_stock=run.card_stock,
+                           **run.card.details())

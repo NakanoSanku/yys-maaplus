@@ -6,6 +6,7 @@ from pathlib import Path
 from maaplus import GuardResult, TaskResult
 
 from yys.console.feedback import steps_from_trace
+from yys.console.history import load_archived_run_logs
 from yys.console.logs import ConsoleTraceSession, DeviceLogStore, EventBroadcaster, ensure_log_capture_installed, log_context
 from yys.narration import EVIDENCE_LIMIT, StepNarrator, TaskTraceSession, friendly_error
 
@@ -242,27 +243,54 @@ def test_resuming_after_a_cut_in_preserves_phase_and_counts_as_one_run():
     assert entries[4]['fields']['phase'] == 'ENTER'
 
 
-def test_console_and_feedback_share_the_compact_trace(tmp_path):
+def test_console_streams_sampled_diagnostics_and_archives_them_alongside_compact_steps(tmp_path):
     store = DeviceLogStore(EventBroadcaster())
-    trace = ConsoleTraceSession(tmp_path, device_id='d', log_store=store, task_name='探索')
+    trace = ConsoleTraceSession(tmp_path / '.maaplus/runs', device_id='d', log_store=store, task_name='探索')
     ensure_log_capture_installed()
-    with trace, log_context(device_id='d', task_name='探索', store=store):
+    with trace, log_context(device_id='d', task_name='探索', store=store, run_id=trace.run_id):
         logging.getLogger('maaplus.scheduler').info('task requested task=探索')
         logging.getLogger('maaplus.scheduler').warning('recurring task paused after terminal failure task=探索')
+        trace.write('task.started', task='探索')
+        trace.write('recognition', name='Mail.一键领取', hit=False, elapsed_ms=15.5)
         for _ in range(30):
             trace.write('guard.checked', task='探索', guard='通用弹窗', decision=GuardResult.IGNORE)
-            trace.write('recognition', name='Mail.一键领取', image_sha256='frame', hit=True)
-            trace.write('task.tick', task='探索', result=TaskResult.CONTINUE)
+            trace.write('recognition', name='Mail.一键领取', image_sha256='frame', hit=True, box=[1, 2, 3, 4])
+            trace.write('task.tick', task='探索', result=TaskResult.CONTINUE, tick_ms=41.2)
+        trace.write('controller.action', action='click', point=[123, 456], duration_ms=50)
         trace.write('task.tick', task='探索', result=TaskResult.DONE)
     entries = store.query('d', limit=0)
-    assert [(e['kind'], e['message']) for e in entries] == [
+    assert [(e['kind'], e['message']) for e in entries if e['kind'] != 'trace'] == [
         ('log', 'recurring task paused after terminal failure task=探索'),
         ('step', '开始任务'), ('step', '完成'),
     ]
+    recognition = [e for e in entries if e['event'] == 'recognition']
+    assert [e['fields']['hit'] for e in recognition] == [False, True]
+    assert recognition[-1]['fields']['box'] == [1, 2, 3, 4]
+    click, = store.query('d', level='DEBUG', search='"point":[123,456]')
+    assert click['event'] == 'controller.action' and click['run_id'] == trace.run_id
+    assert {e['fields']['result'] for e in entries if e['event'] == 'task.tick'} == {'CONTINUE', 'DONE'}
+    store.clear('d')
+    assert load_archived_run_logs(tmp_path, 'd', trace.run_id) == entries
     records = [json.loads(raw) for raw in trace.path.read_text(encoding='utf-8').splitlines()]
     assert [row['event'] for row in records] == ['task.started', 'task.done']
     assert all(row['key_log'] for row in records)
     assert [line.split('[探索] ', 1)[1] for line in steps_from_trace(trace.path).splitlines()] == ['开始任务', '完成']
+
+
+def test_developer_log_includes_original_exception_stack_and_report(tmp_path):
+    store = DeviceLogStore(EventBroadcaster())
+    with ConsoleTraceSession(tmp_path, device_id='d', log_store=store, task_name='探索') as trace:
+        try:
+            raise RuntimeError('fixture navigation failure')
+        except RuntimeError as error:
+            report = trace.failure_report('探索', error, attempts=2)
+    entry, = store.query('d', level='ERROR', run_id=trace.run_id)
+    assert entry['event'] == 'task.exception'
+    assert entry['fields']['attempts'] == 2
+    assert entry['fields']['report_path'] == str(report)
+    assert 'raise RuntimeError' in entry['fields']['traceback']
+    exported = store.export_text('d', run_id=trace.run_id)
+    assert '[task.exception]' in exported and 'Traceback (most recent call last)' in exported
 
 
 def test_failure_keeps_only_a_bounded_window_of_raw_evidence(tmp_path):

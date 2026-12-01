@@ -11,6 +11,10 @@
           38
         ]
       },
+      "raid_target_dialog/slot_6": {
+        "hit": true,
+        "box": [995, 504, 110, 38]
+      },
       "个人突破/达摩": {
         "hit": false
       }

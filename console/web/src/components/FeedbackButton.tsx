@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from '@astryxdesign/core/Button';
+import { Button, type ButtonSize } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { MessageSquareWarning } from 'lucide-react';
@@ -17,6 +17,7 @@ function formatSize(bytes: number): string {
 export interface FeedbackButtonProps {
   deviceId: string;
   isPhone?: boolean;
+  size?: ButtonSize;
   /** Test seam: how the zip download and the mail program are opened. */
   open?: (url: string, filename?: string) => void;
 }
@@ -30,7 +31,7 @@ function openInBrowser(url: string, filename?: string) {
   link.remove();
 }
 
-export function FeedbackButton({ deviceId, isPhone = false, open = openInBrowser }: FeedbackButtonProps) {
+export function FeedbackButton({ deviceId, isPhone = false, size, open = openInBrowser }: FeedbackButtonProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
@@ -66,7 +67,7 @@ export function FeedbackButton({ deviceId, isPhone = false, open = openInBrowser
       <Button
         label="反馈问题"
         variant="ghost"
-        size={isPhone ? 'sm' : 'md'}
+        size={size ?? (isPhone ? 'sm' : 'md')}
         icon={<MessageSquareWarning size={16} />}
         onClick={() => setIsOpen(true)}
       />
@@ -104,7 +105,7 @@ export function FeedbackButton({ deviceId, isPhone = false, open = openInBrowser
                         id="feedback-description"
                         className="feedback-textarea"
                         rows={5}
-                        placeholder="例如：跑一键日常时卡在庭院，一直没有点进庭院事务。"
+                        placeholder="例如：执行「一键完成庭院事务」时一直停留在庭院。"
                         value={description}
                         onChange={(event) => setDescription(event.target.value)}
                       />
@@ -113,7 +114,7 @@ export function FeedbackButton({ deviceId, isPhone = false, open = openInBrowser
                       会打包：当前日志、最近一次运行和最近一次失败的记录与截图、配置文件、队列与计划状态。
                       截图里可能有角色名、好友和聊天内容；压缩包只保存在本机，由你自己通过邮件发出。
                     </p>
-                    {error && <p role="alert" style={{ color: 'var(--color-danger, #c0392b)' }}>{error}</p>}
+                    {error && <p role="alert" className="yys-inline-error">{error}</p>}
                   </>
                 )}
               </div>

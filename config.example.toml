@@ -18,6 +18,7 @@ recovery_timeout_ms = 180000
 maintenance_check = true # 中国时间周三 07:00..09:00 且断开服务器时停止
 
 [solo]
+soul_stage = "当前挑战页" # 也可选八岐大蛇的 "第1层" 至 "第10层"、"悲鸣" 或 "神罚"
 # 需要换御魂时可指定预设分组名/队伍名，名称须与游戏内一致。
 preset_enabled = false
 preset = "1-1"
@@ -26,6 +27,7 @@ lock_team = true
 buffs = [] # 如 ["御魂加成"]；只操作显式选择的加成
 timeout_ms = 3600000
 wait_timeout_ms = 30000
+start_wait_seconds = 0 # 0 沿用 wait_timeout_ms，可选 5、10、15、30、60 秒
 battle_timeout_ms = 300000
 prepare_stable_ms = 1200
 
@@ -34,13 +36,16 @@ preset_enabled = false
 preset = "1-1"
 times = 10
 formation = "痴之阵"
+start_wait_seconds = 0
 buffs = []
 
 [spirit]
 preset_enabled = false
 preset = "1-1"
 times = 10
-difficulty = 3
+boss = "暗白藏主"
+difficulty = 3 # 1～3 指定层数，0 沿用所选御灵的当前层数
+start_wait_seconds = 0
 buffs = []
 
 [awakening]
@@ -48,7 +53,8 @@ preset_enabled = false
 preset = "1-1"
 times = 10
 kirin = "火麒麟"
-difficulty = 10
+difficulty = 10 # 1～10 指定层数，0 沿用所选麒麟的当前层数
+start_wait_seconds = 0
 buffs = []
 
 [personal]
@@ -57,67 +63,69 @@ buffs = []
  mark = false # 可选血条标记，同旧版默认关闭
  mark_position = 0 # 0..4式神一至五、5阴阳师
 times = 1 # confirmed victories; failures/deliberate losses do not consume this target
+attack_limit = 0 # 进攻上限。确认入战才计数，0 表示不限，可设 1–30。
 strategy = "auto" # auto（默认，同旧版「是否保级」：57/58 级保级、55/56 级普通、59/60 级降级）/ off / keep / drop
 buffs = []
 
 [guild]
+max_scrolls = 4 # 向下翻页次数。0 表示只检查当前屏。
  preset_enabled = false # 同旧版默认关闭；寮突及绘卷复用此开关
  preset = "1-1" # 预设组号-队号
  mark = false # 可选血条标记，同旧版默认关闭
  mark_position = 0 # 0..4式神一至五、5阴阳师
 times = 1
+attack_limit = 0 # 进攻上限，0 表示不限，可设 1–30。
 buffs = []
 
 [exploration]
 preset_enabled = false
 preset = "1-1" # 也支持游戏内的「分组名/队伍名」
 times = 1 # completed bosses/chapters, not small-monster battles
-chapter = 28 # legacy supports 1 or 28; only 28 live-verified
-fodder = "off" # off / n / material; changes team, offline-tested only
+chapter = 28 # 1..28
+difficulty_mode = "current" # current 按游戏选择 / normal 普通 / hard 困难
+start_wait_seconds = 0 # 0 沿用点怪重试策略，或选 5、10、15、30、60 秒
+fodder = "off" # off 固定阵容，saved 沿用候补，n 补充 N 卡，material 补充素材
+fodder_limit = 50 # 补充至候补人数，保留已有名单
+stop_when_tickets_full = false # true 时确认结界突破券已满后结束探索
 buffs = []
 
 # Round 3: individual free claims and queues. See the safety incident in LIVE_TEST.
 # Agency bulk completion is disabled unconditionally; it can perform summons/feed.
-[daily]
-order = ["signin", "agency", "share", "bounty", "exploration", "digui", "bond", "flower", "shop", "weekly_shop", "mail", "illustration", "courtyard_bonus"]
-signin = false # individual row OCR: offline-only
-agency = true # inspect / dismiss existing reward summary only
-mail = true # claim only; never read/delete
-share = false
-bounty = false
-exploration = false
-digui = true # 同旧版每日配置，运行地域鬼王（最多三个目标）
-bond = false # existing popup only; no blessing text sent
-flower = false
-shop = false
-weekly_shop = false
-illustration = false # no activation/settings changes
-courtyard_bonus = false # individual free reward rows; no buff toggles
 
-[shop]
+[mail]
+confirm_wait_seconds = 0 # 0 沿用 wait_timeout_ms，也可选 5、10、15、30 或 60 秒
+[share]
+feedback_wait_seconds = 3 # 绘卷画面持续停留时的反馈等待，可选 3、5、10、15 或 30 秒
 [weekly_shop]
-pages = ["特殊", "勋章", "友情页", "功勋商店"]
-# 以下三项打开后按 Auto.js 旧版实际执行，需在配置编辑器确认后才能运行。
-[agency]
-one_click = false # 旧版「一键完成」：会一起做每日首抽免费（召唤）、宠物喂养（金币/寿司）、寮集体任务；确认框点取消（最多 2 次）
+products = ["all"] # 全部商品，或指定如 ["勋章/神秘符咒", "功勋商店/功勋_功勋礼包"]
 [bond]
-blessing = false # 旧版吉闻祝福：好友 → 吉闻 → 一键祝福，填入下面的祝福语并提交（会向好友发送文字）
-blessing_text = "春风有信，花开有期"
-[illustration]
-confirm_enable = false # 旧版：出现「确定启用」新插画时点确认
+blessing_text = "春风有信，花开有期" # 好友吉闻的一键祝福语
 [foster]
-strategy = "all_cards" # all_cards / taiko_only / douyu_only
+search_scope = "all" # all 好友和跨区好友，friends 仅好友，cross_region 仅跨区好友
+strategy = "all_cards" # all_cards / taiko_only / douyu_only / taiko_required / douyu_required
 max_pages = 10
 retry_seconds = 1800
 timeout_ms = 1800000
 
 [barrier_card]
 # 按列表顺序查库存。可选太鼓、斗鱼、伞室内、太阴符咒、特殊变异。
-# 激活前核实自动邀请好友数为 0，避免发出邀请。
 card_types = ["太鼓"]
 timeout_ms = 180000
 wait_timeout_ms = 30000
+
+[roster_catalog]
+mode = "all" # all 读取全部分组，group 更新指定分组
+group = "" # 指定分组时填写游戏中的分组名，例如 日常
+
+[yinjie]
+preset_enabled = false # 从控制台选择队伍，或在此启用设备默认预设
+preset = "1-1" # 也可用 "分组名/队伍名"
+
 [bounty]
+# fight 领奖并挑战勾玉悬赏，claim_only 仅领取奖励，fight_owned 领奖并挑战已接委托
+mode = "fight"
+route = "auto" # auto 同屏优先式神碎片，fragment 仅式神碎片，secret 仅秘闻挑战
+start_wait_seconds = 0 # 0 沿用 wait_timeout_ms，也可选 5、10、15、30 或 60 秒
 times = 2
 max_scrolls = 5
 owned_only = true # accepting new bounties is not ported
@@ -134,15 +142,17 @@ times = 520 # 旧任务卡默认次数；首次测试改为1
 role = "member" # member等邀请；leader可挑战
 size = 2 # 2人/3人；3人队长等待两名队友
  dungeon = "魂十" # 自动建房目标：魂十/魂土/魂王/虚无
-create_room = false # 创建房间，旧“队长自动拉人”默认关
-invite_friends = false # 邀请最近1/2名好友，同旧“队长自动拉人”默认关
-auto_invite = true # 队长战后确认默认邀请；旧队长流程自动开启
-accept_invites = true # 接受御魂/觉醒/日轮/永生之海邀请，旧队友默认接受
+teammate_wait_seconds = 90 # 等候队友或手动接受邀请的上限，可选 15/30/60/90/120 秒
+create_room = false # 队长创建「不公开（仅邀请）」房间
+# 邀请由玩家在游戏内处理。旧版 invite_friends、auto_invite、accept_invites 是兼容字段。
 buffs = [] # 本任务加成；空数组不操作
 
 [digui]
-times = 3 # 同旧版，最多三个地域鬼王
-extreme = false # false普通一级；true极难并优先悬赏目标
+times = 3 # 安全试运行留空时的上限。常规自动选榜留空时打完当前可用挑战位
+hot_rank = 0 # 0 自动找目标，1 到 5 固定热门榜名次并至多打一胜
+extreme = false # true 选择极境，自动选榜时优先找悬赏
+normal_level = 1 # 普通模式的默认等级，可选 1 到 60
+start_wait_seconds = 0 # 0 沿用重试策略，可选 5、10、15、30、60 秒单次入战等待
 failure_retries = 1 # 每目标失败后再战一次
 share_reward = false # 游戏内微信二维码分享领奖，不发送给联系人
 preset_enabled = false # 应用预设阵容，默认关闭
@@ -150,6 +160,9 @@ preset = "1-1" # 预设组号-队号
 
 [secret]
 times = 10 # 旧秘闻任务卡默认次数
+dungeon = "按游戏选择" # 可选择本期竞速或控制台列出的普通秘闻
+floor = 0 # 0 跟随游戏，1 到 10 固定秘闻层数
+start_wait_seconds = 0 # 0 沿用重试策略，或设置 5、10、15、30、60 秒单次入战等待
 share_reward = false # 胜利后游戏内二维码分享领奖
 preset_enabled = false # 应用预设阵容
 preset = "1-1" # 旧入口用组号-队号。新版秘闻式神录填写实际分组名/队伍名。
@@ -160,18 +173,21 @@ buffs = [] # 加成；默认不开
 [qiling]
 times = 520 # 旧契灵任务卡默认次数
 target = "镇墓兽" # 镇墓兽/火灵/茨球/小黑/针女/薙魂/月魔兔/狐火
+target_policy = "search" # 单人可选 search 未出现时探查 / existing_only 仅结契已有目标
+search_attack_limit = 0 # 仅单人 search 生效，0 不限，按确认进入探查战斗计
 mode = "single" # single单人、leader队长、member队友
 auto_summon = true # 同旧版：全部召唤、每30分钟召唤；石不足不购买
 intermediate_compass = false # 默认按游戏内结契设置。开启后等待 15 秒选中级式盘，完成连线并按游戏次数限制重试。
 create_room = true # 仅队长模式生效：求援并创建不公开房间
-invite_friends = true # 仅队长：好友/跨区最近组队，最多5次
-auto_invite = true # 仅队长：战后默认邀请确认
-accept_invites = true # 仅队友：接受契灵邀请
+teammate_wait_seconds = 15 # 组队等候时间，可选 15、30、60、90、120 秒
+# 邀请由玩家在游戏内处理。旧版 invite_friends、auto_invite、accept_invites 是兼容字段。
 preset_enabled = false # 结契预设。找不到目标时，探查阶段复用 [investigation] 的预设配置。
 preset = "1-1" # 组号-队号，或「分组名/队伍名」
 
 [hero_experience]
 times = 520 # 旧英杰经验任务卡默认次数
+experience_mode = "normal" # 普通，fivefold 五倍（每场消耗 5 勾玉），current 按游戏选择
+start_wait_seconds = 0 # 0 沿用重试策略，或设置 5、10、15、30、60 秒单次入战等待
 stop_at_max_level = true # 检测御灵等级满后结束
 suppress_boost_reminder = true # 同旧版：勾选本周不再提醒并开始挑战
 preset_enabled = false # 启用时先确认配置的队伍御魂和出战
@@ -180,19 +196,15 @@ buffs = [] # 任务加成；默认不操作
 
 [hero_skill]
 times = 520 # 旧英杰技能任务卡默认次数
+stage_limit = 0 # 0 不限，或指定允许挑战的最高关卡
+start_wait_seconds = 0 # 0 沿用重试策略，或设置 5、10、15、30、60 秒单次入战等待
 upgrade_skill = true # 同旧版：选择升级选项、确认升级/重置
 preset_enabled = false
 preset = "1-1" # 组号-队号，或「分组名/队伍名」
 
-[scroll]
-times = 520 # 旧绘卷任务卡默认轮数，有限执行
-exploration_times = 20 # 每轮普通探索20章，突破券满提前结束
-personal_times = 30 # 每轮个人突破目标30胜；策略沿用[personal]
-guild = false # 是否在个突后执行寮突，默认关
-random_rest = true # 每5..10轮三角分布间隔，分段随机休息120..500秒
-
 [liudao]
 times = 520 # 六道之门·月之海（旧 六道椒图）：获得「极」评分的局数；启动前配好椒图队伍和御魂
+low_rating_limit = 3 # 连续多少局未达「极」后停止，可填 1～10
 boss_timeout = true # 同旧版「六道椒图启用首领战斗超时」：首领战超时退出重打，最多 2 次后放弃试炼
 boss_timeout_ms = 65000 # 首领战斗超时（旧版默认 65 秒）
 double_chest = true # 正常通关时使用双倍宝箱（旧版行为）；放弃试炼的局总是取消
@@ -200,7 +212,8 @@ stuck_timeout_ms = 300000 # 连续这么久没有可识别界面或动作就停�
 
 # Round 5：取消注释后按需修改。实测范围见 docs/LIVE_TEST.md。
 # [liudao_jue] # 六道觉 / 孔雀国；启动前配好觉的队伍和御魂
-# times = 520 # 只按「极」计数，连续3次低评分停止
+# times = 520 # 获得「极」评分的局数
+# low_rating_limit = 3 # 连续多少局未达「极」后停止，可填 1～10
 # boss_timeout = true
 # boss_timeout_ms = 65000 # 首次 + 最多2次重试
 # double_chest = true
@@ -214,6 +227,7 @@ stuck_timeout_ms = 300000 # 连续这么久没有可识别界面或动作就停�
 # order = "per_domain_forward" # 另有per_domain_reverse/type_forward/type_reverse
 # first_domain = "孔雀"
 # second_domain = "白藏主" # 其余区域为备用；蛇魔模式在总times预算内执行
+# fallback_domains = true # false 时仅在首选与次选区域寻找目标
 # timed_battle = true
 # elite_seconds = 10
 # deputy_seconds = 10
@@ -223,49 +237,45 @@ stuck_timeout_ms = 300000 # 连续这么久没有可识别界面或动作就停�
 
 # [investigation] # 探查：自动从庭院或探索进入契灵之境
 # times = 520
+# search_mode = "current" # current 沿用游戏，normal 普通，fivefold 五倍
+# stop_target = "none" # 按胜场停止。可改为镇墓兽、火灵、茨球或小黑，发现即停。
+# start_wait_seconds = 0 # 0 沿用重试策略，或设置 5、10、15、30、60 秒单次入战等待
 # preset_enabled = false
 # preset = "1-1" # 也支持「分组名/队伍名」，例如 "契灵/探查"
 
 # [duel] # 人工停在斗技匹配页；结算胜负都计次，名仕/休战停止
 # times = 520
 # mark = false
+# start_wait_seconds = 0 # 0 沿用重试策略，也可选 5、10、15、30 或 60 秒
 # mark_position = 0 # 0..4式神、5阴阳师
 
 # [hyakki] # 从庭院经町中进入，核对投豆画面和结算，返回入口计一局
+# ticket_reserve = 0 # 0 按局数入场，正整数表示至少保留的门票
 # times = 520
+# ghost_position = "random" # 支持 random、left、center、right
+# beans_per_throw = 0 # 0 沿用游戏，1 到 10 为每次投豆数量
 
 # [ultra] # 人工停在超鬼王页；按击杀计数，同一只未死继续挑战
 # times = 520
 # auto_summon = true # 召唤鬼王；live-check必须显式写入true，安全配置false
 
-# [dojo] # 人工停在道馆挑战页；馆主出现结束
-# times = 520 # 旧函数不接收times，新实现有预算；不把点准备当胜利
+# [dojo]
+# times = 520 # 目标胜场
+# attack_limit = 0 # 0 不限进攻次数，1～30 按确认进攻计数
 # mark = false
 # mark_position = 0
 
-# [lbs] # 人工停在现世队伍/组队页；安全模式需已建好的队伍
+# [lbs] # 通过指定队友的邀请进入「不公开（仅邀请）」现世房间
 # times = 40
-# create_room = true # 现世组队→创建→策划鼠→确定；live-check必须显式true
 # mark = true
 # mark_region = [603, 564, 642, 623] # 旧默认标记区域，xyxy
 # page_title = "现世" # 与挑战按钮联合识别的页面文字
 
-# [monthly] # 每月活动；人工停在当前活动挑战页
+# [monthly] # 先打开对应挑战页
 # times = 520
-# page_title = "" # 必须填实际活动标题；不能把共享挑战/阵容锁作为唯一页面标志
+# page_title = "" # 填完整挑战页标题
 # preset_enabled = false
 # preset = "1-1"
 # timed_exit = false
 # timed_exit_ms = 120000
 
-# [golden] # 黄金之河：旧manifest注释，活动可能已过期
-# enabled = false # 显式true才可运行
-# times = 520
-# page_title = "黄金之河"
-# preset_enabled = false
-
-# [event_phase2] # 活动二阶段：旧manifest注释，活动可能已过期
-# enabled = false
-# times = 520
-# page_title = "" # 必须核对当期标题和挑战按钮；旧首领挑战资源缺失
-# preset_enabled = false

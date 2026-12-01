@@ -33,3 +33,10 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+
+class QilingCreateLiveUI(UI):
+    创建标题 = JOCR(roi=(558, 153, 165, 60), expected=['^创建队伍$'], threshold=0.75)
+
+
+LOCATORS.update(QilingCreateLiveUI.locators())

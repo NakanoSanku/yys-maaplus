@@ -58,6 +58,58 @@ def test_failure_keeps_distinct_raw_frames_and_links_recognitions_to_their_share
     assert {Path(name) for name in json.loads(report.with_suffix('.json').read_text(encoding='utf-8'))['debug_paths']} == set(images)
 
 
+def test_republished_capture_buffer_keeps_earlier_failure_evidence(tmp_path):
+    debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='reused-buffer'))
+    initial = np.arange(36, dtype=np.uint8).reshape(3, 4, 3)
+    final = initial.copy()
+    final[1, 0, 0] = 59  # The sparse sample agrees, so the full comparison must detect this change.
+    buffer = initial.copy()
+    first_digest = sha256(initial).hexdigest()
+    final_digest = sha256(final).hexdigest()
+
+    assert debug.observe(buffer, '测试截图') == first_digest
+    assert debug.record_recognition(buffer, '旧画面按钮', True, (1, 1, 2, 2)) == first_digest
+    assert debug.record_input('测试截图') == first_digest
+    buffer[:] = final
+    assert debug.observe(buffer, '测试截图') == final_digest
+    assert debug.record_recognition(buffer, '新画面无按钮', False, None) == final_digest
+    buffer.fill(0)
+
+    snapshots = {}
+    for path in debug.flush():
+        with Image.open(path) as photo:
+            note = json.loads(photo.info['maaplus'])
+            snapshots[note['image_sha256']] = (note, np.asarray(photo)[..., ::-1])
+    assert set(snapshots) == {first_digest, final_digest}
+    note, pixels = snapshots[first_digest]
+    assert note['last_input'] and note['last_hit'] == '旧画面按钮'
+    assert np.array_equal(pixels, initial)
+    note, pixels = snapshots[final_digest]
+    assert note['last_frame']
+    assert np.array_equal(pixels, final)
+
+
+@pytest.mark.native
+def test_native_screenshot_is_safe_to_retain_without_a_second_copy(tmp_path):
+    from yys.diagnostics import ImageController
+    from yys.task_runtime import TaskRuntime
+
+    class CaptureController(ImageController):
+        def screencap(self):
+            return np.full((720, 1280, 3), 37, dtype=np.uint8)
+
+    controller = CaptureController()
+    assert controller.post_connection().wait().succeeded
+    debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='native-capture'))
+    runtime = TaskRuntime(tasker=None, controller=controller, resource=None, trace=None, debug=debug)
+
+    image = runtime.screenshot()
+    assert image.flags.owndata and not image.flags.writeable
+    assert image.shape == (720, 1280, 3) and np.all(image == 37)
+    runtime.observe_frame(image, '测试截图')
+    assert debug._tasks['测试截图'].current.pixels is image
+
+
 @pytest.mark.parametrize('policy', ['hits', 'all'])
 def test_explicit_image_modes_use_the_original_annotated_writer(tmp_path, policy):
     with TaskTraceSession(tmp_path, emit=lambda **entry: None) as trace:
@@ -231,10 +283,10 @@ def test_compact_runtime_reuses_capture_digest_and_records_recognitions(tmp_path
         monkeypatch.setattr(debug, 'image_digest', lambda _image: pytest.fail('Repeated frame digest lookup'))
         runtime = TaskRuntime(tasker=tasker, controller=None, resource=None, trace=trace, debug=debug)
         trace.write('task.started', task='测试截图')
-        runtime.observe_frame(frame, '测试截图')
         marker = JTemplateMatch(template=['resource.png'])
-        for _ in range(3):
-            assert runtime.match(marker, frame).box == (2, 3, 10, 12)
+        for image in (frame, frame.copy(), frame.copy()):
+            runtime.observe_frame(image, '测试截图')
+            assert runtime.match(marker, image).box == (2, 3, 10, 12)
         report = trace.failure_report('测试截图', RuntimeError('test'), attempts=1)
     assert len(hashed) == 1
     evidence = [json.loads(line) for line in report.with_name('evidence.jsonl').read_text(encoding='utf-8').splitlines()]

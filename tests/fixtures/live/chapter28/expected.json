@@ -31,6 +31,12 @@
       },
       "探索/探索界面": {
         "hit": false
+      },
+      "explore_chapter/普通已选中": {
+        "hit": false
+      },
+      "explore_chapter/困难已选中": {
+        "hit": true
       }
     },
     "review": "Round 2 2026-11-12 visual labels assigned before native box measurement."

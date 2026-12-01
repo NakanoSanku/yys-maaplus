@@ -9,14 +9,14 @@ import threading
 import time
 from types import SimpleNamespace
 
-from maaplus import App, TaskResult, TaskStatus
+from maaplus import App, TaskResult
 import numpy as np
 import pytest
 
 from yys import bootstrap
 from yys.console import service as service_mod
 from yys.console import worker as worker_mod
-from yys.console.logs import ConsoleTraceSession, DeviceLogStore, EventBroadcaster, log_context
+from yys.console.logs import ConsoleTraceSession, DeviceLogStore, EventBroadcaster
 from yys.console.models import QueueItem, write_json
 from yys.console.service import ConsoleService
 from yys.handlers.dark_domain import Run as DomainRun, Target
@@ -306,7 +306,7 @@ def test_worker_stop_leaves_pending_and_skip_advances(tmp_path, monkeypatch):
             return TaskResult.DONE
 
         return {
-            'solo': (app.task('solo', solo_tick), SimpleNamespace(completed=1, result=None)),
+            'solo': (app.task('单人副本', solo_tick), SimpleNamespace(completed=1, result=None)),
             'spirit': (app.task('spirit', spirit_tick), SimpleNamespace(completed=1, result=None)),
         }
 
@@ -361,8 +361,9 @@ def test_worker_stop_leaves_pending_and_skip_advances(tmp_path, monkeypatch):
         svc.start_device('d1')
         assert _wait_until(lambda: svc.pool.get('d1').status_snapshot()['state'] == 'idle')
         first_error = svc.list_devices()[0]
-        assert 'native recognition interrupted' in first_error['last_error']
+        assert first_error['last_error'] == 'native recognition interrupted'
         failed = next(row for row in svc.get_queue('d1') if row['id'] == failure['id'])
+        assert failed['error'] == first_error['last_error']
         assert first_error['last_error_run_id'] == failed['run_id']
         assert first_error['last_error_task'] == failed['task_name']
 

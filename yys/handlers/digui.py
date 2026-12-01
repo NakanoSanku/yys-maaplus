@@ -1,13 +1,16 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from re import fullmatch
 from maaplus import CONTINUE
 from ..decisions import choose_digui, daily_target
+from ..dungeon_choices import DIGUI_MAX_LEVEL
 from ..navigation import Scene
-from ..steps import DIGUI_PRESET_ENTRY, apply, boxes, now, Outcome, panel, share, stable, wait_for
-from ..ui import any_hit, click, locator
+from ..steps import DIGUI_PRESET_ENTRY, apply, boxes, now, Outcome, panel, share, stable_row, wait_for
+from ..ui import any_hit, click, click_any, locator
 from ..ui.digui import CARDS, marker
-from .common import CountedHandler, HandlerRun, navigate, Status
-from .dungeon import challenge, fight, lock
+from ..ui.screens.digui.digui_challenge import DiguiChallengeUI
+from .common import center, CountedHandler, navigate, Status
+from .dungeon import BattleResult, BattleRun, challenge, fight, lock
 
 
 # ── 地鬼选择 ────────────────────────────────────────────────────
@@ -35,6 +38,9 @@ def available(s, navigator, timeout):
                 navigator.ensure(Scene.DIGUI, tick)
 
     found = yield from wait_for_selection(s, read_slots, timeout)
+    if found is None:
+        # A click just before the deadline can finish opening the strip on the final frame.
+        found = daily_slots(s.tick)
     if found is None:
         raise TimeoutError('未确认地域鬼王今日挑战栏已展开，剩余挑战位未知')
     return found
@@ -84,91 +90,214 @@ def page_marker(page):
     return locator('digui_hot_list', ('热门列表上半', '热门列表下半')[page])
 
 
+def hot_page_box(tick, page):
+    if tick.match(locator('digui_filter', '热门')):
+        hit = tick.match(page_marker(page))
+        if hit:
+            return hit.box
+
+
 def show_page(s, page):
-    hot = locator('digui_filter', '热门')
-    rank = page_marker(page)
-    if not s.tick.match(hot):
+    if not s.tick.match(locator('digui_filter', '热门')):
         return False
-    if s.tick.match(rank):
+    if hot_page_box(s.tick, page):
         return True
     points = [(1000, 648), (1000, 211)]
     s.tick.swipe(points if page else points[::-1], duration=600)
     yield CONTINUE
-    confirmed = yield from stable(s, rank, 1000)
-    return confirmed is not None and bool(s.tick.match(hot))
+    return (yield from stable_row(s, lambda tick: hot_page_box(tick, page), 1000)) is not None
+
+
+class HotListUnconfirmed(RuntimeError):
+    pass
 
 
 class Selection:
-    def __init__(self, extreme):
-        self.bounty_checked = not extreme
+    def __init__(self, extreme, hot_rank=0):
+        self.hot_rank = hot_rank
+        self.bounty_checked = not extreme or hot_rank != 0
         self.selected = set()
         self.rejected = set()
         self.bounties = set()
 
+    def indices(self, page):
+        return [card['index'] for card in CARDS[page]
+                if self.hot_rank == 0 or card['index'] + 1 == self.hot_rank]
+
     def visible(self, tick, page, bounty_only):
-        indices = [card['index'] for card in CARDS[page]]
+        indices = self.indices(page)
+        bounties = self.bounties
         if bounty_only:
             # Remember every visible bounty even when the first one is selected.
-            indices = [index for index in indices if tick.match(marker('bounty', page, index))]
-            self.bounties.update(indices)
-        cards = ((index, bool(tick.match(marker('challenge', page, index))), bounty_only)
-                 for index in indices)
-        return choose_digui(cards, self.selected, self.rejected, self.bounties, bounty_only=bounty_only)
+            bounties = {index for index in indices if tick.match(marker('bounty', page, index))}
+            self.bounties.update(bounties)
+        return choose_digui(indices, lambda index: tick.match(marker('challenge', page, index)),
+                            self.selected, self.rejected, bounties, bounty_only=bounty_only)
 
     def find(self, s):
-        if not (yield from show_page(s, 0)):
-            return None
         if not self.bounty_checked:
             for page in (0, 1):
-                if page and not (yield from show_page(s, page)):
-                    return None
+                if not (yield from show_page(s, page)):
+                    raise HotListUnconfirmed
                 index = self.visible(s.tick, page, True)
                 if index is not None:
                     return page, index
-            if not (yield from show_page(s, 0)):
-                return None
             self.bounty_checked = True
-        index = self.visible(s.tick, 0, False)
-        if index is not None:
-            return 0, index
-        pending = {0, 1, 2} - self.selected - self.rejected - self.bounties
-        if pending:
-            # The list is already at the top. Leave time for unavailable card buttons to load.
-            yield from s.sleep(1000)
-            return None
-        if not (yield from show_page(s, 1)):
-            return None
-        index = self.visible(s.tick, 1, False)
-        return (1, index) if index is not None else None
+
+        excluded = self.selected | self.rejected | self.bounties
+        pages = (1, 0) if self.hot_rank and hot_page_box(s.tick, 1) else (0, 1)
+        for page in pages:
+            if all(index in excluded for index in self.indices(page)):
+                continue
+            if not (yield from show_page(s, page)):
+                raise HotListUnconfirmed
+
+            def loaded_card(tick):
+                if not hot_page_box(tick, page):
+                    raise HotListUnconfirmed
+                if (index := self.visible(tick, page, False)) is not None:
+                    return page, index
+
+            found = (yield from wait_for_selection(s, loaded_card, 1000)) or loaded_card(s.tick)
+            if found is not None:
+                return found
+        return None
 
 
-def difficulty(s, extreme):
-    group = 'digui_challenge'
-    # The displayed switch names the other mode.
-    selected, switch = ('普', '极') if extreme else ('极', '普')
-    mode = locator(group, selected)
-    if not s.tick.match(mode) and click(s.tick, group, switch):
-        yield CONTINUE
-        if (yield from stable(s, mode, 3000)) is None:
-            raise TimeoutError(f'地域鬼王难度切换到「{switch}」后未确认生效')
+SLIDER_FIRST_X = 186
+SLIDER_LAST_X = 532
+
+
+def level_x(level):
+    return SLIDER_FIRST_X + round((level - 1) * (SLIDER_LAST_X - SLIDER_FIRST_X) / (DIGUI_MAX_LEVEL - 1))
+
+
+def normal_level(tick):
+    if tick.match(DiguiChallengeUI.普):
+        return None
+    knob = tick.match(DiguiChallengeUI.滑块)
+    if not knob:
+        return None
+    x, _ = center(knob.box)
+    if abs(x - SLIDER_FIRST_X) <= 3 and tick.match(DiguiChallengeUI.一级):
+        return 1
+    text = tick.match(DiguiChallengeUI.难度等级).text
+    if not text:
+        return None
+    level = int(text)
+    if 1 <= level <= DIGUI_MAX_LEVEL and abs(x - level_x(level)) <= 3:
+        return level
+    return None
+
+
+def wait_for_level(s, timeout, *, different_from=None):
+    previous = None
+
+    def read(tick):
+        nonlocal previous
+        level = normal_level(tick)
+        confirmed = level if level == previous and level != different_from else None
+        previous = level
+        return confirmed
+
+    return (yield from wait_for_selection(s, read, timeout))
+
+
+def move_level(tick, current, target):
+    change = target - current
+    if abs(change) <= 2 and 1 < target < DIGUI_MAX_LEVEL:
+        if click(tick, 'digui_challenge', '难度加号' if change > 0 else '难度减号'):
+            return True
+    knob = tick.match(DiguiChallengeUI.滑块)
+    if not knob:
+        return False
+    x, y = center(knob.box)
+    destination = {1: SLIDER_FIRST_X - 14, DIGUI_MAX_LEVEL: SLIDER_LAST_X + 14}.get(target, level_x(target))
+    return tick.swipe([(int(x), int(y)), (destination, int(y))], duration=300)
+
+
+class ExtremeUnavailable(RuntimeError):
+    """The current boss is on its ordinary page and has no extreme entry."""
+
+
+def mode_switch(tick, extreme):
+    entry, other = (DiguiChallengeUI.极, DiguiChallengeUI.普) if extreme else (DiguiChallengeUI.普, DiguiChallengeUI.极)
+    return bool(tick.match(entry)) and not tick.match(other)
+
+
+def mode_selected(tick, extreme):
+    # The switch names the destination. An ordinary-only page instead has the level slider.
+    return mode_switch(tick, not extreme) or (not extreme and normal_level(tick) is not None)
+
+
+def verify_difficulty(tick, extreme, requested):
+    if extreme:
+        if not mode_selected(tick, True):
+            raise RuntimeError('未确认地域鬼王极境，已停止挑战')
+        return
+    actual = normal_level(tick)
+    if actual != requested:
+        raise RuntimeError(f'未确认地域鬼王普通 {requested} 级，当前识别为 {actual or "未知"}')
+    return actual
+
+
+def select_mode(s, extreme):
+    if mode_selected(s.tick, extreme):
+        return
+    previous = False
+
+    def confirmed(tick):
+        nonlocal previous
+        selected = mode_selected(tick, extreme)
+        ready = selected and previous
+        previous = selected
+        return ready
+
+    def observe(tick):
+        if confirmed(tick):
+            return 'selected'
+        if mode_switch(tick, extreme):
+            return 'switch'
+
+    action = yield from wait_for_selection(s, observe, 1500)
+    if action == 'selected':
+        return
+    name = '极境' if extreme else '普通'
+    if action is None:
+        if (extreme and normal_level(s.tick) is not None and s.tick.match(DiguiChallengeUI.地鬼挑战按钮)
+                and not s.tick.match(DiguiChallengeUI.极)):
+            raise ExtremeUnavailable('当前鬼王未显示极境入口')
+        raise TimeoutError(f'未识别到地域鬼王「{name}」难度或切换入口')
+
+    switch = '极' if extreme else '普'
+    for _ in range(2):
+        if mode_switch(s.tick, extreme) and click(s.tick, 'digui_challenge', switch):
+            previous = False
+            yield CONTINUE
+        if (yield from wait_for_selection(s, confirmed, 2300)):
+            return
+    raise TimeoutError(f'地域鬼王难度切换到「{name}」后未确认生效')
+
+
+def difficulty(s, extreme, requested=1):
+    yield from select_mode(s, extreme)
     if extreme:
         return
-    level_one = locator(group, '一级')
-    for _ in range(8):
-        if s.tick.match(level_one):
+
+    current = normal_level(s.tick) or (yield from wait_for_level(s, 3000))
+    for _ in range(5):
+        if current == requested:
             return
-        hit = s.tick.match(locator('digui_challenge', '滑块'))
-        if not hit:
-            return  # source also tolerates a missing slider
-        box = yield from stable(s, locator('digui_challenge', '滑块'))
-        if box is None:
-            return
-        s.tick.swipe([(box[0] + box[2] // 2, box[1] + box[3] // 2), (83, 289)], duration=300)
-        swiped_at = now(s.tick)
+        if current is None or not move_level(s.tick, current, requested):
+            break
         yield CONTINUE
-        left_to_settle = 800 - (now(s.tick) - swiped_at)
-        if left_to_settle > 0 and (yield from stable(s, level_one, left_to_settle)) is not None:
-            return
+        settled = yield from wait_for_level(s, 2300, different_from=current)
+        if settled is not None:
+            current = settled
+        elif normal_level(s.tick) != current:
+            break
+    if current != requested:
+        raise TimeoutError(f'调整地域鬼王难度后未确认普通 {requested} 级')
 
 
 # ── 任务处理器 ─────────────────────────────────────────────────
@@ -183,46 +312,74 @@ def preset_challenge_page(tick):
 
 
 @dataclass
-class DiguiRun(HandlerRun):
+class DiguiRun(BattleRun):
     remaining: int = 0
+    third_slot_locked: bool = False
     progress_target: int | None = None
     selection: Selection | None = None
     card_index: int | None = None
-    completed: int = 0
-    attacks: int = 0
     retries: int = 0
+    unavailable_extreme: int = 0
     preset_done: bool = False
     shared: bool = False
     failure: str = ''
-    limit_reason: str = ''
 
 
 class DiguiHandler(CountedHandler):
     run_type = DiguiRun
 
+    @property
+    def current_phase(self):
+        run = self.last_run
+        if run is None or run.phase is None:
+            return None
+        if run.phase == self.battle:
+            return run.battle_phase
+        return 'CLEANUP' if run.phase == self.cleanup else 'CONFIGURE'
+
     def start(self, s, run):
         if not challenge_hour():
             return self.finish(Status.SKIPPED, '地域鬼王 06:00–24:00 only', completed=0)
         config = self.settings
-        run.remaining, locked = yield from available(s, self.navigator, config.wait_timeout_ms)
-        run.progress_target = daily_target(config.times, run.remaining)
-        if run.progress_target < config.times:
-            run.limit_reason = (f'今日剩余 {run.remaining} 个可挑战位' if run.remaining else '今日可用挑战位已用完')
-            if locked:
-                run.limit_reason += '，第三个挑战位需 10000 声望'
-        run.selection = Selection(config.extreme)
+        run.remaining, run.third_slot_locked = yield from available(s, self.navigator, config.wait_timeout_ms)
+        run.progress_target = daily_target(1 if config.hot_rank else config.times, run.remaining)
+        run.selection = Selection(config.extreme, config.hot_rank)
         return self.prepare_challenge
 
     def prepare_challenge(self, s, run):
         if run.completed >= run.progress_target or run.remaining <= 0:
             return self.cleanup
         config = self.settings
-        chosen = yield from self.select(s, run.selection)
+        try:
+            chosen = yield from self.select(s, run.selection)
+        except HotListUnconfirmed:
+            run.failure = '多次尝试后未确认地域鬼王热门榜或挑战入口'
+            return self.cleanup
         if chosen is None:
-            run.failure = 'No challenge card after five selection passes'
+            if config.hot_rank:
+                run.failure = f'热门榜第 {config.hot_rank} 名当前不可挑战'
+            else:
+                run.failure = (f'已查看 {run.unavailable_extreme} 个地域鬼王，未找到可挑战的极境入口'
+                               if run.unavailable_extreme else '热门榜没有可挑战的地域鬼王')
             return self.cleanup
         _, run.card_index = chosen
-        yield from difficulty(s, config.extreme)
+        try:
+            yield from difficulty(s, config.extreme, config.normal_level)
+        except ExtremeUnavailable:
+            if config.hot_rank:
+                run.failure = f'热门榜第 {config.hot_rank} 名未显示极境入口'
+                return self.cleanup
+            run.unavailable_extreme += 1
+            yield from navigate(s, self.navigator, Scene.DIGUI, config.wait_timeout_ms)
+            return self.prepare_challenge
+        if run.card_index in run.selection.bounties:
+            run.selection.bounty_checked = True
+        rank = run.card_index + 1
+        if config.extreme:
+            self.explain(s, f'已确认热门榜第 {rank} 名 · 极境', extreme=True, hot_rank=rank)
+        else:
+            self.explain(s, f'已确认热门榜第 {rank} 名 · 普通 {config.normal_level} 级',
+                         normal_level=config.normal_level, hot_rank=rank)
         if config.preset_enabled and not run.preset_done:
             if not (yield from wait_for(s, preset_challenge_page, config.wait_timeout_ms)):
                 raise TimeoutError('未确认地域鬼王挑战页和队伍预设入口')
@@ -236,61 +393,105 @@ class DiguiHandler(CountedHandler):
 
     def battle(self, s, run):
         config = self.settings
+
+        def submit(tick, group, keys):
+            level = verify_difficulty(tick, config.extreme, config.normal_level)
+            selected = {'hot_rank': run.card_index + 1, 'extreme': config.extreme}
+            if level is not None:
+                selected['normal_level'] = level
+            title = (tick.match(DiguiChallengeUI.地点标题).text or '').strip().rstrip('!！')
+            if fullmatch(r'[\u3400-\u9fff·]{2,18}', title):
+                selected['location'] = title
+            if not click_any(tick, group, keys):
+                return False
+            run.active_battle.selection = selected
+            return True
+
         s.tick.state['battle_attacks'] = run.attacks
+        run.active_battle = BattleResult()
         result = yield from fight(s, config,
             page=lambda tick: any_hit(tick, 'digui_challenge', ('地鬼挑战按钮', '地鬼上锁')),
-            start=lambda session: challenge(session, '地域鬼王', ('地鬼挑战按钮',)),
-            success=('通用达摩奖励',), max_misses=3)
-        run.attacks += int(result.entered)
+            start=lambda session: challenge(session, '地域鬼王', ('地鬼挑战按钮',), submit=submit),
+            success=('通用达摩奖励',), max_misses=3,
+            progress=run.active_battle, entry_timeout_ms=config.start_wait_seconds * 1000)
+        run.record_battle(result)
         if result.outcome is Outcome.SUCCESS:
-            run.completed += 1
             if config.share_reward and not run.shared:
                 run.shared = yield from share(s, '地域鬼王', '分享战绩', config.wait_timeout_ms)
         elif result.outcome is Outcome.FAILURE and run.retries < config.failure_retries:
             run.retries += 1
+            yield from difficulty(s, config.extreme, config.normal_level)
             return self.battle
         else:
             run.failure = result.reason or 'failure retry limit reached'
+            if result.entry_timed_out:
+                return self.finish_run(run)
         return self.refresh_cards
 
     def refresh_cards(self, s, run):
-        yield from navigate(s, self.navigator, Scene.DIGUI, self.settings.wait_timeout_ms)
+        config = self.settings
+        yield from navigate(s, self.navigator, Scene.DIGUI, config.wait_timeout_ms)
         if run.failure:
             return self.cleanup
-        if run.completed >= run.progress_target:
-            run.remaining = max(0, run.remaining - 1)
-            return self.cleanup
-        old_remaining = run.remaining
-        run.remaining, _ = yield from available(s, self.navigator, self.settings.wait_timeout_ms)
-        if run.remaining >= old_remaining:
-            run.selection.rejected.add(run.card_index)
+
+        # Count the locked slot as unfilled so an unlock cannot hide a new occupied slot.
+        unfilled_before = run.remaining + run.third_slot_locked
+        run.remaining, run.third_slot_locked = yield from available(s, self.navigator, config.wait_timeout_ms)
+        if config.hot_rank or run.remaining + run.third_slot_locked < unfilled_before:
+            run.completed += 1
+        elif run.remaining:
+            self.explain(s, f'本场胜利未占用新的挑战位，继续选择其他鬼王（剩余 {run.remaining} 位）',
+                         remaining=run.remaining)
+        if not config.hot_rank:
+            run.progress_target = daily_target(config.times, run.completed + run.remaining)
         return self.prepare_challenge
 
     def cleanup(self, s, run):
         yield from navigate(s, self.navigator, Scene.COURTYARD, self.settings.wait_timeout_ms)
+        return self.finish_run(run)
+
+    def finish_run(self, run):
         status = Status.FAILED if run.failure else Status.COMPLETED
         if run.progress_target == 0:
             status = Status.SKIPPED
-        return self.finish(status, run.failure or run.limit_reason,
+        reason = run.failure
+        if not reason:
+            reason = f'今日剩余 {run.remaining} 个可挑战位' if run.remaining else '今日可用挑战位已用完'
+            if run.third_slot_locked:
+                reason += '，第三个挑战位需 10000 声望'
+        return self.finish(status, reason,
                            completed=run.completed, attacks=run.attacks,
                            remaining=run.remaining, target=run.progress_target)
 
     def select(self, s, selection):
         for _ in range(5):
             yield from hot_list(s, self.navigator, self.settings.wait_timeout_ms)
-            chosen = yield from selection.find(s)
-            if chosen is None:
+            try:
+                chosen = yield from selection.find(s)
+            except HotListUnconfirmed:
                 continue
+            if chosen is None:
+                return None
             page, index = chosen
             target = marker('challenge', page, index)
+
+            def challenge_box(tick):
+                if hot_page_box(tick, page):
+                    hit = tick.match(target)
+                    if hit:
+                        return hit.box
+
             for _ in range(3):
-                box = yield from stable(s, target, 3000)
+                box = yield from stable_row(s, challenge_box, 3000)
                 if box is None:
+                    if not hot_page_box(s.tick, page):
+                        break
                     continue
-                if not (s.tick.match(locator('digui_filter', '热门')) and s.tick.match(page_marker(page))):
-                    break
                 s.tick.state['digui_target'] = target
-                self.navigator.ensure(Scene.DIGUI_CHALLENGE, s.tick)
+                try:
+                    self.navigator.ensure(Scene.DIGUI_CHALLENGE, s.tick)
+                finally:
+                    s.tick.state.pop('digui_target', None)
                 clicked_at = now(s.tick)
                 yield CONTINUE
 
@@ -301,14 +502,12 @@ class DiguiHandler(CountedHandler):
                     if outside_digui(tick) or (not hot and tick.match(locator('digui_filter', '筛选'))
                                                and tick.match(locator('digui_filter', '今日挑战'))):
                         return 'outside'
-                    if now(tick) - clicked_at >= 3000 and hot and tick.match(target):
+                    if now(tick) - clicked_at >= 3000 and challenge_box(tick):
                         return 'unchanged'
 
                 outcome = yield from wait_for_selection(s, response, self.settings.wait_timeout_ms)
                 if outcome == 'opened':
                     selection.selected.add(index)
-                    if index in selection.bounties:
-                        selection.bounty_checked = True
                     return chosen
                 if outcome == 'outside':
                     break
@@ -316,4 +515,4 @@ class DiguiHandler(CountedHandler):
                     raise TimeoutError('选中地域鬼王后未确认挑战页或返回热门列表')
             else:
                 selection.rejected.add(index)
-        return None
+        raise HotListUnconfirmed

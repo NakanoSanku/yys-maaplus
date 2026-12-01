@@ -1,9 +1,7 @@
-"""Plans (组合方案): what used to be opaque composite tasks, spelled out as visible queue items.
+"""Plans (组合方案): presets spelled out as visible queue items.
 
 A plan is a preset with a round count. Applying it puts one round of ordinary tasks in the
 queue as a group; when the round's last task ends, the next round is queued in its place.
-一键日常 and 一键绘卷 are seeded as two such plans, built from the device's configuration, so
-their contents can be read (and the foster / schedule cut-ins work between their tasks).
 """
 from __future__ import annotations
 
@@ -12,51 +10,18 @@ import random
 from typing import Any
 
 from ..decisions import guild_day, rest_range, rest_rounds
-from ..settings import Settings
+from ..tasks import find_task, task_option_keys
 
-DAILY_PLAN_ID = 'plan-daily'
-SCROLL_PLAN_ID = 'plan-scroll'
-# Adding the old composite task now applies the plan of the same name.
-PLAN_FOR_TASK = {'daily': DAILY_PLAN_ID, 'scroll': SCROLL_PLAN_ID}
-# A plan keeps the scroll profile, its per-round break, and any card priorities.
-RETAINED_OPTIONS = frozenset({'profile', 'rest_s', 'card_types'})
+# A plan keeps each task's supported choices and the plan's own rest marker.
+PLAN_OPTIONS = {'rest_s'}
 GUILD_ALREADY_BEATEN = 'guild target already defeated'
 BREAKING_STATUSES = ('failed', 'cancelled')
 TZ = timezone(timedelta(hours=8))
 
 
-def daily_plan(settings: Settings) -> dict[str, Any]:
-    daily = settings.daily
-    return {
-        'id': DAILY_PLAN_ID, 'name': '一键日常', 'rounds': 1, 'rest': False, 'created_at': '',
-        'description': '按顺序各执行一次。想增减内容，把队列调整好后「存为方案」即可。',
-        'items': [{'task': key, 'times': None, 'options': {}} for key in daily.order if getattr(daily, key)],
-    }
-
-
-def scroll_plan(settings: Settings) -> dict[str, Any]:
-    scroll = settings.scroll
-    profile = {'profile': 'scroll'}
-    items = [
-        {'task': 'exploration', 'times': scroll.exploration_times, 'options': dict(profile)},
-        {'task': 'personal', 'times': scroll.personal_times, 'options': dict(profile)},
-    ]
-    if scroll.guild:
-        items.append({'task': 'guild', 'times': None, 'options': dict(profile)})
-    return {
-        'id': SCROLL_PLAN_ID, 'name': '一键绘卷', 'rounds': scroll.times, 'rest': scroll.random_rest,
-        'created_at': '',
-        'description': '探索攒突破券 → 个人突破用掉 →（寮突），循环多轮；每隔几轮随机休息几分钟。',
-        'items': items,
-    }
-
-
-def seed_plans(settings: Settings) -> list[dict[str, Any]]:
-    return [daily_plan(settings), scroll_plan(settings)]
-
-
-def clean_options(options: Any) -> dict[str, Any]:
-    return {key: value for key, value in dict(options or {}).items() if key in RETAINED_OPTIONS}
+def clean_options(task: str, options: Any) -> dict[str, Any]:
+    retained = task_option_keys(task) | PLAN_OPTIONS
+    return {key: value for key, value in dict(options or {}).items() if key in retained}
 
 
 def next_rest_gap(rng: random.Random) -> int:
@@ -67,7 +32,7 @@ def new_run(*, name: str, items: list[dict[str, Any]], rounds: int, rest: bool, 
             schedule_id: str, rng: random.Random) -> dict[str, Any]:
     return {
         'name': name, 'device_id': device_id, 'schedule_id': schedule_id,
-        'items': [{'task': i['task'], 'times': i.get('times'), 'options': clean_options(i.get('options'))}
+        'items': [{'task': i['task'], 'times': i.get('times'), 'options': clean_options(i['task'], i.get('options'))}
                   for i in items],
         'round': 1, 'rounds': max(1, int(rounds or 1)), 'rest': bool(rest),
         'rest_at': next_rest_gap(rng) if rest else 0, 'guild_day': '', 'broken': '',
@@ -77,9 +42,16 @@ def new_run(*, name: str, items: list[dict[str, Any]], rounds: int, rest: bool, 
 def round_entries(run: dict[str, Any], *, now: datetime, rng: random.Random) -> list[dict[str, Any]]:
     """The tasks of the run's current round, as queue entries."""
     today = guild_day(now.astimezone(TZ)).isoformat()
-    entries = [dict(item, options=dict(item.get('options') or {}), plan_index=index)
-               for index, item in enumerate(run['items'])
-               if not (item['task'] == 'guild' and run.get('guild_day') == today)]
+    entries = []
+    for index, item in enumerate(run['items']):
+        try:
+            spec = find_task(item['task'])
+        except ValueError:
+            # An older saved plan can still contain a retired task.
+            continue
+        if spec.key == 'guild' and run.get('guild_day') == today:
+            continue
+        entries.append(dict(item, task=spec.key, options=dict(item.get('options') or {}), plan_index=index))
     # The break comes after `rest_at` completed rounds, i.e. before round rest_at + 1.
     if entries and run.get('rest') and run['round'] > run.get('rest_at', 0) > 0:
         entries[0]['options']['rest_s'] = rng.randint(*rest_range(rng.random()))

@@ -24,7 +24,6 @@ def test_ui_config_defaults_and_persistence(tmp_path: Path) -> None:
             assert data['guide_enabled'] is True
             assert data['tips_enabled'] is True
             assert [item['task_key'] for item in data['quick_actions']] == [
-                'daily',
                 'exploration',
                 'personal',
                 'foster',

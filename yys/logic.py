@@ -75,6 +75,7 @@ def _outcome(handler, run, progress):
               or getattr(run, 'finish_reason', ''))
     details = getattr(result, 'details', {})
     progress = {**progress, **{key: details[key] for key in _COUNTERS if key in details}}
+    progress.update({key: True for key in ('goal_met', 'previewed') if details.get(key) is True})
     return {'status': {'completed': 'done', 'not ported': 'skipped', 'interrupted': 'cancelled'}.get(status, status),
             'reason': reason, **progress}
 

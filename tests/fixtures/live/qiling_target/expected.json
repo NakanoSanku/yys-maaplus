@@ -1,0 +1,20 @@
+{
+  "fire-detail.png": {
+    "scene": "CONTRACT",
+    "review": "式盘余量提示遮暗了火灵详情，仍能读出左侧竖排名称。",
+    "locators": {"qiling_challenge/契灵名称": {"hit": true, "text": "火灵"}},
+    "crop": [321, 231, 51, 87]
+  },
+  "black-detail.png": {
+    "scene": "CONTRACT",
+    "review": "小黑的结契详情页使用同一位置显示不同的名称。",
+    "locators": {"qiling_challenge/契灵名称": {"hit": true, "text": "小黑"}},
+    "crop": [324, 232, 48, 78]
+  },
+  "stock-warning.png": {
+    "scene": "CONTRACT",
+    "review": "万象式盘余量提示第一行的独立正文，可区分同样含有复选框的组队邀请。",
+    "locators": {"battle_reminder_dialog/契灵式盘余量提示": {"hit": true}},
+    "crop": [429, 251, 424, 34]
+  }
+}

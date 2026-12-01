@@ -119,8 +119,27 @@ DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 
+from dataclasses import replace
+
+from ....dungeon_choices import SPIRIT_BOSSES
+from ...challenge_tabs import CHALLENGE_TAB_AREAS, selected_challenge_tab_params
+
+SPIRIT_TABS = dict(zip(SPIRIT_BOSSES, CHALLENGE_TAB_AREAS, strict=True))
+SPIRIT_CHALLENGE_BUTTONS = ('挑战按钮常用位置', '御灵挑战按钮')
+
+
 # Hand-reviewed screenshot/OCR definitions. Kept by the importer.
 class SpiritChallengeUI(SpiritChallengeUI):
+    挑战按钮常用位置 = replace(SpiritChallengeUI.御灵挑战按钮, roi=(1035, 573, 128, 115))
+    暗神龙已选 = JCustomRecognition(**selected_challenge_tab_params(0))
+    暗白藏主已选 = JCustomRecognition(**selected_challenge_tab_params(1))
+    暗黑豹已选 = JCustomRecognition(**selected_challenge_tab_params(2))
+    暗孔雀已选 = JCustomRecognition(**selected_challenge_tab_params(3))
+    二层选中底纹 = JCustomRecognition(
+        roi=(185, 249, 20, 10), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={'first': '#862918', 'points': [(4, 0, '#862918'), (0, 3, '#862918'),
+                                  (4, 3, '#862918')], 'tolerance': 18},
+    )
     spirit_three_selected = JTemplateMatch(
         template=['live/spirit_three_selected.png'], roi=(90, 355, 125, 55), threshold=[0.95]
     )

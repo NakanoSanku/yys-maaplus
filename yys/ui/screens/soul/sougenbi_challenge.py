@@ -75,8 +75,29 @@ DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 
+def _formation_highlight(top):
+    # The brush stroke above and below the name is shared by all three tabs.
+    return JCustomRecognition(
+        roi=(100, top + 2, 7, 5), custom_recognition='LegacyMultiColor',
+        custom_recognition_param={
+            'first': '#a14427', 'tolerance': 25,
+            'points': [(25, 0, '#a14423'), (50, 0, '#97361c'), (75, 0, '#8f2d18'),
+                       (5, 25, '#9a381c'), (35, 25, '#912c15'), (65, 25, '#8f3017')],
+        },
+    )
+
+
 # Hand-reviewed screenshot/OCR definitions. Kept by the importer.
 class SougenbiChallengeUI(SougenbiChallengeUI):
+    贪之阵已选 = _formation_highlight(109)
+    嗔之阵已选 = _formation_highlight(212)
+    痴之阵已选 = _formation_highlight(316)
+    贪之卷数量 = JOCR(roi=(589, 22, 86, 28), expected=[r'^[0-9]{1,6}$'], threshold=0.84, only_rec=True)
+    嗔之卷数量 = JOCR(roi=(770, 22, 86, 28), expected=[r'^[0-9]{1,6}$'], threshold=0.84, only_rec=True)
+    痴之卷数量 = JOCR(roi=(950, 22, 86, 28), expected=[r'^[0-9]{1,6}$'], threshold=0.84, only_rec=True)
+    挑战券不足 = JOCR(roi=(211, 219, 450, 42), expected=['需要.{1,6}之卷才能进行挑战'],
+                      threshold=0.8, only_rec=True)
+
     sougenbi_title = JTemplateMatch(
         template=['live/sougenbi_title.png'], roi=(920, 90, 210, 90), threshold=[0.9]
     )

@@ -38,3 +38,16 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+RETRY_REMINDER_CHECKBOX = (545, 350, 20, 20)
+
+
+class PersonalRetryUI(UI):
+    个突_再次挑战 = JTemplateMatch(template=['突破/个人突破/再次挑战文字.png'],
+                              roi=(796, 535, 139, 63), threshold=[0.90])
+    个突_再次挑战确认 = JTemplateMatch(template=['突破/个人突破/再次挑战确认.png'],
+                                roi=(536, 250, 211, 67), threshold=[0.90])
+
+
+LOCATORS.update(PersonalRetryUI.locators())
+CLICK_AREAS['个突_再次挑战'] = CLICK_AREAS['再次挑战按钮']

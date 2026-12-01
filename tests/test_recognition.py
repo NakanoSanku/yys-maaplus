@@ -1,6 +1,8 @@
+import gc
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from weakref import ref
 import numpy as np
 import pytest
 from PIL import Image
@@ -8,10 +10,33 @@ from maa.controller import CustomController
 from maa.pipeline import JCustomRecognition
 from maa.tasker import Tasker
 from maa.toolkit import Toolkit
-from maaplus import Runtime, Tick, UI, locator_name
+from maaplus import Runtime, Tick, UI, locator_name, point
 from yys.bootstrap import RESOURCE, load_resource
 from yys.recognition import ColorTemplate, MultiColor, color_check, multi_color
 from yys.ui import locator
+
+
+def test_projection_caches_stay_with_the_recognition_resource(tmp_path):
+    name = 'pattern.png'
+    pixels = np.arange(4 * 5 * 3, dtype=np.uint8).reshape(4, 5, 3)
+    Image.fromarray(pixels).save(tmp_path / name)
+    first = ColorTemplate(tmp_path)
+    second = ColorTemplate(tmp_path)
+    shape = (32, 40)
+    fixed = first._template_prefilter_projection(name, shape)
+    dynamic = first._template_projection(name, shape)
+    assert fixed is not None and dynamic is not None
+
+    for width in range(40, 92):
+        assert second._template_prefilter_projection(name, (32, width)) is not None
+        assert second._template_projection(name, (32, width)) is not None
+
+    assert first._template_prefilter_projection(name, shape) is fixed
+    assert first._template_projection(name, shape) is dynamic
+    reference = ref(first)
+    del first
+    gc.collect()
+    assert reference() is None
 
 
 def test_multicolor_rgb_bgr_offsets_and_roi_boundary():
@@ -213,6 +238,14 @@ def test_queue_resource_cache_reloads_if_a_bundle_file_changes(tmp_path, monkeyp
 @pytest.mark.parametrize('group, key', [
     ('单人挑战', '御魂满'), ('监听游戏异常', '无体力'), ('监听游戏异常', '断开游戏服务器'),
     ('监听游戏异常', '战斗断线'), ('监听游戏异常', '继续战斗'), ('监听游戏异常', '正在连接'),
+    ('login', '监听游戏异常_游戏登录界面'), ('account_kicked_dialog', '账号被顶'), ('监听游戏异常', '过场插画'),
+    ('六道椒图', '购买万相赐福'), ('六道椒图', '是否购买'), ('契灵', '购买鸣契石'),
+    ('soul_choice_dialog', '单人挑战_自选御魂'), ('soul_choice_dialog', 'guards_自选御魂'),
+    ('team_auto_invite_dialog', 'guards_默认邀请'), ('settlement_error_dialog', '结算失败'),
+    ('bounty_invitation', '悬赏封印'), ('bounty_invitation', 'guards_悬赏封印'),
+    ('illustration_download_dialog', 'illustration_download_title'),
+    ('battle_reminder_dialog', '单人挑战_不再提醒1'), ('battle_reminder_dialog', '单人挑战_不再提醒2'),
+    ('qiling_invitation_dialog', '契灵邀请'), ('qiling_invitation_dialog', '契灵邀请1'),
 ])
 def test_popup_prefilter_preserves_native_detections_at_the_search_boundary(native_runtime, tmp_path, group, key):
     from yys.failure_images import FailureFrames
@@ -227,11 +260,11 @@ def test_popup_prefilter_preserves_native_detections_at_the_search_boundary(nati
     with Image.open('tests/fixtures/live/courtyard/20261112T151027_589417.png') as photo:
         frame = np.asarray(photo.convert('RGB'))[..., ::-1].copy()
     expected_miss = native_runtime.match(marker, frame)
-    assert runtime.popup_miss(marker, frame)
+    assert runtime.template_miss(marker, frame)
     miss = runtime.match(marker, frame)
     assert not miss.hit and miss.detail.reco_id > 0
     assert (miss.box, miss.detail.raw_detail) == (expected_miss.box, expected_miss.detail.raw_detail)
-    assert runtime.popup_miss(marker, frame.copy())
+    assert runtime.template_miss(marker, frame.copy())
 
     x, y, width, height = marker.roi
     template_height, template_width = template.shape[:2]
@@ -241,11 +274,225 @@ def test_popup_prefilter_preserves_native_detections_at_the_search_boundary(nati
     dimmed = np.full_like(frame, 67)
     dimmed[y:y + template_height, x:x + template_width] = template.astype(np.float32) * .65 + 24
     expected = native_runtime.match(marker, dimmed)
-    assert not runtime.popup_miss(marker, dimmed)
+    assert not runtime.template_miss(marker, dimmed)
     hit = runtime.match(marker, dimmed)
     assert expected.box == (x, y, template_width, template_height)
     assert hit.hit and hit.box == expected.box and hit.detail.reco_id > 0
     assert hit.score == pytest.approx(expected.score, abs=.001)
+
+
+@pytest.mark.native
+def test_exploration_settlement_prefilter_keeps_the_original_search_boundary(native_runtime, tmp_path):
+    from yys.failure_images import FailureFrames
+    from yys.steps import Outcome, step
+    from yys.task_runtime import TaskRuntime
+    from yys.ui import GROUPS
+
+    marker = locator('结算', 'settlements/探索结算')
+    calls = []
+    clicks = []
+
+    class RecordedRuntime(TaskRuntime):
+        def _native_detail(self, candidate, image, region):
+            calls.append(candidate)
+            return super()._native_detail(candidate, image, region)
+
+        def click_area(self, area, **kwargs):
+            clicks.append(tuple(area))
+            return True
+
+    debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='exploration-settlement'))
+    runtime = RecordedRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
+                              resource=native_runtime.resource, trace=None, debug=debug)
+    frame = np.full((720, 1280, 3), 47, dtype=np.uint8)
+
+    def recognize(image):
+        runtime.observe_frame(image, '探索')
+        return step(Tick(runtime, image), success=('探索结算',), failure=(), intermediate=(), choose=lambda areas: areas[0])
+
+    assert not native_runtime.match(marker, frame)
+    assert recognize(frame) is Outcome.NONE and not calls and not clicks
+
+    title = native_runtime.resource.color_templates.template(marker.template[0])
+    height, width = title.shape[:2]
+    x, y, search_width, search_height = marker.roi
+    x += search_width - width
+    y += search_height - height
+    frame[y:y + height, x:x + width] = title * .6 + 30
+    assert native_runtime.match(marker, frame).box == (x, y, width, height)
+    assert recognize(frame) is Outcome.SUCCESS and marker in calls
+    assert clicks == [GROUPS['结算'].SETTLEMENTS['探索结算']['areas'][0]]
+
+
+@pytest.mark.native
+def test_exploration_boss_prefilter_preserves_target_priority_at_the_search_boundary(native_runtime, tmp_path):
+    from yys.failure_images import FailureFrames
+    from yys.handlers import exploration
+    from yys.settings import Settings
+    from yys.task_runtime import TaskRuntime
+
+    boss, small = (locator('explore_map', key) for key in ('大怪', '小怪'))
+    calls = []
+    clicks = []
+
+    class RecordedRuntime(TaskRuntime):
+        def _native_detail(self, candidate, image, region):
+            calls.append(candidate)
+            return super()._native_detail(candidate, image, region)
+
+        def click_area(self, area, *, resolver=None, **kwargs):
+            clicks.append((tuple(area), resolver))
+            return True
+
+    runtime = RecordedRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
+                              resource=native_runtime.resource, trace=None,
+                              debug=FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='exploration-targets')))
+    frame = np.random.default_rng(55).integers(24, 224, size=(720, 1280, 3), dtype=np.uint8)
+    templates = native_runtime.resource.color_templates
+
+    def place(marker, x, y):
+        template = templates.template(marker.template[0])
+        height, width = template.shape[:2]
+        frame[y:y + height, x:x + width] = template * .65 + 24
+        return x, y, width, height
+
+    small_box = place(small, 206, 331)
+
+    def search():
+        calls.clear()
+        clicks.clear()
+        run = exploration.ExploreRun(phase=exploration.Phase.SEARCH)
+        runtime.observe_frame(frame, '探索')
+        exploration.step(Tick(runtime, frame), run, Settings().exploration)
+        assert run.phase is exploration.Phase.STARTING and run.attacks == 1
+        return run.progress.monster
+
+    assert not native_runtime.match(boss, frame)
+    assert search() is exploration.Monster.SMALL
+    assert boss not in calls and clicks == [(small_box, point.center)]
+
+    x, y, width, height = boss.roi
+    boss_height, boss_width = templates.template(boss.template[0]).shape[:2]
+    map_with_small = frame
+    for left, top in ((x + 223, y + 111), (x + width - boss_width, y + height - boss_height)):
+        frame = map_with_small.copy()
+        boss_box = place(boss, left, top)
+        assert native_runtime.match(boss, frame).box == boss_box
+        assert search() is exploration.Monster.BOSS
+        assert boss in calls and small not in calls and clicks == [(boss_box, None)]
+
+
+@pytest.mark.native
+def test_hyakki_bet_checks_the_ghost_strip_then_the_configured_search(native_runtime, tmp_path, monkeypatch):
+    from yys.failure_images import FailureFrames
+    from yys.task_runtime import TaskRuntime
+    from yys.ui.screens.hyakki.hyakki_bet import HyakkiBetProbeUI, is_bet_selected
+
+    marker = locator('准备', '百鬼押中')
+    probe = HyakkiBetProbeUI.鬼王区域押中
+    template = native_runtime.resource.color_templates.template(marker.template[0])
+    height, width = template.shape[:2]
+    calls = []
+
+    class RecordedRuntime(TaskRuntime):
+        def match(self, candidate, image, **kwargs):
+            calls.append(candidate)
+            return super().match(candidate, image, **kwargs)
+
+    runtime = RecordedRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
+                              resource=native_runtime.resource, trace=None,
+                              debug=FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='hyakki-bet')))
+
+    def selected(position=None):
+        calls.clear()
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        if position is not None:
+            x, y = position
+            image[y:y + height, x:x + width] = template
+        image.setflags(write=False)
+        runtime.observe_frame(image, '百鬼夜行')
+        return is_bet_selected(Tick(runtime, image))
+
+    assert selected((628, 370)) and calls == [probe]
+    assert selected((1280 - width, 720 - height)) and calls == [probe, marker]
+    assert not selected() and calls == [probe, marker]
+
+    # Workbench updates the existing locator in place.
+    monkeypatch.setattr(marker, 'roi', (0, 0, 100, 100))
+    assert not selected((628, 370)) and calls == [marker]
+    assert selected((10, 10)) and calls == [marker]
+
+
+@pytest.mark.native
+@pytest.mark.parametrize(('group', 'key'), [
+    *(('六道椒图', key) for key in ('结算获得奖励', '确定', '放弃前行', '放弃弹窗', '御魂满',
+                                  '一百奖励', '一百五奖励', '椒图开启', '椒图确定一', '椒图开启一')),
+    *(('结算', f'settlements/{key}') for key in ('通用达摩奖励', '个突达摩结算', '寮突达摩结算',
+                                              '业原火失败结算', '通关时间结算', '御灵胜利结算')),
+    ('预设阵容', '预设滑块'),
+    ('explore_chapter', '探索按钮'),
+    ('每周商店', '友情页'),
+    ('每周商店', '神社'),
+    ('gallery', 'gallery_boss_label'),
+    ('share', '绘卷微信按钮'),
+    ('guild', '进入结界2'),
+    ('shop_gifts', '免费礼包'),
+    ('shop_purchase_dialog', '全买'),
+    ('secret_challenge', '秘闻挑战'),
+    ('foster_countdown', '剩余时间'),
+    ('地域鬼王', '地鬼挑战按钮'),
+    ('寄养', '结界好友位'),
+    ('加成管理', '探索主界面加成'),
+    ('bounty_list', '悬赏领取'),
+    ('领取邮箱', '获得奖励'),
+    *(('mail', key) for key in ('无邮件', '一键已读', '删除已读')),
+    ('foster_placement', '寄养界面'),
+])
+def test_fixed_search_prefilter_keeps_native_positive_boxes(native_runtime, tmp_path, group, key):
+    from yys.failure_images import FailureFrames
+    from yys.task_runtime import TaskRuntime
+
+    marker = locator(group, key)
+    colors = native_runtime.resource.color_templates
+    template = colors.template(marker.template[0])
+    runtime = TaskRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
+                          resource=native_runtime.resource, trace=None,
+                          debug=FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='fixed-search-prefilter')))
+    frame = np.full((720, 1280, 3), 62, dtype=np.uint8)
+    expected = native_runtime.match(marker, frame)
+    miss = runtime.match(marker, frame)
+    assert not expected.hit and not miss.hit and miss.detail.reco_id == 0
+    assert miss.box == expected.box and miss.boxes == expected.boxes
+
+    x, y, width, height = marker.roi
+    template_height, template_width = template.shape[:2]
+    x += width - template_width
+    y += height - template_height
+    frame[y:y + template_height, x:x + template_width] = template * .65 + 24
+    expected = native_runtime.match(marker, frame)
+    hit = runtime.match(marker, frame)
+    assert expected.box == (x, y, template_width, template_height)
+    assert hit.hit and hit.detail.reco_id > 0 and hit.box == expected.box and hit.boxes == expected.boxes
+    assert hit.score == pytest.approx(expected.score, abs=.001)
+
+
+@pytest.mark.native
+@pytest.mark.parametrize(('group', 'key', 'rows'), [('领取邮箱', '获得奖励', 112), ('预设阵容', '预设滑块', 96)])
+def test_fixed_prefilter_keeps_matches_across_search_strip_boundaries(native_runtime, group, key, rows):
+    marker = locator(group, key)
+    colors = native_runtime.resource.color_templates
+    template = colors.template(marker.template[0])
+    height, width = template.shape[:2]
+    left, top, search_width, search_height = marker.roi
+    # These positions include the last origin in a strip and the first in its successor.
+    for boundary in range(rows, search_height - height + 1, rows):
+        for offset in (boundary - 1, boundary):
+            frame = np.full((720, 1280, 3), 62, dtype=np.uint8)
+            x, y = left + 5, top + offset
+            frame[y:y + height, x:x + width] = template * .65 + 24
+            assert native_runtime.match(marker, frame).box == (x, y, width, height)
+            crop = frame[top:top + search_height, left:left + search_width]
+            assert not colors.rejects_template(marker, crop, fixed_search=True)
 
 
 @pytest.mark.native
@@ -261,6 +508,59 @@ def test_one_soul_capacity_guard_covers_the_shared_small_prompt(native_runtime):
     image[y:y + title.shape[0], x:x + title.shape[1]] = title
     assert native_runtime.match(smaller, image).hit
     assert fatal_guard(Tick(native_runtime, image)) is GuardResult.ABORT
+
+
+@pytest.mark.native
+def test_grouped_personal_stamps_preserve_priority_and_reuse_unchanged_cells(native_runtime, tmp_path):
+    from maa.pipeline import JAnd
+    from yys.failure_images import FailureFrames
+    from yys.handlers.raid import Cell, read_cells
+    from yys.task_runtime import TaskRuntime
+    from yys.ui.screens.raid.personal_board import PersonalCells
+
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+    def place(marker, offset):
+        template = native_runtime.resource.color_templates.template(marker.template[0])
+        height, width = template.shape[:2]
+        x, y, _, _ = marker.roi
+        x += offset
+        frame[y:y + height, x:x + width] = template
+
+    place(PersonalCells.defeated_0, 1)
+    place(PersonalCells.failed_0, 120)
+    place(PersonalCells.failed_1, 1)
+    assert native_runtime.match(PersonalCells.defeated_0, frame)
+    assert native_runtime.match(PersonalCells.failed_0, frame)
+    assert native_runtime.match(PersonalCells.failed_1, frame)
+    reference = read_cells(Tick(native_runtime, frame))
+    assert reference[:3] == (Cell.DEFEATED, Cell.FAILED, Cell.AVAILABLE)
+
+    debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='personal-groups'))
+    compact = TaskRuntime(tasker=native_runtime.tasker, controller=native_runtime.controller,
+                          resource=native_runtime.resource, trace=None, debug=debug)
+    calls = []
+    real_match = compact._recognizer.match
+
+    def match(marker, image):
+        calls.append(marker)
+        return real_match(marker, image)
+
+    compact._recognizer = SimpleNamespace(match=match)
+
+    def scan():
+        compact.observe_frame(frame, '个人突破')
+        return read_cells(Tick(compact, frame))
+
+    assert scan() == reference
+    assert len(calls) == 1 and isinstance(calls[0], JAnd) and len(calls[0].all_of) == 9
+    frame[0, 0] = 31
+    assert scan() == reference and len(calls) == 1
+    x, y, width, height = PersonalCells.failed_1.roi
+    frame[y:y + height, x:x + width] = 0
+    updated = scan()
+    assert updated[1] is Cell.AVAILABLE and updated[:1] + updated[2:] == reference[:1] + reference[2:]
+    assert len(calls) == 2 and isinstance(calls[1], JAnd) and len(calls[1].all_of) == 1
 
 
 @pytest.mark.native
@@ -415,6 +715,7 @@ def test_compact_color_template_preserves_the_first_color_window_outside_the_sea
                 reference = native.match(Color.marker, frame)
                 result = compact.match(Color.marker, frame)
                 assert result.hit == reference.hit == expected_hit
+                assert result.detail.reco_id == 0
                 assert (result.box, result.detail.raw_detail) == (reference.box, reference.detail.raw_detail)
                 outside = frame.copy()
                 outside[0, 0] = 255
@@ -471,6 +772,87 @@ def test_victory_projection_skips_native_misses_and_still_checks_relocated_victo
 
 
 @pytest.mark.native
+@pytest.mark.parametrize('boundary', ['alignment', 'tile'])
+def test_victory_tiles_include_the_first_color_window_across_boundaries(native_runtime, boundary):
+    from yys.recognition import SINGLE_COLOR_SAMPLE_SIZE, _VICTORY_TILE_ALIGNMENT, _VICTORY_TILE_SIZE
+
+    marker = locator('结算', 'settlements/通用胜利结算')
+    params = marker.custom_recognition_param
+    callback = ColorTemplate(RESOURCE / 'image')
+    template = callback.template(params['templates'][0]).astype(np.uint8)
+    height, width = template.shape[:2]
+    reach = SINGLE_COLOR_SAMPLE_SIZE - 1
+    offset = _VICTORY_TILE_ALIGNMENT if boundary == 'alignment' else _VICTORY_TILE_SIZE
+    x, y = (origin + offset - reach for origin in marker.roi[:2])
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    patch = frame[y:y + height, x:x + width]
+    patch[:] = template
+    patch[..., 0] += 60  # Preserves correlation while moving blue outside the color tolerance.
+    calls = []
+
+    def run_recognition(_algorithm, template_locator, pixels):
+        calls.append(template_locator)
+        return native_runtime.match(template_locator, pixels).detail
+
+    context = SimpleNamespace(run_recognition_direct=run_recognition)
+    arguments = SimpleNamespace(image=frame, roi=marker.roi, custom_recognition_param=json.dumps(params))
+    assert callback.analyze(context, arguments) is None
+    assert not calls
+
+    patch[reach, reach] = template[0, 0]
+    result = callback.analyze(context, arguments)
+    assert result is not None and result.box == (x, y, width, height)
+    assert len(calls) == 1
+
+
+def test_victory_window_energy_is_exact_when_the_integral_wraps():
+    from yys import recognition
+
+    frame = np.full((192, 224, 3), 255, dtype=np.uint8)
+    frame[70:144, 60:135] = np.random.default_rng(17).integers(0, 256, size=(74, 75, 3), dtype=np.uint8)
+    shape = frame.shape[:2]
+    normal = recognition._project_frame(frame, shape)
+    packed = recognition._project_frame_with_packed_sums(frame, shape)
+    # The integral's bottom-right corner has wrapped more than once.
+    pixels = recognition._project_bgr(frame)
+    mathematical_total = sum((int(value) ** 2 << recognition._MOMENT_SUM_BITS) + int(value) for value in pixels.flat)
+    assert mathematical_total > 2 * (1 << 64)
+    assert int(packed.pixel_sums[-1, -1]) == mathematical_total % (1 << 64)
+    for height, width in ((1, 1), (66, 68), (63, 90)):
+        assert height * width <= recognition._MOMENT_WINDOW_LIMIT
+        np.testing.assert_array_equal(packed.window_energy(height, width), normal.window_energy(height, width))
+
+
+@pytest.mark.native
+def test_dense_victory_colors_keep_native_confirmation_with_one_sampled_scan(native_runtime, monkeypatch):
+    from yys import recognition
+
+    marker = locator('结算', 'settlements/通用胜利结算')
+    params = marker.custom_recognition_param
+    callback = ColorTemplate(RESOURCE / 'image')
+    template = callback.template(params['templates'][0]).astype(np.uint8)
+    height, width = template.shape[:2]
+    frame = np.empty((720, 1280, 3), dtype=np.uint8)
+    frame[:] = template[0, 0]
+    x, y = 507, 219
+    frame[y:y + height, x:x + width] = template
+    checked_shapes = []
+    original_match = recognition._matching_pixels
+
+    def observe_color(image, color, tolerance):
+        checked_shapes.append(image.shape[:2])
+        return original_match(image, color, tolerance)
+
+    monkeypatch.setattr(recognition, '_matching_pixels', observe_color)
+    context = SimpleNamespace(run_recognition_direct=lambda _, target, crop: native_runtime.match(target, crop).detail)
+    arguments = SimpleNamespace(image=frame, roi=marker.roi, custom_recognition_param=json.dumps(params))
+    result = callback.analyze(context, arguments)
+    assert result is not None and result.box == (x, y, width, height)
+    stride = recognition._VICTORY_TILE_SAMPLE_STEP
+    assert checked_shapes == [((marker.roi[3] - height) // stride + 1, (marker.roi[2] - width) // stride + 1)]
+
+
+@pytest.mark.native
 def test_preparation_variants_share_only_the_same_projected_pixels(native_runtime, monkeypatch):
     from yys import recognition
 
@@ -492,19 +874,53 @@ def test_preparation_variants_share_only_the_same_projected_pixels(native_runtim
         return callback.analyze(context, args)
 
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-    assert recognize(markers[0], frame) is None
-    frame[0, 0] = 255  # A change outside the crop is irrelevant.
-    assert recognize(markers[1], frame.copy()) is None
-    assert len(projections) == 1
-
+    small = callback.template(markers[0].custom_recognition_param['templates'][0]).astype(np.uint8)
+    small_height, small_width = small.shape[:2]
+    frame[320:320 + small_height, 690:690 + small_width] = small
     marker = markers[1]
     banner = callback.template(marker.custom_recognition_param['templates'][0]).astype(np.uint8)
     height, width = banner.shape[:2]
     x, y = 980, 333
     frame[y:y + height, x:x + width] = banner
-    result = recognize(marker, frame)
-    assert result is not None and result.box == (x, y, width, height)
-    assert len(projections) == 2  # The original buffer now contains a new observation.
+    assert recognize(markers[0], frame).box == (690, 320, small_width, small_height)
+    frame[0, 0] = 255  # A change outside the crop is irrelevant.
+    assert recognize(marker, frame.copy()).box == (x, y, width, height)
+    assert len(projections) == 1
+
+    frame[300, 674] = 255
+    assert recognize(marker, frame).box == (x, y, width, height)
+    assert len(projections) == 2  # The crop now contains a new observation.
+
+
+@pytest.mark.native
+def test_large_preparation_skips_projection_only_when_the_color_samples_cannot_match(native_runtime, monkeypatch):
+    from yys import recognition
+
+    marker = locator('准备', '准备一')
+    callback = ColorTemplate(RESOURCE / 'image')
+    banner = callback.template(marker.custom_recognition_param['templates'][0]).astype(np.uint8)
+    height, width = banner.shape[:2]
+    left, top, search_width, search_height = marker.roi
+    x, y = left + search_width - width, top + search_height - height
+    projected = callback._project_preparation_frame
+    calls = []
+
+    def count_projection(image, shape):
+        calls.append(shape)
+        return projected(image, shape)
+
+    monkeypatch.setattr(callback, '_project_preparation_frame', count_projection)
+    matcher = lambda marker, crop: native_runtime.match(marker, crop).detail
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    assert not callback.match_fixed(frame, marker, '准备一', marker.roi, matcher).hit
+    assert not calls
+
+    dx, dy = recognition._sample_offsets(width, height, 9)
+    banner[dy[:4], dx[:4]] = np.where(banner[dy[:4], dx[:4]] < 128, 255, 0)
+    frame[y:y + height, x:x + width] = banner
+    result = callback.match_fixed(frame, marker, '准备一', marker.roi, matcher)
+    assert result.hit and result.box == (x, y, width, height)
+    assert len(calls) == 1
 
 
 @pytest.mark.native
@@ -618,11 +1034,17 @@ def test_shared_recognition_regions_use_the_observed_frame_digest(native_runtime
         assert results[0] is not results[3]
         assert hashes == [width * height * 3]
 
-        frame.fill(0)
-        runtime.observe_frame(frame, '单人觉醒')
-        assert not runtime.match(Markers.whole_frame, frame)
-        assert not runtime.match(Markers.title, frame)
-        assert not runtime.match(Markers.alias, frame)
+        latest = frame.copy()
+        runtime.observe_frame(latest, '单人觉醒')
+        assert runtime.match(Markers.title, latest).detail is results[0]
+        assert hashes == [width * height * 3]
+
+        latest.fill(0)
+        runtime.observe_frame(latest, '单人觉醒')
+        assert not runtime.match(Markers.whole_frame, latest)
+        assert not runtime.match(Markers.title, latest)
+        assert not runtime.match(Markers.alias, latest)
+        assert hashes == [width * height * 3] * 2
 
 
 def test_cached_native_bundle_rebinds_after_closing_a_task_app(tmp_path, monkeypatch):

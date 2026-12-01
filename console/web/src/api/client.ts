@@ -4,22 +4,26 @@ import type {
   ConsoleSnapshot,
   ConsoleWsEvent,
   CreateConfigFromExampleResponse,
+  Device,
   DeviceConfig,
   DiscoveredAliasGroup,
   FeedbackBundle,
+  FailureImage,
   LanInfo,
   LogEntry,
   NotificationChanges,
   NotificationSettings,
-  PresetItemSpec,
+  SavePresetRequest,
   QueueEdit,
   QueueItem,
   QueuePreset,
+  RosterCatalog,
   SaveConfigResponse,
   ScheduleRule,
   SchedulesState,
   ScreenshotCaptureResult,
   SkipResult,
+  TaskDefaults,
   UiConfig,
   WorkerSnapshot, CleanupPolicy, CleanupResult, MaintenanceStatus } from './types';
 
@@ -120,6 +124,14 @@ export const consoleApi = {
 
   getQueue: (deviceId: string, signal?: AbortSignal) =>
     requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/queue`, { signal }),
+  getDeviceHistory: (deviceId: string, signal?: AbortSignal) =>
+    requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/history`, { signal }),
+
+  getRosterPresets: (deviceId: string, signal?: AbortSignal) =>
+    requestJson<RosterCatalog>(`/api/devices/${encodeURIComponent(deviceId)}/roster-presets`, { signal }),
+
+  getTaskDefaults: (deviceId: string, signal?: AbortSignal) =>
+    requestJson<{ defaults: TaskDefaults }>(`/api/devices/${encodeURIComponent(deviceId)}/task-defaults`, { signal }),
 
   enqueue: (
     deviceId: string,
@@ -166,9 +178,21 @@ export const consoleApi = {
       { method: 'POST' },
     ),
 
+  queueRemaining: (deviceId: string, itemId: string, resultId: string) =>
+    requestJson<{ item: QueueItem }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/queue/${encodeURIComponent(itemId)}/remaining`,
+      { method: 'POST', body: JSON.stringify({ result_id: resultId }) },
+    ),
+
   updateQueueItem: (deviceId: string, itemId: string, patch: QueueEdit) =>
     requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/queue/${encodeURIComponent(itemId)}`,
       { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  setQueueLoop: (deviceId: string, enabled: boolean) =>
+    requestJson<Device>(`/api/devices/${encodeURIComponent(deviceId)}/queue/loop`, {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    }),
 
   repeatQueue: (deviceId: string, itemIds: string[], rounds: number) =>
     requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/queue/repeat`,
@@ -183,7 +207,7 @@ export const consoleApi = {
       { method: 'DELETE' },
     ),
 
-  savePreset: (payload: { id?: string; name: string; items: PresetItemSpec[]; rounds?: number; rest?: boolean }) =>
+  savePreset: (payload: SavePresetRequest) =>
     requestJson<QueuePreset>('/api/presets', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -200,10 +224,10 @@ export const consoleApi = {
       { method: 'POST' },
     ),
 
-  controlDevice: (deviceId: string, action: 'start' | 'pause' | 'resume' | 'stop' | 'skip') =>
+  controlDevice: (deviceId: string, action: 'start' | 'pause' | 'resume' | 'stop' | 'skip', manualRunId?: string) =>
     requestJson<WorkerSnapshot | SkipResult>(
       `/api/devices/${encodeURIComponent(deviceId)}/${action}`,
-      { method: 'POST' },
+      { method: 'POST', ...(manualRunId && { body: JSON.stringify({ manual_run_id: manualRunId }) }) },
     ),
 
   controlGlobal: (action: 'start' | 'pause' | 'resume' | 'stop' | 'skip') =>
@@ -238,8 +262,16 @@ export const consoleApi = {
     );
   },
 
-  failureImageUrl: (deviceId: string, runId: string, reportId: string) => {
+  listFailureImages: (deviceId: string, runId: string, reportId: string, signal?: AbortSignal) => {
     const query = new URLSearchParams({ run_id: runId, report_id: reportId });
+    return requestJson<{ images: FailureImage[] }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/logs/failure-images?${query}`, { signal },
+    );
+  },
+
+  failureImageUrl: (deviceId: string, runId: string, reportId: string, imageIndex?: number) => {
+    const query = new URLSearchParams({ run_id: runId, report_id: reportId });
+    if (imageIndex !== undefined) query.set('image_index', String(imageIndex));
     return `/api/devices/${encodeURIComponent(deviceId)}/logs/failure-image?${query}`;
   },
 
@@ -287,24 +319,14 @@ export const consoleApi = {
       method: 'DELETE',
     }),
 
-  updateFosterSchedule: (payload: {
-    auto_refoster: boolean;
-    device_id: string;
-    auto_start: boolean;
-  }) =>
-    requestJson<SchedulesState['foster']>('/api/schedules/foster', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
   clearMissedSchedules: () =>
     requestJson<{ ok: boolean }>('/api/schedules/missed/clear', { method: 'POST' }),
 
-  getConfig: (params: { device_id?: string; config_file?: string }) => {
+  getConfig: (params: { device_id?: string; config_file?: string }, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     if (params.device_id) qs.set('device_id', params.device_id);
     if (params.config_file) qs.set('config_file', params.config_file);
-    return requestJson<ConfigView>(`/api/config?${qs.toString()}`);
+    return requestJson<ConfigView>(`/api/config?${qs.toString()}`, { signal });
   },
 
   saveConfig: (payload: {

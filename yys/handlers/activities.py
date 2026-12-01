@@ -58,7 +58,6 @@ class Run:
     withdrawal: Withdrawal = Withdrawal.RETURN
     battle_at: float | None = None
     reason: str = ''
-    ghost_slot: int | None = None
     gate: InputGate = field(default_factory=InputGate)
 
     def phase_to(self, name, now):
@@ -104,6 +103,9 @@ class Screens:
         self.r.reason = reason
         self.phase('LEAVE')
 
+    def stop_at_win_count(self):
+        return self.r.completed >= self.settings.times
+
     def overlays(self):
         return False
 
@@ -125,7 +127,7 @@ class Screens:
         r.waiting_summon = r.summon_intent = False
         if r.terminal_loss:
             self.stop('battle failed')
-        elif r.completed >= self.settings.times:
+        elif self.stop_at_win_count():
             self.stop('requested count reached')
         return True
 
@@ -168,6 +170,7 @@ class Screens:
             self.phase('BATTLE')
             return True
         if self.spec.deploy_key and self.hit(self.spec.deploy_key):
+            self.phase('BATTLE')
             self.press(self.spec.deploy_key)
             return True
         if not self.tick.match(locator('battle', '准备_检测在战斗场景')):
@@ -206,6 +209,9 @@ class Screens:
             self.r.preset_applied = True
             self.phase('PAGE')
 
+    def before_challenge(self):
+        return True
+
     def challenge(self):
         r = self.r
         if not self.page():
@@ -217,8 +223,10 @@ class Screens:
             r.terminal_loss = True
             self.stop('断线期间战斗已结束，返回挑战页后未见结算')
             return True
-        if r.completed >= self.settings.times:
+        if self.stop_at_win_count():
             self.stop('requested count reached')
+            return True
+        if not self.before_challenge():
             return True
         if self.settings.preset_enabled and not r.preset_applied:
             if self.tick.match(locator(*PRESET_ENTRIES[self.spec.group])):
@@ -270,12 +278,13 @@ class EventScreens(Screens):
 
 
 class ManualHandler:
+    run_type = Run
     screens_type = Screens
     require_title = False
 
     def __init__(self, spec, settings):
         self.spec, self.settings, self.last_run = spec, settings, None
-        label = settings.page_title or self.policy.label
+        label = settings.page_title.strip() or self.policy.label
         # Literal OCR page label; no regex supplied by config and no generic glyph marker.
         self.title = title_marker(spec.key, label)
 
@@ -286,18 +295,23 @@ class ManualHandler:
     def make_screens(self, tick, run):
         return self.screens_type(tick, run, self.settings, self.policy, self.title)
 
+    def phase_timeout(self, run):
+        return self.settings.battle_timeout_ms if run.phase in ('BATTLE', 'THROW') else self.settings.wait_timeout_ms
+
     def __call__(self, tick):
         if not getattr(self.settings, 'enabled', True):
             raise ValueError(f'{self.spec.key}: disabled event; set enabled=true explicitly')
         if self.require_title and not self.settings.page_title.strip():
             raise ValueError(f'{self.spec.key}.page_title is required: the legacy event has no unique page marker')
-        r = tick.state.setdefault(self.spec.key, Run())
+        r = tick.state.get(self.spec.key)
+        if r is None:
+            r = tick.state[self.spec.key] = self.run_type()
         self.last_run = r
         if r.since is None:
             r.since = now(tick)
         resumed(r, tick)
-        timeout = self.settings.battle_timeout_ms if r.phase in ('BATTLE', 'THROW') else self.settings.wait_timeout_ms
-        if now(tick) - r.since > timeout:
+        timeout = self.phase_timeout(r)
+        if timeout is not None and now(tick) - r.since > timeout:
             raise TimeoutError(f'{self.spec.name}: {r.phase} did not advance')
         screen = self.make_screens(tick, r)
         if r.phase == 'LEAVE':

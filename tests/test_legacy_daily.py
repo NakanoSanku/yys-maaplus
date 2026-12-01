@@ -1,16 +1,16 @@
 """Daily flows that do what the Auto.js version did once their switch is on (2026-11-16)."""
-from dataclasses import replace
 from types import SimpleNamespace
 
 from maaplus import App, DONE, TaskFailedError, script
 import pytest
 
-from yys.console.safety import active_safety_warnings
+from yys.console.safety import require_config_approval
+from yys.guards import IllustrationDownloadGuard, register_guards
 from yys.handlers.agency import AgencyHandler
 from yys.handlers.bond import BondHandler
 from yys.handlers.common import Status
 from yys.navigation import create_navigator
-from yys.settings import Settings
+from yys.settings import Settings, parse_toml
 from yys.tasks import register_tasks
 from yys.ui import locator
 from .fakes import FakeDevice, Frame, evidence
@@ -18,17 +18,21 @@ from .fakes import FakeDevice, Frame, evidence
 HOME = evidence(('庭院灯笼', '加成'))
 
 
-def run_task(device, settings, key):
+def run_task(device, settings, key, *, guards=False):
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        if guards:
+            register_guards(app, settings)
         handle, handler = register_tasks(app, settings)[key]
         handle.submit()
         app.run(interval=0, raise_on_failure=True)
         return handler
 
 
-def test_agency_one_click_follows_the_legacy_order_and_cancels_confirmations(fake_clock):
-    settings = Settings()
-    settings = replace(settings, agency=replace(settings.agency, one_click=True))
+@pytest.mark.parametrize('config', ['', '[agency]\none_click = false', '[agency]\none_click = true'])
+def test_agency_one_click_follows_the_legacy_order_and_cancels_confirmations(fake_clock, config):
+    settings = parse_toml(config, source='config.toml')
+    assert not hasattr(settings.agency, 'one_click')
+    assert 'agency.one_click' not in settings.explicit_keys
     one_click = evidence(('庭院事务', '日常已点击'), ('庭院事务', '庭院事务完成'), ('庭院事务', '一键完成'))
     one_click[id(locator('庭院事务', '一键完成'))] = (1100, 600, 80, 80)
     frames = [
@@ -56,9 +60,28 @@ def test_agency_one_click_follows_the_legacy_order_and_cancels_confirmations(fak
     assert device.current == 'home'
 
 
+def test_agency_continues_after_the_download_illustration_prompt_is_cancelled(fake_clock):
+    agency = evidence(('庭院事务', '日常已点击'), ('庭院事务', '返回'))
+    dialog = 'illustration_download_dialog'
+    prompt = agency | evidence((dialog, 'illustration_download_title'), (dialog, 'illustration_download_cancel'))
+    cancel = (460, 495, 108, 41)
+    prompt[id(locator(dialog, 'illustration_download_cancel'))] = cancel
+    frames = [
+        Frame('prompt', prompt | evidence((dialog, 'illustration_download_unchecked')), 'checked'),
+        Frame('checked', prompt, 'agency'),
+        Frame('agency', agency, 'home'),
+        Frame('home', HOME),
+    ]
+    device = FakeDevice(frames, 'prompt', fake_clock)
+    handler = run_task(device, Settings(), 'agency', guards=True)
+    assert handler.result.status is Status.SKIPPED
+    assert device.actions == [('prompt', IllustrationDownloadGuard.CHECKBOX), ('checked', cancel),
+                              ('agency', (10, 20, 30, 40))]
+    assert device.current == 'home'
+
+
 def test_agency_one_click_is_not_pressed_without_the_complete_marker(fake_clock):
     settings = Settings()
-    settings = replace(settings, agency=replace(settings.agency, one_click=True))
     frames = [Frame('agency', evidence(('庭院事务', '日常已点击'), ('庭院事务', '一键完成'), ('庭院事务', '返回')),
                     'home'),
               Frame('home', HOME)]
@@ -66,6 +89,21 @@ def test_agency_one_click_is_not_pressed_without_the_complete_marker(fake_clock)
     handler = run_task(device, settings, 'agency')
     assert handler.result.status is Status.SKIPPED
     assert device.actions == [('agency', (10, 20, 30, 40))]          # only 返回
+
+
+def test_agency_resumed_receipt_is_distinct_from_a_new_bulk_submission(fake_clock):
+    settings = Settings()
+    frames = [
+        Frame('receipt', evidence(('reward_dialog', '领取成功界面')), 'daily'),
+        Frame('daily', evidence(('agency', '日常已点击'), ('agency', '返回')), 'home'),
+        Frame('home', HOME),
+    ]
+    device = FakeDevice(frames, 'receipt', fake_clock)
+    handler = run_task(device, settings, 'agency')
+
+    assert [name for name, _ in device.actions] == ['receipt', 'daily']
+    assert handler.result.reason == 'existing reward summary dismissed'
+    assert handler.result.details == {'reward_seen': True, 'receipt': 'agency_success'}
 
 
 @pytest.mark.parametrize('missed', [False, True])
@@ -93,9 +131,14 @@ def test_agency_confirms_daily_tab_on_the_first_ready_frame(fake_clock, missed):
     assert sorted(device.acted) == ([1, 3] if missed else [1])
 
 
-def test_bond_blessing_types_the_text_saves_and_submits(fake_clock):
-    settings = Settings()
-    settings = replace(settings, bond=replace(settings.bond, blessing=True, blessing_text='新年快乐'))
+@pytest.mark.parametrize(('config', 'text'), [
+    ('', '春风有信，花开有期'),
+    ('[bond]\nblessing = false', '春风有信，花开有期'),
+    ('[bond]\nblessing = true\nblessing_text = "新年快乐"', '新年快乐'),
+])
+def test_bond_blessing_types_the_text_saves_and_submits(fake_clock, config, text):
+    settings = parse_toml(config, source='config.toml')
+    assert 'bond.blessing' not in settings.explicit_keys
     typed = []
     frames = [
         Frame('home', {**HOME, **evidence(('一键每日', '加号按钮'), ('一键每日', '加号按钮_好友'))}, 'friends'),
@@ -117,16 +160,23 @@ def test_bond_blessing_types_the_text_saves_and_submits(fake_clock):
     device.controller.post_input_text = post_input_text
     handler = run_task(device, settings, 'bond')
     assert handler.result.status is Status.COMPLETED, handler.result
-    assert typed == [('dialog_typing', '新年快乐')]                     # typed after focusing the field
+    assert typed == [('dialog_typing', text)]
     assert device.current == 'end'
 
 
-def test_bond_without_the_switch_sends_nothing(fake_clock):
-    frames = [Frame('home', HOME)]
+def test_bond_returns_to_courtyard_when_no_friends_can_be_blessed(fake_clock):
+    frames = [
+        Frame('home', HOME | evidence(('一键每日', '加号按钮'), ('一键每日', '加号按钮_好友')), 'friends'),
+        Frame('friends', evidence(('一键每日', '吉闻图色')), 'jiwen'),
+        Frame('jiwen', evidence(('一键每日', '吉闻界面')), 'friends_done'),
+        Frame('friends_done', evidence(('一键每日', '吉闻图色'), ('一键每日', '吉闻图色_关闭')), 'end'),
+        Frame('end', HOME),
+    ]
     device = FakeDevice(frames, 'home', fake_clock)
     handler = run_task(device, Settings(), 'bond')
-    assert handler.result.status is Status.SKIPPED and 'blessing = false' in handler.result.reason
-    assert device.actions == []
+    assert handler.result.status is Status.SKIPPED
+    assert handler.result.reason == '没有可祝福的好友'
+    assert device.current == 'end'
 
 
 @pytest.mark.parametrize(('initial', 'rewarded', 'captures'), [
@@ -164,13 +214,8 @@ def test_bond_settlement_requires_a_confirmed_return_to_jiwen(fake_clock, initia
     assert [frame for frame, _ in device.actions] == ([initial] if rewarded else [])
 
 
-def test_the_new_switches_need_the_same_explicit_confirmation():
-    settings = Settings()
-    settings = replace(settings, agency=replace(settings.agency, one_click=True),
-                       bond=replace(settings.bond, blessing=True),
-                       illustration=replace(settings.illustration, confirm_enable=True))
-    # The console checks each task under its own key (plans queue them one by one).
-    assert 'agency.one_click' in {w['key'] for w in active_safety_warnings(settings, 'agency')}
-    assert 'bond.blessing' in {w['key'] for w in active_safety_warnings(settings, 'bond')}
-    assert 'illustration.confirm_enable' in {w['key'] for w in active_safety_warnings(settings, 'illustration')}
-    assert 'agency.one_click' not in {w['key'] for w in active_safety_warnings(Settings(), 'agency')}
+def test_bond_can_run_without_approval_for_the_retired_switch(tmp_path):
+    raw = '[guards]\nauto_login = false\nrestart_on_disconnect = false\n[bond]\nblessing = true\n'
+    path = tmp_path / 'config.toml'
+    settings = parse_toml(raw, source=path)
+    require_config_approval(path, raw, settings, 'bond')

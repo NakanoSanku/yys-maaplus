@@ -1,11 +1,13 @@
 from types import SimpleNamespace
+from dataclasses import replace
 
 import pytest
 from maaplus import ExecutionContext, Tick, NavigationState
-from yys.navigation import Scene, SceneNavigator, create_navigator
+from yys.navigation import SOLO_CHALLENGES, Scene, SceneNavigator, create_navigator, detect_scene_among
 from yys.settings import Settings
 from yys.ui import locator
 from yys.ui.live import LiveUI
+from yys.ui.screens.spirit.spirit_selection import SPIRIT_BOSS_PANELS
 from .fakes import FakeDevice, Frame, evidence, live
 
 
@@ -13,7 +15,7 @@ from .fakes import FakeDevice, Frame, evidence, live
     (Scene.SOUGENBI, [
         ('home', [('庭院灯笼','加成'),('庭院灯笼','庭院灯笼')]),
         ('explore', [('加成管理','探索主界面加成'),('业原火','御魂入口')]),
-        ('selection', [('业原火','御魂选择界面')]),
+        ('selection', [('业原火', '御魂选择界面'), ('soul_selection', '御魂页标题')]),
         ('challenge', [('业原火','业原火式神录')])]),
     (Scene.SPIRIT, [
         ('home', [('庭院灯笼','加成'),('庭院灯笼','庭院灯笼')]),
@@ -37,6 +39,15 @@ def test_courtyard_routes(target, frames):
     assert len(device.actions) == 3
 
 
+def test_spirit_enters_the_configured_panel_in_one_action():
+    initial = Settings()
+    settings = replace(initial, spirit=replace(initial.spirit, boss='暗孔雀'))
+    device = FakeDevice([Frame('picker', evidence(('御灵', '御灵选择界面')))], 'picker')
+    nav = create_navigator(settings)
+    assert nav.ensure(Scene.SPIRIT, Tick(device, device.screenshot())) is NavigationState.WAITING
+    assert device.actions == [('picker', SPIRIT_BOSS_PANELS['暗孔雀'])]
+
+
 def test_returns_through_hub_for_another_task():
     frames = [Frame('s', evidence(('业原火','业原火式神录'),('业原火','业原火返回')), 'selection'),
               Frame('selection', evidence(('业原火','御魂选择界面'),('业原火','业原火返回')), 'explore'),
@@ -54,6 +65,54 @@ def test_returns_through_hub_for_another_task():
     assert [fields['scene'] for event, fields in trace if event == 'navigation.scene'] == [
         '业原火挑战', '御魂选择界面', '探索主界面', '庭院',
     ]
+
+
+def test_sougenbi_navigation_acknowledges_the_unlock_and_uses_the_confirmed_soul_tab():
+    notice = evidence(('加成管理', '探索主界面加成'), ('业原火', '御魂入口'), ('soul_selection', '虚无大蛇开启'))
+    tab = evidence(('单人挑战', SOLO_CHALLENGES[0]), ('soul_selection', '业原火页签'))
+    soul = tab | evidence(('soul_selection', '御魂页标题'), ('加成管理', '探索主界面加成'))
+    device = FakeDevice([
+        Frame('notice', notice, 'soul'),
+        Frame('soul', soul, 'sougenbi'),
+        Frame('sougenbi', evidence(('业原火', '业原火式神录'))),
+        Frame('other solo', tab),
+    ], 'notice')
+    nav = create_navigator(Settings())
+    context = ExecutionContext('业原火')
+    for expected in (NavigationState.WAITING, NavigationState.WAITING, NavigationState.READY):
+        assert nav.ensure(Scene.SOUGENBI, Tick(device, device.screenshot(), context)) is expected
+    device.current = 'other solo'
+    nav.ensure(Scene.SOUGENBI, Tick(device, device.screenshot(), context))
+    assert device.actions == [('notice', (639, 521)), ('soul', (10, 20, 30, 40))]
+
+
+@pytest.mark.parametrize(('target', 'expected_box'), [
+    (Scene.COURTYARD, (29, 12, 45, 32)),
+    (Scene.MAIL, (29, 12, 45, 32)),
+    (Scene.FOSTER_FRIEND, (840, 542, 130, 44)),
+])
+def test_foster_list_uses_the_friend_entry_only_for_a_friend_destination(target, expected_box):
+    visible = {
+        **evidence(('foster_friends', '列表标题')),
+        id(locator('寄养', '寄养返回')): (29, 12, 45, 32),
+        id(locator('guild', '进入结界2')): (840, 542, 130, 44),
+    }
+    device = FakeDevice([Frame('foster-list', visible)], 'foster-list')
+    nav = create_navigator(Settings())
+    assert nav.ensure(target, Tick(device, device.screenshot())) is NavigationState.WAITING
+    assert device.actions == [('foster-list', expected_box)]
+
+
+def test_foster_reaches_own_panel_with_a_friends_foster_card_present():
+    barrier = evidence(('寄养', '结界换肤'))
+    panel = evidence(('寄养', '寄养界面'), ('寄养', '寄养成功_友'), ('寄养', '寄养返回'))
+    device = FakeDevice([Frame('barrier', barrier, 'own-panel'), Frame('own-panel', panel)], 'barrier')
+    nav = create_navigator(Settings())
+    context = ExecutionContext('寄养')
+
+    assert nav.ensure(Scene.FOSTER, Tick(device, device.screenshot(), context)) is NavigationState.WAITING
+    assert nav.ensure(Scene.FOSTER, Tick(device, device.screenshot(), context)) is NavigationState.READY
+    assert device.actions == [('barrier', (599, 296, 31, 91))]
 
 
 def test_unknown_waits_and_manual_solo_has_no_invented_entry():
@@ -165,6 +224,34 @@ def test_scene_membership_skips_unrelated_markers_and_preserves_dialog_priority(
     assert nav.detect(tick) is Scene.EXPLORE_MAP
 
 
+def test_return_scene_scan_skips_other_pages_on_misses_without_caching_a_partial_result():
+    map_page = evidence(('explore_map', '探索界面'), ('explore_map', '式神录'))
+    exit_dialog = evidence(('explore_exit_dialog', '探索退出战斗'), ('explore_exit_dialog', '探索_退出确认'))
+    device = FakeDevice([
+        Frame('home', evidence(('庭院灯笼', '加成'))),
+        Frame('covered-map', map_page | exit_dialog),
+        Frame('map', map_page),
+    ], 'home')
+    nav = create_navigator(Settings())
+    candidates = (Scene.EXPLORE_MAP, Scene.EXPLORE_CHAPTER, Scene.EXPLORE)
+
+    home = Tick(device, device.screenshot())
+    assert detect_scene_among(nav, home, candidates) is None
+    assert {marker for _, marker in device.matches} == {
+        id(locator('explore_map', '探索界面')), id(locator('explore_chapter', '探索按钮')),
+        id(locator('加成管理', '探索主界面加成')),
+    }
+    assert nav.detect(home) is Scene.COURTYARD
+
+    device.current = 'covered-map'
+    covered = Tick(device, device.screenshot())
+    assert detect_scene_among(nav, covered, candidates) is None
+    assert nav.detect(covered) is Scene.EXPLORE_EXIT_CONFIRM
+
+    device.current = 'map'
+    assert detect_scene_among(nav, Tick(device, device.screenshot()), candidates) is Scene.EXPLORE_MAP
+
+
 @pytest.mark.parametrize(('target', 'other', 'banner', 'other_banner', 'title', 'other_title'), [
     (Scene.LIUDAO, Scene.LIUDAO_JUE, '月之海', '孔雀国', ('liudao_entry', '月之海标题'), ('jue_entry', '孔雀国标题')),
     (Scene.LIUDAO_JUE, Scene.LIUDAO, '孔雀国', '月之海', ('jue_entry', '孔雀国标题'), ('liudao_entry', '月之海标题')),
@@ -222,6 +309,34 @@ def test_six_paths_connects_the_hub_and_explore_in_both_directions(fake_clock, e
                 break
         assert nav.detect(Tick(device, device.screenshot(), context)) is scene
     assert [frame for frame, _ in device.actions] == ['explore', 'hub']
+
+
+def test_six_paths_returns_from_each_page_on_its_first_ready_frame(fake_clock):
+    back = ('六道椒图', '左上角返回')
+    lobby = evidence(('liudao_entry', '月之海标题'), ('liudao_entry', '六道玩法详情'), back)
+    hub = evidence(('six_paths_selection', '六道标题'), back)
+    frames = [
+        Frame('lobby', lobby, 'leaving-lobby'),
+        Frame('leaving-lobby', lobby, after_captures=(1, 'loading-hub')),
+        Frame('loading-hub', hub | evidence(('liudao_map', '场景加载')), after_captures=(1, 'hub')),
+        Frame('hub', hub, 'explore'),
+        Frame('explore', evidence(('加成管理', '探索主界面加成'))),
+    ]
+    device = FakeDevice(frames, 'lobby', fake_clock)
+    nav = create_navigator(Settings())
+    context = ExecutionContext('六道椒图')
+
+    def advance():
+        return nav.ensure(Scene.EXPLORE, Tick(device, device.screenshot(), context))
+
+    assert advance() is NavigationState.WAITING
+    assert [frame for frame, _ in device.actions] == ['lobby']
+    for _ in range(2):
+        assert advance() is NavigationState.WAITING
+        assert [frame for frame, _ in device.actions] == ['lobby']
+    assert advance() is NavigationState.WAITING
+    assert [frame for frame, _ in device.actions] == ['lobby', 'hub']
+    assert advance() is NavigationState.READY
 
 
 def test_painting_return_closes_the_boss_detail_before_leaving_the_gallery(fake_clock):

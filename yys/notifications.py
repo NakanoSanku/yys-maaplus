@@ -7,8 +7,9 @@ import hashlib
 from http.client import HTTPException
 import json
 from pathlib import Path
+import re
 from tempfile import NamedTemporaryFile
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, RLock
 from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -23,6 +24,7 @@ PROVIDERS = {
 SEND_TIMEOUT = 8
 RESPONSE_LIMIT = 64 * 1024
 PENDING_LIMIT = 32
+_TASK_KEY = re.compile(r'[a-z][a-z0-9_]*')
 
 
 class PushError(RuntimeError):
@@ -50,12 +52,20 @@ class PushConfig:
     on_failure: bool = True
     uid: str = ''
     token: str = field(default='', repr=False)
+    task_keys: tuple[str, ...] | None = None
+    on_preview: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.provider, str) or self.provider not in PROVIDERS:
             raise ValueError('请选择 WxPusher 或 pushplus')
-        if any(type(value) is not bool for value in (self.enabled, self.on_success, self.on_failure)):
+        if any(type(value) is not bool for value in (self.enabled, self.on_success, self.on_failure, self.on_preview)):
             raise ValueError('推送开关必须是布尔值')
+        if self.task_keys is not None:
+            if not isinstance(self.task_keys, (list, tuple)) or any(
+                not isinstance(key, str) or not _TASK_KEY.fullmatch(key) for key in self.task_keys
+            ):
+                raise ValueError('推送任务必须是任务标识列表')
+            object.__setattr__(self, 'task_keys', tuple(sorted(set(self.task_keys))))
         object.__setattr__(self, 'token', _credential(self.token, 'Token'))
         object.__setattr__(self, 'uid', _credential(self.uid, '接收人 UID') if self.provider == 'wxpusher' else '')
         if self.enabled:
@@ -72,17 +82,33 @@ class PushConfig:
             if any(separator in self.uid for separator in ',，;；'):
                 raise ValueError('请填写单个接收人 UID')
 
-    def includes(self, status: str) -> bool:
-        return self.enabled and (status == 'skipped' or (status == 'done' and self.on_success)
-                                 or (status == 'failed' and self.on_failure))
+    def includes(self, notice: TaskNotice) -> bool:
+        if not self.enabled or (self.task_keys is not None and notice.task_key not in self.task_keys):
+            return False
+        if notice.status == 'done':
+            return self.on_success and (self.on_preview or not notice.previewed)
+        if notice.status == 'failed':
+            return self.on_failure
+        return notice.status == 'skipped' and bool(notice.missing_card_types)
 
     def public_view(self) -> dict:
         values = asdict(self)
         values['has_token'] = bool(values.pop('token'))
+        if self.task_keys is not None:
+            values['task_keys'] = list(self.task_keys)
+        return values
+
+    def storage_values(self) -> dict:
+        values = asdict(self)
+        # Preserve delivery keys already recorded in the completion journal.
+        if self.task_keys is None:
+            del values['task_keys']
+        if self.on_preview:
+            del values['on_preview']
         return values
 
     def delivery_key(self) -> str:
-        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(json.dumps(self.storage_values(), sort_keys=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -95,13 +121,20 @@ class TaskNotice:
     device_name: str = ''
     run_id: str = ''
     missing_card_types: tuple[str, ...] = ()
+    reason: str = ''
+    task_key: str = ''
+    previewed: bool = False
 
     def message(self) -> tuple[str, str]:
         name = ' '.join(self.task_name.split())[:64]
         status = {'done': '已完成', 'failed': '失败', 'skipped': '所选卡种无库存'}[self.status]
+        if self.previewed and self.status == 'done':
+            name += '（仅预览）'
         lines = [f'{name} · {status}']
         if self.device_name:
             lines.append('设备 ' + ' '.join(self.device_name.split())[:80])
+        if self.reason:
+            lines.append(self.reason)
         if self.completed is not None and self.target and self.target > 0:
             lines.append(f'已确认进度 {self.completed}/{self.target}')
         elif self.completed:
@@ -183,18 +216,27 @@ class PushNotifications:
 
     def __init__(self, workspace: Path) -> None:
         self.path = Path(workspace) / '.maaplus/notifications.json'
-        self._settings_lock = Lock()
+        self._settings_lock = RLock()
+        self._cached_config: tuple[tuple[int, ...], PushConfig] | None = None
         self._slots = BoundedSemaphore(PENDING_LIMIT)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='yys-push')
 
     def _load(self) -> PushConfig:
-        try:
-            data = json.loads(self.path.read_text(encoding='utf-8'))
-            return PushConfig(**data)
-        except FileNotFoundError:
-            return PushConfig()
-        except (OSError, TypeError, ValueError, RecursionError):
-            raise PushError('无法读取消息推送配置，请检查 .maaplus/notifications.json') from None
+        with self._settings_lock:
+            try:
+                stat = self.path.stat()
+                version = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                if self._cached_config is not None and self._cached_config[0] == version:
+                    return self._cached_config[1]
+                config = PushConfig(**json.loads(self.path.read_text(encoding='utf-8')))
+            except FileNotFoundError:
+                self._cached_config = None
+                return PushConfig()
+            except (OSError, TypeError, ValueError, RecursionError):
+                self._cached_config = None
+                raise PushError('无法读取消息推送配置，请检查 .maaplus/notifications.json') from None
+            self._cached_config = version, config
+            return config
 
     def view(self) -> dict:
         return self._load().public_view()
@@ -208,6 +250,7 @@ class PushNotifications:
                 values.update(token='', uid='', enabled=False)
             config = PushConfig(**{**values, **changes})
             self._write(config)
+            self._cached_config = None
         return config.public_view()
 
     def _write(self, config: PushConfig) -> None:
@@ -217,7 +260,7 @@ class PushNotifications:
             with NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.path.parent,
                                     prefix='.notifications-', suffix='.tmp', delete=False) as file:
                 temporary = Path(file.name)
-                json.dump(asdict(config), file, ensure_ascii=False, indent=2)
+                json.dump(config.storage_values(), file, ensure_ascii=False, indent=2)
                 file.write('\n')
             temporary.replace(self.path)
         except OSError:
@@ -233,7 +276,7 @@ class PushNotifications:
 
     def destination_for(self, notice: TaskNotice) -> str:
         config = self._load()
-        return config.delivery_key() if config.includes(notice.status) else ''
+        return config.delivery_key() if config.includes(notice) else ''
 
     def publish(
         self, notice: TaskNotice, on_error: Callable[[str], None], *,
@@ -254,7 +297,7 @@ class PushNotifications:
             if on_settled:
                 on_settled('failed')
             return True
-        if not config.includes(notice.status) or (destination is not None and destination != config.delivery_key()):
+        if not config.includes(notice) or (destination is not None and destination != config.delivery_key()):
             if on_settled:
                 on_settled('skipped')
             return True

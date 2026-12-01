@@ -4,9 +4,10 @@ from enum import Enum, auto
 from datetime import datetime, timezone, timedelta
 import re
 from maaplus import CONTINUE
-from yys.handlers.common import Handler, HandlerRun, center, navigate, press
+from yys.handlers.common import Handler, HandlerRun, Status, center, navigate, press
 from yys.navigation import Scene, scene_is
 from yys.persistence import Journal
+from yys.shop_choices import ALL_SHOP_PRODUCTS, MERIT_TITLES, PRODUCT_TITLES, WEEKLY_SHOP_PRODUCTS as PRODUCTS  # noqa: F401 (re-export)
 from yys.steps import now
 from yys.ui import locator
 
@@ -20,26 +21,45 @@ class PurchaseAction(Enum):
 
 CURRENCY_BY_PAGE = {'特殊': '金币购买', '勋章': '勋章购买', '友情页': '友情点购买', '功勋商店': '功勋购买'}
 CURRENCIES = tuple(CURRENCY_BY_PAGE.values())
-PRODUCT_TITLES = {'御灵门票': '御灵境之钥', '神秘符咒': '神秘的符咒'}
-MERIT_TITLES = {
-    '功勋_功勋礼包': '功勋礼包', '功勋_经验手札': '经验手札·中', '功勋_奉为达摩': '奉为达摩',
-    '功勋_神秘的符咒': '神秘的符咒', '功勋_随机六星': '随机六星御魂',
-    '功勋_碎片礼包': '御行碎片礼包', '功勋_皮肤券': '皮肤券',
-}
 MERIT_ROWS = {'功勋礼包': 0, '经验手札·中': 1, '奉为达摩': 2, '随机六星御魂': 2,
               '神秘的符咒': 3, '御行碎片礼包': 3, '皮肤券': 4}
-PRODUCTS = {
-    '特殊': ('御灵门票',),
-    '勋章': ('神秘符咒', '御行达摩', '随机六星御魂', '式神挑战券', '奉为达摩', '100体力'),
-    '友情页': ('奉为达摩',),
-    '功勋商店': tuple(MERIT_TITLES),
-}
+
+
+def purchase_day():
+    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+
+
+def purchase_identity(day, page, product):
+    return f'{day}/{page}/{product}'
 
 
 def text_boxes(hit):
     if hit.texts:
         return zip(hit.texts, hit.boxes)
     return ((hit.text, hit.box),) if hit.text and hit.box else ()
+
+
+def grocery_stock(labels, title):
+    titles = [box for text, box in labels if text == title]
+    if len(titles) != 1:
+        return 'unconfirmed', None, None
+    cx, cy = center(titles[0])
+    remaining = []
+    prices = []
+    for text, box in labels:
+        x, y = center(box)
+        if abs(x - cx) <= 30 and 125 <= cy - y <= 175:
+            if text == '售罄':
+                remaining.append(0)
+            elif match := re.fullmatch(r'剩余购买次数[:：]([0-9]+)', text):
+                remaining.append(int(match[1]))
+        if -10 <= x - cx <= 55 and 25 <= y - cy <= 55 and re.fullmatch(r'[0-9]+', text):
+            prices.append(int(text))
+    quantity = remaining[0] if len(remaining) == 1 else None
+    price = prices[0] if len(prices) == 1 else None
+    if quantity is None:
+        return 'unconfirmed', None, price
+    return 'sold_out' if quantity == 0 else 'available', quantity, price
 
 
 def shelf_limit(tick, product_box):
@@ -93,10 +113,18 @@ class MeritCard:
     price: int | None
     locked: bool
 
+    @property
+    def confirmed(self):
+        return self.locked or self.stock == 0 or (self.stock is not None and bool(self.price))
+
+
+def shelf_labels(tick, group, marker):
+    return [(''.join(text.split()), box) for text, box in
+            text_boxes(tick.match(locator(group, marker)))]
+
 
 def merit_labels(tick):
-    return [(''.join(text.split()), box) for text, box in
-            text_boxes(tick.match(locator('merit_shop', '商品名称')))]
+    return shelf_labels(tick, 'merit_shop', '商品名称')
 
 
 def merit_card(labels, title):
@@ -129,7 +157,7 @@ def merit_scroll_observation(tick, title, previous_edge, forward):
     labels = merit_labels(tick)
     card = merit_card(labels, title)
     if card:
-        if card.locked or card.stock == 0 or (card.stock is not None and card.price):
+        if card.confirmed:
             return card, ()
         return None
     if previous_edge is None:
@@ -185,6 +213,7 @@ class WeeklyShopRun(HandlerRun):
     page_index: int = 0
     product_index: int = 0
     products: list[dict] = field(default_factory=list)
+    balances: dict[str, int] = field(default_factory=dict)
 
 
 class WeeklyShopHandler(Handler):
@@ -195,16 +224,32 @@ class WeeklyShopHandler(Handler):
         self.journal = journal or Journal('purchases')
 
     def start(self, s, run):
-        if run.page_index == len(self.settings.pages):
+        pages = self.settings.selected_pages
+        if not pages and self.settings.products != (ALL_SHOP_PRODUCTS,):
             yield from navigate(s, self.navigator, Scene.COURTYARD)
-            return self.finish(reason=purchase_summary(run.products), products=run.products)
-        page = self.settings.pages[run.page_index]
+            return self.finish(Status.SKIPPED, '所选货架没有勾选的商品', products=[])
+        while run.page_index < len(pages):
+            page = pages[run.page_index]
+            journal = self.journal.read()
+            day = purchase_day()
+            recorded = [(product, journal.get(purchase_identity(day, page, product)))
+                        for product in self.settings.products_for(page)]
+            if all(status for _, status in recorded):
+                run.products.extend({'page': page, 'product': product, 'status': 'already recorded: ' + status}
+                                    for product, status in recorded)
+                run.page_index += 1
+                continue
+            yield from self.open_shelf(s, page)
+            run.product_index = 0
+            return self.process_product
+        yield from navigate(s, self.navigator, Scene.COURTYARD)
+        return self.finish(reason=purchase_summary(run.products), products=run.products)
+
+    def open_shelf(self, s, page):
         target = Scene.MERIT_SHOP if page == '功勋商店' else Scene.WEEKLY_SHOP
-        yield from navigate(s, self.navigator, target)
+        yield from navigate(s, self.navigator, target, self.settings.wait_timeout_ms)
         if page != '功勋商店':
             yield from self.select_category(s, page)
-        run.product_index = 0
-        return self.process_product
 
     def select_category(self, s, page):
         started = now(s.tick)
@@ -242,11 +287,10 @@ class WeeklyShopHandler(Handler):
         raise TimeoutError(f'未能确认杂货铺选中「{page}」分类')
 
     def process_product(self, s, run):
-        page = self.settings.pages[run.page_index]
-        products = PRODUCTS[page]
+        page = self.settings.selected_pages[run.page_index]
+        products = self.settings.products_for(page)
         product = products[run.product_index]
-        day = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
-        identity = f'{day}/{page}/{product}'
+        identity = purchase_identity(purchase_day(), page, product)
         recorded = self.journal.read().get(identity)
         if recorded:
             result = 'already recorded: ' + recorded
@@ -281,6 +325,24 @@ class WeeklyShopHandler(Handler):
 
     def merit_product(self, s, product, identity):
         title = MERIT_TITLES[product]
+        card = yield from self.find_merit_card(s, title)
+        if card is None:
+            return 'missing'
+        if card.locked:
+            return 'locked'
+        if card.stock == 0:
+            return 'sold_out'
+        if not card.confirmed:
+            raise RuntimeError(f'无法核对「{title}」的货架库存和单价')
+        balance = merit_amount(s.tick, '余额')
+        if balance is None:
+            raise RuntimeError(f'无法核对「{title}」的功勋余额')
+        limit = min(card.stock, balance // card.price)
+        if not limit:
+            return 'insufficient_funds'
+        return (yield from self.purchase(s, '功勋商店', product, identity, limit, merit=card))
+
+    def find_merit_card(self, s, title):
         card = None
         for attempt in range(5):
             distance = 370
@@ -295,21 +357,9 @@ class WeeklyShopHandler(Handler):
                 if rows and min(rows) > MERIT_ROWS[title]:
                     distance = -370
             if card:
-                if card.locked:
-                    return 'locked'
-                if card.stock == 0:
-                    return 'sold_out'
-                if card.stock is not None and card.price:
-                    balance = merit_amount(s.tick, '余额')
-                    if balance is None:
-                        raise RuntimeError(f'无法核对「{title}」的功勋余额')
-                    limit = min(card.stock, balance // card.price)
-                    if not limit:
-                        return 'insufficient_funds'
-                    return (yield from self.purchase(s, '功勋商店', product, identity, limit, merit=card))
                 # The bottom edge may clip the count or price while the title is fully visible.
-                if center(card.box)[1] < 421 or attempt == 4:
-                    raise RuntimeError(f'无法核对「{title}」的货架库存和单价')
+                if card.confirmed or center(card.box)[1] < 421 or attempt == 4:
+                    return card
                 distance = 175
             if attempt < 4:
                 forward = distance > 0
@@ -319,7 +369,7 @@ class WeeklyShopHandler(Handler):
                 observation = yield from wait_for_shelf_to_settle(
                     s, lambda tick: merit_scroll_observation(tick, title, previous_edge, forward))
                 card = observation[0] if observation else None
-        return 'missing'
+        return None
 
     def purchase(self, s, page, product, identity, limit, *, merit=None):
         journal = self.journal.read()
@@ -333,7 +383,9 @@ class WeeklyShopHandler(Handler):
         needs_quantity = False
         quantity = None
         total = None
-        retry_all_at = started
+        all_pressed_at = None
+        all_pressed_selection = None
+        selection = None
         submitted = False
         currency = CURRENCY_BY_PAGE[page]
         title = MERIT_TITLES[product] if merit else PRODUCT_TITLES.get(product, product)
@@ -345,7 +397,8 @@ class WeeklyShopHandler(Handler):
             dialog_marker = currency_marker
             title_marker = locator('shop_purchase_dialog', '商品标题')
         purchase_fields = {'page': page, 'product': product, 'currency': currency}
-        while now(s.tick) - started <= self.settings.wait_timeout_ms:
+        while (current := now(s.tick)) - started <= self.settings.wait_timeout_ms:
+            previous_selection, selection = selection, None
             if submitted:
                 visible = {key for key in ('获得奖励', '购买成功') if s.tick.match(locator('每周商店', key))}
             else:
@@ -370,9 +423,14 @@ class WeeklyShopHandler(Handler):
                         continue
                     quantity = dialog_quantity(s.tick, all_button)
                     selected_all = quantity == limit
-                    if not selected_all and now(s.tick) < retry_all_at:
-                        yield CONTINUE
-                        continue
+                    if quantity is not None:
+                        selection = quantity, all_button.box
+                    if not selected_all and all_pressed_at is not None:
+                        # Retry the idempotent max selection early after two fresh, unchanged readings.
+                        unchanged = selection is not None and selection == previous_selection == all_pressed_selection
+                        if current - all_pressed_at < (600 if unchanged else 1200):
+                            yield CONTINUE
+                            continue
                 if merit:
                     total = merit_amount(s.tick, '付款总价')
                     if total != merit.price * (quantity or 1):
@@ -381,7 +439,8 @@ class WeeklyShopHandler(Handler):
                     purchase_fields['total_price'] = total
             action = choose(visible, selected_all=selected_all, submitted=submitted)
             if action is PurchaseAction.ALL:
-                retry_all_at = now(s.tick) + 1200
+                all_pressed_at = now(s.tick)
+                all_pressed_selection, selection = selection, None
                 yield from press(s, 'shop_purchase_dialog', '全买')
             elif action is PurchaseAction.BUY:
                 # Crash after confirm must not replay a spend on daily resume.

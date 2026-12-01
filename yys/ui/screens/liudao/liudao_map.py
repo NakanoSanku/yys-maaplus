@@ -28,6 +28,7 @@ class LiudaoMapUI(UI):
     唤息 = JTemplateMatch(template=['六道椒图/唤息.png'], roi=(1099, 579, 113, 121), threshold=[0.8])
     唤息一 = JTemplateMatch(template=['六道椒图/唤息一.png'], roi=(1099, 579, 113, 121), threshold=[0.8])
     左上角返回 = JTemplateMatch(template=['六道觉/左上角返回.png'], roi=(0, 6, 79, 73), threshold=[0.8])
+    场景加载 = JTemplateMatch(template=['live/liudao_transition_loading.png'], roi=(603, 325, 74, 70), threshold=[0.86])
 
 LOCATORS = LiudaoMapUI.locators()
 

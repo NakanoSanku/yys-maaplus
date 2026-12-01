@@ -32,3 +32,30 @@ DATA = {}
 # BEGIN SCREEN CUSTOMIZATIONS
 
 FIXTURES += ('tests/fixtures/live/hyakki/expected.json',)
+
+_DEFAULT_BET = JTemplateMatch(template=['公用/百鬼押中.png'], roi=(0, 0, 1280, 720), threshold=[0.8])
+
+
+class HyakkiBetProbeUI(UI):
+    鬼王区域押中 = JTemplateMatch(template=_DEFAULT_BET.template, roi=(174, 198, 980, 224), threshold=[0.84])
+    取消退出 = JOCR(roi=(419, 377, 169, 55), expected=['^取消$'], threshold=0.7)
+    退出提示 = JOCR(roi=(351, 291, 569, 64), expected=[r'中途退出.*百鬼夜行门票'], threshold=0.8)
+
+
+LOCATORS.update(HyakkiBetProbeUI.locators())
+
+
+def exit_prompt(tick):
+    return bool(tick.match(HyakkiBetProbeUI.退出提示))
+
+
+def bet_match(tick):
+    marker = LOCATORS['百鬼押中']
+    # Keep the full search for weak, relocated or customized markers.
+    if marker == _DEFAULT_BET and (local := tick.match(HyakkiBetProbeUI.鬼王区域押中)):
+        return local
+    return tick.match(marker)
+
+
+def is_bet_selected(tick):
+    return bool(bet_match(tick))

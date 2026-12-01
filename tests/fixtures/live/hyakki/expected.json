@@ -207,6 +207,30 @@
       32
     ]
   },
+  "slider-1-beans.png": {
+    "scene": null,
+    "review": "2026-11-19 MuMu 实测。滑块拖到左端显示 1。",
+    "locators": {
+      "hyakki_throw/投豆滑块": {"hit": true, "box": [212, 635, 33, 11]}
+    },
+    "crop": [212, 635, 33, 39]
+  },
+  "slider-5-beans.png": {
+    "scene": null,
+    "review": "2026-11-19 MuMu 实测。开局滑块显示 5。",
+    "locators": {
+      "hyakki_throw/投豆滑块": {"hit": true, "box": [386, 635, 33, 11]}
+    },
+    "crop": [386, 635, 33, 39]
+  },
+  "slider-10-beans.png": {
+    "scene": null,
+    "review": "2026-11-19 MuMu 实测。滑块拖到右端显示 10。",
+    "locators": {
+      "hyakki_throw/投豆滑块": {"hit": true, "box": [560, 635, 33, 11]}
+    },
+    "crop": [560, 635, 33, 39]
+  },
   "result-with-shards.png": {
     "scene": null,
     "review": "2026-11-18 MuMu 第 2 局实测。契约书明确显示共获得 6 片碎片。",
@@ -219,6 +243,10 @@
           33,
           41
         ]
+      },
+      "hyakki_result/碎片总数": {
+        "hit": true,
+        "text": "共获得6片契约书碎片"
       }
     },
     "crop": [

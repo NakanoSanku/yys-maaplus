@@ -1,8 +1,10 @@
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
-import { Selector } from '@astryxdesign/core/Selector';
-import { Switch } from '@astryxdesign/core/Switch';
 import { Button } from '@astryxdesign/core/Button';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
+import { HStack, VStack } from '@astryxdesign/core/Stack';
+import { Switch } from '@astryxdesign/core/Switch';
+import { Text } from '@astryxdesign/core/Text';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 
 export function cardTypesFromOptions(options?: Record<string, unknown>): string[] | null {
@@ -24,12 +26,13 @@ export function barrierCardOptions(types: string[] | undefined, value: BarrierCa
   return types?.length && !value.useDefault ? { card_types: value.order } : {};
 }
 
-export function BarrierCardPriorityField({ types, value, onChange, isPhone, allowDefault = true, disabled }: {
+export function BarrierCardPriorityField({ types, value, onChange, isPhone, allowDefault = true, showTitle = true, disabled }: {
   types?: string[];
   value: BarrierCardPriorityDraft;
   onChange: (value: BarrierCardPriorityDraft) => void;
   isPhone: boolean;
   allowDefault?: boolean;
+  showTitle?: boolean;
   disabled?: boolean;
 }) {
   if (!types?.length) return null;
@@ -48,27 +51,37 @@ export function BarrierCardPriorityField({ types, value, onChange, isPhone, allo
   const remove = (type: string) => changeOrder(selected.filter((entry) => entry !== type));
 
   return (
-    <div className="barrier-card-priority">
-      <strong>{allowDefault ? '结界卡优先级' : '默认结界卡优先级'}</strong>
+    <VStack gap={2}>
+      {showTitle && <Text type="label" weight="semibold">{allowDefault ? '结界卡优先级' : '默认结界卡优先级'}</Text>}
       {allowDefault && (
         <Switch label="使用设备默认优先级" value={useDefault} isDisabled={disabled}
           onChange={(enabled) => onChange({ useDefault: enabled, order: selected })} />
       )}
       {useDefault && value.order.length > 0 && (
-        <p className="console-muted barrier-card-saved-order">保留的自选顺序 {value.order.join(' → ')}</p>
+        <Text type="supporting">保留的自选顺序 {value.order.join(' → ')}</Text>
       )}
       {!useDefault && (
         <>
-          <ol className="barrier-card-order" aria-label="结界卡优先级">
+          {selected.length > 1 && (
+            <HStack gap={2} justify="between" align="center" wrap="wrap">
+              <Text type="supporting">缺货时按顺序尝试下一种</Text>
+              <Button label="只保留首选" size="sm" variant="ghost"
+                className={isPhone ? 'touch-target-btn' : undefined} isDisabled={disabled}
+                onClick={() => changeOrder(selected.slice(0, 1))} />
+            </HStack>
+          )}
+          <List edge="flush" hasDividers aria-label="结界卡优先级">
             {selected.map((type, index) => (
-              <li key={type}>
-                <div className="barrier-card-order-row">
-                  <span>{type}</span>
-                  <div className="console-row">
-                    <IconButton label={`上移 ${type}`} icon={<ArrowUp size={15} />} size="sm" variant="ghost"
+              <ListItem
+                key={type}
+                startContent={<span className="yys-priority-index" aria-hidden="true">{index + 1}.</span>}
+                label={type}
+                endContent={(
+                  <HStack gap={0.5} align="center">
+                    <IconButton label={`上移 ${type}`} tooltip="上移" icon={<ArrowUp size={15} />} size="sm" variant="ghost"
                       className={isPhone ? 'touch-target-btn' : undefined}
                       isDisabled={disabled || index === 0} onClick={() => move(index, index - 1)} />
-                    <IconButton label={`下移 ${type}`} icon={<ArrowDown size={15} />} size="sm" variant="ghost"
+                    <IconButton label={`下移 ${type}`} tooltip="下移" icon={<ArrowDown size={15} />} size="sm" variant="ghost"
                       className={isPhone ? 'touch-target-btn' : undefined}
                       isDisabled={disabled || index === selected.length - 1} onClick={() => move(index, index + 1)} />
                     {isPhone ? (
@@ -78,38 +91,48 @@ export function BarrierCardPriorityField({ types, value, onChange, isPhone, allo
                           { label: '移除卡种', variant: 'destructive', onClick: () => remove(type) },
                         ]} />
                     ) : (
-                      <IconButton label={`移除 ${type}`} icon={<Trash2 size={15} />} size="sm" variant="ghost"
+                      <IconButton label={`移除 ${type}`} tooltip="移除" icon={<Trash2 size={15} />} size="sm" variant="ghost"
                         isDisabled={disabled || selected.length === 1} onClick={() => remove(type)} />
                     )}
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ol>
-          {available.length > 0 && (isPhone ? (
-            <div className="barrier-card-add">
-              <div className="barrier-card-add-heading">
-                <span className="console-muted">添加卡种</span>
-                {available.length > 1 && (
-                  <Button label={`添加其余 ${available.length} 种`} size="sm" variant="ghost"
-                    className="touch-target-btn" isDisabled={disabled}
-                    onClick={() => changeOrder([...selected, ...available])} />
+                  </HStack>
                 )}
-              </div>
-              <div className="console-row" role="group" aria-label="添加卡种">
+              />
+            ))}
+          </List>
+          {available.length > 0 && (
+            <VStack gap={2}>
+              <HStack gap={2} justify="between" align="center" wrap="wrap">
+                <Text type="supporting">添加备选卡种</Text>
+                {available.length > 1 && (
+                  <Button
+                    label={`添加其余 ${available.length} 种`}
+                    size="sm"
+                    variant="ghost"
+                    className={isPhone ? 'touch-target-btn' : undefined}
+                    isDisabled={disabled}
+                    onClick={() => changeOrder([...selected, ...available])}
+                  />
+                )}
+              </HStack>
+              <HStack gap={1.5} wrap="wrap" role="group" aria-label="添加卡种">
                 {available.map((type) => (
-                  <Button key={type} label={type} aria-label={`添加 ${type}`} icon={<Plus size={15} />}
-                    variant="secondary" size="sm" className="touch-target-btn" isDisabled={disabled}
-                    onClick={() => changeOrder([...selected, type])} />
+                  <Button
+                    key={type}
+                    label={type}
+                    aria-label={`添加 ${type}`}
+                    icon={<Plus size={14} />}
+                    variant="secondary"
+                    size="sm"
+                    className={isPhone ? 'touch-target-btn' : undefined}
+                    isDisabled={disabled}
+                    onClick={() => changeOrder([...selected, type])}
+                  />
                 ))}
-              </div>
-            </div>
-          ) : (
-            <Selector label="添加卡种" options={available} value="" placeholder="选择卡种"
-              size="sm" isDisabled={disabled} onChange={(type) => changeOrder([...selected, type])} />
-          ))}
+              </HStack>
+            </VStack>
+          )}
         </>
       )}
-    </div>
+    </VStack>
   );
 }

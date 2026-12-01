@@ -37,3 +37,17 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+
+class TeamCreateLiveUI(UI):
+    建房标题 = JTemplateMatch(template=['live/team_create_title.png'], roi=(538, 78, 213, 64), threshold=[0.9])
+    取消建房 = JTemplateMatch(template=['live/team_create_cancel.png'], roi=(321, 546, 168, 90), threshold=[0.88])
+    提交建房 = JTemplateMatch(template=['live/team_create_submit.png'], roi=(798, 546, 155, 90), threshold=[0.9])
+    御魂副本 = JTemplateMatch(template=['live/team_create_soul.png'], roi=(358, 282, 100, 39), threshold=[0.9])
+    拾层 = JTemplateMatch(template=['live/team_create_floor_10.png'], roi=(591, 282, 97, 39), threshold=[0.9])
+    悲鸣 = JTemplateMatch(template=['live/team_create_sorrow.png'], roi=(591, 282, 97, 39), threshold=[0.9])
+    神罚 = JTemplateMatch(template=['live/team_create_judgment.png'], roi=(591, 282, 97, 39), threshold=[0.9])
+    虚无 = JTemplateMatch(template=['live/team_create_void.png'], roi=(591, 282, 97, 39), threshold=[0.9])
+
+
+LOCATORS.update(TeamCreateLiveUI.locators())

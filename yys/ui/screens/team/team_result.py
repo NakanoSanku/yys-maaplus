@@ -30,3 +30,10 @@ SETTLEMENTS = {'settlements_组队专用结算': {'areas': [(1009, 517, 264, 195
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+
+class TeamResultLiveUI(UI):
+    战败标题 = JTemplateMatch(template=['live/team_defeat_title.png'], roi=(655, 44, 354, 193), threshold=[0.87])
+
+
+LOCATORS.update(TeamResultLiveUI.locators())

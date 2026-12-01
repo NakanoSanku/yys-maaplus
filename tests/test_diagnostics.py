@@ -1,9 +1,14 @@
 from tests.safe_config import SAFE_CONFIG
+from contextlib import contextmanager
 from dataclasses import replace
+from io import BytesIO
+from pathlib import Path
 
 import pytest
+from PIL import Image
 
-from yys.diagnostics import validate_live_settings
+from yys.bootstrap import QueueResourceCache
+from yys.diagnostics import check_manual_resume, validate_live_settings
 from yys.settings import load
 from yys.tasks import find_task
 
@@ -36,6 +41,44 @@ def test_inspect_png_cli_reports_scene_without_device(capsys):
     output = capsys.readouterr().out
     assert 'scene=COURTYARD' in output
     assert '"hit": false' in output and '"box": null' in output and '"score": null' in output
+
+
+@pytest.mark.native
+def test_manual_resume_requires_two_fresh_observations_of_a_recognized_scene():
+    ready = Path('tests/fixtures/live/courtyard/20261112T151027_589417.png').read_bytes()
+    blank = BytesIO()
+    Image.new('RGB', (1280, 720)).save(blank, format='PNG')
+    resources = QueueResourceCache()
+
+    def verify(frames):
+        remaining = list(frames)
+        reason = check_manual_resume(lambda: remaining.pop(0), resource_loader=resources).reason
+        assert not remaining
+        return reason
+
+    assert verify([ready, ready]) == ''
+    assert '稳定画面' in verify([ready, blank.getvalue()])
+    assert '稳定画面' in verify([blank.getvalue()])
+
+
+def test_manual_resume_rejects_loading_over_a_recognized_scene(fake_clock, monkeypatch):
+    from maaplus import Tick
+    from yys import diagnostics
+    from .fakes import FakeDevice, Frame, evidence
+
+    game = FakeDevice([Frame('loading', evidence(('庭院灯笼', '加成'), ('监听游戏异常', '正在连接')))],
+                      'loading', fake_clock)
+
+    @contextmanager
+    def memory_runtime(**_):
+        yield game
+
+    monkeypatch.setattr(diagnostics, 'image_runtime', memory_runtime)
+    monkeypatch.setattr(diagnostics, 'Tick', lambda runtime, _pixels: Tick(runtime, runtime.screenshot()))
+    ready = Path('tests/fixtures/live/courtyard/20261112T151027_589417.png').read_bytes()
+    frames = [ready]
+    assert '仍显示回执或加载' in check_manual_resume(lambda: frames.pop(0)).reason
+    assert not frames and not game.actions
 
 
 @pytest.mark.parametrize('overlay', [('庭院事务', '领取成功界面'), ('监听游戏异常', '正在连接')])

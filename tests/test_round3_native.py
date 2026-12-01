@@ -11,6 +11,22 @@ from yys.ui.ocr import remaining_text
 
 
 @pytest.mark.native
+@pytest.mark.parametrize(('route', 'label'), [('fragment', '式神碎片'), ('secret', '秘闻')])
+def test_bounty_pairs_a_visible_route_with_its_button_at_bottom_of_list(route, label):
+    from yys.bootstrap import RESOURCE
+    from yys.handlers.bounty import destination
+
+    canvas = Image.new('RGB', (1280, 720))
+    with Image.open(RESOURCE / 'image' / '悬赏' / f'{label}.png') as marker:
+        canvas.paste(marker, (665, 560))
+    with Image.open(RESOURCE / 'image' / '悬赏' / '前往.png') as button:
+        canvas.paste(button, (1066, 558))
+    frame = np.asarray(canvas)[..., ::-1].copy()
+    with image_runtime() as runtime:
+        assert destination(Tick(runtime, frame), route) == (route, (1066, 558, 77, 28))
+
+
+@pytest.mark.native
 def test_native_foster_ocr_on_synthetic_countdown():
     font_path = Path('C:/Windows/Fonts/msyh.ttc')
     if not font_path.exists():
@@ -103,7 +119,25 @@ def test_foster_batches_reward_templates_using_priority_and_reuses_a_previous_cr
         for frame, expected in ((first, '斗鱼118'), (second, '斗鱼92'), (first.copy(), '斗鱼118'), (rewards(), None)):
             assert read_reward(Tick(native, frame)) == expected
             assert read_reward(Tick(runtime, frame)) == expected
-        assert batches == [(48, 153, 3)] * 3
+        assert batches.count((48, 153, 3)) == 3
+
+        kinds = tuple(locator('foster_card', name) for name in ('未配置', '太鼓', '斗鱼'))
+        taiko = kinds[1]
+        with Image.open(RESOURCE / 'image' / taiko.template[0]) as png:
+            title = np.asarray(png.convert('RGB'))[..., ::-1]
+        height, width = title.shape[:2]
+        out_of_roi = rewards()
+        out_of_roi[280:280 + height, 780:780 + width] = title
+        assert runtime.first_template_match(out_of_roi, kinds, label='寄养卡种') is None
+        valid = rewards()
+        x, y, _, _ = taiko.roi
+        valid[y:y + height, x:x + width] = title
+        assert all(not native.match(marker, valid) for marker in kinds[:1])
+        assert native.match(taiko, valid)
+        assert runtime.first_template_match(valid, kinds, label='寄养卡种') == 1
+        last_batch = len(batches)
+        assert runtime.first_template_match(valid.copy(), kinds, label='寄养卡种') == 1
+        assert len(batches) == last_batch and batches[-1] == (181, 240, 3)
 
 
 def test_settlement_keywords_are_resolvable():
@@ -124,41 +158,3 @@ def test_settlement_keywords_are_resolvable():
                     for key in value:
                         expand(key)
 
-
-@pytest.mark.native
-def test_real_agency_summon_and_feed_rows_are_never_free_claim_candidates():
-    from yys.ui.ocr import OCR
-    from yys.handlers.claims import claim_row
-    from yys.handlers.courtyard_bonus import CourtyardBonusHandler
-    from yys.handlers.signin import SigninHandler
-    path = Path('tests/fixtures/live/round3_courtyard_agency/20261112T163000_486155.png')
-    pixels = np.asarray(Image.open(path).convert('RGB'))[:, :, ::-1].copy()
-    with image_runtime() as runtime:
-        hit = Tick(runtime, pixels).match(OCR.agency_rows)
-        observations = list(zip(hit.texts, hit.boxes))
-        assert any('首抽' in text for text in hit.texts), hit.texts
-        assert any('喂养' in text for text in hit.texts), hit.texts
-        for allowed in (SigninHandler.allowed_rows, CourtyardBonusHandler.allowed_rows):
-            assert claim_row(observations, observations, allowed) is None
-
-
-@pytest.mark.native
-def test_signed_in_row_requires_its_own_completion_stamp():
-    from yys.handlers.claims import claim_row, completed_row
-    from yys.handlers.signin import SigninHandler
-    from yys.steps import boxes
-    from yys.ui.screens.daily.agency import AgencyUI
-
-    path = Path('tests/fixtures/live/round3_courtyard_agency/signin-completed.png')
-    record = json.loads((path.parent / 'expected.json').read_text(encoding='utf-8'))[path.name]
-    frame = Image.new('RGB', (1280, 720))
-    with Image.open(path) as row:
-        frame.paste(row, tuple(record['crop'][:2]))
-    with image_runtime() as runtime:
-        tick = Tick(runtime, np.asarray(frame)[:, :, ::-1].copy())
-        hit = tick.match(AgencyUI.agency_rows)
-        labels = list(zip(hit.texts, hit.boxes))
-        stamps = boxes(tick.match(AgencyUI.事务已完成))
-        assert completed_row(labels, stamps, SigninHandler.allowed_rows) == '每日一签'
-        assert claim_row(labels, labels, SigninHandler.allowed_rows) is None
-        assert completed_row(labels, [(985, 558, 111, 74)], SigninHandler.allowed_rows) is None

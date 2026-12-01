@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import auto, Enum
 from maaplus import CONTINUE, DONE, script
+from ..logic import explain
 from ..steps import (
     auto_battle_step,
     lock_team_step,
@@ -18,16 +19,7 @@ from ..steps import (
     StableButton,
     step as settlement_step,
 )
-from ..ui import click, click_any, locator
-
-
-# ── 战斗准备 ────────────────────────────────────────────────────
-# 副本选择是有限流程，和重复战斗状态机分开。
-
-def click_config(session, group, key, timeout):
-    yield from session.wait(locator(group, key), timeout=timeout)
-    click(session.tick, group, key)
-    yield
+from ..ui import click_any, locator
 
 
 # ── 主循环 ──────────────────────────────────────────────────────
@@ -37,7 +29,6 @@ class Phase(Enum):
     PRESET = auto()
     LOCK = auto()
     BUFF = auto()
-    SAFE = auto()
     START = auto()
     STARTING = auto()
     BATTLE = auto()
@@ -60,17 +51,26 @@ class BattleRun:
     scripts: dict = field(default_factory=dict)
     yielded: bool = False
     preset_applied: bool = False
+    retried_selection: bool = False
     suspended_seconds_at_preset: float = 0
     prepare: StableButton = field(default_factory=StableButton)
     auto: StableButton = field(default_factory=StableButton)
+    pending_challenge: dict[str, str | int] | None = None
+    confirmed_challenge: dict[str, str | int] | None = None
 
     def enter(self, phase, tick):
+        if self.phase is Phase.STARTING:
+            if phase in (Phase.BATTLE, Phase.SETTLEMENT, Phase.FAILED_SETTLEMENT):
+                self.confirmed_challenge = self.pending_challenge
+            self.pending_challenge = None
         self.phase = phase
         self.since = now(tick)
 
 
 class BattleHandler:
+    # Setup scripts yield after input and finish on the frame confirming the configuration.
     configure_challenge = None
+    run_type = BattleRun
 
     def __init__(self, spec, settings):
         self.spec = spec
@@ -81,12 +81,17 @@ class BattleHandler:
     def completed(self):
         return self.last_run.completed if self.last_run else 0
 
+    @property
+    def current_phase(self):
+        run = self.last_run
+        return run.phase.name if run is not None and run.phase is not Phase.FINISHED else None
+
     def __call__(self, tick):
         return self._tick(tick)
 
     def _tick(self, tick):
         if 'battle' not in tick.state:
-            tick.state['battle'] = BattleRun(since=now(tick))
+            tick.state['battle'] = self.run_type(since=now(tick))
         run = tick.state['battle']
         self.last_run = run
         resumed(run, tick)
@@ -95,13 +100,18 @@ class BattleHandler:
             run.scripts.clear()
             tick.state.pop('preset_application', None)
             run.preset_applied = False
+            run.retried_selection = False
             run.enter(Phase.CONFIGURE, tick)
         if run.phase is Phase.FINISHED:
             return DONE
         if run.phase is Phase.CLEANUP:
             return self._cleanup(tick, run)
-        self._check_deadline(tick, run)
+        waiting_for_entry = run.phase is Phase.STARTING
+        if not waiting_for_entry:
+            self._check_deadline(tick, run)
         if self._handle_result(tick, run):
+            if run.phase is Phase.STARTING:
+                self._check_deadline(tick, run)
             return CONTINUE
         if tick.state.get('battle_ended_offline'):
             if run.phase not in (Phase.STARTING, Phase.BATTLE):
@@ -116,24 +126,38 @@ class BattleHandler:
             Phase.PRESET: self._preset,
             Phase.LOCK: self._lock,
             Phase.BUFF: self._buff,
-            Phase.SAFE: self._safe,
             Phase.START: self._start,
             Phase.STARTING: self._starting,
             Phase.BATTLE: self._battle,
             Phase.SETTLEMENT: self._settlement,
             Phase.FAILED_SETTLEMENT: self._failed_settlement,
         }
-        if run.phase in (Phase.LOCK, Phase.SAFE, Phase.START) and not self.spec.on_page(tick):
+        if run.phase in (Phase.LOCK, Phase.START) and not self.spec.on_page(tick):
             return CONTINUE
-        return handlers[run.phase](tick, run)
+        outcome = handlers[run.phase](tick, run)
+        if waiting_for_entry and run.phase is Phase.STARTING:
+            self._check_deadline(tick, run)
+        return outcome
 
     def _check_deadline(self, tick, run):
         limit = (self.settings.battle_timeout_ms if run.phase is Phase.BATTLE
                  else self.settings.wait_timeout_ms)
-        if now(tick) - run.since > limit:
-            raise TimeoutError(
-                f'{self.spec.name}: {run.phase.name} 超过 {limit}ms；加成状态未确认，请人工检查'
-            )
+        since = run.since
+        if run.phase is Phase.STARTING:
+            limit = getattr(self.settings, 'start_wait_seconds', 0) * 1000 or limit
+        elif run.phase is Phase.PRESET:
+            since = max(since, tick.state.get('preset_application', {}).get('last_confirmed_at', since))
+        if now(tick) - since > limit:
+            if run.phase is Phase.STARTING:
+                raise TimeoutError(f'{self.spec.name}：点击挑战后 {limit / 1000:g} 秒内未确认入战')
+            message = f'{self.spec.name}: {run.phase.name} 超过 {limit}ms'
+            if run.phase is Phase.PRESET:
+                message += ' 未确认新的队伍预设进展'
+            elif run.phase is Phase.LOCK:
+                message += ' 未确认阵容上锁'
+            elif run.phase is Phase.BUFF:
+                message += ' 未确认加成状态'
+            raise TimeoutError(message)
 
     def _handle_result(self, tick, run):
         outcome = settlement_step(tick, success=self.spec.success, failure=self.spec.failure)
@@ -159,9 +183,11 @@ class BattleHandler:
                 run.scripts['setup'] = setup
             if setup(tick) is not DONE:
                 return CONTINUE
-        needs_preset = getattr(self.settings, 'preset_enabled', False) and not run.preset_applied
-        run.enter(Phase.PRESET if needs_preset else Phase.LOCK, tick)
-        return CONTINUE
+        if getattr(self.settings, 'preset_enabled', False) and not run.preset_applied:
+            run.enter(Phase.PRESET, tick)
+            return CONTINUE
+        run.enter(Phase.LOCK, tick)
+        return self._lock(tick, run) if self.spec.on_page(tick) else CONTINUE
 
     def _preset(self, tick, run, *, entry=None):
         if optional_step(tick, self.settings, entry=entry):
@@ -190,13 +216,24 @@ class BattleHandler:
             run.enter(Phase.START, tick)
         return CONTINUE
 
-    def _safe(self, tick, run):
-        run.enter(Phase.CONFIGURE, tick)
-        return round_boundary(run, self.spec)
-
-    def _start(self, tick, run):
+    def _start(self, tick, run, **selection):
         if click_any(tick, self.spec.group, self.spec.challenges):
+            if run.preset_applied and getattr(self.settings, 'preset_enabled', False):
+                selection['team_preset'] = self.settings.preset
+            run.pending_challenge = selection or None
+            run.retried_selection = False
             run.enter(Phase.STARTING, tick)
+        return CONTINUE
+
+    def _retry_challenge_selection(self, tick, run, target, **details):
+        if run.retried_selection:
+            run.error = f'开打前未确认「{target}」'
+            run.enter(Phase.CLEANUP, tick)
+        else:
+            run.retried_selection = True
+            run.scripts.pop('setup', None)
+            run.enter(Phase.CONFIGURE, tick)
+            explain(tick, f'开打前重新确认「{target}」', **details)
         return CONTINUE
 
     def _starting(self, tick, run):
@@ -221,10 +258,10 @@ class BattleHandler:
             run.completed += 1
         if run.error or run.completed >= self.settings.times:
             run.enter(Phase.CLEANUP, tick)
-        else:
-            run.scripts.clear()
-            run.enter(Phase.SAFE, tick)
-        return CONTINUE
+            return CONTINUE
+        run.scripts.clear()
+        run.enter(Phase.CONFIGURE, tick)
+        return round_boundary(run, self.spec)
 
     def _failed_settlement(self, tick, run):
         return self._settlement(tick, run)

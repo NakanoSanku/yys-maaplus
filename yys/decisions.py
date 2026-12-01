@@ -8,6 +8,8 @@ from itertools import combinations
 from math import floor
 from statistics import median
 
+from .dungeon_choices import QILING_HEIAN_TARGETS, QILING_TARGETS
+
 
 # ── 副本规则 ────────────────────────────────────────────────────
 
@@ -21,16 +23,14 @@ def daily_target(requested, available):
     return min(requested, available, 3)
 
 
-def choose_digui(cards, selected, rejected, bounty_indices, *, bounty_only=False):
-    """cards are (index, challenge_visible, bounty_visible), in source row order."""
-    for index, challenge, bounty in cards:
+def choose_digui(indices, challenge_visible, selected, rejected, bounty_indices, *, bounty_only=False):
+    """Check each eligible challenge button in row order."""
+    for index in indices:
         if index in selected or index in rejected:
             continue
-        if bounty_only and not bounty:
+        if (index in bounty_indices) != bounty_only:
             continue
-        if not bounty_only and index in bounty_indices:
-            continue
-        if challenge:
+        if challenge_visible(index):
             return index
     return None
 
@@ -56,9 +56,9 @@ def rest_range(sample):
 
 
 def qiling_map(target):
-    names = ('镇墓兽', '火灵', '茨球', '小黑', '针女', '薙魂', '月魔兔', '狐火')
-    index = names.index(target)
-    return index < 4, index % 4
+    index = QILING_TARGETS.index(target)
+    size = len(QILING_HEIAN_TARGETS)
+    return index < size, index % size
 
 
 # 2026-11-13 live: the map shows "×N" under a found 契灵 and "+" (OCR noise such as
@@ -242,11 +242,7 @@ def swipe(tick):
     return tick.swipe([(1120, 160), (400, 160)], duration=470)
 
 
-# Live 2026-11-13: after a battle the remaining small monsters run off at
-# several hundred px/s, so the ADB screenshot-to-click delay misses a moving
-# icon. Click only an icon that stayed put between two observations.
 STEADY_TOLERANCE_PX = 8
-MAX_UNSTEADY_CHECKS = 6
 
 
 def steady_box(previous, current, tolerance=STEADY_TOLERANCE_PX):

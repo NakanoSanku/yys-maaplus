@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "console-web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--dir", "console/web", "dev"],
+      "port": 5173
+    }
+  ]
+}

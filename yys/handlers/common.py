@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field, asdict
-from enum import Enum
+from enum import Enum, auto
 from maaplus import CONTINUE, DONE, NavigationState, script
 from ..steps import now
 from ..ui import click, locator
@@ -18,6 +18,12 @@ class Status(str, Enum):
     NOT_PORTED = 'not ported'
     FAILED = 'failed'
     INTERRUPTED = 'interrupted'
+
+
+class ScrollProgress(Enum):
+    MOVED = auto()
+    UNCHANGED = auto()
+    UNCONFIRMED = auto()
 
 
 @dataclass
@@ -137,10 +143,12 @@ def press(s, group, key, timeout=30_000):
     yield CONTINUE
 
 
-def settle(s, group, keys, page, timeout=30_000):
+def settle(s, group, keys, page, timeout=30_000, *, manual_prompt=None):
     started = now(s.tick)
     page_seen = False
     while now(s.tick) - started <= timeout:
+        if manual_prompt and (result := manual_prompt(s.tick)) is not None:
+            return result
         ready = not any(click(s.tick, group, key) for key in keys) and page(s.tick)
         if ready and page_seen:
             return

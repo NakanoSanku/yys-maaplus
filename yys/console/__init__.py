@@ -2,7 +2,6 @@
 from .models import (
     DeviceConfig,
     DiscoveredAliasGroup,
-    FosterScheduleConfig,
     QueueItem,
     QueuePreset,
     ScheduleRule,
@@ -13,7 +12,6 @@ __all__ = [
     'ConsoleService',
     'DeviceConfig',
     'DiscoveredAliasGroup',
-    'FosterScheduleConfig',
     'QueueItem',
     'QueuePreset',
     'ScheduleRule',

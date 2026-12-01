@@ -6,7 +6,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 import uuid
 
 
@@ -94,6 +94,8 @@ class DeviceConfig:
     last_error: str = ''
     last_error_run_id: str = ''
     last_error_task: str = ''
+    # Loop the queue: each finished task goes back to the end of the queue.
+    queue_loop: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -112,13 +114,21 @@ class DeviceConfig:
             last_error=str(raw.get('last_error') or ''),
             last_error_run_id=str(raw.get('last_error_run_id') or ''),
             last_error_task=str(raw.get('last_error_task') or ''),
+            queue_loop=raw.get('queue_loop') is True,
         )
+
+
+class TaskRunParameters(TypedDict):
+    times: int | None
+    options: dict[str, Any]
 
 
 @dataclass(slots=True)
 class _QueueItemPayload:
     options: dict[str, Any]
     result: dict[str, Any] | None
+    confirmed_challenge: dict[str, str | int | bool] | None
+    run_parameters: TaskRunParameters | None
 
 
 @dataclass
@@ -140,6 +150,7 @@ class QueueItem:
     attempt_id: str = ''
     run_id: str = ''
     occurrence_id: str = ''  # schedule hand-off key: one occurrence adds at most one batch
+    cut_in: bool = False  # added by a schedule that cuts in ahead of the waiting queue
     # Set when the item belongs to a plan (组合方案): which plan run, and which round of it.
     group_id: str = ''
     group_name: str = ''
@@ -147,15 +158,23 @@ class QueueItem:
     rounds: int = 0
     plan_index: int = -1  # stable position in the loop template, including duplicate tasks
     progress_target: int | None = None  # confirmed count denominator, independent of requested times
+    confirmed_challenge: dict[str, str | int | bool] | None = None
+    run_parameters: TaskRunParameters | None = None
+
+    @property
+    def manual_input_required(self) -> bool:
+        details = (self.result or {}).get('details')
+        return isinstance(details, dict) and details.get('manual_input_required') is True
 
     def to_dict(self) -> dict[str, Any]:
         state = vars(self)
         if type(self) is not QueueItem or state.keys() != _QUEUE_ITEM_FIELDS:
             return asdict(self)
         # The remaining fields are immutable scalars. Recursively copy the payloads for callers.
-        if type(self.options) is dict and not self.options and self.result is None:
+        if (type(self.options) is dict and not self.options and self.result is None
+                and self.confirmed_challenge is None and self.run_parameters is None):
             return {**state, 'options': {}}
-        return {**state, **asdict(_QueueItemPayload(self.options, self.result))}
+        return {**state, **asdict(_QueueItemPayload(self.options, self.result, self.confirmed_challenge, self.run_parameters))}
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> QueueItem:
@@ -163,6 +182,12 @@ class QueueItem:
         times = int(raw_times) if raw_times is not None else None
         details = (raw.get('result') or {}).get('details') or {}
         target = raw.get('progress_target', details.get('target'))
+        confirmed = raw.get('confirmed_challenge')
+        saved = raw.get('run_parameters')
+        run_parameters = None
+        if isinstance(saved, dict) and isinstance(saved.get('options'), dict):
+            count = saved.get('times')
+            run_parameters = {'times': count if type(count) is int and count > 0 else None, 'options': dict(saved['options'])}
         return cls(
             id=str(raw['id']),
             task=str(raw['task']),
@@ -182,11 +207,14 @@ class QueueItem:
             attempt_id=str(raw.get('attempt_id') or ''),
             run_id=str(raw.get('run_id') or ''),
             occurrence_id=str(raw.get('occurrence_id') or ''),
+            cut_in=raw.get('cut_in') is True,
             group_id=str(raw.get('group_id') or ''),
             group_name=str(raw.get('group_name') or ''),
             round=int(raw.get('round') or 0),
             rounds=int(raw.get('rounds') or 0),
             plan_index=int(raw.get('plan_index', -1)),
+            confirmed_challenge=dict(confirmed) if isinstance(confirmed, dict) else None,
+            run_parameters=run_parameters,
         )
 
 
@@ -273,28 +301,6 @@ class ScheduleRule:
             missed_at=str(raw.get('missed_at') or ''),
             missed_reason=str(raw.get('missed_reason') or ''),
             last_error=str(raw.get('last_error') or ''),
-        )
-
-
-@dataclass
-class FosterScheduleConfig:
-    auto_refoster: bool = False
-    device_id: str = ''
-    auto_start: bool = True
-    last_triggered_due: str = ''
-    missed_due_at: str = ''
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> FosterScheduleConfig:
-        return cls(
-            auto_refoster=bool(raw.get('auto_refoster', False)),
-            device_id=str(raw.get('device_id') or ''),
-            auto_start=bool(raw.get('auto_start', True)),
-            last_triggered_due=str(raw.get('last_triggered_due') or ''),
-            missed_due_at=str(raw.get('missed_due_at') or ''),
         )
 
 

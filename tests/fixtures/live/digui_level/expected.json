@@ -1,0 +1,8 @@
+{
+  "normal-level-28.png": {
+    "scene": "DIGUI_CHALLENGE",
+    "review": "少林寺藏经阁的普通 28 级。数字紧贴深色菱形边缘，使用固定区域只读数字。",
+    "locators": {"digui_challenge/难度等级": {"hit": true, "text": "28"}},
+    "crop": [319, 188, 54, 44]
+  }
+}

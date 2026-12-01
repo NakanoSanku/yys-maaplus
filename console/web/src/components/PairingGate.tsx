@@ -70,7 +70,7 @@ export function PairingGate({
           {lanEnabled ? (
             <>
               <p className="console-muted" style={{ margin: 0, lineHeight: 1.6 }}>
-                在电脑端的「设置 → 手机访问」或启动终端找到配对链接。可扫码访问，也可将链接粘贴到下方。
+                在电脑端的「设置 → 手机遥控」或启动终端找到配对链接。可扫码访问，也可将链接粘贴到下方。
               </p>
               <form className="pairing-gate-form" onSubmit={handleSubmit}>
                 <TextInput

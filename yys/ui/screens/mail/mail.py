@@ -50,6 +50,7 @@ DATA = {}
 # Hand-reviewed screenshot/OCR definitions. Kept by the importer.
 class MailUI(MailUI):
     mail_close = JTemplateMatch(template=['live/mail_close.png'], roi=(1130, 65, 100, 100), threshold=0.9)
+    列表信封 = JTemplateMatch(template=['一键每日/领取邮箱/列表信封.png'], roi=(142, 113, 102, 221), threshold=[0.93])
 
 setattr(MailUI, LEGACY['领取邮箱', '红叉'], MailUI.mail_close)
 

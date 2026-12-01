@@ -7,7 +7,7 @@ from yys.handlers.exploration import ExitAction
 from yys.handlers.exploration import exit_action as exit_choice
 from yys.handlers.exploration import Monster
 from yys.handlers.exploration import counts
-from yys.handlers.exploration import Choice, candidate_area, choose_candidate
+from yys.handlers.exploration import candidate_area
 
 
 def test_search_all_observations_and_swipe_boundaries():
@@ -65,11 +65,7 @@ def test_exit_and_battle_accounting():
         assert counts(monster, victory) == ((1, int(monster is Monster.BOSS)) if victory else (0, 0))
 
 
-def test_fodder_full_exhaustion_and_candidate_bounds():
-    for count, full, attempts, slides in product(range(13), (False, True), range(12), range(12)):
-        action = choose_candidate(count, full, attempts, slides)
-        expected = Choice.CONFIRM if full or attempts >= 10 or slides >= 10 else (Choice.PRESS if count else Choice.SWIPE)
-        assert action is expected
+def test_fodder_candidate_bounds():
     assert candidate_area((151, 650, 25, 25)) == (147, 545, 89, 92)
     assert candidate_area((2, 650, 25, 25))[0] == 0
     assert sum(candidate_area((1250, 650, 25, 25))[::2]) == 1279

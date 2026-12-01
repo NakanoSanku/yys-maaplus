@@ -87,3 +87,17 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+
+class FodderEditorUI(UI):
+    标题 = JTemplateMatch(template=['live/explore_fodder_title.png'], roi=(496, 40, 284, 62), threshold=[0.86])
+    关闭 = JTemplateMatch(template=['live/explore_fodder_close.png'], roi=(1134, 41, 80, 68), threshold=[0.82])
+    候补已选 = JTemplateMatch(template=['live/explore_fodder_bench_selected.png', 'live/explore_fodder_bench_dim.png'],
+                                roi=(465, 146, 53, 47), threshold=[0.91, 0.91])
+    候补人数 = JOCR(roi=(1085, 119, 79, 36), expected=[r'^[0-9]+\s*/\s*50$'], threshold=0.48, only_rec=True)
+    N已选 = JTemplateMatch(template=['live/explore_fodder_n_selected.png'], roi=(25, 614, 87, 81), threshold=[0.9])
+    素材已选 = JTemplateMatch(template=['live/explore_fodder_material_selected.png'],
+                                roi=(25, 614, 87, 81), threshold=[0.9])
+
+
+LOCATORS.update(FodderEditorUI.locators())

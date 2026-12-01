@@ -17,6 +17,7 @@ class LiudaoMysticUI(UI):
     转换 = JTemplateMatch(template=['六道椒图/转换.png'], roi=(848, 49, 102, 43), threshold=[0.8])
     仿造一 = JTemplateMatch(template=['六道椒图/仿造一.png'], roi=(1126, 571, 148, 143), threshold=[0.8])
     仿造柔风 = JTemplateMatch(template=['六道椒图/仿造柔风.png'], roi=(777, 140, 417, 281), threshold=[0.8])
+    仿造成功 = JTemplateMatch(template=['live/liudao_mystic_success.png'], roi=(486, 116, 308, 109), threshold=[0.87])
 
 LOCATORS = LiudaoMysticUI.locators()
 

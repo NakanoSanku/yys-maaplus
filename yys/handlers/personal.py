@@ -1,13 +1,15 @@
 """个人突破的选敌、保级和刷新策略。"""
 import time
 
-from maaplus import CONTINUE
+from maaplus import CONTINUE, YIELD
 
 from ..logic import explain
 from ..persistence import RefreshCooldown
-from ..steps import InputGate, now, panel
+from ..steps import InputGate, Outcome, Withdrawal, now, panel, record_defeat, round_boundary, settlement_blocked
 from ..ui import any_hit, click, locator
-from ..ui.screens.raid.personal_board import PERSONAL_AREAS
+from ..ui.screens.battle.battle_retry_dialog import RETRY_REMINDER_CHECKBOX
+from ..ui.screens.raid.personal_board import PERSONAL_AREAS, opponent_name_pixels, refresh_button
+from ..ui.screens.raid.raid_target_dialog import PERSONAL_ATTACK_BUTTONS
 from .raid import Action, Cell, Decision, Phase, RaidHandler, RaidRun, Strategy
 
 # Auto.js 个突新.js levelPriority: (level, strategy) in priority order. A level
@@ -22,6 +24,15 @@ LEVEL_PRIORITY = (
     (60, Strategy.DROP),
 )
 LEVEL_MIN_COUNT = 4
+REFRESH_RETRY_DELAY_MS = 3000
+KEEP_WITHDRAWALS = 4
+DROP_WITHDRAWALS = 9
+RETRY_GROUP = 'battle_retry_dialog'
+RETRY_BUTTON = '个突_再次挑战'
+RETRY_RESPONSE_MS = 2500
+POPUP_TICK_DELAY_MS = 150
+POPUP_POLL_WINDOW_MS = 1500
+DEFEAT = '失败结算通用'
 
 
 def level_strategy(counts):
@@ -49,9 +60,9 @@ def personal(cells, failures, *, strategy=Strategy.OFF, deliberate=0,
         return Decision(Action.WAIT, reason='automatic nine-win refresh')
     remaining = [i for i, cell in enumerate(cells) if cell is not Cell.DEFEATED]
     keeping_ninth = strategy is Strategy.KEEP and defeated == 8
-    refresh = (strategy is Strategy.DROP and deliberate >= 9) or (keeping_ninth and ninth_failures >= 6)
+    refresh = (strategy is Strategy.DROP and deliberate >= DROP_WITHDRAWALS) or (keeping_ninth and ninth_failures >= 6)
     if not refresh:
-        if strategy is Strategy.DROP or (keeping_ninth and deliberate < 4):
+        if strategy is Strategy.DROP or (keeping_ninth and deliberate < KEEP_WITHDRAWALS):
             return Decision(Action.LOSE, remaining[0])
         if keeping_ninth:
             return Decision(Action.ATTACK, remaining[0])
@@ -73,6 +84,7 @@ STRATEGY_TEXT = {
 class PersonalHandler(RaidHandler):
     board_areas = PERSONAL_AREAS
     attack_key = '个突_进攻'
+    input_post_delay_ms = 100
 
     def __init__(self, spec, settings, cooldown=None):
         super().__init__(spec, settings)
@@ -81,6 +93,16 @@ class PersonalHandler(RaidHandler):
     def _new_run(self, tick):
         deadline = self.cooldown.read()
         return RaidRun(since=now(tick), cooldown_until=deadline)
+
+    def _tick(self, tick):
+        result = super()._tick(tick)
+        run = self.last_run
+        if result is YIELD and run.phase is Phase.BOARD:
+            run.popup_poll_until = 0
+            tick.expedite_next_tick()
+        elif result is CONTINUE and now(tick) < run.popup_poll_until:
+            tick.expedite_next_tick(POPUP_TICK_DELAY_MS)
+        return result
 
     def _read_board(self, tick):
         if tick.match(locator('personal_no_ticket_dialog', '突破无票')):
@@ -91,6 +113,7 @@ class PersonalHandler(RaidHandler):
         result = super()._board(tick, run)
         if run.phase is Phase.SELECT:
             tick.state['personal_selection_retry'] = InputGate(next_at=now(tick) + 3000)
+            run.popup_poll_until = now(tick) + POPUP_POLL_WINDOW_MS
         return result
 
     def _select(self, tick, run):
@@ -101,10 +124,12 @@ class PersonalHandler(RaidHandler):
             return CONTINUE
         result = super()._select(tick, run)
         if run.phase is not Phase.SELECT:
+            run.popup_poll_until = 0
             return result  # The opponent popup accepted the one attack for this selection.
-        if gate is None or now(tick) < gate.next_at:
+        # Collect the preceding board frame before the retry cooldown expires.
+        if gate is None or now(tick) < gate.next_at - 1000:
             return CONTINUE
-        if not self.spec.on_page(tick) or not tick.match(locator('personal_board', '刷新')):
+        if not self.spec.on_page(tick) or not refresh_button(tick):
             gate.previous = None
             return CONTINUE
         cells, _ = self._read_board(tick)
@@ -120,8 +145,24 @@ class PersonalHandler(RaidHandler):
             return CONTINUE
         area = self.board_areas[run.target]
         if gate.target(tick, (run.target, cells), area):
+            run.popup_poll_until = now(tick) + POPUP_POLL_WINDOW_MS
             explain(tick, f'选中第 {run.target + 1} 格后仍是棋盘，重新选择对手', retry=gate.serial)
         return CONTINUE
+
+    def _click_attack(self, tick, run):
+        attack = tick.match(PERSONAL_ATTACK_BUTTONS[run.target])
+        if not attack:
+            return super()._click_attack(tick, run)
+        if not attack.click(post_delay=self.input_post_delay_ms):
+            raise RuntimeError('点击失败: 个人突破/个突_进攻')
+        return True
+
+    def _battle(self, tick, run):
+        withdrawal = run.withdrawal
+        result = super()._battle(tick, run)
+        if run.withdrawal is not withdrawal:
+            run.popup_poll_until = now(tick) + POPUP_POLL_WINDOW_MS
+        return result
 
     def _decide(self, tick, run, cells):
         if tick.match(locator('personal_no_ticket_dialog', '突破无票')):
@@ -143,15 +184,110 @@ class PersonalHandler(RaidHandler):
 
     def _handle_board_action(self, tick, run):
         if click(tick, 'personal_board', '刷新'):
+            gate = InputGate(next_at=now(tick) + REFRESH_RETRY_DELAY_MS)
+            tick.state['personal_refresh_retry'] = (opponent_name_pixels(tick), gate)
+            run.reason = '点击刷新后未出现确认弹窗'
             run.enter(Phase.REFRESH, tick)
         return CONTINUE
 
     def _advance(self, tick, run):
+        if run.phase is Phase.RETRY_BATTLE:
+            return self._retry_battle(tick, run)
         if run.phase is Phase.REFRESH:
             return self._refresh(tick, run)
         if run.phase is Phase.REFRESH_RETURN:
             return self._refresh_return(tick, run)
         return super()._advance(tick, run)
+
+    def _can_retry_withdrawal(self, run):
+        if (run.phase is not Phase.BATTLE or run.target is None or run.intent is not Action.LOSE
+                or run.withdrawal is not Withdrawal.RESULT or run.completed >= self.settings.times
+                or (self.settings.attack_limit and run.attacks >= self.settings.attack_limit)):
+            return False
+        if run.strategy is Strategy.DROP:
+            return run.deliberate + 1 < DROP_WITHDRAWALS
+        return (run.strategy is Strategy.KEEP and run.previous_defeated == 8 and run.ninth_failures < 6
+                and run.deliberate + 1 < KEEP_WITHDRAWALS)
+
+    def _handle_result_screen(self, tick, run):
+        if self._can_retry_withdrawal(run):
+            defeat = tick.match(locator('结算', 'settlements/' + DEFEAT))
+            if defeat and tick.match(locator(RETRY_GROUP, RETRY_BUTTON)):
+                if settlement_blocked(tick):
+                    return True
+                record_defeat(tick, DEFEAT, defeat)
+                click(tick, RETRY_GROUP, RETRY_BUTTON, post_delay=self.input_post_delay_ms)
+                run.deliberate += 1
+                run.outcome = Outcome.NONE
+                run.withdrawal = Withdrawal.RETURN
+                run.retry_confirmation_sent = False
+                run.retry_reminder_clicked = False
+                run.retry_can_resend = True
+                run.reason = f'第 {run.target + 1} 格已点击再次挑战，尚未确认入战'
+                run.enter(Phase.RETRY_BATTLE, tick)
+                run.popup_poll_until = now(tick) + POPUP_POLL_WINDOW_MS
+                explain(tick, f'已确认第 {run.deliberate} 次主动退战，点击再次挑战第 {run.target + 1} 格',
+                        target=run.target + 1, deliberate=run.deliberate)
+                return True
+        return super()._handle_result_screen(tick, run)
+
+    def _retry_battle(self, tick, run):
+        if settlement_blocked(tick):
+            return CONTINUE
+        unchecked = tick.match(locator(RETRY_GROUP, '不再提醒'))
+        if ((unchecked or tick.match(locator(RETRY_GROUP, '个突_再次挑战确认')))
+                and tick.match(locator(RETRY_GROUP, '确定按钮'))):
+            if run.retry_confirmation_sent:
+                return CONTINUE
+            if unchecked and not run.retry_reminder_clicked:
+                if not tick.click_area(RETRY_REMINDER_CHECKBOX, post_delay=self.input_post_delay_ms):
+                    raise RuntimeError('点击失败: 个人突破/今日不再提示')
+                run.retry_reminder_clicked = True
+                run.popup_poll_until = now(tick) + POPUP_POLL_WINDOW_MS
+                explain(tick, '再次挑战时点击「今日不再提示」')
+                return CONTINUE
+            click(tick, RETRY_GROUP, '确定按钮', post_delay=self.input_post_delay_ms)
+            run.retry_confirmation_sent = True
+            run.retry_can_resend = False
+            run.popup_poll_until = 0
+            run.enter(Phase.RETRY_BATTLE, tick)
+            return CONTINUE
+        defeat = tick.match(locator('结算', 'settlements/' + DEFEAT))
+        button = tick.match(locator(RETRY_GROUP, RETRY_BUTTON))
+        if defeat or button:
+            response_ms = min(RETRY_RESPONSE_MS, self.settings.wait_timeout_ms / 2)
+            if not defeat or now(tick) - run.since < response_ms:
+                return CONTINUE
+            if button and run.retry_can_resend:
+                if not button.click(post_delay=self.input_post_delay_ms):
+                    raise RuntimeError('点击失败: 个人突破/再次挑战')
+                run.retry_can_resend = False
+                run.enter(Phase.RETRY_BATTLE, tick)
+                run.popup_poll_until = now(tick) + POPUP_POLL_WINDOW_MS
+                explain(tick, f'第 {run.target + 1} 格仍在失败页，补点再次挑战文字', target=run.target + 1)
+                return CONTINUE
+            # This defeat was already counted when the first retry was sent.
+            run.reason = f'第 {run.target + 1} 格再次挑战未响应，已点击关闭失败页，等待返回棋盘'
+            run.enter(Phase.RESULT, tick)
+            super()._handle_result_screen(tick, run)
+            explain(tick, run.reason, level='WARNING', target=run.target + 1)
+            return CONTINUE
+        run.retry_can_resend = False
+        if self.spec.on_page(tick):
+            run.reason = ''
+            run.enter(Phase.BOARD, tick)
+            return round_boundary(run, self.spec)
+        if self._battle_entered(tick):
+            run.reason = ''
+            return self._enter_battle(tick, run)
+        return CONTINUE
+
+    def _result(self, tick, run):
+        # The retry can enter battle while the already-counted defeat is being dismissed.
+        if run.outcome is Outcome.NONE and not self.spec.on_page(tick) and self._battle_entered(tick):
+            run.reason = ''
+            return self._enter_battle(tick, run)
+        return super()._result(tick, run)
 
     def _board_strategy(self, tick):
         if self.settings.strategy != 'auto':
@@ -184,12 +320,28 @@ class PersonalHandler(RaidHandler):
         if tick.match(locator('personal_refresh_dialog', '刷新确认')):
             run.cooldown_until = self.cooldown.start(time.time())
             click(tick, 'personal_refresh_dialog', '刷新确认')
+            tick.state.pop('personal_refresh_retry', None)
+            run.reason = '已点击刷新确认，等待棋盘返回'
             run.enter(Phase.REFRESH_RETURN, tick)
+            return CONTINUE
+
+        retry = tick.state.get('personal_refresh_retry')
+        if retry is None:
+            return CONTINUE
+        opponents, gate = retry
+        if opponents is None or gate.serial or now(tick) < gate.next_at:
+            return CONTINUE
+        if not self.spec.on_page(tick) or panel(tick) or opponent_name_pixels(tick) != opponents:
+            gate.previous = None
+        elif gate.click(tick, 'personal_board', '刷新', limit=1):
+            run.reason = '重试刷新后未出现确认弹窗'
+            explain(tick, '点击刷新后仍是原棋盘，重新点击刷新')
         return CONTINUE
 
     def _refresh_return(self, tick, run):
         if self.spec.on_page(tick) and not tick.match(locator('personal_refresh_dialog', '刷新确认')):
             self._reset_board(run)
+            run.reason = ''
             run.enter(Phase.BOARD, tick)
         return CONTINUE
 

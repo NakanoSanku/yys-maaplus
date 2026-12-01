@@ -40,3 +40,14 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+
+class RotationSwitchUI(UI):
+    轮换设置 = JTemplateMatch(template=['live/explore_rotation_settings.png'], roi=(26, 627, 74, 91), threshold=[0.84])
+    已开启自动轮换 = JCustomRecognition(
+        roi=(105, 646, 57, 53), custom_recognition='LegacyColorTemplate',
+        custom_recognition_param={'templates': ['live/explore_rotation_switch_on.png'], 'thresholds': [0.83],
+                                  'tolerance': 30, 'samples': 9, 'ratio': 0.7})
+
+
+LOCATORS.update(RotationSwitchUI.locators())

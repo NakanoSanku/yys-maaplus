@@ -1,59 +1,80 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppShell } from '@astryxdesign/core/AppShell';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { InternationalizationProvider } from '@astryxdesign/core/i18n';
 import { LayerProvider } from '@astryxdesign/core/Layer';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
+import { Selector } from '@astryxdesign/core/Selector';
+import type { SelectorOptionType } from '@astryxdesign/core/Selector';
+import { SideNav, SideNavCollapseButton, SideNavItem } from '@astryxdesign/core/SideNav';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { useToast } from '@astryxdesign/core/Toast';
-import { TopNav } from '@astryxdesign/core/TopNav';
 import { Theme, type ThemeMode } from '@astryxdesign/core/theme';
-import { Code2, HelpCircle, Home, Moon, Settings, Sun, X } from 'lucide-react';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { TopNav } from '@astryxdesign/core/TopNav';
+import { CalendarClock, History, Layers, Moon, PlayCircle, Settings, Sun, X } from 'lucide-react';
 import { defaultThemeSlug, themes } from '../astryx-themes.js';
 import { connectConsoleWs, consoleApi } from './api/client';
 import type {
   AuthStatus,
   ConsoleWsEvent,
   Device,
-  PresetItemSpec,
   QueueEdit,
   QueueItem,
   QueuePreset,
+  SavePresetRequest,
+  SafetyWarning,
   ScheduleRule,
   SchedulesState,
   TaskCatalogEntry,
-  UiConfig,
-  UpcomingSchedule,
+  WorkerSnapshot,
 } from './api/types';
-import { FailureScreenshotDialog, failureScreenshotUrl } from './components/FailureScreenshotButton';
-import type { LogFocus } from './components/VirtualizedLogPane';
+import {
+  FailureScreenshotDialog,
+  failureScreenshotSource,
+  type FailureScreenshotSource,
+} from './components/FailureScreenshotButton';
+import type { LogFocus } from './components/LogPanel';
+import { ResponsiveConfirm } from './components/ResponsiveConfirm';
+import { RunControls } from './components/RunControls';
 import { useBreakpoint } from './hooks/useBreakpoint';
 import { useConsoleLogs } from './hooks/useConsoleLogs';
-import { DEFAULT_UI_CONFIG, type TipId } from './guide/defaults';
-import {
-  clearDismissedTipsInStorage,
-  dismissTipInStorage,
-  readDismissedTips,
-  readGuideProgress,
-  readLogsOpenPreference,
-  readThemePreference,
-  resetGuideProgress,
-  writeGuideProgress,
-  writeLogsOpenPreference,
-  writeThemePreference,
-  type GuideProgress,
-} from './guide/storage';
-import { formatActionableError } from './utils/labels';
-const LazyHomeView = lazy(() => import('./views/HomeView').then(module => ({ default: module.HomeView })));
+import { createDeviceResourceStore, useDeviceResource } from './hooks/useDeviceResource';
+import { ZH_CN_MESSAGES } from './i18n/zhCn';
+import { RosterCatalogContext, createRosterCatalogStore } from './hooks/useDeviceRosterCatalog';
+import { TaskDefaultsContext, createTaskDefaultsStore } from './hooks/useDeviceTaskDefaults';
+import { deviceStateMeta, formatActionableError } from './utils/labels';
+import { formatScheduleRuleName, presetItemsFromQueue, type PlanQueueSource } from './utils/queuePlans';
+import { readThemePreference, writeThemePreference } from './utils/theme';
+import { HomeView } from './views/HomeView';
+import type { ScheduleIntent } from './views/SchedulesView';
 
-const LazyDesktopNavigation = lazy(() => import('./components/DesktopNavigation'));
-const LazyFirstRunGuide = lazy(() => import('./guide/FirstRunGuide'));
 const LazySchedulesView = lazy(() => import('./views/SchedulesView'));
+const LazyTaskPlansView = lazy(() => import('./views/TaskPlansView'));
+const LazyRunHistoryView = lazy(() => import('./views/RunHistoryView'));
 const LazySettingsView = lazy(() => import('./views/SettingsView'));
-const LazyDeveloperWorkbench = lazy(() => import('./views/DeveloperWorkbench'));
 const LazyPairingGate = lazy(() => import('./components/PairingGate'));
-const LazyMobileDeviceSelector = lazy(() => import('./components/MobileDeviceSelector'));
+
+type PageKey = 'home' | 'plans' | 'schedules' | 'history' | 'settings';
+
+const MANAGE_DEVICES_OPTION = '__manage_devices__';
+
+const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: ReactNode }> = [
+  { key: 'home', label: '挂机', icon: <PlayCircle size={18} /> },
+  { key: 'plans', label: '任务方案', icon: <Layers size={18} /> },
+  { key: 'schedules', label: '定时', icon: <CalendarClock size={18} /> },
+  { key: 'history', label: '执行记录', icon: <History size={18} /> },
+  { key: 'settings', label: '设置', icon: <Settings size={18} /> },
+];
+
+const INITIAL_SNAPSHOT_TIMEOUT_MS = 300;
+
+const EMPTY_SCHEDULES: SchedulesState = {
+  rules: [],
+  missed: [],
+};
 
 function getHttpStatus(err: unknown): number | null {
   if (err && typeof err === 'object' && 'status' in err) {
@@ -63,61 +84,12 @@ function getHttpStatus(err: unknown): number | null {
   return null;
 }
 
-type PageKey = 'home' | 'settings' | 'developer';
-
-const NAV_ITEMS: Array<{ key: PageKey; label: string; title: string }> = [
-  { key: 'home', label: '首页', title: 'YYS 控制台' },
-  { key: 'settings', label: '设置', title: '系统设置' },
-  { key: 'developer', label: '开发者', title: '开发者工作台' },
-];
-const INITIAL_SNAPSHOT_TIMEOUT_MS = 300;
-
 function withQueueCount(device: Device, items: QueueItem[]): Device {
   return {
     ...device,
     queue_length: items.length,
     pending_count: items.reduce((count, item) => count + Number(item.status === 'pending'), 0),
   };
-}
-
-const EMPTY_SCHEDULES: SchedulesState = {
-  rules: [],
-  foster: {
-    auto_refoster: false,
-    device_id: '',
-    auto_start: false,
-    last_triggered_due: '',
-    missed_due_at: '',
-    exists: false,
-    path: '',
-    next_due_epoch: 0,
-    next_due_at: '',
-    reason: '',
-  },
-  missed: [],
-};
-
-function nextScheduleFor(schedules: SchedulesState, deviceId: string): UpcomingSchedule | undefined {
-  let next: UpcomingSchedule | undefined;
-  let nextTime = Infinity;
-  const consider = (schedule: UpcomingSchedule) => {
-    const time = Date.parse(schedule.at);
-    if (time < nextTime) {
-      next = schedule;
-      nextTime = time;
-    }
-  };
-  for (const rule of schedules.rules) {
-    if (rule.enabled && rule.device_id === deviceId) {
-      consider({ kind: 'rule', ruleId: rule.id, name: rule.name, at: rule.next_run_at, deviceId });
-    }
-  }
-  const { foster } = schedules;
-  if (foster.auto_refoster && foster.device_id === deviceId
-      && Date.parse(foster.next_due_at) !== Date.parse(foster.last_triggered_due)) {
-    consider({ kind: 'foster', name: '寄养到期自动续签', at: foster.next_due_at, deviceId });
-  }
-  return next;
 }
 
 interface ConsoleShellProps {
@@ -127,81 +99,66 @@ interface ConsoleShellProps {
 
 export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const toast = useToast();
-  const { tier, isPhone } = useBreakpoint();
-  const [sideNavCollapsed, setSideNavCollapsed] = useState(() => tier === 'tablet');
+  const { isPhone } = useBreakpoint();
   const [page, setPage] = useState<PageKey>('home');
-  const [developerOpened, setDeveloperOpened] = useState(false);
-  const [hasConfigDraft, setHasConfigDraft] = useState(false);
-  useEffect(() => { if (page === 'developer') setDeveloperOpened(true); }, [page]);
+  const [sideNavCollapsed, setSideNavCollapsed] = useState(false);
+
   const [authState, setAuthState] = useState<AuthStatus | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [pairError, setPairError] = useState('');
   const [pairBusy, setPairBusy] = useState(false);
   const authBootstrap = useRef<Promise<AuthStatus> | null>(null);
+
   const [wsConnected, setWsConnected] = useState(false);
   const connectedRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
-  useEffect(() => {
-    const expireSession = () => {
-      setAuthState({ lan: true, remote: true, paired: false, can_admin: false });
-      setPairError('访问会话已失效，请重新配对。');
-      setGuideOpen(false);
-    };
-    window.addEventListener('console-session-expired', expireSession);
-    return () => window.removeEventListener('console-session-expired', expireSession);
-  }, []);
-
-  useEffect(() => {
-    setSideNavCollapsed(tier === 'tablet');
-  }, [tier]);
-
   const [tasks, setTasks] = useState<TaskCatalogEntry[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
-  const latestDevices = useRef(devices);
-  latestDevices.current = devices;
   const [presets, setPresets] = useState<QueuePreset[]>([]);
   const [schedules, setSchedules] = useState<SchedulesState>(EMPTY_SCHEDULES);
-  const [scheduleLocation, setScheduleLocation] = useState<UpcomingSchedule>();
-  const scheduleRevision = useRef(0);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [queuesByDevice, setQueuesByDevice] = useState<Record<string, QueueItem[]>>({});
+
+  const [rosterCatalogs] = useState(createRosterCatalogStore);
+  const [taskDefaults] = useState(createTaskDefaultsStore);
+  const [runHistory] = useState(() => createDeviceResourceStore(
+    async (deviceId, signal) => (await consoleApi.getDeviceHistory(deviceId, signal)).items,
+    (device: Device) => device.identity || device.serial,
+  ));
+
+  const latestDevices = useRef(devices);
+  latestDevices.current = devices;
+  const liveWorkers = useRef(new Map<string, WorkerSnapshot>());
   const currentQueues = useRef(queuesByDevice);
-  const queueRequests = useRef(new Map<string, symbol>());
-  const fallbackQueueRead = useRef<AbortController | null>(null);
+  const presetRevision = useRef(0);
+  const scheduleRevision = useRef(0);
 
-  const [uiConfig, setUiConfig] = useState<UiConfig>(DEFAULT_UI_CONFIG);
-  const [uiConfigLoaded, setUiConfigLoaded] = useState(false);
-  const [guideProgress, setGuideProgress] = useState<GuideProgress>(() => readGuideProgress());
-  const [guideOpen, setGuideOpen] = useState(false);
-  const autoCheckedRef = useRef(false);
-
-  const [dismissedTips, setDismissedTips] = useState<Set<TipId>>(() => readDismissedTips());
-  // On a phone the log is a full-screen sheet; restoring it open would hide 首页 on every visit.
-  const [logPanel, setLogPanel] = useState<'inline' | 'drawer' | null>(
-    () => !isPhone && readLogsOpenPreference() ? 'inline' : null,
-  );
-  const logsOpen = logPanel !== null;
-  const logsInDrawer = logsOpen && (isPhone || logPanel === 'drawer');
-  useLayoutEffect(() => {
-    // Keep a mounted drawer and its selected log across viewport changes.
-    if (isPhone && logPanel === 'inline') setLogPanel('drawer');
-  }, [isPhone, logPanel]);
-  const [logSelection, setLogSelection] = useState<{ deviceId: string; focus: LogFocus; allRuns?: boolean }>();
-  const [failureImage, setFailureImage] = useState('');
+  const [scheduleIntent, setScheduleIntent] = useState<ScheduleIntent>();
+  const [planQueueSource, setPlanQueueSource] = useState<PlanQueueSource>();
+  const scheduleIntentNonce = useRef(0);
+  const [logSelection, setLogSelection] = useState<{ deviceId: string; focus?: LogFocus; allRuns?: boolean }>();
+  const [failureImage, setFailureImage] = useState<FailureScreenshotSource>();
   const [screenshotVersions, setScreenshotVersions] = useState<Record<string, string>>({});
   const [screenshotErrors, setScreenshotErrors] = useState<Record<string, string>>({});
   const capturesInFlight = useRef(new Set<string>());
   const [capturingDevices, setCapturingDevices] = useState(() => new Set<string>());
   const [busyDevices, setBusyDevices] = useState(() => new Map<string, number>());
 
+  const [approvalDialog, setApprovalDialog] = useState<{
+    deviceId: string;
+    failedRunId?: string;
+    warnings: SafetyWarning[];
+    submitting: boolean;
+  } | null>(null);
+
   const notify = useCallback(
     (msg: string, isError = false) => {
       toast({
         body: msg,
         type: isError ? 'error' : 'info',
-        autoHideDuration: isError ? 5000 : 3000,
+        autoHideDuration: isError ? 5000 : 2800,
       });
     },
     [toast],
@@ -214,7 +171,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
   const updateQueue = useCallback((deviceId: string, items: QueueItem[]) => {
     replaceQueues({ ...currentQueues.current, [deviceId]: items });
-    setDevices((prev) => prev.map((device) => device.id === deviceId ? withQueueCount(device, items) : device));
+    setDevices((prev) => prev.map((d) => (d.id === deviceId ? withQueueCount(d, items) : d)));
   }, [replaceQueues]);
 
   const replaceSchedules = useCallback((next: SchedulesState) => {
@@ -222,110 +179,57 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     setSchedules(next);
   }, []);
 
+  const replacePresets = useCallback((next: QueuePreset[]) => {
+    presetRevision.current += 1;
+    setPresets(next);
+  }, []);
+
+  const applyScheduleCreated = useCallback((saved: ScheduleRule) => {
+    scheduleRevision.current += 1;
+    setSchedules((cur) =>
+      cur.rules.some((r) => r.id === saved.id) ? cur : { ...cur, rules: [...cur.rules, saved] },
+    );
+  }, []);
+
   const applyScheduleEnabled = useCallback((saved: ScheduleRule) => {
     scheduleRevision.current += 1;
-    setSchedules((current) => ({
-      ...current,
-      rules: current.rules.map((rule) => rule.id === saved.id
-        ? { ...rule, enabled: saved.enabled, next_run_at: saved.next_run_at }
-        : rule),
+    setSchedules((cur) => ({
+      ...cur,
+      rules: cur.rules.map((r) =>
+        r.id === saved.id ? { ...r, enabled: saved.enabled, next_run_at: saved.next_run_at } : r,
+      ),
     }));
   }, []);
 
-  const refreshSnapshot = useCallback(async (signal?: AbortSignal) => {
-    const previousQueues = currentQueues.current;
-    const startedScheduleRevision = scheduleRevision.current;
-    try {
-      const snap = await consoleApi.getSnapshot(signal);
-      if (signal?.aborted) return;
-      const queues = { ...snap.queues };
-      const nextDevices = snap.devices.map((device) => {
-        const current = currentQueues.current[device.id];
-        if (current === undefined || current === previousQueues[device.id]) return device;
-        queues[device.id] = current;
-        return withQueueCount(device, current);
-      });
-      setLoadError('');
-      setTasks(snap.tasks);
-      setDevices(nextDevices);
-      setPresets(snap.presets);
-      if (scheduleRevision.current === startedScheduleRevision) replaceSchedules(snap.schedules);
-      replaceQueues(queues);
-      setSelectedDeviceId((prev) =>
-        snap.devices.some((d) => d.id === prev) ? prev : (snap.devices[0]?.id ?? ''),
-      );
-    } catch (err) {
-      if (signal?.aborted) return;
-      if (getHttpStatus(err) === 401) {
-        setAuthState((prev) =>
-          prev
-            ? { ...prev, remote: true, paired: false, can_admin: false }
-            : { lan: true, remote: true, paired: false, can_admin: false },
-        );
-        setPairError('访问会话已失效或已在电脑端断开，请重新扫码或输入配对口令。');
-        return;
-      }
-      setLoadError(formatActionableError(err, '无法连接本地控制台服务，请确认后台服务已启动。'));
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, [replaceQueues, replaceSchedules]);
-
-  const loadUiConfig = useCallback(async () => {
-    try {
-      if (typeof consoleApi.getUiConfig === 'function') {
-        const cfg = await consoleApi.getUiConfig();
-        if (cfg && Array.isArray(cfg.quick_actions)) {
-          setUiConfig(cfg);
-        }
-      }
-    } catch {
-      // Fall back safely to defaults when UI config endpoint is unavailable.
-    } finally {
-      setUiConfigLoaded(true);
-    }
+  useEffect(() => {
+    const expireSession = () => {
+      setAuthState({ lan: true, remote: true, paired: false, can_admin: false });
+      setPairError('访问会话已失效，请重新配对。');
+    };
+    window.addEventListener('console-session-expired', expireSession);
+    return () => window.removeEventListener('console-session-expired', expireSession);
   }, []);
 
-  const reportDeviceReadFailure = useCallback((err: unknown, message: string) => {
-    if (getHttpStatus(err) === 401) {
-      setAuthState((prev) =>
-        prev
-          ? { ...prev, remote: true, paired: false, can_admin: false }
-          : { lan: true, remote: true, paired: false, can_admin: false },
-      );
-      setPairError('访问会话已失效或已在电脑端断开，请重新配对。');
-      return;
-    }
-    notify(`${message}。${formatActionableError(err)}`, true);
-  }, [notify]);
+  const navigate = useCallback((next: PageKey) => {
+    setScheduleIntent(undefined);
+    setPlanQueueSource(undefined);
+    setPage(next);
+  }, []);
 
-  const refreshQueue = useCallback(async (deviceId: string, signal?: AbortSignal) => {
-    const request = Symbol();
-    const current = currentQueues.current[deviceId];
-    queueRequests.current.set(deviceId, request);
-    try {
-      const { items } = await consoleApi.getQueue(deviceId, signal);
-      // A newer read or snapshot already supplied this device's queue.
-      if (signal?.aborted || queueRequests.current.get(deviceId) !== request
-        || currentQueues.current[deviceId] !== current) return;
-      updateQueue(deviceId, items);
-    } finally {
-      if (queueRequests.current.get(deviceId) === request) queueRequests.current.delete(deviceId);
-    }
-  }, [updateQueue]);
-
-  // Bootstrap auth status and auto-pair from ?pair= while immediately removing token from URL.
+  // Auth & ?pair= bootstrap
   useEffect(() => {
     let active = true;
-    // Reuse the in-flight exchange across StrictMode effect setup/cleanup.
-    // Otherwise the second setup sees a stripped URL and races status vs pair.
     authBootstrap.current ??= (async (): Promise<AuthStatus> => {
       const params = new URLSearchParams(window.location.search);
       const pairToken = params.get('pair');
       if (pairToken !== null) {
         params.delete('pair');
         const rest = params.toString();
-        window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`,
+        );
       }
       if (pairToken?.trim() && typeof consoleApi.pair === 'function') {
         return await consoleApi.pair(pairToken.trim());
@@ -335,15 +239,19 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
       }
       return { lan: false, remote: false, paired: true, can_admin: true };
     })();
-    void authBootstrap.current.then((status) => {
-      if (active) { setAuthState(status); setAuthChecked(true); }
-    }).catch((err) => {
-      if (!active) return;
-      setAuthState({ lan: true, remote: true, paired: false, can_admin: false });
-      setPairError(formatActionableError(err, '无法确认访问权限，请重试或重新配对。'));
-      setAuthChecked(true);
-    });
-
+    void authBootstrap.current
+      .then((status) => {
+        if (active) {
+          setAuthState(status);
+          setAuthChecked(true);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setAuthState({ lan: true, remote: true, paired: false, can_admin: false });
+        setPairError(formatActionableError(err, '无法确认访问权限，请重新配对。'));
+        setAuthChecked(true);
+      });
     return () => {
       active = false;
     };
@@ -351,62 +259,73 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
   const isRemote = Boolean(authState?.remote);
   const isPaired = authState ? authState.paired : false;
-  useEffect(() => { if (!isPaired) setFailureImage(''); }, [isPaired]);
   const canAdmin = authState ? authState.can_admin : true;
-  useEffect(() => { if (!isPaired || !canAdmin) setHasConfigDraft(false); }, [canAdmin, isPaired]);
+
+  useEffect(() => {
+    if (isPaired) return;
+    setFailureImage(undefined);
+    rosterCatalogs.syncDevices([]);
+    taskDefaults.syncDevices([]);
+    runHistory.syncDevices([]);
+  }, [isPaired, rosterCatalogs, taskDefaults, runHistory]);
+
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? devices[0] ?? null;
+  const historyState = useDeviceResource(runHistory, isPaired && page === 'history' ? selectedDevice?.id : undefined);
   const logDeviceId = selectedDevice?.id ?? '';
+  useEffect(() => {
+    setLogSelection((selection) => selection?.deviceId === logDeviceId ? selection : undefined);
+  }, [logDeviceId]);
   const activeLogSelection = logSelection?.deviceId === logDeviceId ? logSelection : undefined;
-  const logRunId = activeLogSelection?.allRuns ? '' : (activeLogSelection?.focus.runId ?? '');
-  const { logsByDevice, history: logHistory, append: appendLog, applyBacklog,
-    reset: resetLogs, clear: clearLogs } = useConsoleLogs(
-    logDeviceId, authChecked && isPaired && page === 'home' && logsOpen, logRunId,
+  const logRunId = activeLogSelection?.allRuns ? '' : (activeLogSelection?.focus?.runId ?? '');
+  const {
+    logsByDevice,
+    history: logHistory,
+    append: appendLog,
+    applyBacklog,
+    reset: resetLogs,
+  } = useConsoleLogs(
+    logDeviceId,
+    authChecked && isPaired && page === 'home',
+    logRunId,
+    activeLogSelection?.focus?.task,
   );
 
-  useEffect(() => {
-    if (!authChecked || !isPaired) return;
-    void loadUiConfig();
-  }, [authChecked, isPaired, loadUiConfig]);
-
-  useEffect(() => {
-    if (!authChecked || !isPaired || !selectedDeviceId || wsConnected) return;
-    const controller = new AbortController();
-    fallbackQueueRead.current = controller;
-    const { signal } = controller;
-    void refreshQueue(selectedDeviceId, signal).catch((error) => {
-      if (!signal.aborted) reportDeviceReadFailure(error, '加载设备队列失败');
-    });
-    return () => {
-      controller.abort();
-      if (fallbackQueueRead.current === controller) fallbackQueueRead.current = null;
-    };
-  }, [authChecked, isPaired, selectedDeviceId, wsConnected, refreshQueue, reportDeviceReadFailure]);
-
-  // Auto-open first-run guide once when starting locally with zero configured devices.
-  useEffect(() => {
-    if (!authChecked || !isPaired || !canAdmin) return;
-    if (loading || !uiConfigLoaded || loadError || autoCheckedRef.current) return;
-    autoCheckedRef.current = true;
-    if (
-      devices.length === 0 &&
-      uiConfig.guide_enabled &&
-      !guideProgress.completed &&
-      !guideProgress.dismissed
-    ) {
-      setGuideOpen(true);
+  const refreshSnapshot = useCallback(async (signal?: AbortSignal) => {
+    const startedRev = scheduleRevision.current;
+    const startedPresetRev = presetRevision.current;
+    const workersAtRequest = new Map(liveWorkers.current);
+    try {
+      const snap = await consoleApi.getSnapshot(signal);
+      if (signal?.aborted) return;
+      setLoadError('');
+      setTasks(snap.tasks);
+      rosterCatalogs.syncDevices(snap.devices);
+      taskDefaults.syncDevices(snap.devices);
+      runHistory.syncDevices(snap.devices);
+      setDevices(snap.devices.map((device) => {
+        const liveWorker = liveWorkers.current.get(device.id);
+        return liveWorker && liveWorker !== workersAtRequest.get(device.id) ? { ...device, worker: liveWorker } : device;
+      }));
+      if (presetRevision.current === startedPresetRev) replacePresets(snap.presets);
+      if (scheduleRevision.current === startedRev) replaceSchedules(snap.schedules);
+      replaceQueues(snap.queues ?? {});
+      setSelectedDeviceId((prev) =>
+        snap.devices.some((d) => d.id === prev) ? prev : (snap.devices[0]?.id ?? ''),
+      );
+    } catch (err) {
+      if (signal?.aborted) return;
+      if (getHttpStatus(err) === 401) {
+        setAuthState({ lan: true, remote: true, paired: false, can_admin: false });
+        setPairError('访问会话已失效，请重新扫码配对。');
+        return;
+      }
+      setLoadError(formatActionableError(err, '无法连接本地服务，请确认后台已启动。'));
+    } finally {
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [
-    authChecked,
-    isPaired,
-    canAdmin,
-    loading,
-    uiConfigLoaded,
-    loadError,
-    devices.length,
-    uiConfig.guide_enabled,
-    guideProgress,
-  ]);
+  }, [replacePresets, replaceQueues, replaceSchedules, rosterCatalogs, taskDefaults, runHistory]);
 
+  // WebSocket live connection
   useEffect(() => {
     if (!authChecked || !isPaired) return;
     const startup = new AbortController();
@@ -417,18 +336,18 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
       startedHttp = true;
       void refreshSnapshot(startup.signal);
     };
-    const startupDeadline = window.setTimeout(loadInitialHttp, INITIAL_SNAPSHOT_TIMEOUT_MS);
+    const timer = window.setTimeout(loadInitialHttp, INITIAL_SNAPSHOT_TIMEOUT_MS);
     const cancelInitialHttp = () => {
-      window.clearTimeout(startupDeadline);
+      window.clearTimeout(timer);
       startup.abort();
     };
+
     const disconnect = connectConsoleWs({
       logBacklog: false,
       compactProgress: true,
       onStatusChange: (connected) => {
         if (disposed) return;
-        if (connected) fallbackQueueRead.current?.abort();
-        else {
+        if (!connected) {
           if (connectedRef.current) resetLogs();
           loadInitialHttp();
         }
@@ -440,7 +359,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
         cancelInitialHttp();
         setWsConnected(false);
         setAuthState({ lan: true, remote: true, paired: false, can_admin: false });
-        setPairError('访问会话已过期或已在电脑端断开，请重新配对。');
+        setPairError('访问会话已过期，请重新配对。');
       },
       onEvent: (event: ConsoleWsEvent) => {
         if (disposed) return;
@@ -451,8 +370,12 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             setLoading(false);
             setLoadError('');
             setTasks(event.tasks);
+            rosterCatalogs.syncDevices(event.devices, true);
+            taskDefaults.syncDevices(event.devices, true);
+            runHistory.syncDevices(event.devices, true);
+            liveWorkers.current = new Map(event.devices.map((device) => [device.id, device.worker]));
             setDevices(event.devices);
-            setPresets(event.presets);
+            replacePresets(event.presets);
             replaceSchedules(event.schedules);
             replaceQueues(event.queues ?? {});
             setSelectedDeviceId((prev) =>
@@ -464,33 +387,35 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             void refreshSnapshot();
             break;
 
-          case 'ui_config_updated':
-            setUiConfig(event.ui_config);
+          case 'task_defaults_updated':
+            taskDefaults.invalidateAll();
             break;
 
-          case 'device_state':
+          case 'presets_updated':
+            replacePresets(event.presets);
+            break;
+
+          case 'schedules_updated':
+            replaceSchedules(event.schedules);
+            break;
+
+          case 'device_state': {
+            const { type: _type, ...worker } = event;
+            liveWorkers.current.set(worker.device_id, worker);
             setDevices((prev) =>
-              prev.map((d) =>
-                d.id === event.device_id
-                  ? {
-                      ...d,
-                      worker: {
-                        device_id: event.device_id,
-                        state: event.state,
-                        last_error: event.last_error,
-                        current_item: event.current_item,
-                        has_screenshot: event.has_screenshot,
-                        last_screenshot_at: event.last_screenshot_at,
-                        connection: event.connection,
-                      },
-                    }
-                  : d,
-              ),
+              prev.map((d) => (d.id === worker.device_id ? { ...d, worker } : d)),
             );
             break;
+          }
 
           case 'queue_updated':
             updateQueue(event.device_id, event.items);
+            break;
+
+          case 'manual_hold_updated':
+            setDevices((prev) =>
+              prev.map((d) => (d.id === event.device_id ? { ...d, manual_hold: event.manual_hold } : d)),
+            );
             break;
 
           case 'log_backlog':
@@ -501,161 +426,124 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             appendLog(event.device_id, event.entry);
             break;
 
-          case 'task_finished':
-            if (event.item.status === 'done' || event.item.status === 'failed') {
-              const item = event.item;
+          case 'task_finished': {
+            const { device_id: devId, item } = event;
+            runHistory.refresh(devId);
+            if (item.status === 'done' || item.status === 'failed') {
               const runId = item.status === 'failed' && item.error ? item.run_id || '' : '';
-              setDevices((prev) => prev.map((device) => device.id === event.device_id
-                ? { ...device, last_error: item.error, last_error_run_id: runId, last_error_task: runId ? item.task_name : '' }
-                : device));
-            }
-            if (event.item.status === 'done') {
-              notify(`${event.device_name}：「${event.item.task_name}」已完成`);
-            } else if (event.item.status === 'failed') {
-              const { device_id: deviceId, item } = event;
-              const title = `「${item.task_name}」在${event.device_name}执行失败`;
-              const reason = item.error ? formatActionableError(item.error) : '';
-              const screenshot = failureScreenshotUrl(deviceId, item.run_id, item.report_path);
-              const logsAction = (
-                <Button label="查看日志" size="sm" variant="ghost" className="task-toast-action" onClick={() => {
-                  dismiss();
-                  if (!latestDevices.current.some((device) => device.id === deviceId)) return;
-                  setPage('home');
-                  setSelectedDeviceId(deviceId);
-                  setLogSelection({ deviceId, focus: { task: item.task_name, problemsOnly: true, runId: item.run_id } });
-                  setLogPanel((current) => current ?? 'inline');
-                }} />
+              setDevices((prev) =>
+                prev.map((d) =>
+                  d.id === devId
+                    ? { ...d, last_error: item.error, last_error_run_id: runId, last_error_task: runId ? item.task_name : '' }
+                    : d,
+                ),
               );
+            }
+            if (item.status === 'done') {
+              if (item.task === 'roster_catalog') rosterCatalogs.refresh(devId);
+              notify(`「${item.task_name}」已完成`);
+            } else if (item.status === 'failed') {
+              const reason = item.error ? formatActionableError(item.error) : '';
+              const shot = failureScreenshotSource(devId, item.run_id, item.report_path);
               const dismiss = toast({
-                body: reason ? `${title}。${reason}` : title,
+                body: `「${item.task_name}」执行失败${reason ? `：${reason}` : ''}`,
                 type: 'error',
-                endContent: screenshot ? (
-                  <div className="task-failure-toast-actions">
-                    <Button label="查看故障截图" size="sm" variant="secondary" className="task-toast-action"
-                      aria-haspopup="dialog" onClick={() => {
-                        dismiss();
-                        if (latestDevices.current.some((device) => device.id === deviceId)) setFailureImage(screenshot);
-                      }} />
-                    {logsAction}
-                  </div>
-                ) : logsAction,
-                renderContent: ({ dismiss: closeToast, endContent }) => (
-                  <div className="task-failure-toast">
-                    <strong>{title}</strong>
-                    <IconButton label="关闭通知" variant="ghost" size="sm" icon={<X size={16} />} onClick={closeToast} />
+                renderContent: ({ dismiss: closeToast }) => (
+                  <div className="yys-failure-toast">
+                    <div className="yys-failure-toast-head">
+                      <strong>「{item.task_name}」执行失败</strong>
+                      <IconButton label="关闭" tooltip="关闭提示" variant="ghost" size="sm" icon={<X size={14} />} onClick={closeToast} />
+                    </div>
                     {reason && <p>{reason}</p>}
-                    {endContent}
+                    <div className="yys-inline-actions">
+                      {shot && (
+                        <Button
+                          label="看现场图"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            dismiss();
+                            setFailureImage(shot);
+                          }}
+                        />
+                      )}
+                      <Button
+                        label="看日志"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          dismiss();
+                          setSelectedDeviceId(devId);
+                          setLogSelection({
+                            deviceId: devId,
+                            focus: { task: item.task_name, problemsOnly: true, runId: item.run_id },
+                          });
+                          navigate('home');
+                        }}
+                      />
+                    </div>
                   </div>
                 ),
               });
             }
             break;
+          }
 
           case 'schedule_fired':
-            notify(`定时计划已触发：${event.name}`);
+            notify(`定时已触发：${event.name}`);
             void refreshSnapshot();
             break;
 
-          case 'schedule_missed': {
-            notify(event.reason ? `计划没有执行：${event.name}。${event.reason}` : `错过的计划：${event.name}（${event.missed_at}）`, true);
-            const startedScheduleRevision = scheduleRevision.current;
-            void consoleApi
-              .listSchedules()
-              .then((next) => {
-                if (!disposed && scheduleRevision.current === startedScheduleRevision) replaceSchedules(next);
-              })
-              .catch(() => {});
+          case 'schedule_missed':
+            notify(`定时未能执行：${event.name}`, true);
+            void consoleApi.listSchedules().then(replaceSchedules).catch(() => undefined);
             break;
-          }
 
           case 'cleanup_finished':
             if (event.result.freed_bytes > 0) {
-              notify(`已自动清理旧调试文件，腾出 ${(event.result.freed_bytes / 1024 ** 3).toFixed(1)} GB`);
+              notify(`已自动清理旧缓存，释放 ${(event.result.freed_bytes / 1024 ** 2).toFixed(0)} MB`);
             }
             break;
 
-          case 'trace':
-          case 'pong':
+          default:
             break;
         }
       },
     });
+
     return () => {
       disposed = true;
       cancelInitialHttp();
       disconnect();
     };
-  }, [appendLog, applyBacklog, authChecked, isPaired, notify, refreshSnapshot, replaceQueues, replaceSchedules, resetLogs, toast, updateQueue]);
-
-  const updateProgress = (next: GuideProgress) => {
-    setGuideProgress(next);
-    writeGuideProgress(next);
-  };
-
-  const handleGuideStepChange = (step: number) => {
-    setGuideProgress((current) => {
-      const next = { ...current, currentStep: step };
-      writeGuideProgress(next);
-      return next;
-    });
-  };
-
-  const handleGuideSkip = (atStep: number) => {
-    updateProgress({ completed: false, dismissed: true, currentStep: atStep });
-    setGuideOpen(false);
-  };
-
-  const handleGuideFinish = () => {
-    updateProgress({ completed: true, dismissed: false, currentStep: 4 });
-    setGuideOpen(false);
-  };
-
-  const handleOpenGuideAtStep = (step: number) => {
-    updateProgress({ ...guideProgress, currentStep: step });
-    setGuideOpen(true);
-  };
-
-  const handleReopenGuideFromSettings = () => {
-    const fresh = resetGuideProgress();
-    setGuideProgress(fresh);
-    setGuideOpen(true);
-  };
-
-  const handleHeaderHelpClick = () => {
-    if (guideProgress.completed) {
-      updateProgress({ ...guideProgress, currentStep: 0 });
-    }
-    setGuideOpen(true);
-  };
-
-  const handleDismissTip = (tipId: TipId) => {
-    setDismissedTips(dismissTipInStorage(tipId));
-  };
-
-  const handleResetTips = () => {
-    setDismissedTips(clearDismissedTipsInStorage());
-    notify('操作提示已重新开启');
-  };
-
-  const handleLogsOpenChange = (open: boolean, focus?: LogFocus) => {
-    const asDrawer = isPhone || logsInDrawer;
-    setLogSelection(open && focus ? { deviceId: logDeviceId, focus } : undefined);
-    setLogPanel(open ? (asDrawer ? 'drawer' : 'inline') : null);
-    if (!asDrawer) writeLogsOpenPreference(open);
-  };
-
-  const handleShowAllLogRuns = () => {
-    setLogSelection((current) => current?.deviceId === logDeviceId ? { ...current, allRuns: true } : current);
-  };
+  }, [
+    appendLog,
+    applyBacklog,
+    authChecked,
+    isPaired,
+    navigate,
+    notify,
+    refreshSnapshot,
+    replacePresets,
+    replaceQueues,
+    replaceSchedules,
+    resetLogs,
+    rosterCatalogs,
+    runHistory,
+    taskDefaults,
+    toast,
+    updateQueue,
+  ]);
 
   const withBusyDevice = async <T,>(deviceId: string, fn: () => Promise<T>) => {
-    const adjust = (delta: number) => setBusyDevices((previous) => {
-      const next = new Map(previous);
-      const count = (next.get(deviceId) ?? 0) + delta;
-      if (count > 0) next.set(deviceId, count);
-      else next.delete(deviceId);
-      return next;
-    });
+    const adjust = (delta: number) =>
+      setBusyDevices((prev) => {
+        const next = new Map(prev);
+        const count = (next.get(deviceId) ?? 0) + delta;
+        if (count > 0) next.set(deviceId, count);
+        else next.delete(deviceId);
+        return next;
+      });
     adjust(1);
     try {
       return await fn();
@@ -664,558 +552,673 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     }
   };
 
-  const runDeviceOp = async (deviceId: string, fn: () => Promise<unknown>) => {
-    try {
-      await withBusyDevice(deviceId, fn);
-    } catch (err) {
-      notify(formatActionableError(err), true);
-    }
-  };
-
-  const handleGlobalControl = async (
-    action: 'start' | 'pause' | 'resume' | 'stop' | 'skip',
-  ) => {
-    try {
-      await consoleApi.controlGlobal(action);
-      await refreshSnapshot();
-    } catch (err) {
-      notify(formatActionableError(err), true);
-    }
-  };
-
   const sendDeviceControl = async (
     deviceId: string,
     action: 'start' | 'pause' | 'resume' | 'stop' | 'skip',
+    manualRunId?: string,
   ) => {
-    const before = latestDevices.current.find((device) => device.id === deviceId)?.worker;
-    const reply = await consoleApi.controlDevice(deviceId, action);
-    if (reply && 'state' in reply && reply.device_id === deviceId) {
-      // An intervening live state is newer than this request's starting point.
-      setDevices((previous) => previous.map((device) => device.id === deviceId && device.worker === before
-        ? { ...device, worker: reply } : device));
+    const workerAtRequest = liveWorkers.current.get(deviceId);
+    const reply = manualRunId
+      ? await consoleApi.controlDevice(deviceId, action, manualRunId)
+      : await consoleApi.controlDevice(deviceId, action);
+    // A device can finish stopping before its HTTP response reaches the browser.
+    if (reply && 'state' in reply && reply.device_id === deviceId && liveWorkers.current.get(deviceId) === workerAtRequest) {
+      setDevices((prev) => prev.map((d) => (d.id === deviceId ? { ...d, worker: reply } : d)));
     }
     if (!connectedRef.current) await refreshSnapshot();
   };
 
-  const handleDeviceControl = (deviceId: string, action: Parameters<typeof sendDeviceControl>[1]) =>
-    runDeviceOp(deviceId, () => sendDeviceControl(deviceId, action));
-
-  const handleToggleSafeMode = async (device: Device, next: boolean) => {
-    await runDeviceOp(device.id, async () => {
-      await consoleApi.updateDevice(device.id, { safe_mode: next });
-      await refreshSnapshot();
-      notify(next ? '已开启安全试运行' : '已关闭安全试运行');
-    });
-  };
-
-  const finishQueueAddition = async (
-    deviceId: string, item: QueueItem | undefined, subject: '任务' | '方案', inlineFeedback = false,
-  ) => {
-    // The response identifies added tasks. The queue event or refresh gives the full list.
-    if (!currentQueues.current[deviceId]?.some((row) => row.id === item?.id)) {
-      try {
-        await refreshQueue(deviceId);
-      } catch (error) {
-        reportDeviceReadFailure(error, `${subject}已加入，队列暂未刷新`);
-        return item;
-      }
-    }
-    if (!inlineFeedback) notify(`${subject}已加入队列`);
-    return item;
-  };
-
-  const handleEnqueue = (
+  const handleDeviceControl = async (
     deviceId: string,
-    task: string,
-    times: number | null,
-    options?: Record<string, unknown>,
-    inlineFeedback = false,
-  ) => withBusyDevice(deviceId, async () => {
-    const { item } = await consoleApi.enqueue(deviceId, { task, times, options });
-    return finishQueueAddition(deviceId, item, '任务', inlineFeedback);
-  });
-
-  const sendQueueUpdate = async (deviceId: string, request: () => Promise<{ items: QueueItem[] }>) => {
-    const before = currentQueues.current[deviceId];
-    const { items } = await request();
-    if (!connectedRef.current || currentQueues.current[deviceId] === before) updateQueue(deviceId, items);
-    return items;
-  };
-
-  const handleReorderQueue = (deviceId: string, orderedIds: string[]) =>
-    runDeviceOp(deviceId, () => sendQueueUpdate(deviceId, () => consoleApi.reorderQueue(deviceId, orderedIds)));
-
-  const handleMoveQueueItem = (deviceId: string, itemId: string, position: number) =>
-    withBusyDevice(deviceId, async () => {
-      await sendQueueUpdate(deviceId, () => consoleApi.moveQueueItem(deviceId, itemId, position));
-    });
-
-  const handlePrioritizeQueueItem = async (deviceId: string, itemId: string) => {
-    await runDeviceOp(deviceId, async () => {
-      await sendQueueUpdate(deviceId, () => consoleApi.prioritizeQueueItem(deviceId, itemId));
-      notify('已移到队首');
-    });
-  };
-
-  const handleRemoveQueueItem = (deviceId: string, itemId: string) =>
-    runDeviceOp(deviceId, () => sendQueueUpdate(deviceId, () => consoleApi.removeQueueItem(deviceId, itemId)));
-
-  const handleRetryQueueItem = async (deviceId: string, itemId: string) => {
-    let queued = false;
-    await runDeviceOp(deviceId, async () => {
-      await sendQueueUpdate(deviceId, () => consoleApi.retryQueueItem(deviceId, itemId));
-      queued = true;
-      try {
-        await sendDeviceControl(deviceId, 'start');
-        notify('任务已重新排队运行');
-      } catch (err) {
-        notify(`任务已重新排队。启动失败，${formatActionableError(err)}`, true);
-      }
-    });
-    return queued;
-  };
-
-  const handleUpdateQueueItem = (deviceId: string, itemId: string, patch: QueueEdit) =>
-    withBusyDevice(deviceId, async () => {
-      const items = await sendQueueUpdate(deviceId, () => consoleApi.updateQueueItem(deviceId, itemId, patch));
-      notify('队列任务已修改');
-      return items.find((item) => item.id === itemId);
-    });
-
-  const handleRepeatQueue = (deviceId: string, itemIds: string[], rounds: number) =>
-    withBusyDevice(deviceId, async () => {
-      await sendQueueUpdate(deviceId, () => consoleApi.repeatQueue(deviceId, itemIds, rounds));
-      try {
-        await sendDeviceControl(deviceId, 'start');
-        notify(rounds === 0 ? '队列已开始持续循环' : `队列已开始运行，共 ${rounds} 轮`);
-      } catch (err) { notify(`队列已准备好，启动失败：${formatActionableError(err)}`, true); }
-    });
-
-  const handleEndQueueLoops = async (deviceId: string) => {
-    await runDeviceOp(deviceId, async () => {
-      await sendQueueUpdate(deviceId, () => consoleApi.endQueueLoops(deviceId));
-      notify('当前轮结束后不再循环');
-    });
-  };
-
-  const handleClearQueue = (deviceId: string, onlyFinished: boolean) =>
-    runDeviceOp(deviceId, () => sendQueueUpdate(deviceId, () => consoleApi.clearQueue(deviceId, onlyFinished)));
-
-  const handleApplyPreset = (deviceId: string, presetId: string) =>
-    withBusyDevice(deviceId, async () => {
-      const { items } = await consoleApi.applyPreset(deviceId, presetId);
-      return finishQueueAddition(deviceId, items[0], '方案');
-    });
-
-  const handleSavePreset = async (name: string, items: PresetItemSpec[], rounds = 1) => {
+    action: 'start' | 'pause' | 'resume' | 'stop' | 'skip',
+    manualRunId?: string,
+  ) => {
     try {
-      await consoleApi.savePreset({ name, items, rounds });
-      await refreshSnapshot();
-      notify(`已保存方案「${name}」`);
+      await withBusyDevice(deviceId, () => sendDeviceControl(deviceId, action, manualRunId));
     } catch (err) {
       notify(formatActionableError(err), true);
     }
+  };
+
+  const handleGlobalControl = async (action: 'start' | 'stop') => {
+    try {
+      await consoleApi.controlGlobal(action);
+      await refreshSnapshot();
+      notify(action === 'start' ? '已启动全部设备' : '已停止全部设备');
+    } catch (err) {
+      notify(formatActionableError(err), true);
+    }
+  };
+
+  const maybeAutoStart = async (deviceId: string, label: string, autoStart: boolean) => {
+    const dev = latestDevices.current.find((d) => d.id === deviceId);
+    const state = dev?.worker?.state ?? 'idle';
+    const canStartNow = autoStart && dev?.enabled && !dev.manual_hold && (state === 'idle' || state === 'error');
+    if (canStartNow) {
+      try {
+        await sendDeviceControl(deviceId, 'start');
+        notify(`已开始「${label}」`);
+        return;
+      } catch (err) {
+        notify(`「${label}」已入队，但启动失败：${formatActionableError(err)}`, true);
+        return;
+      }
+    }
+    notify(`「${label}」已加入队列`);
+  };
+
+  const handleQuickRun = async (
+    deviceId: string,
+    taskKey: string,
+    times: number | null = null,
+    options?: Record<string, unknown>,
+    autoStart = true,
+  ): Promise<boolean> => {
+    const taskName = tasks.find((t) => t.key === taskKey)?.name ?? taskKey;
+    try {
+      await withBusyDevice(deviceId, async () => {
+        await consoleApi.enqueue(deviceId, { task: taskKey, times, options });
+        if (!connectedRef.current) {
+          const { items } = await consoleApi.getQueue(deviceId);
+          updateQueue(deviceId, items);
+        }
+        await maybeAutoStart(deviceId, taskName, autoStart);
+      });
+      return true;
+    } catch (err) {
+      notify(formatActionableError(err, `启动「${taskName}」失败`), true);
+      return false;
+    }
+  };
+
+  const handleApplyPresetAndRun = async (deviceId: string, presetId: string, autoStart = true): Promise<boolean> => {
+    const name = presets.find((p) => p.id === presetId)?.name ?? '方案';
+    try {
+      await withBusyDevice(deviceId, async () => {
+        await consoleApi.applyPreset(deviceId, presetId);
+        if (!connectedRef.current) {
+          const { items } = await consoleApi.getQueue(deviceId);
+          updateQueue(deviceId, items);
+        }
+        await maybeAutoStart(deviceId, name, autoStart);
+      });
+      return true;
+    } catch (err) {
+      notify(formatActionableError(err, `运行「${name}」失败`), true);
+      return false;
+    }
+  };
+
+  const handleSavePreset = async (payload: SavePresetRequest): Promise<QueuePreset> => {
+    const revision = presetRevision.current;
+    const saved = await consoleApi.savePreset(payload);
+    if (revision === presetRevision.current) {
+      presetRevision.current += 1;
+      setPresets((current) => current.some((preset) => preset.id === saved.id)
+        ? current.map((preset) => preset.id === saved.id ? saved : preset)
+        : [...current, saved]);
+      setSchedules((current) => {
+        let changed = false;
+        const rules = current.rules.map((rule) => {
+          if (rule.target_type !== 'preset' || rule.target_key !== saved.id) return rule;
+          const nextName = formatScheduleRuleName(rule, saved.name);
+          if (nextName === rule.name) return rule;
+          changed = true;
+          return { ...rule, name: nextName };
+        });
+        return changed ? { ...current, rules } : current;
+      });
+    } else {
+      void refreshSnapshot();
+    }
+    notify(`已保存「${saved.name}」`);
+    return saved;
   };
 
   const handleDeletePreset = async (presetId: string) => {
+    const revision = presetRevision.current;
+    await consoleApi.deletePreset(presetId);
+    if (revision === presetRevision.current) {
+      presetRevision.current += 1;
+      setPresets((current) => current.filter((preset) => preset.id !== presetId));
+    } else {
+      void refreshSnapshot();
+    }
+    notify('方案已删除');
+  };
+
+  const handleReorderQueue = async (deviceId: string, orderedIds: string[]) => {
     try {
-      await consoleApi.deletePreset(presetId);
-      await refreshSnapshot();
+      await withBusyDevice(deviceId, async () => {
+        const { items } = await consoleApi.reorderQueue(deviceId, orderedIds);
+        updateQueue(deviceId, items);
+      });
     } catch (err) {
       notify(formatActionableError(err), true);
     }
   };
 
-  const handleCaptureScreenshot = useCallback(
-    async (deviceId: string) => {
-      const requests = capturesInFlight.current;
-      if (requests.has(deviceId)) return;
-      requests.add(deviceId);
-      setCapturingDevices(new Set(requests));
-      let error = '';
-      try {
-        const res = await consoleApi.captureScreenshot(deviceId, true);
-        if (res.captured) {
-          setScreenshotVersions((prev) => prev[deviceId] === res.captured_at
-            ? prev : { ...prev, [deviceId]: res.captured_at });
-          setDevices((prev) => prev.map((device) => device.id === deviceId ? {
-            ...device, worker: { ...device.worker, has_screenshot: true, last_screenshot_at: res.captured_at },
-          } : device));
-        } else {
-          error = formatActionableError(res.reason || res.message, '暂时无法获取画面，请稍后重试。');
-        }
-      } catch (err) {
-        error = formatActionableError(err, '刷新画面失败');
-      } finally {
-        setScreenshotErrors((prev) => (prev[deviceId] ?? '') === error ? prev : { ...prev, [deviceId]: error });
-        requests.delete(deviceId);
-        setCapturingDevices(new Set(requests));
-      }
-    },
-    [],
-  );
-
-  const handleClearLogs = async (deviceId: string) => {
+  const handleRemoveQueueItem = async (deviceId: string, itemId: string) => {
     try {
-      await clearLogs(deviceId);
+      await withBusyDevice(deviceId, async () => {
+        const { items } = await consoleApi.removeQueueItem(deviceId, itemId);
+        updateQueue(deviceId, items);
+      });
     } catch (err) {
       notify(formatActionableError(err), true);
     }
   };
 
-  const runningCount = devices.filter(
-    (d) =>
-      d.worker?.state === 'running' ||
-      d.worker?.state === 'starting' ||
-      d.worker?.state === 'pausing',
-  ).length;
-
-  const fetchAuthStatus = useCallback(async (): Promise<AuthStatus> => {
-    if (typeof consoleApi.getAuthStatus === 'function') {
-      try {
-        return await consoleApi.getAuthStatus();
-      } catch (err) {
-        if (getHttpStatus(err) === 401) {
-          return { lan: true, remote: true, paired: false, can_admin: false };
-        }
-        return { lan: true, remote: true, paired: false, can_admin: false };
-      }
+  const handleRetryQueueItem = async (deviceId: string, itemId: string, expectedRunId?: string) => {
+    const item = currentQueues.current[deviceId]?.find((entry) => entry.id === itemId);
+    if (expectedRunId && (item?.run_id !== expectedRunId || item.status !== 'failed')) {
+      notify('失败记录已更新，请重新选择要重试的任务。', true);
+      return;
     }
-    return { lan: false, remote: false, paired: true, can_admin: true };
+    try {
+      await withBusyDevice(deviceId, async () => {
+        const { items } = await consoleApi.retryQueueItem(deviceId, itemId);
+        updateQueue(deviceId, items);
+        await maybeAutoStart(deviceId, item?.task_name ?? '任务', true);
+      });
+    } catch (err) {
+      notify(formatActionableError(err), true);
+    }
+  };
+
+  const handleSetQueueLoop = async (deviceId: string, enabled: boolean) => {
+    try {
+      const saved = await consoleApi.setQueueLoop(deviceId, enabled);
+      setDevices((prev) => prev.map((d) => (d.id === deviceId ? { ...d, queue_loop: saved.queue_loop } : d)));
+      notify(enabled ? '已开启队列循环，完成的任务会回到队尾' : '已关闭队列循环，剩下的任务各跑一次');
+    } catch (err) {
+      notify(getHttpStatus(err) === 405
+        ? '后台还是旧版本，不支持队列循环。请重启控制台（yys console）后再开启。'
+        : formatActionableError(err, '切换队列循环失败'), true);
+    }
+  };
+
+  const handleUpdateQueueItem = async (deviceId: string, itemId: string, patch: QueueEdit) => {
+    await withBusyDevice(deviceId, async () => {
+      const { items } = await consoleApi.updateQueueItem(deviceId, itemId, patch);
+      updateQueue(deviceId, items);
+    });
+    notify('任务已更新');
+  };
+
+  const handleClearQueue = async (deviceId: string, onlyFinished: boolean) => {
+    try {
+      await withBusyDevice(deviceId, async () => {
+        const { items } = await consoleApi.clearQueue(deviceId, onlyFinished);
+        updateQueue(deviceId, items);
+      });
+    } catch (err) {
+      notify(formatActionableError(err), true);
+    }
+  };
+
+  const handleCaptureScreenshot = useCallback(async (deviceId: string) => {
+    const inflight = capturesInFlight.current;
+    if (inflight.has(deviceId)) return;
+    inflight.add(deviceId);
+    setCapturingDevices(new Set(inflight));
+    let error = '';
+    try {
+      const res = await consoleApi.captureScreenshot(deviceId, true);
+      if (res.captured) {
+        setScreenshotVersions((prev) => ({ ...prev, [deviceId]: res.captured_at }));
+        setDevices((prev) =>
+          prev.map((d) =>
+            d.id === deviceId
+              ? { ...d, worker: { ...d.worker, has_screenshot: true, last_screenshot_at: res.captured_at } }
+              : d,
+          ),
+        );
+      } else {
+        error = formatActionableError(res.reason || res.message, '暂时无法获取画面');
+      }
+    } catch (err) {
+      error = formatActionableError(err, '刷新画面失败');
+    } finally {
+      setScreenshotErrors((prev) => ({ ...prev, [deviceId]: error }));
+      inflight.delete(deviceId);
+      setCapturingDevices(new Set(inflight));
+    }
   }, []);
 
-  const handleSubmitPairToken = useCallback(
-    async (token: string) => {
-      if (typeof consoleApi.pair !== 'function') return;
-      setPairBusy(true);
-      setPairError('');
-      try {
-        await consoleApi.pair(token);
-        const st = await fetchAuthStatus();
-        setAuthState(st);
-        setLoading(true);
-      } catch (err) {
-        setPairError(
-          formatActionableError(err, '配对口令无效或尝试过于频繁，请在电脑端重新获取。'),
-        );
-      } finally {
-        setPairBusy(false);
+  const handleApproveConfig = async (deviceId: string, failedRunId?: string) => {
+    try {
+      const res = await consoleApi.saveConfig({ device_id: deviceId, patch: {}, confirmed: false });
+      if (res.requires_confirmation && res.warnings.length > 0) {
+        setApprovalDialog({ deviceId, failedRunId, warnings: res.warnings, submitting: false });
+      } else {
+        notify('安全配置已确认');
+        await refreshSnapshot();
       }
-    },
-    [fetchAuthStatus],
-  );
+    } catch (err) {
+      notify(formatActionableError(err, '读取安全确认项失败'), true);
+    }
+  };
 
-  const handleRetryAuthStatus = useCallback(async () => {
+  const handleConfirmApproval = async () => {
+    if (!approvalDialog || approvalDialog.submitting) return;
+    const { deviceId, failedRunId } = approvalDialog;
+    setApprovalDialog({ ...approvalDialog, submitting: true });
+    try {
+      await consoleApi.saveConfig({ device_id: deviceId, patch: {}, confirmed: true });
+      setApprovalDialog(null);
+      taskDefaults.invalidateAll();
+      const failedItem = failedRunId && currentQueues.current[deviceId]?.find(
+        (item) => item.status === 'failed' && item.run_id === failedRunId,
+      );
+      if (failedItem && failedRunId) {
+        await handleRetryQueueItem(deviceId, failedItem.id, failedRunId);
+      } else {
+        notify('安全配置已确认，现在可以直接运行');
+      }
+    } catch (err) {
+      notify(formatActionableError(err, '确认配置失败'), true);
+      setApprovalDialog((cur) => (cur ? { ...cur, submitting: false } : null));
+    }
+  };
+
+  const handleSubmitPairToken = useCallback(async (token: string) => {
+    setPairBusy(true);
+    setPairError('');
+    try {
+      await consoleApi.pair(token);
+      const st = await consoleApi.getAuthStatus();
+      setAuthState(st);
+      setLoading(true);
+    } catch (err) {
+      setPairError(formatActionableError(err, '配对口令无效，请重新扫码获取。'));
+    } finally {
+      setPairBusy(false);
+    }
+  }, []);
+
+  const handleRetryAuth = useCallback(async () => {
     setPairBusy(true);
     try {
-      const st = await fetchAuthStatus();
+      const st = await consoleApi.getAuthStatus();
       setAuthState(st);
       if (st.paired) {
         setPairError('');
         setLoading(true);
       }
+    } catch {
+      setPairError('暂时连不上电脑端，请检查网络。');
     } finally {
       setPairBusy(false);
     }
-  }, [fetchAuthStatus]);
+  }, []);
 
   if (!authChecked) {
     return (
-      <div role="status" className="console-muted" style={{ padding: 24, textAlign: 'center' }}>
-        正在检查访问状态…
+      <div className="yys-center-status" role="status">
+        <Spinner size="sm" />
+        <span>正在连接…</span>
       </div>
     );
   }
 
   if (!isPaired) {
     return (
-      <Suspense
-        fallback={
-          <div role="status" className="console-muted" style={{ padding: 24, textAlign: 'center' }}>
-            正在加载配对界面…
-          </div>
-        }
-      >
+      <Suspense fallback={<div className="yys-center-status" role="status">正在加载配对界面…</div>}>
         <LazyPairingGate
           lanEnabled={authState ? authState.lan : true}
           error={pairError}
           busy={pairBusy}
           onSubmitToken={handleSubmitPairToken}
-          onRetryStatus={handleRetryAuthStatus}
+          onRetryStatus={handleRetryAuth}
         />
       </Suspense>
     );
   }
 
-  const currentNavMeta = NAV_ITEMS.find((item) => item.key === page) ?? NAV_ITEMS[0];
-  const workspaceLoading = (
-    <div role="status" className="console-startup-status">
-      <span aria-hidden="true"><Spinner size="sm" /></span>
-      正在读取设备和队列…
-    </div>
+  const openLogs = (focus?: LogFocus) => {
+    setLogSelection({ deviceId: logDeviceId, focus, allRuns: false });
+    navigate('home');
+  };
+
+  const openScheduleIntent = (intent: ScheduleIntent) => {
+    setPlanQueueSource(undefined);
+    setScheduleIntent(intent);
+    setPage('schedules');
+  };
+
+  const openPlanFromQueue = (device: Device) => {
+    const items = presetItemsFromQueue(currentQueues.current[device.id] ?? [], tasks);
+    if (!items.length) {
+      notify('当前队列没有可保存的任务', true);
+      return;
+    }
+    setScheduleIntent(undefined);
+    setPlanQueueSource({ deviceName: device.name, items });
+    setPage('plans');
+  };
+
+  const logs = logHistory?.archive ?? logsByDevice[logDeviceId] ?? [];
+  const selectedQueue = selectedDevice ? (queuesByDevice[selectedDevice.id] ?? []) : [];
+  const collapseLabel = sideNavCollapsed ? '展开侧栏' : '收起侧栏';
+  // The brand doubles as the console status: connection first, then the selected device.
+  const brandStatus: { tone: string; label: string } = !wsConnected
+    ? { tone: 'offline', label: '连接中断，正在重连…' }
+    : selectedDevice
+      ? { tone: deviceStateMeta(selectedDevice).tone, label: `${selectedDevice.name} · ${deviceStateMeta(selectedDevice).label}` }
+      : { tone: 'idle', label: '已连接，尚未添加模拟器' };
+  const deviceOptions: SelectorOptionType[] = [
+    {
+      type: 'section',
+      title: '模拟器',
+      options: devices.map((d) => ({
+        value: d.id,
+        label: d.name,
+        description: deviceStateMeta(d).label,
+        icon: <span className={`yys-status-dot tone-${deviceStateMeta(d).tone}`} aria-hidden="true" />,
+      })),
+    },
+    ...(canAdmin
+      ? [
+        { type: 'divider' } as const,
+        { value: MANAGE_DEVICES_OPTION, label: '管理模拟器…', icon: <Settings size={14} aria-hidden="true" /> },
+      ]
+      : []),
+  ];
+
+  const sideNav = (
+    <SideNav
+      id="primary-navigation"
+      aria-label="主导航"
+      className="yys-side-nav"
+      style={sideNavCollapsed ? undefined : { width: 208 }}
+      collapsible={{ isCollapsed: sideNavCollapsed, onCollapsedChange: setSideNavCollapsed, hasButton: false }}
+      footer={
+        <div className="yys-side-nav-footer">
+          <SideNavCollapseButton
+            label={collapseLabel}
+            aria-controls="primary-navigation"
+            aria-expanded={!sideNavCollapsed}
+          />
+        </div>
+      }
+    >
+      {NAV_ITEMS.map((item) => (
+        <SideNavItem
+          key={item.key}
+          label={item.label}
+          icon={item.icon}
+          isSelected={page === item.key}
+          aria-current={page === item.key ? 'page' : undefined}
+          onClick={() => navigate(item.key)}
+        />
+      ))}
+    </SideNav>
+  );
+
+  const topNav = (
+    <TopNav
+      label="设备与运行"
+      heading={
+        <Tooltip content={brandStatus.label}>
+          <span
+            className="yys-brand"
+            data-tone={brandStatus.tone}
+            role="status"
+            aria-label={`控制台状态：${brandStatus.label}`}
+            tabIndex={0}
+          >
+            <span className="yys-brand-name">MaaPlus</span>
+          </span>
+        </Tooltip>
+      }
+      endContent={
+        <div className="yys-topbar-end">
+          {selectedDevice && (
+            <div className="yys-device-switcher">
+              <Selector
+                label="切换模拟器"
+                isLabelHidden
+                size="sm"
+                variant="secondary"
+                width={isPhone ? 132 : 220}
+                placement="below"
+                value={selectedDevice.id}
+                options={deviceOptions}
+                renderValue={(option) => (
+                  <span className="yys-device-value">
+                    <span className="yys-device-value-name">{option.label}</span>
+                  </span>
+                )}
+                onChange={(value) => {
+                  if (value === MANAGE_DEVICES_OPTION) navigate('settings');
+                  else setSelectedDeviceId(value);
+                }}
+              />
+              {devices.length > 1 && (
+                <MoreMenu
+                  label="全部设备"
+                  size="sm"
+                  variant="ghost"
+                  items={[
+                    { label: '全部开始', onClick: () => void handleGlobalControl('start') },
+                    { label: '全部停止', variant: 'destructive', onClick: () => void handleGlobalControl('stop') },
+                  ]}
+                />
+              )}
+            </div>
+          )}
+
+          {selectedDevice && (
+            <RunControls
+              device={selectedDevice}
+              queue={selectedQueue}
+              busy={busyDevices.has(selectedDevice.id)}
+              onStart={() => void handleDeviceControl(selectedDevice.id, 'start')}
+              onContinueManual={(runId) => void handleDeviceControl(selectedDevice.id, 'start', runId)}
+              onPause={() => void handleDeviceControl(selectedDevice.id, 'pause')}
+              onResume={() => void handleDeviceControl(selectedDevice.id, 'resume')}
+              onStop={() => void handleDeviceControl(selectedDevice.id, 'stop')}
+              onSkip={() => void handleDeviceControl(selectedDevice.id, 'skip')}
+            />
+          )}
+
+          <IconButton
+            label={themeMode === 'dark' ? '切换浅色外观' : '切换深色外观'}
+            tooltip={themeMode === 'dark' ? '浅色外观' : '深色外观'}
+            icon={themeMode === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+            size="sm"
+            variant="ghost"
+            onClick={onToggleTheme}
+          />
+        </div>
+      }
+    />
   );
 
   return (
-    <div className={isPhone ? 'console-shell-phone' : undefined}>
-      <AppShell
-        variant="elevated"
-        contentPadding={isPhone ? 3 : 5}
-        mobileNav={false}
-        topNav={
-          <TopNav
-            heading={isPhone ? currentNavMeta.title : 'YYS-MaaPlus 控制台'}
-            endContent={
-              isPhone ? (
-                <div className="console-row phone-header-actions">
-                  <span
-                    className={`ws-status-dot ${wsConnected ? 'is-connected' : 'is-disconnected'}`}
-                    title={wsConnected ? '实时连接正常' : '正在重连'}
-                    aria-label={wsConnected ? '已连接' : '重连中'}
-                  />
-                  {devices.length > 1 && page !== 'home' && (
-                    <div className="phone-header-device-select">
-                      <Suspense fallback={null}>
-                        <LazyMobileDeviceSelector
-                          devices={devices}
-                          value={selectedDevice?.id ?? ''}
-                          onChange={setSelectedDeviceId}
-                        />
-                      </Suspense>
-                    </div>
-                  )}
-                  <IconButton
-                    label="打开新手引导"
-                    tooltip="新手引导"
-                    icon={<HelpCircle size={18} />}
-                    size="md"
-                    variant="ghost"
-                    className="touch-target-btn"
-                    onClick={handleHeaderHelpClick}
-                  />
-                </div>
-              ) : (
-                <div className="console-row">
-                  <Badge
-                    label={wsConnected ? '已连接' : '重连中…'}
-                    variant={wsConnected ? 'success' : 'warning'}
-                  />
-                  {runningCount > 0 && (
-                    <Badge label={`运行中 ${runningCount}/${devices.length}`} variant="info" />
-                  )}
-                  <IconButton
-                    label="打开新手引导"
-                    tooltip="新手引导"
-                    icon={<HelpCircle size={17} />}
-                    size="sm"
-                    variant="ghost"
-                    onClick={handleHeaderHelpClick}
-                  />
-                  <Button
-                    label={themeMode === 'dark' ? '浅色模式' : '深色模式'}
-                    size="sm"
-                    variant="secondary"
-                    icon={themeMode === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-                    onClick={onToggleTheme}
-                  />
-                </div>
-              )
-            }
-          />
-        }
-        sideNav={
-          isPhone ? undefined : (
-            <Suspense fallback={null}>
-              <LazyDesktopNavigation page={page} setPage={setPage} sideNavCollapsed={sideNavCollapsed}
-                setSideNavCollapsed={setSideNavCollapsed} canAdmin={canAdmin} />
-            </Suspense>
-          )
-        }
-      >
-        {loadError && (
-          <div style={{ marginBottom: 16 }}>
-            <Banner
-              status="error"
-              title="连接控制台后端失败"
-              description={loadError}
-              endContent={
-                <Button label="重新加载" size="sm" variant="secondary" onClick={() => void refreshSnapshot()} />
-              }
-            />
-          </div>
-        )}
+    <TaskDefaultsContext.Provider value={taskDefaults}>
+      <RosterCatalogContext.Provider value={rosterCatalogs}>
+        <AppShell
+          className="yys-app"
+          variant="elevated"
+          sideNav={sideNav}
+          topNav={topNav}
+          contentPadding={0}
+        >
+          <div className={`yys-main${page === 'home' ? ' is-workspace' : page === 'plans' ? ' is-plans-workspace' : ''}`}>
+            {loadError && (
+              <Banner
+                className="yys-snapshot-error"
+                status="error"
+                title="连接后台服务失败"
+                description={loadError}
+                endContent={
+                  <Button label="重试" size="sm" variant="secondary" onClick={() => void refreshSnapshot()} />
+                }
+              />
+            )}
 
-        {loading && devices.length === 0 ? (
-          workspaceLoading
-        ) : (
-          <>
-            {page === 'home' && (
-              <Suspense fallback={workspaceLoading}>
-              <LazyHomeView
+            {loading && devices.length === 0 ? (
+              <div className="yys-center-status" role="status">
+                <Spinner size="sm" />
+                <span>正在加载…</span>
+              </div>
+            ) : page === 'home' ? (
+              <HomeView
                 devices={devices}
                 selectedDevice={selectedDevice}
                 tasks={tasks}
                 presets={presets}
+                schedules={schedules}
                 queuesByDevice={queuesByDevice}
-                logsByDevice={logsByDevice}
-                logHistory={logHistory}
-                logFocus={activeLogSelection?.focus}
-                logRunId={logRunId}
-                onShowAllLogRuns={handleShowAllLogRuns}
-                uiConfig={uiConfig}
-                dismissedTips={dismissedTips}
-                onDismissTip={handleDismissTip}
-                logsOpen={logsOpen}
-                logsInDrawer={logsInDrawer}
-                onLogsOpenChange={handleLogsOpenChange}
                 screenshotVersions={screenshotVersions}
                 screenshotErrors={screenshotErrors}
                 capturingId={selectedDevice && capturingDevices.has(selectedDevice.id) ? selectedDevice.id : null}
                 busyDeviceId={selectedDevice && busyDevices.has(selectedDevice.id) ? selectedDevice.id : null}
                 isPhone={isPhone}
                 canAdmin={canAdmin}
-                onSelectDevice={setSelectedDeviceId}
-                onOpenGuideDeviceStep={() => handleOpenGuideAtStep(1)}
-                onGlobalControl={handleGlobalControl}
-                onDeviceControl={handleDeviceControl}
-                onToggleSafeMode={handleToggleSafeMode}
-                onEnqueue={handleEnqueue}
+                logs={logs}
+                logHistory={logHistory}
+                logFocus={activeLogSelection?.focus}
+                logRunId={logRunId}
+                onShowAllLogRuns={() =>
+                  setLogSelection((cur) => (cur ? { ...cur, allRuns: true } : undefined))
+                }
+                onDeviceConnected={async (devId) => {
+                  await refreshSnapshot();
+                  if (devId) setSelectedDeviceId(devId);
+                }}
+                onQuickRun={handleQuickRun}
+                onApplyPresetAndRun={handleApplyPresetAndRun}
+                onSaveQueueAsPlan={openPlanFromQueue}
                 onReorderQueue={handleReorderQueue}
-                onMoveQueueItem={handleMoveQueueItem}
-                onPrioritizeQueueItem={handlePrioritizeQueueItem}
                 onRemoveQueueItem={handleRemoveQueueItem}
                 onRetryQueueItem={handleRetryQueueItem}
-                onUpdateQueueItem={handleUpdateQueueItem}
-                onRepeatQueue={handleRepeatQueue}
-                onEndQueueLoops={handleEndQueueLoops}
                 onClearQueue={handleClearQueue}
-                onApplyPreset={handleApplyPreset}
-                onSavePreset={handleSavePreset}
-                onDeletePreset={handleDeletePreset}
+                onUpdateQueueItem={handleUpdateQueueItem}
+                onSetQueueLoop={handleSetQueueLoop}
                 onCaptureScreenshot={handleCaptureScreenshot}
-                onClearLogs={handleClearLogs}
-                nextSchedule={isPhone && selectedDevice ? nextScheduleFor(schedules, selectedDevice.id) : undefined}
-                onLocateSchedule={setScheduleLocation}
-                schedulesSection={
-                  <Suspense fallback={<div className="console-muted">正在加载定时计划…</div>}>
-                    <LazySchedulesView
-                      embedded
-                      devices={devices}
-                      selectedDeviceId={selectedDevice?.id}
-                      tasks={tasks}
-                      presets={presets}
-                      schedules={schedules}
-                      locateSchedule={scheduleLocation}
-                      onScheduleLocated={() => setScheduleLocation(undefined)}
-                      onRuleEnabled={applyScheduleEnabled}
-                      onRefresh={refreshSnapshot}
-                      onNotify={notify}
-                    />
-                  </Suspense>
-                }
+                onOpenLogs={openLogs}
+                onOpenFailureImage={setFailureImage}
+                onApproveConfig={(devId, runId) => void handleApproveConfig(devId, runId)}
+                onOpenDeviceSettings={() => navigate('settings')}
+                onEditSchedule={(ruleId) => openScheduleIntent({ type: 'edit', ruleId, nonce: ++scheduleIntentNonce.current })}
+                onOpenSchedules={() => navigate('schedules')}
+                onNotify={notify}
               />
-              </Suspense>
-            )}
-
-            {(page === 'developer' || developerOpened) && canAdmin && (
-              <div hidden={page !== 'developer'}>
-                <Suspense fallback={<div role="status">正在加载开发者工作台…</div>}>
-                  <LazyDeveloperWorkbench devices={devices} canAdmin={canAdmin} />
-                </Suspense>
-              </div>
-            )}
-            {(page === 'settings' || (canAdmin && hasConfigDraft)) && (
-              <Suspense
-                fallback={page === 'settings' && (
-                  <div className="console-muted" style={{ padding: 24 }}>
-                    正在加载设置页面…
-                  </div>
-                )}
-              >
-                <LazySettingsView
-                  active={page === 'settings'}
-                  hasConfigDraft={hasConfigDraft}
-                  onConfigDraftChange={setHasConfigDraft}
-                  devices={devices}
-                  selectedDeviceId={selectedDevice?.id}
+            ) : page === 'plans' ? (
+              <Suspense fallback={<div className="yys-center-status" role="status">正在加载任务方案…</div>}>
+                <LazyTaskPlansView
+                  device={selectedDevice}
+                  queue={selectedQueue}
                   tasks={tasks}
-                  uiConfig={uiConfig}
-                  wsConnected={wsConnected}
+                  presets={presets}
+                  rules={schedules.rules}
+                  queueSource={planQueueSource}
+                  isPhone={isPhone}
+                  deviceBusy={Boolean(selectedDevice && busyDevices.has(selectedDevice.id))}
+                  onSave={handleSavePreset}
+                  onDelete={handleDeletePreset}
+                  onApply={(deviceId, presetId) => handleApplyPresetAndRun(deviceId, presetId, false)}
+                  onEditSchedule={(ruleId) => openScheduleIntent({ type: 'edit', ruleId, nonce: ++scheduleIntentNonce.current })}
+                  onQueueSourceConsumed={() => setPlanQueueSource(undefined)}
+                  onNotify={notify}
+                />
+              </Suspense>
+            ) : page === 'schedules' ? (
+              <Suspense fallback={<div className="yys-center-status" role="status">正在加载定时…</div>}>
+                <LazySchedulesView
+                  devices={devices}
+                  selectedDeviceId={selectedDevice?.id ?? ''}
+                  tasks={tasks}
+                  presets={presets}
+                  schedules={schedules}
+                  isPhone={isPhone}
+                  intent={scheduleIntent}
+                  onIntentHandled={() => setScheduleIntent(undefined)}
+                  onRuleCreated={applyScheduleCreated}
+                  onRuleEnabled={applyScheduleEnabled}
+                  onRefresh={refreshSnapshot}
+                  onNotify={notify}
+                />
+              </Suspense>
+            ) : page === 'history' ? (
+              <Suspense fallback={<div className="yys-center-status" role="status">正在加载执行记录…</div>}>
+                <LazyRunHistoryView
+                  key={selectedDevice?.id}
+                  device={selectedDevice}
+                  tasks={tasks}
+                  items={historyState.value}
+                  status={historyState.status}
+                  isPhone={isPhone}
+                  onRefresh={() => { if (selectedDevice) runHistory.refresh(selectedDevice.id); }}
+                  onOpenLogs={(runId, task) => openLogs({ runId, task: task ?? '', problemsOnly: false })}
+                />
+              </Suspense>
+            ) : (
+              <Suspense fallback={<div className="yys-center-status" role="status">正在加载设置…</div>}>
+                <LazySettingsView
+                  devices={devices}
+                  selectedDeviceId={selectedDevice?.id ?? ''}
+                  tasks={tasks}
                   canAdmin={canAdmin}
                   remote={isRemote}
-                  themeMode={themeMode}
-                  onToggleTheme={onToggleTheme}
+                  isPhone={isPhone}
+                  rosterSyncBusy={Boolean(selectedDevice && busyDevices.has(selectedDevice.id)) || selectedQueue.some(
+                    (item) => item.task === 'roster_catalog' && ['pending', 'running', 'paused'].includes(item.status),
+                  )}
                   onRefresh={refreshSnapshot}
-                  onOpenDeviceOnHome={(deviceId) => {
-                    setSelectedDeviceId(deviceId);
-                    setPage('home');
+                  onSelectDevice={setSelectedDeviceId}
+                  onRunRosterSync={async (devId) => {
+                    await handleQuickRun(devId, 'roster_catalog', null, undefined, true);
                   }}
-                  onUiConfigSaved={setUiConfig}
-                  onReopenGuide={handleReopenGuideFromSettings}
-                  onResetTips={handleResetTips}
                   onNotify={notify}
                 />
               </Suspense>
             )}
-          </>
+          </div>
+        </AppShell>
+
+        {failureImage && (
+          <FailureScreenshotDialog
+            key={failureImage.url}
+            source={failureImage}
+            isPhone={isPhone}
+            onClose={() => setFailureImage(undefined)}
+          />
         )}
 
-        {guideOpen && (
-          <Suspense fallback={null}>
-            <LazyFirstRunGuide
-              isOpen={guideOpen}
-              activeStep={guideProgress.currentStep}
-              uiConfig={uiConfig}
-              devices={devices}
-              tasks={tasks}
-              selectedDeviceId={selectedDeviceId}
-              isPhone={isPhone}
-              canAdmin={canAdmin}
-              onSelectDevice={setSelectedDeviceId}
-              onStepChange={handleGuideStepChange}
-              onSkip={handleGuideSkip}
-              onFinish={handleGuideFinish}
-              onRefreshDevices={refreshSnapshot}
-            />
-          </Suspense>
-        )}
-      </AppShell>
-
-      {isPhone && (
-        <nav
-          className="mobile-bottom-nav"
-          aria-label="主导航"
-          data-testid="mobile-bottom-nav"
-        >
-          {NAV_ITEMS.filter(item => item.key !== 'developer' || canAdmin).map((item) => {
-            const active = page === item.key;
-            const icon =
-              item.key === 'home' ? (
-                <Home size={20} />
-              ) : item.key === 'developer' ? <Code2 size={20} /> : (
-                <Settings size={20} />
-              );
-            return (
-              <button
-                key={item.key}
-                type="button"
-                className={`mobile-bottom-nav-item${active ? ' is-active' : ''}`}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => setPage(item.key)}
-              >
-                <span className="mobile-bottom-nav-icon" aria-hidden="true">{icon}</span>
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      )}
-      {failureImage && <FailureScreenshotDialog src={failureImage} isPhone={isPhone} onClose={() => setFailureImage('')} />}
-    </div>
+        <ResponsiveConfirm
+          isOpen={Boolean(approvalDialog)}
+          onOpenChange={(open) => {
+            if (!open && !approvalDialog?.submitting) setApprovalDialog(null);
+          }}
+          title="确认允许自动操作"
+          description={
+            approvalDialog
+              ? `当前配置文件启用了以下自动操作，首次使用需确认一次：\n${approvalDialog.warnings
+                  .map((w) => `• ${w.label}`)
+                  .join('\n')}`
+              : ''
+          }
+          cancelLabel="取消"
+          actionLabel={approvalDialog?.failedRunId ? '确认并继续运行' : '确认配置'}
+          actionVariant="primary"
+          isActionLoading={Boolean(approvalDialog?.submitting)}
+          onAction={() => void handleConfirmApproval()}
+        />
+      </RosterCatalogContext.Provider>
+    </TaskDefaultsContext.Provider>
   );
 }
 
 export function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => readThemePreference());
+
+  useEffect(() => {
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeMode === 'dark' ? '#1b1b1b' : '#f1f1f1');
+  }, [themeMode]);
 
   const handleToggleTheme = () => {
     setThemeMode((prev) => {
@@ -1227,9 +1230,14 @@ export function App() {
 
   return (
     <Theme theme={themes[defaultThemeSlug]} mode={themeMode}>
-      <LayerProvider toast={{ position: 'bottomEnd', maxVisible: 4 }} inset={{ blockEnd: 'var(--console-toast-inset, 0px)' }}>
-        <ConsoleShell themeMode={themeMode} onToggleTheme={handleToggleTheme} />
-      </LayerProvider>
+      <InternationalizationProvider locale="zh-CN" messages={ZH_CN_MESSAGES}>
+        <LayerProvider
+          toast={{ position: 'bottomEnd', maxVisible: 3 }}
+          inset={{ blockEnd: 'var(--yys-toast-inset, 0px)' }}
+        >
+          <ConsoleShell themeMode={themeMode} onToggleTheme={handleToggleTheme} />
+        </LayerProvider>
+      </InternationalizationProvider>
     </Theme>
   );
 }

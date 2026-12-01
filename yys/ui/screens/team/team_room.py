@@ -124,3 +124,18 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+from dataclasses import replace
+
+
+class TeamRoomLiveUI(UI):
+    仅邀请 = JTemplateMatch(template=['live/team_room_invite_only.png'], roi=(412, 632, 239, 58), threshold=[0.88])
+    御魂目标 = JTemplateMatch(template=['live/team_room_soul.png'], roi=(846, 631, 134, 56), threshold=[0.88])
+    拾层 = JTemplateMatch(template=['live/team_room_floor_10.png'], roi=(955, 631, 91, 56), threshold=[0.9])
+    悲鸣 = JTemplateMatch(template=['live/team_room_sorrow.png'], roi=(955, 631, 91, 56), threshold=[0.9])
+    神罚 = JTemplateMatch(template=['live/team_room_judgment.png'], roi=(955, 631, 91, 56), threshold=[0.9])
+    虚无 = JTemplateMatch(template=['live/team_room_void.png'], roi=(955, 631, 91, 56), threshold=[0.9])
+    第一队友空位 = replace(TeamRoomUI.第二队友空位, roi=(515, 147, 271, 221))
+
+
+LOCATORS.update(TeamRoomLiveUI.locators())

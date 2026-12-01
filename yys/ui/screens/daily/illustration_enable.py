@@ -28,3 +28,11 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+# The legacy confirm template is shared with other game dialogs.
+class IllustrationEnableUI(IllustrationEnableUI):
+    启用插画提示 = JOCR(roi=(328, 152, 624, 267),
+                   expected=[r'^(?:(?:是否|确认|确定)\s*)?启用\s*(?:新\s*)?插画[？?]?$'])
+
+
+LOCATORS = IllustrationEnableUI.locators()

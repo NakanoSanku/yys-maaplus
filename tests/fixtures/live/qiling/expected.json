@@ -303,6 +303,9 @@
           31
         ],
         "hit": true
+      },
+      "qiling_map/五倍未选": {
+        "hit": false
       }
     },
     "scene": null,

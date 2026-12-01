@@ -12,8 +12,8 @@ from yys.console.api import create_app
 from yys.console.auth import LanAuthManager
 from yys.console.history import append_queue_history, load_queue_history
 from yys.console.logs import EventBroadcaster, DeviceLogStore, log_context, ensure_log_capture_installed
-from yys.console.models import ScheduleRule, write_json
-from yys.console.scheduler import compute_next_run, read_foster_state
+from yys.console.models import ScheduleRule, read_json, write_json
+from yys.console.scheduler import compute_next_run
 from yys.console.service import ConsoleService
 from yys.persistence import Journal, FosterDeadline, device_state_root, initialize_device_state, journal_scope
 from yys.persistence import migrate_legacy_state
@@ -65,13 +65,15 @@ def test_queue_snapshot_keeps_nested_payloads_independent():
         victories: list[int]
 
     item = QueueItem('q1', 'barrier_card', options={'card_types': ['太鼓', '斗鱼']},
-                     result={'details': RunCounts([4])})
+                     result={'details': RunCounts([4])}, confirmed_challenge={'difficulty': 3})
     snapshot = item.to_dict()
     assert snapshot == asdict(item)
     snapshot['options']['card_types'].reverse()
     snapshot['result']['details']['victories'].append(5)
+    snapshot['confirmed_challenge']['difficulty'] = 9
     assert item.options == {'card_types': ['太鼓', '斗鱼']}
     assert item.result['details'] == RunCounts([4])
+    assert item.confirmed_challenge == {'difficulty': 3}
     item.runtime_note = 'transient'
     assert item.to_dict() == asdict(item)
 
@@ -85,13 +87,17 @@ def test_restarts_recover_progress_for_the_current_snapshot(tmp_path, replace_sn
     svc = service_at(tmp_path)
     try:
         svc.add_device({'id': 'd1', 'serial': 'fake'})
-        svc.enqueue('d1', task='solo', times=15)
+        svc.enqueue('d1', task='awakening', times=15, options={'difficulty': 0})
         item = svc._pop_next_pending('d1')
         item.run_id = 'active-run'
         svc._handle_item_updated('d1', item)
         original = svc._queues_path.read_bytes()
 
         item.completed, item.progress_target = 4, 15
+        confirmed = {'kirin': '水麒麟', 'difficulty': 3}
+        item.confirmed_challenge = confirmed
+        parameters = {'times': 15, 'options': {'kirin': '水麒麟', 'difficulty': 0, 'team_preset': '日常/觉醒'}}
+        item.run_parameters = parameters
         svc._handle_item_updated('d1', item, progress_in_state=True)
         assert svc._queues_path.read_bytes() == original
         checkpoint = svc._queue_progress_path.read_bytes()
@@ -111,8 +117,19 @@ def test_restarts_recover_progress_for_the_current_snapshot(tmp_path, replace_sn
         assert saved['run_id'] == 'active-run'
         assert saved['completed'] == (5 if replace_snapshot else 4)
         assert saved['progress_target'] == 15
+        assert saved['confirmed_challenge'] == confirmed
+        assert saved['run_parameters'] == parameters
+        assert saved['options'] == {'difficulty': 0}
         history_item, = load_queue_history(tmp_path)
         assert history_item['completed'] == saved['completed']
+        assert history_item['confirmed_challenge'] == confirmed
+        assert history_item['run_parameters'] == parameters
+        pending, = restarted.retry_queue_item('d1', saved['id'])
+        assert pending['status'] == 'pending' and pending['confirmed_challenge'] is None
+        assert pending['run_parameters'] is None
+        claimed = restarted._pop_next_pending('d1')
+        assert claimed.confirmed_challenge is None and claimed.run_parameters is None
+        assert load_queue_history(tmp_path)[0]['confirmed_challenge'] == confirmed
     finally:
         restarted.close()
 
@@ -215,11 +232,13 @@ def test_archived_run_logs_are_readable_after_restart_and_scoped_to_the_owner(tm
     trace.parent.mkdir(parents=True)
     report = trace.parent / 'failures' / '20261118T080000000000Z-领取邮箱'
     latest = report / 'images' / 'frame-2-last-frame-a.png'
-    last_input = report / 'images' / 'frame-1-last-input-b.png'
+    last_input = report / 'images' / 'frame-1-last-input-last-hit-b.png'
     latest.parent.mkdir(parents=True)
     latest.write_bytes(b'latest screenshot')
     last_input.write_bytes(b'last input')
-    write_json(report / 'summary.json', {'run_id': run_id, 'debug_paths': [str(latest), str(last_input)]})
+    write_json(report / 'summary.json', {
+        'run_id': run_id, 'debug_paths': [str(latest), 'expired.png', str(last_input), 'summary.md'],
+    })
     fields = {'timestamp': '2026-11-18T08:00:00Z', 'task': '领取邮箱'}
     raw_start = {**fields, 'event': 'task.started'}
     raw_end = {**fields, 'event': 'task.failed', 'reason': '收件完成画面未出现',
@@ -250,20 +269,46 @@ def test_archived_run_logs_are_readable_after_restart_and_scoped_to_the_owner(tm
             image = client.get(f'{path}/failure-image', params=image_params)
             assert image.status_code == 200 and image.content == latest.read_bytes()
             assert image.headers['content-type'] == 'image/png' and image.headers['cache-control'] == 'no-store'
+            gallery = client.get(f'{path}/failure-images', params=image_params)
+            assert gallery.headers['cache-control'] == 'no-store'
+            assert gallery.json() == {'images': [
+                {'index': 0, 'roles': ['last-frame']}, {'index': 2, 'roles': ['last-input', 'last-hit']},
+            ]}
+            requested = {**image_params, 'image_index': 2}
+            assert client.get(f'{path}/failure-image', params=requested).content == last_input.read_bytes()
+            assert client.get(f'{path}/failure-image', params={**image_params, 'image_index': 1}).status_code == 404
+            assert client.get(f'{path}/failure-image', params={**image_params, 'image_index': 999}).status_code == 404
             assert client.get('/api/devices/other/logs/failure-image', params=image_params).status_code == 404
+            assert client.get('/api/devices/other/logs/failure-image', params=requested).status_code == 404
+            assert client.get('/api/devices/other/logs/failure-images', params=image_params).json() == {'images': []}
             assert client.get(f'{path}/failure-image', params={**image_params, 'report_id': '..'}).status_code == 404
             auth = LanAuthManager(lan=True)
             phone_app = create_app(reopened, lan=True, lan_ips=['192.0.2.1'], auth_manager=auth)
             with TestClient(phone_app, base_url='http://127.0.0.1', client=('192.0.2.1', 1234)) as phone:
                 assert phone.get(f'{path}/failure-image', params=image_params).status_code == 401
+                assert phone.get(f'{path}/failure-images', params=image_params).status_code == 401
                 assert phone.post('/api/auth/pair', json={'token': auth.pairing_token}).status_code == 200
                 assert phone.get(f'{path}/failure-image', params=image_params).content == latest.read_bytes()
+                assert phone.get(f'{path}/failure-images', params=image_params).json() == gallery.json()
             latest.unlink()
             assert client.get(f'{path}/failure-image', params=image_params).content == last_input.read_bytes()
+            assert client.get(f'{path}/failure-images', params=image_params).json() == {'images': gallery.json()['images'][1:]}
             last_input.unlink()
             assert client.get(f'{path}/failure-image', params=image_params).status_code == 404
     finally:
         reopened.close()
+
+
+def test_renamed_task_finds_older_cli_history(tmp_path):
+    from yys.console.history import scan_run_history
+
+    trace = tmp_path / '.maaplus/runs/old-mail/run.jsonl'
+    trace.parent.mkdir(parents=True)
+    trace.write_text('\n'.join(json.dumps({'task': '领取邮箱', 'event': event})
+                              for event in ('task.started', 'task.done')), encoding='utf-8')
+    for name in ('mail', '领取邮箱', '一键领取邮箱奖励'):
+        row, = scan_run_history(tmp_path, task=name)
+        assert row['run_id'] == 'old-mail' and row['task_name'] == '领取邮箱'
 
 
 def test_legacy_queue_and_verbose_history_resolve_skips_from_handler_results(tmp_path):
@@ -336,8 +381,7 @@ def test_cli_and_console_share_canonical_state_after_adb_connect(tmp_path, monke
         with bootstrap.create_app(Settings(), serial='alias-a', workspace_dir=tmp_path):
             FosterDeadline().save(200, 'placed')
         svc._resolve_worker_identity(svc._ensure_device('d1'))
-        svc.update_foster_schedule(auto_refoster=False, device_id='d1')
-        assert svc.list_schedules()['foster']['next_due_epoch'] == 200
+        assert read_json(svc._device_state_root('d1') / 'foster.json', {})['next_due'] == 200
         assert not (device_state_root(tmp_path, 'alias-a') / 'foster.json').exists()
         assert not (tmp_path / '.maaplus/state/foster.json').exists()
     finally:
@@ -447,22 +491,6 @@ def test_missed_notifications_survive_second_restart_until_cleared(tmp_path):
     svc.close()
 
 
-@pytest.mark.parametrize('due', ['invalid', float('inf'), -1, 10**30, None])
-def test_corrupt_foster_deadline_cannot_break_schedules(tmp_path, due):
-    write_json(tmp_path / '.maaplus/state/foster.json', {'next_due': due, 'reason': '寄养'})
-    assert read_foster_state(tmp_path)['next_due_at'] == ''
-
-
-def test_foster_utf8_and_device_timer_precedence(tmp_path):
-    due = datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()
-    write_json(tmp_path / '.maaplus/state/foster.json', {'next_due': due, 'reason': '已寄养'})
-    assert read_foster_state(tmp_path)['reason'] == '已寄养'
-    device_root = initialize_device_state(tmp_path, 'A')
-    assert not read_foster_state(tmp_path, state_root=device_root)['exists']
-    write_json(device_root / 'foster.json', {'next_due': due + 3600, 'reason': '独立设备'})
-    assert read_foster_state(tmp_path, state_root=device_root)['next_due_epoch'] == due + 3600
-
-
 def test_late_worker_updates_cannot_rewind_finished_or_retried_items(tmp_path):
     svc = service_at(tmp_path)
     try:
@@ -484,38 +512,6 @@ def test_late_worker_updates_cannot_rewind_finished_or_retried_items(tmp_path):
         history = load_queue_history(tmp_path)
         assert len(history) == 2
         assert history[0]['id'] != history[1]['id']
-    finally:
-        svc.close()
-
-
-def test_enabling_expired_foster_timer_reports_missed_without_running(tmp_path):
-    now = datetime(2026, 1, 2, tzinfo=timezone.utc)
-    FosterDeadline(device_state_root(tmp_path, 'fake')).save(now.timestamp() - 3600, 'placed')
-    svc = service_at(tmp_path, clock=lambda: now)
-    try:
-        svc.add_device({'id': 'd1', 'serial': 'fake'})
-        svc.update_foster_schedule(auto_refoster=True, device_id='d1', auto_start=False)
-        assert svc.list_schedules()['missed'][0]['kind'] == 'foster'
-        assert svc.scheduler.tick() == []
-        assert svc.get_queue('d1') == []
-    finally:
-        svc.close()
-
-
-def test_foster_deadline_not_replayed_when_local_utc_offset_changes(tmp_path):
-    now = [datetime(2026, 1, 2, tzinfo=timezone.utc)]
-    due = now[0] + timedelta(minutes=1)
-    FosterDeadline(device_state_root(tmp_path, 'fake')).save(due.timestamp(), 'placed')
-    svc = service_at(tmp_path, clock=lambda: now[0])
-    try:
-        svc.add_device({'id': 'd1', 'serial': 'fake'})
-        svc.update_foster_schedule(auto_refoster=True, device_id='d1', auto_start=False)
-        assert svc.list_devices()[0]['next_schedule_at']
-        now[0] = due
-        assert svc.scheduler.tick() == ['foster']
-        now[0] = due.astimezone(timezone(timedelta(hours=8)))
-        assert svc.scheduler.tick() == []
-        assert len(svc.get_queue('d1')) == 1
     finally:
         svc.close()
 

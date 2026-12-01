@@ -5,6 +5,8 @@
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
+from ..team.team_room import TeamRoomUI
+
 SCREEN_ID = 'qiling_team_room'
 SCREEN_NAME = '契灵组队房间'
 SCENARIO = 'qiling'
@@ -64,3 +66,14 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+
+class QilingRoomLiveUI(UI):
+    契灵目标 = JOCR(roi=(910, 638, 122, 39), expected=['^契灵之境$'], threshold=0.75)
+
+
+LOCATORS.update(QilingRoomLiveUI.locators())
+
+
+def team_room(tick):
+    return bool(tick.match(TeamRoomUI.组队界面) and tick.match(QilingRoomLiveUI.契灵目标))

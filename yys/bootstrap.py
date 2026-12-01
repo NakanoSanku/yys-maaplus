@@ -307,7 +307,9 @@ def device_lease(identity=None):
 
 
 @contextmanager
-def create_app(settings, *, serial=None, debug_images='on_failure', trace=None, workspace_dir=None):
+def create_app(settings, *, serial=None, debug_images='on_failure', trace=None, workspace_dir=None,
+               skip_connect=None):
+    """Yield None if the optional callback can finish using confirmed device state alone."""
     from .persistence import initialize_device_state, journal_scope
 
     workspace = Path(workspace_dir or Path.cwd()).resolve()
@@ -317,6 +319,12 @@ def create_app(settings, *, serial=None, debug_images='on_failure', trace=None, 
         if explicit:
             identity = resolve_device_identity(explicit, adb_path)
             leases.enter_context(device_lease(identity))
+            state_root = None
+            if skip_connect is not None and identity and identity != explicit.strip():
+                state_root = initialize_device_state(workspace, identity)
+                if skip_connect(state_root):
+                    yield None
+                    return
             app = stack.enter_context(
                 _create_app(settings, serial=serial, debug_images=debug_images, trace=trace)
             )
@@ -326,7 +334,9 @@ def create_app(settings, *, serial=None, debug_images='on_failure', trace=None, 
                 if connected_identity != identity:
                     leases.enter_context(device_lease(connected_identity))
                     identity = connected_identity
-            stack.enter_context(journal_scope(initialize_device_state(workspace, identity)))
+            if state_root is None:
+                state_root = initialize_device_state(workspace, identity)
+            stack.enter_context(journal_scope(state_root))
             yield app
             return
         leases.enter_context(device_lease())

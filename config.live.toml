@@ -3,76 +3,66 @@ serial = "127.0.0.1:16384"
 adb_path = "adb"
 package = ""
 interval_ms = 500
+
 [guards]
 invitations = "refuse"
-auto_login = false
-auto_confirm_kicked = false
-restart_on_disconnect = false
+auto_login = true
+auto_confirm_kicked = true
+restart_on_disconnect = true
+
 [solo]
 times = 1
 buffs = []
 
-[daily]
-# 2026-11-13 实测通过的日常流程；share 因模拟器未装微信关闭
-order = ["mail", "signin", "courtyard_bonus", "agency", "flower", "bond", "illustration", "shop", "weekly_shop"]
-signin = true
-agency = true
-mail = true
-share = false
-bounty = false
-exploration = false
-digui = false
-bond = true
-flower = true
-shop = true
-weekly_shop = true
-illustration = true
-courtyard_bonus = true
-
 [shop]
 [weekly_shop]
-# 旧版行为（2026-11-16 用户授权实际执行）
-[agency]
-one_click = true
 [bond]
 blessing = true
 blessing_text = "春风有信，花开有期"
+
 [illustration]
 confirm_enable = true
+
 [foster]
 strategy = "all_cards"
 max_pages = 10
 retry_seconds = 1800
+
 [bounty]
 times = 2
 owned_only = true
+
 [sougenbi]
 times = 1
 buffs = []
+
 [spirit]
 times = 1
 buffs = []
+
 [awakening]
 times = 1
 buffs = []
+
 [personal]
 preset_enabled = false
 mark = false
 times = 1
 strategy = "off"
 buffs = []
+
 [guild]
 preset_enabled = false
 mark = false
 times = 1
 buffs = []
+
 [exploration]
 times = 1
 chapter = 28
 fodder = "off"
 buffs = []
 
-# Round 4 安全验收值；按配置目标次数运行。
 [team]
 times = 1
 role = "member"
@@ -83,18 +73,21 @@ auto_invite = false
 accept_invites = false
 preset_enabled = false
 buffs = []
+
 [digui]
 times = 1
 extreme = false
 failure_retries = 0
 preset_enabled = false
 share_reward = false
+
 [secret]
 times = 1
 preset_enabled = false
 mark = false
 share_reward = false
 buffs = []
+
 [qiling]
 times = 1
 mode = "single"
@@ -105,68 +98,64 @@ invite_friends = false
 auto_invite = false
 accept_invites = false
 preset_enabled = false
+
 [hero_experience]
 times = 1
 stop_at_max_level = true
 suppress_boost_reminder = false
 preset_enabled = false
 buffs = []
+
 [hero_skill]
 times = 1
 upgrade_skill = false
 preset_enabled = false
-[scroll]
-times = 1
-exploration_times = 1
-personal_times = 1
-guild = false
-random_rest = true
+
 [liudao]
 times = 1
 
-# Round 5：仅离线准备，尚未实机验收；所有资源/社交开关关闭。
 [liudao_jue]
 times = 1
 shop_buy = false
 summon_shop = false
 double_chest = false
 boss_timeout = false
+
 [dark_domain]
 times = 1
 timed_battle = false
 enable_snake = false
 only_snake = false
+
 [investigation]
 times = 1
 preset_enabled = false
+
 [duel]
 times = 1
 mark = false
+
 [hyakki]
 times = 1
+
 [ultra]
 times = 1
 auto_summon = false
+
 [dojo]
 times = 1
 mark = false
+
 [lbs]
 times = 1
 create_room = false
 mark = false
+
 [monthly]
 times = 1
-page_title = "" # 必须先填人工核对的当期活动标题；空值在连接前拒绝，不猜活动。
-preset_enabled = false
-timed_exit = false
-[golden]
-times = 1
-enabled = false # 旧清单已注释；活动可能过期。当前安全命令在连接前拒绝。
-preset_enabled = false
-timed_exit = false
-[event_phase2]
-times = 1
-enabled = false # 与黄金之河相同，需后续确认活动可用才显式开启。
 page_title = ""
 preset_enabled = false
 timed_exit = false
+
+[barrier_card]
+card_types = ["太鼓", "斗鱼"]

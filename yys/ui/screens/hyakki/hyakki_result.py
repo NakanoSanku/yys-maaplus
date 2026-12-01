@@ -2,6 +2,8 @@
 
 旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
 """
+import re
+
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -33,3 +35,19 @@ DATA = {}
 # BEGIN SCREEN CUSTOMIZATIONS
 
 FIXTURES += ('tests/fixtures/live/hyakki/expected.json',)
+
+
+SHARD_LINE = re.compile(r'共获得\s*([0-9]{1,3})\s*片契约书碎片')
+
+
+class HyakkiReceiptUI(UI):
+    碎片总数 = JOCR(roi=(224, 106, 324, 45), expected=[SHARD_LINE.pattern], threshold=0.8, only_rec=True)
+
+
+LOCATORS.update(HyakkiReceiptUI.locators())
+
+
+def shard_count(tick):
+    observed = tick.match(HyakkiReceiptUI.碎片总数)
+    count = SHARD_LINE.fullmatch(observed.text.strip()) if observed and observed.text else None
+    return int(count.group(1)) if count else None

@@ -33,3 +33,26 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+from ....dungeon_choices import CHAPTER_TITLE_PATTERN
+
+
+def selected_difficulty_tab(y):
+    # Both rows use the same red brush stroke. Sample around the characters.
+    return JCustomRecognition(roi=(21, y - 3, 125, 10), custom_recognition='LegacyMultiColor',
+                              custom_recognition_param={
+                                  'first': '#A14020',
+                                  'points': [(6, 0, '#9F4020'), (44, 0, '#9A351D'), (115, 0, '#832617')],
+                                  'tolerance': 12,
+                              })
+
+
+class ExploreChapterUI(ExploreChapterUI):
+    章节标题 = JOCR(roi=(150, 10, 173, 43), threshold=0.5, only_rec=True, expected=[CHAPTER_TITLE_PATTERN])
+    普通页签 = JOCR(roi=(70, 226, 63, 36), threshold=0.4, only_rec=True, expected=['^普通$'])
+    困难页签 = JOCR(roi=(70, 314, 63, 36), threshold=0.4, only_rec=True, expected=['^困难$'])
+    普通已选中 = selected_difficulty_tab(239)
+    困难已选中 = selected_difficulty_tab(327)
+
+
+LOCATORS = ExploreChapterUI.locators()

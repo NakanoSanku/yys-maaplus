@@ -1,6 +1,4 @@
 from itertools import permutations, product
-import json
-from dataclasses import replace
 import pytest
 from yys.handlers.foster import Candidate
 from yys.handlers.foster import PRIORITY
@@ -13,9 +11,8 @@ from yys.handlers.weekly_shop import choose
 from yys.handlers.bounty import discover
 from yys.handlers.bounty import location
 from yys.handlers.bounty import may_accept
-from yys.persistence import FosterDeadline, Journal
-from yys.handlers.daily import DailyQueue
-from yys.settings import DailySettings, Settings, ShopSettings, FosterSettings
+from yys.persistence import FosterDeadline
+from yys.settings import ShopSettings
 
 
 def test_foster_priority_all_pairs_and_fallback():
@@ -28,6 +25,19 @@ def test_foster_priority_all_pairs_and_fallback():
     assert rank(mixed, 'taiko_only') == mixed[-1:]
     assert direct(Candidate('斗鱼143', 0, 0, 0), 'douyu_only')
     assert not direct(Candidate('斗鱼143', 0, 0, 0), 'all_cards')
+
+
+@pytest.mark.parametrize('strategy, reward, other', [
+    ('taiko_required', '太鼓67', '斗鱼143'),
+    ('douyu_required', '斗鱼143', '太鼓67'),
+])
+def test_foster_required_type_has_no_fallback_and_stops_only_for_its_own_type(strategy, reward, other):
+    preferred = Candidate(reward, 0, 0, 1)
+    unwanted = Candidate(other, 1, 0, 0)
+    assert rank([unwanted], strategy) == []
+    assert rank([unwanted, preferred], strategy) == [preferred]
+    assert direct(preferred, strategy)
+    assert not direct(unwanted, strategy)
 
 
 @pytest.mark.parametrize('text,minutes', [('剩余时间1小时59分钟', 119), ('0小时0分钟', 0), ('6:00', 360), ('01：46', 106),
@@ -67,6 +77,7 @@ def test_bounty_row_association_and_priority():
     forward = [(800, 200, 40, 20), (800, 300, 40, 20)]
     assert location(forward, [(500, 302, 80, 20)], [(500, 200, 80, 20)]) == ('fragment', forward[1])
     assert location(forward, [(500, 500, 80, 20)], []) is None
+    assert location(forward, [(500, 251, 80, 20)], []) is None
     assert location(forward, [], [(500, 200, 80, 20)]) == ('secret', forward[0])
     cards = discover([(300, 550, 20, 20), (600, 550, 20, 20)], [(300, 450, 20, 20)])
     assert len(cards) == 1 and cards[0].identity == 610
@@ -77,14 +88,14 @@ def test_bounty_row_association_and_priority():
 
 
 def test_free_claims_reject_summon_feeding_and_misaligned_buttons():
-    from yys.handlers.signin import SigninHandler
     from yys.handlers.claims import claim_row
+    allowed = ('每日一签', '每日签到')
     button = ('完成', (1010, 160, 60, 30))
     for label in ('每日首抽免费', '宠物喂养', '寮集体任务', '经验酒壶', '签到购买'):
-        assert claim_row([(label, (400, 160, 150, 30))], [button], SigninHandler.allowed_rows) is None
-    assert claim_row([('每日一签', (400, 160, 150, 30))], [button], SigninHandler.allowed_rows) == ('每日一签', button[1])
-    assert claim_row([('每日一签', (400, 280, 150, 30))], [button], SigninHandler.allowed_rows) is None
-    assert claim_row([('每日一签', (400, 160, 150, 30))], [button, button], SigninHandler.allowed_rows) is None
+        assert claim_row([(label, (400, 160, 150, 30))], [button], allowed) is None
+    assert claim_row([('每日一签', (400, 160, 150, 30))], [button], allowed) == ('每日一签', button[1])
+    assert claim_row([('每日一签', (400, 280, 150, 30))], [button], allowed) is None
+    assert claim_row([('每日一签', (400, 160, 150, 30))], [button, button], allowed) is None
 
 
 def test_countdown_seconds_validation():
@@ -103,22 +114,7 @@ def test_persisted_foster_deadline_and_corruption(tmp_path):
         journal.due()
 
 
-def test_daily_resume_order_and_day_boundary(tmp_path):
-    settings = DailySettings(order=('mail', 'agency', 'digui'), signin=False, digui=True)
-    journal = Journal('daily', tmp_path)
-    queue = DailyQueue(settings, journal)
-    state = queue.prepare('2026-11-12')
-    state['results']['mail'] = {'status': 'completed'}
-    state['current'] = 'agency'
-    journal.write(state)
-    assert DailyQueue(settings, journal).prepare('2026-11-12') == state
-    with pytest.raises(ValueError, match='order changed'):
-        DailyQueue(replace(settings, order=('agency', 'mail')), journal).prepare('2026-11-12')
-    assert queue.prepare('2026-11-13')['results'] == {}
-
-
-@pytest.mark.parametrize('make', [lambda: DailySettings(order=('mail', 'mail')), lambda: DailySettings(mail=1),
-                                 lambda: ShopSettings(pages=('jade',))])
+@pytest.mark.parametrize('make', [lambda: ShopSettings(pages=('jade',))])
 def test_round3_strict_settings(make):
     with pytest.raises(ValueError):
         make()

@@ -57,5 +57,5 @@ def title_marker(label, *, task_key):
     """Configured literal title for this page; no task may supply a regex."""
     import re
     return type(f'Round5_{task_key}_UI', (UI,), {
-        'title': JOCR(roi=(0, 0, 1280, 300), expected=[re.escape(label or '__title_required__')], threshold=0.85)
+        'title': JOCR(roi=(0, 0, 1280, 300), expected=[f'^{re.escape(label or "__title_required__")}$'], threshold=0.85)
     }).title

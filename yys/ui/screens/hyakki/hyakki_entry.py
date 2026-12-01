@@ -2,6 +2,8 @@
 
 旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
 """
+from functools import cache
+
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -40,6 +42,7 @@ class HyakkiAdmissionUI(UI):
 LOCATORS.update(HyakkiAdmissionUI.locators())
 
 
+@cache
 def title_marker(label, *, task_key):
     """Configured literal title of the ghost selection screen."""
     import re

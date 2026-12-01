@@ -15,6 +15,7 @@ from .paths import within_project
 STATE_ROOT = Path(__file__).resolve().parents[1] / '.maaplus/state'
 _STATE_ROOT_OVERRIDE = ContextVar('yys_state_root', default=None)
 LEGACY_JOURNALS = ('daily', 'purchases', 'foster', 'personal', 'barrier_card')
+ROSTER_CATALOG_JOURNAL = 'roster_catalog'
 
 
 @contextmanager

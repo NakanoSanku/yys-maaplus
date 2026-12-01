@@ -1,5 +1,8 @@
 """Task-local policies, state and execution for dark_domain."""
 from dataclasses import dataclass, field
+from yys.dungeon_choices import DARK_DOMAINS as DOMAINS, DARK_ORDERS
+from yys.handlers.common import HandlerResult, Status
+from yys.navigation import Scene
 from yys.steps import InputGate, settlement, prepare, withdraw_stable
 from yys.steps import Withdrawal
 from yys.ui.screens.dark_domain.dark_report import ReportUI, DOMAINS as REPORT_DOMAINS, TARGETS
@@ -10,8 +13,7 @@ from yys.ui import GROUPS, locator
 from maaplus import CONTINUE, DONE
 
 
-DOMAINS = ('孔雀', '白藏主', '神龙', '黑豹')
-MODES = ('per_domain_forward', 'per_domain_reverse', 'type_forward', 'type_reverse')
+MODES = tuple(DARK_ORDERS)
 QUOTAS = {'精英': 6, '副将': 4, '首领': 2}
 NAMES = {'精英': ('精英1', '精英2', '精英3'), '副将': ('副将1', '副将2'), '首领': ('首领1',)}
 
@@ -27,12 +29,12 @@ class Target:
         return '蛇魔' if self.snake_index >= 0 else self.name[:2]
 
 
-def domains(first, second):
-    return tuple(dict.fromkeys((first, second) + DOMAINS))
+def domains(first, second, *, fallback=True):
+    return tuple(dict.fromkeys((first, second) + (DOMAINS if fallback else ())))
 
 
-def normal_targets(mode, first='孔雀', second='白藏主'):
-    order = domains(first, second)
+def normal_targets(mode, first='孔雀', second='白藏主', *, fallback=True):
+    order = domains(first, second, fallback=fallback)
     types = ('首领', '副将', '精英') if mode.endswith('reverse') else ('精英', '副将', '首领')
     if mode.startswith('per_domain'):
         return [Target(d, name) for d in order for kind in types for name in NAMES[kind]]
@@ -43,12 +45,11 @@ def normal_targets(mode, first='孔雀', second='白藏主'):
     return result
 
 
-def snake_targets(current=None, only=False, limit=20):
-    order = DOMAINS
+def snake_targets(current=None, only=False, limit=20, *, order=DOMAINS, use_current=True):
     if current in order:
         index = order.index(current)
         order = order[index:] + order[:index]
-    if only:
+    if only and use_current:
         order = (None,) + order
     return [Target(d, '蛇魔小怪', i) for d in order for i in range(limit)]
 
@@ -94,6 +95,8 @@ class Run:
     withdrawal: Withdrawal = Withdrawal.RETURN
     exit_at: float | None = None
     reason: str = ''
+    result: HandlerResult | None = None
+    outside_reads: int = 0
     close_pending: bool = False
     gate: InputGate = field(default_factory=InputGate)
 
@@ -206,6 +209,8 @@ class Screens:
     def wait_attack(self):
         if self.map():
             self.enter('OPEN_REPORT')
+            return True
+        return False
 
     def open_report(self):
         r = self.r
@@ -214,7 +219,9 @@ class Screens:
             return
         normal_done = self.settings.only_snake or all(r.counts[k] >= v for k, v in QUOTAS.items())
         if (r.target is None or normal_done) and not r.snake_prepared and (self.settings.enable_snake or self.settings.only_snake):
-            r.targets = r.targets[:r.index] + snake_targets(r.current_domain, self.settings.only_snake)
+            order = domains(self.settings.first_domain, self.settings.second_domain, fallback=self.settings.fallback_domains)
+            r.targets = r.targets[:r.index] + snake_targets(r.current_domain, self.settings.only_snake,
+                                                           order=order, use_current=self.settings.fallback_domains)
             r.snake_prepared = True
         while r.target and skip_target(r.target, r.counts, r.snake_completed, r.sealed, r.unavailable):
             r.index += 1
@@ -336,12 +343,17 @@ class Screens:
 
 
 class DarkDomainHandler:
-    def __init__(self, spec, settings):
+    def __init__(self, spec, settings, navigator=None):
         self.spec, self.settings, self.last_run = spec, settings, None
+        self.navigator = navigator
 
     @property
     def completed(self):
         return self.last_run.completed if self.last_run else 0
+
+    @property
+    def result(self):
+        return self.last_run.result if self.last_run else None
 
     def __call__(self, tick):
         r = tick.state.setdefault('dark_domain', Run())
@@ -349,11 +361,22 @@ class DarkDomainHandler:
         if r.since is None:
             r.since = now(tick)
             r.targets = [] if self.settings.only_snake else normal_targets(
-                self.settings.order, self.settings.first_domain, self.settings.second_domain)
+                self.settings.order, self.settings.first_domain, self.settings.second_domain,
+                fallback=self.settings.fallback_domains)
         timeout = 240000 if r.phase == 'WAIT_ATTACK' else self.settings.battle_timeout_ms if r.phase == 'BATTLE' else self.settings.wait_timeout_ms
         if now(tick) - r.since > timeout:
             raise TimeoutError(f'狭间暗域: {r.phase} did not advance')
         screen = Screens(tick, r, self.settings)
+        if r.phase == 'WAIT_ATTACK':
+            if not screen.wait_attack():
+                outside = self.navigator and any(self.navigator.is_scene(scene, tick)
+                                                 for scene in (Scene.COURTYARD, Scene.GUILD))
+                r.outside_reads = r.outside_reads + 1 if outside else 0
+                if r.outside_reads >= 2:
+                    r.result = HandlerResult(Status.SKIPPED, '请先从阴阳寮进入狭间暗域地图',
+                                             {'completed': 0, 'attacks': 0})
+                    return DONE
+            return CONTINUE
         if screen.settlements() or screen.overlays():
             return CONTINUE
         if r.phase == 'RETURN':
@@ -362,7 +385,7 @@ class DarkDomainHandler:
             if r.failed:
                 raise RuntimeError(r.reason)
             return DONE
-        method = {'WAIT_ATTACK': 'wait_attack', 'OPEN_REPORT': 'open_report', 'SELECT': 'select',
+        method = {'OPEN_REPORT': 'open_report', 'SELECT': 'select',
                   'ACTION': 'action', 'MOVE': 'move', 'ENTER_BATTLE': 'enter_battle', 'BATTLE': 'battle'}[r.phase]
         getattr(screen, method)()
         return CONTINUE

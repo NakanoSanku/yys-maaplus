@@ -1,0 +1,14 @@
+{
+  "selected-fill.png": {
+    "scene": "SECRET",
+    "review": "红叶的羁绊第七层金色高亮区域，取奖励图标左侧的空白。",
+    "locators": {"secret_challenge/选中层底色": {"hit": true}},
+    "crop": [303, 347, 18, 60]
+  },
+  "unselected-fill.png": {
+    "scene": "SECRET",
+    "review": "同画面中已通关的第六层呈灰米色。",
+    "locators": {"secret_challenge/选中层底色": {"hit": false}},
+    "crop": [303, 205, 18, 60]
+  }
+}

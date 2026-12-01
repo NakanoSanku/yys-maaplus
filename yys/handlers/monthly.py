@@ -1,4 +1,5 @@
-"""每月活动的起始页识别和挑战规则。"""
+"""每月活动的挑战规则。"""
+
 from .activities import EventScreens, ManualHandler, Spec
 
 

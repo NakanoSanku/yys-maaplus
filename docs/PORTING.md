@@ -2,6 +2,8 @@
 
 > 2026-11-16 清理：文中提到的测试输出、操作记录 JSON、验证记录、控制台评审等文件已删除，需要时可在 git 提交 `f9b4cd3` 中找到。
 
+2026-11-19 更新。现世任务从玩家通过邀请进入的现世房间启动。已移除旧自动建房操作。 [当前实测](LIVE_TEST.md#2026-11-19-安全试运行默认次数与现世房间核对)
+
 ## Round 5 — 2026-11-14（仅离线）
 
 本轮未运行 adb、未发现或连接设备、未执行 live `yys run/goto/capture/inspect`。Auto.js `打包版` 和 MaaPlus 只读；无提交、无依赖升级、无新版本选择、无新实机截图。以下状态只表示代码和离线脚本测试，**不是游戏界面已验证**。六道椒图既有 5 局实测记录保留，本轮抽出共用评分提交和宝箱策略。
@@ -11,14 +13,14 @@
 | `六道觉.js` | ported+offline-only | `handlers/liudao_jue.py`。孔雀国开局/续跑、备战技能实读、三阶段岛序、轰雷优先奖励/力量二级菜单、神秘/绽放离开、混沌精英、宁息购买/刷新/召唤、首领首次+2次重试、极评分/低评分3次停止、放弃、双倍宝箱、万相赐福取消。共用椒图 Run/Round 基础状态、评分规则/提交、宝箱策略、准备/退出步骤。**插队寄养、卡住重启、平均耗时日志未移植**；金币OCR和技能缺失时停止，见下表。 |
 | `狭间暗域.js` | ported+offline-only | `handlers/dark_domain.py`（规则、状态和执行）。进攻阶段等待、战报/四区域/四种次序、6/4/2配额与备用区域、封印/已击破、前往/换区确认、阵容锁、挑战重试、分类型计时主动退出、蛇魔20槽/当前区域优先且自然结算、奖励上限取消、结算/返庭院。默认12次实际挑战预算；旧JSON自定义目标队列/配额不开放TOML覆盖。 |
 | `探查.js` | ported+offline-only | `round5/*`、`handlers/investigation.py`：探索入口、契灵之境标题+探查按钮、预设、锁队、提醒、4次重试、失败停止、去重结算、返回探索。复用已存在的新版契灵标题资源。 |
-| `斗技.js` | ported+offline-only | 匹配页标题+挑战、名仕/休战停止、晋升关闭、自动上阵、准备/自动战斗、可选血条标记；斗技专用结算胜负均计次；4次挑战重试。 |
+| `斗技.js` | ported+live-partial | 自动经町中武馆进入。MuMu 已实测匹配、准备、自动战斗、胜利结算和返回庭院。名仕、休战、战败计次和标记待实战验证。 |
 | `百鬼夜行.js` | ported+offline-only | 标题+进入、随机三选一鬼王、押中/开始、固定范围砸豆、无豆等结束、回入口计一轮；6次入口重试。没有邀请好友。 |
 | `超鬼王.js` | ported+offline-only | 召唤（开关保护）、挑战/准备、疲劳满停止、结算消失两帧后判击杀；仍有挑战则同一鬼王重打，重新出现召唤才计击杀。战斗场次与击杀数分别记录，不再设置额外进攻上限。 |
-| `自动道馆.js` | ported+offline-only | 标题+挑战、道馆准备、可选标记、失败继续、胜利去重、馆主停止；修复源代码在准备时加胜场，按配置目标胜场停止。 |
-| `LBS现世.js` | ported+offline-only | 标题+现世组队/创建/策划鼠/确认链（独立开关）、挑战、准备、旧固定区域标记、无次数/失败停止、两种最终奖励去重。**不接受/发送好友邀请或文字**；默认邀请仍由全局守卫停止。 |
+| `自动道馆.js` | ported+live-partial | 出战从手动打开的挑战页启动，按目标胜场或可选进攻上限停止，支持准备、标记、失败结算和馆主停止。 [入口实测](LIVE_TEST.md#2026-11-19-道馆进攻上限与入口) |
+| `LBS现世.js` | ported+offline-only | 从玩家通过邀请进入的现世房间启动，核对标题与仅邀请权限。支持准备、旧固定区域标记、无次数或失败停止、两种最终奖励去重。 |
 | `活动.js`（每月活动） | ported+offline-only | 三种挑战/阵容锁、准备、默认关闭的120秒计时退出、失败/限购/满仓停止、奖励去重；预设 helper 可选。必须配置当期 `page_title`，无资源支持的自动入口未添加。清魂 not ported。 |
-| `黄金之河.js` | ported+offline-only，disabled by default | 源实际使用 `活动二.json`：跳过剧情/获得式神动画、主支线/遭遇/挑战、准备、结算、限购停止。manifest 注释行的 loader 实为 `活动1`，本轮按用户指定的 `黄金之河.js` 移植。**活动专用，可能已过期**。 |
-| `活动二阶段.js` | ported+offline-only，disabled by default | 源实际使用 `活动.json`：锁队/首领挑战意图、准备/结算/限购。缺失的首领键以现有挑战变体+明确活动标题处理；预设引用错误修复；清魂 not ported。**活动专用，可能已过期**。 |
+| `黄金之河.js` | ported+live-partial，出战默认关闭 | 源使用 `活动二.json`，涵盖剧情、主支线、遭遇战与结算。活动总览名称核对已实测，实际出战待开放期。 [入口实测](LIVE_TEST.md#2026-11-19-黄金之河与活动二阶段入口核对) |
+| `活动二阶段.js` | ported+live-partial，出战默认关闭 | 源使用 `活动.json`。缺失的首领键由挑战变体和完整标题联合识别，复用预设与结算。活动总览核对已实测，实际出战待开放期。 [入口实测](LIVE_TEST.md#2026-11-19-黄金之河与活动二阶段入口核对) |
 | `对弈竞猜.js` | **not ported (external network + betting; user decision)** | legacy manifest 已注释；读取外部 RSS 下注方向并下注。未注册、未实现任何网络获取或下注代码。迁移时已有的静态资源不代表玩法实现。 |
 
 2026-11-18 MuMu 实测补充了百鬼夜行经町中的双向导航、投豆控件和倒计时识别。 [实测记录](LIVE_TEST.md#2026-11-18-百鬼夜行与邮箱衔接)
@@ -69,10 +71,10 @@
 
 | 旧文件 / 子流程 | 状态 | 已移植及未覆盖边界 |
 |---|---|---|
-| `src/yys/组队战斗.js` | ported+offline-only | 队长/队友、2/3人、两人挑战按钮可用即开始、三人两等级框或第二空位消失；锁队、准备、结算去重、失败退出。御魂列表选择、创建权限确认、最近1/2好友邀请、战后默认邀请、成员接受由独立开关保护。局内清魂 not ported。 |
+| `src/yys/组队战斗.js` | ported+offline-only | 队长/队员、2/3 人、两人挑战按钮可用即开始、三人两等级框或第二空位消失。支持仅邀请建房、锁队、准备、结算去重及失败退出。玩家手动处理指定队友的邀请。局内清魂待迁移。 |
 | `src/yys/地域鬼王.js` | ported+offline-only | 06:00–24:00，中国时间；今日未选择槽最多3、三读；热门两页/五张卡、极难优先悬赏、普通优先1/2/3、三次卡片重试/五轮选卡；普通一级/极难、预设、锁队、失败重试1、结算后重查剩余次数、可选QR奖励、返回庭院。daily 真正调用，不再是 stub。 |
 | `src/yys/秘闻副本.js` | ported+offline-only | 选择/进入、剧情/对话、无锁兼容、六次未生效挑战重试、预设、加成、血条标记、竞速/达摩去重、失败停止、可选分享与图导航退出。 |
-| `src/yys/契灵.js` | ported+offline-only | 八目标/两地图、单人/队长/成员；全部召唤和30分钟召唤、鸣契石不足关闭且不购买；不公开房间、好友/跨区最近组队、最多5次邀请、默认邀请、准备、捕获、15秒中级罗盘且仅用一次/结算后停止。寄养插队 not ported。 |
+| `src/yys/契灵.js` | ported+offline-only | 八目标、两地图、单人/队长/队员。支持全部召唤、30 分钟召唤、仅邀请房间、等候玩家处理邀请、准备、捕获和启用时的一次中级式盘。鸣契石不足时关闭召唤。寄养插队待迁移。 |
 | `src/yys/英杰经验本.js` | ported+offline-only | 鬼兵演武/传承试炼入口、经验锁队、经验加成提醒、御灵满级停止（默认开）、经验/达摩去重；失败退出。清魂/寄养插队 not ported。 |
 | `src/yys/英杰技能本.js` | ported+offline-only | 相同试炼枢纽，使用本任务独立点击区域；秘境/梦墟锁、开始确认、无票/满级关闭、技能选择/升级/重置（普通默认开）、结算与四次挑战重试；清魂 not ported。 |
 | `src/yys/一键绘卷.js` | ported+offline-only | `ScrollQueue` 依次 submit 原探索/个突/可选寮突 handle；20章/30胜、票满提前切换、保留个突冷却、寮已破到中国06:00重置；5–10轮三角分布，55%/35%/10%分段120–500秒休息，原生 `s.sleep`，逐阶段实际结果。无限次数、YOLO、自动贪吃鬼、被顶后整轮重放 not ported。 |
@@ -83,17 +85,12 @@
 
 ### Social actions 与显式配置
 
-`load()` 保存 TOML 实际出现的 `section.key`。`--live-check` 对下列**启用且可达**的路径要求显式 `true`；继承默认值会在连接前报错。显式 `false` 不发送；拒绝邀请没有可信的拒绝按钮时 **ABORT、零点击**，不是猜一个取消坐标。普通模式仍遵循旧默认。全局 `guards.invitations` 是悬赏协作策略，不是下面的组队策略。
+`load()` 保存 TOML 实际出现的 `section.key`。`--live-check` 对下列已启用且可达的路径要求显式 `true`。继承默认值会在连接前报错。队长和队员在游戏内手动处理指定队友的邀请。组队战斗和契灵将 `invite_friends`、`auto_invite` 和 `accept_invites` 作为历史配置字段读取。全局 `guards.invitations` 管理悬赏协作。
 
 | 发送/创建路径 | 开关及普通默认 | 来源 |
 |---|---|---|
 | 庭院组队→御魂/层→创建队伍→权限已勾选的创建区域 | `team.create_room=false`，需 `role="leader"` | `组队战斗.js:483–574`；`core/taskConfig.js:150–155` |
-| 右侧空位→最近→好友位1（3人另选位2）→邀请 | `team.invite_friends=false`，需 leader | `组队战斗.js:310–357,401–448` |
-| 队长战后“不再提醒/组队确认”继续邀请 | `team.auto_invite=true`，只对 leader | `组队战斗.js:582–609,840–844` |
 | 契灵求援→不公开→创建 | `qiling.create_room=true`，只对 `mode="leader"` | `契灵.js:433–472` |
-| 契灵空位→好友/跨区最近组队→邀请 | `qiling.invite_friends=true`，只对 leader | `契灵.js:475–539` |
-| 契灵战后默认邀请勾选/确认 | `qiling.auto_invite=true`，只对 leader | `契灵.js:615–640` |
-| 接受游戏队伍邀请（不主动发送好友邀请） | `team.accept_invites=true`；`qiling.accept_invites=true`（成员） | `组队战斗.js:611–640`；`契灵.js:740–768` |
 | 应用预设（改变式神/御魂队伍） | 对应任务 `preset_enabled=false`、`preset="1-1"`；live-check 开启也需显式 true | `core/taskConfig.js:78–82`；`tasks/预设阵容.js:286–355` |
 
 Qiling `auto_summon=true`、`intermediate_compass=true`、技能 `upgrade_skill=true`、经验 `suppress_boost_reminder=true` 也按同样规则要求 live-check 显式启用。安全配置全部关闭这些资源/设置动作，示例新任务 `times=1`，每日地鬼关闭；次数可自由配置，live-check 不再缩减探索、个突、寮突目标。修改普通配置不会自动成为本轮实机授权记录。
@@ -107,14 +104,14 @@ Qiling `auto_summon=true`、`intermediate_compass=true`、技能 `upgrade_skill=
 | `src/yys/组队战斗.js:804–884`；`地域鬼王.js:203,251,460,510`；`秘闻副本.js:138,212,342`；`英杰经验本.js:63,119`；`英杰技能本.js:74,130` | 部分入口/等待/退出无限轮询；组队挑战未生效没有统一上限 | 图边6次、转场/整任务期限、战斗期限；组队未生效最多6次，保留地鬼3/秘闻6/技能4/契灵4次 | 有界故障退出。未生效先重新识别再试，不立即失败。普通整任务默认3600000ms、单战300000ms，可显式调大。 |
 | `src/yys/组队战斗.js:653–687`；`契灵.js:380–418` | 组队退出最长60秒；会按源 UI 循环退出 | 共享图导航，默认 wait_timeout_ms=30000；没有可识别场景则停止 | 统一导航所有权；超时不猜 BACK。 |
 | `src/yys/组队战斗.js:804–835`；`契灵.js:803–818` | 启动可直接接管战斗/挑战页 | team 从已有房间或建房进入；Qiling 单人/队长初始 context 为选择页，已在挑战页会先返回选择；战斗中重启不自动接管 | 图 context 的恢复边界，避免把孤立结算归给新执行；本轮须按 LIVE_TEST 入口启动。 |
-| `src/yys/组队战斗.js:582–640,840–844`；`契灵.js:615–640,740–768` | 默认邀请/接受不单独询问，leader 分支直接确认 | 新独立开关默认保留原行为；live-check 必须显式 opt-in；关闭但没有可信拒绝按钮则停止，不点击 | 新的显式社会动作约束；不会声称已发送拒绝响应。 |
+| `src/yys/组队战斗.js:582–640,840–844`；`契灵.js:615–640,740–768` | 默认邀请/接受不单独询问，leader 分支直接确认 | 玩家手动发出或接受指定邀请。等候期间保留队员的邀请提示，默认邀请确认出现时停止任务 | 任务在仅邀请房间内继续。 |
 | `src/yys/组队战斗.js:857–866,903–911`；`英杰经验本.js:226–240`；`英杰技能本.js:267–281` | 御魂满继续自动奉纳/清理 | 全局守卫停止，清魂流程未接入 | 延续已有项目资产边界，筛选和消耗策略未验收。**not ported**，不是 MaaPlus 缺陷。 |
 | `src/yys/地域鬼王.js:44–59,556–558` | 先检查时间，单任务在06:00前停止，多任务跳过 | context 入地鬼首页后检查中国时间，统一结果 skipped，零挑战 | 场景已知后返回结果；最多额外导航，不消耗挑战次数。 |
 | `src/yys/地域鬼王.js:571,609–621`；`tasks/预设阵容.js:150–176,286–355` | 地鬼预设10秒失败回退；预设关闭失败也可能继续 | 两轮预设尝试后按源回退；窗口关闭无法确认则停止；不使用地鬼专有10秒静默跳过 | 避免在预设覆盖层上按挑战；显式更严格，尚无现场证据。 |
 | `src/tasks/血条标记.js:539–611`；`组队战斗.js:263–287`；`地域鬼王.js:400–420` | 血条/选卡可立即点，滚动主要靠固定等待 | 新活动目标/列表选项两次观察位置相差≤8px才点击；仍保留重试上限 | 避免ADB延迟带来的移动误点；不新增逐tick无条件血条扫描。 |
 | `src/yys/组队战斗.js:878–882`；`英杰技能本.js:290–296`；`契灵.js:679–696` | 识别最终结算即增加计数，部分无跨帧去重 | 每局最终结果锁定，清到可识别返回页后计数；重复奖励继续清理但只计一次 | 避免重复截图/多结算页重复计数；返回无最终结算停止而不猜胜负。 |
 | `src/yys/契灵.js:240–298,648–659` | 召唤购买页关闭后继续；捕获成功固定点三次 | 同样不购买；捕获每次都重认，标志消失即停点击 | 维持源资源策略，减少动画切页后的陈旧输入。 |
-| `src/yys/契灵.js:437–472,568–610` | 首次即邀请；已加入者离队后15秒再确认邀请 | 每次队长开战前先最多等15秒，再三次确认空位并邀请；最多5次/好友跨区回退不变 | 合并首次等待与离队确认，可能较旧版首次邀请慢15秒；不改变收件人策略。 |
+| `src/yys/契灵.js:437–472,568–610` | 首次即邀请；已加入者离队后15秒再确认邀请 | 新建或复用仅邀请房间后等候指定队友到场 | 等候时限可选 15、30、60、90 或 120 秒。 |
 | `src/yys/契灵.js:433–539` | 创建/邀请失败尝试退出队伍和副本 | 可确认成功/无石/无目标会图退出；未知邀请/创建状态、识别超时保留现场并失败 | 不在未知覆盖层盲退；自动清理不能保证，见框架边界。 |
 | `src/yys/英杰经验本.js:198–222`；`契灵.js:350–358,437–446` | 到挑战边界时插入 fosterScheduler | 不在本轮战斗脚本中插入寄养；独立 schedule 仍保留 | **not ported**：恢复上下文和收益记录未完成，不宣称等价。 |
 | `src/yys/英杰经验本.js:165–177`；`英杰技能本.js:211–231` | 本周不再提醒、技能升级/重置自动操作 | 普通默认 true；安全 live 配置 false，升级弹窗停止；经验关闭抑制时只确认挑战、不勾选 | 显式设置动作保护；安全配置的差异是可见选择，不影响普通默认。技能结果返页中仍会处理必要升级弹窗，最终一场出现该弹窗也受同一开关控制。 |
@@ -180,7 +177,7 @@ Qiling `auto_summon=true`、`intermediate_compass=true`、技能 `upgrade_skill=
 | 分享蓝票/截图分享 | ported+offline-only | `handlers/share.py` 图鉴→绘卷→游戏内微信二维码、关闭、奖励、返回；不发送给联系人。已显示截图分享由奖励脚本关闭。 |
 | 羁绊提升 | ported+offline-only（已有弹窗） | 独立 `bond` 任务；只处理已有奖励弹窗。 |
 | 吉闻祝福 | not ported | 旧流程填写并提交文字；no-chat 边界下未实现发送逻辑，返回明确 skipped。 |
-| 插画/下载/启用 | 已有奖励弹窗 ported+offline-only；下载/启用 not ported | `illustration` 只处理已有截图分享/奖励，启用会改设置故不点击；下载与引导弹窗无新证据。 |
+| 插画下载提示 | 全局处理 | 运行任务时由「插画下载」守卫勾选「30 天内不再提示」并取消。 |
 | 花合战 | ported+offline-only | 独立任务页与全部领取，只处理免费任务奖励，不买花札。 |
 | 商店购买 / shopGift | ported+offline-only | 源是免费登录礼包；只读不按即时领取，非只读领奖流程已实现；无实机商店证据。 |
 | 每周商店 | ported+offline-only | 特殊/勋章/友情/功勋产品顺序，明确货币按钮、全买、购买、结果；确认前日志，结果不明不重买；只读弹窗取消有 fake-App 测试。 |
@@ -258,7 +255,7 @@ Fixture 原 140 PNG / 172.49 MiB 降为 30 张实际断言的标注 PNG / 16.80 
 
 ## 有意差异及尚未实现
 
-- **单人副本是手动入场任务**：旧 单人战斗.js 明说“只负责循环挑战和结算”。没有任意副本的自动入场依据，Scene.SOLO 无自动入口/出口，也不返回 YIELD；强制恢复到庭院后它将明确导航失败，不能假装回到原副本。
+- 单人副本的「当前挑战页」模式与旧「单人战斗.js」的入场方式一致。指定八岐大蛇关卡时可以从庭院导航，开打前会核对选中行和挑战按钮。
 - 业原火、御灵、觉醒结束停在确认过的挑战页，下一任务通过导航图退回枢纽；不在 handler 尾部额外跑退出循环。可抢占点仅在已清完结算的挑战页，下次恢复会重新配置并确认锁队伍。
 - 每局只在成功结算后**再次看到挑战页**时加一；旧单人副本在第一个最终结算退出时加一。现在不会把残留/孤立奖励、多次重复结算、失败后的达摩页当新胜利。未见最终成功的场次不猜胜利。
 - 失去挑战点击或没有门票时，不重复发起五次挑战并猜测“门票没了”；STARTING 到期以识别/跳转超时失败。
@@ -320,18 +317,18 @@ Fixture 原 140 PNG / 172.49 MiB 降为 30 张实际断言的标注 PNG / 16.80 
 | `src/yys/探索达摩.js` | not ported（YOLO/探索达摩明确排除） |
 | `src/yys/斗技.js` | ported+offline-only: round5/* + handlers/duel.py；边界见Round 5 Deviations |
 | `src/yys/活动.js` | ported+offline-only: round5/* + handlers/monthly.py；边界见Round 5 Deviations |
-| `src/yys/活动二阶段.js` | ported+offline-only: round5/*；disabled by default，活动专用/可能过期，旧首领资源缺失 |
+| `src/yys/活动二阶段.js` | ported+live-partial: `handlers/event_phase2.py`；总览核对已实测，出战默认关闭 |
 | `src/yys/测试.js` | not ported（旧临时调试入口不迁移） |
 | `src/yys/狭间暗域.js` | ported+offline-only: handlers/dark_domain.py（规则、状态和执行）；默认12实际进攻预算，6/4/2配额和可选蛇魔 |
 | `src/yys/百鬼夜行.js` | ported+offline-only: round5/* + handlers/hyakki.py；边界见Round 5 Deviations |
 | `src/yys/秘闻副本.js` | ported+offline-only: handlers/secret.py；挑战、剧情、标记、预设、可选分享 |
 | `src/yys/组队战斗.js` | ported+offline-only: handlers/team.py + routes.py + guards.py；清理御魂未移植 |
-| `src/yys/自动道馆.js` | ported+offline-only: round5/* + handlers/dojo.py；边界见Round 5 Deviations |
+| `src/yys/自动道馆.js` | ported+live-partial: `handlers/dojo.py`；已实测庭院启动时的入口提示，挑战与结算有离线回归 |
 | `src/yys/英杰技能本.js` | ported+offline-only: handlers/hero_skill.py；升级/重置默认开启；清理御魂未移植 |
 | `src/yys/英杰经验本.js` | ported+offline-only: handlers/hero_experience.py；清理御魂、寄养插队未移植 |
 | `src/yys/觉醒副本.js` | ported+live-verified（有限路径）: yys/handlers/awakening.py |
 | `src/yys/超鬼王.js` | ported+offline-only: round5/* + handlers/ultra.py；边界见Round 5 Deviations |
-| `src/yys/黄金之河.js` | ported+offline-only: round5/*；disabled by default，活动专用/可能过期 |
+| `src/yys/黄金之河.js` | ported+live-partial: `handlers/golden.py`；总览核对已实测，出战默认关闭 |
 | `src/tasks/从探索回庭院.js` | ported+live-verified（有限路径）: yys/navigation.py |
 | `src/tasks/准备.js` | ported+offline-only: yys/steps.py:prepare_step |
 | `src/tasks/刷新庭院位置.js` | not ported（源借进出寮刷新位置；尚无必要证据，不盲目导航） |

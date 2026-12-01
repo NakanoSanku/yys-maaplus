@@ -1,20 +1,31 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
+import type { ISODateString } from '@astryxdesign/core/Calendar';
 import { Card } from '@astryxdesign/core/Card';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { DateInput } from '@astryxdesign/core/DateInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
+import { Field } from '@astryxdesign/core/Field';
+import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { Grid } from '@astryxdesign/core/Grid';
+import { Heading } from '@astryxdesign/core/Heading';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from '@astryxdesign/core/Layout';
+import { List, ListItem } from '@astryxdesign/core/List';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
+import { HStack, VStack } from '@astryxdesign/core/Stack';
 import { Switch } from '@astryxdesign/core/Switch';
+import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { ArrowUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { TimeInput, type ISOTimeString } from '@astryxdesign/core/TimeInput';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
+import { Token } from '@astryxdesign/core/Token';
+import { CalendarClock, Pencil, Plus, Trash2 } from 'lucide-react';
 import { consoleApi } from '../api/client';
-import { BarrierCardPriorityField, barrierCardOptions, cardTypesFromOptions, readBarrierCardPriority } from '../components/BarrierCardPriorityField';
 import type {
   Device,
   QueuePreset,
@@ -22,55 +33,111 @@ import type {
   ScheduleRule,
   SchedulesState,
   TaskCatalogEntry,
-  UiConfig,
-  UpcomingSchedule,
 } from '../api/types';
-import { ContextualTip } from '../guide/ContextualTip';
-import type { TipId } from '../guide/defaults';
-import { useBreakpoint } from '../hooks/useBreakpoint';
-import { formatActionableError } from '../utils/labels';
+import { cardTypesFromOptions } from '../components/BarrierCardPriorityField';
+import {
+  TaskChallengeFields,
+  challengeValidationError,
+  defaultMultiChoiceOptions,
+  describeChallengeOptions,
+} from '../components/TaskChallengeFields';
+import { useDeviceTaskDefaultsState } from '../hooks/useDeviceTaskDefaults';
+import { AstryxZhCnProvider } from '../i18n/zhCn';
+import { formatActionableError, taskProgressUnit } from '../utils/labels';
+import { formatScheduleRuleName } from '../utils/queuePlans';
 
-export interface SchedulesViewProps {
-  devices: Device[];
-  selectedDeviceId?: string;
-  tasks: TaskCatalogEntry[];
-  presets: QueuePreset[];
-  schedules: SchedulesState;
-  locateSchedule?: UpcomingSchedule;
-  onScheduleLocated?: () => void;
-  /** Rendered as a section of the home page instead of a page of its own. */
-  embedded?: boolean;
-  uiConfig?: UiConfig;
-  dismissedTips?: Set<TipId>;
-  onDismissTip?: (id: TipId) => void;
-  onRuleEnabled: (rule: ScheduleRule) => void;
-  onRefresh: () => Promise<void>;
-  onNotify: (msg: string, isError?: boolean) => void;
-}
+// Tasks that can run in the middle of another task. Must match CUT_IN_KEYS in yys/tasks.py
+// (tests/test_console_form_options.py compares the two).
+export const CUT_IN_TASK_KEYS = new Set([
+  'sougenbi', 'spirit', 'awakening', 'personal', 'guild', 'exploration',
+  'agency', 'mail', 'share', 'bond', 'shop', 'weekly_shop',
+  'foster', 'bounty',
+]);
 
 const WEEKDAY_NAMES = ['一', '二', '三', '四', '五', '六', '日'];
-const EVERY_DAY = WEEKDAY_NAMES.map((_, index) => index);
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
+const DEFAULT_TIME = '08:00' as ISOTimeString;
 const WEEKDAY_SHORTCUTS = [
   { label: '每天', days: EVERY_DAY },
-  { label: '工作日', days: EVERY_DAY.slice(0, 5) },
-  { label: '周末', days: EVERY_DAY.slice(5) },
+  { label: '工作日', days: [0, 1, 2, 3, 4] },
+  { label: '周末', days: [5, 6] },
 ];
-const DEFAULT_DAILY_TIME = '08:00';
-const DEFAULT_INTERVAL = 120;
-const PHONE_RULE_BATCH = 20;
 
-const KIND_LABELS: Record<ScheduleKind, string> = {
-  daily: '每天几点',
-  interval: '每隔多久',
-  once: '只一次',
-};
+function defaultOnceDatetime(): string {
+  const date = new Date(Date.now() + 30 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
-function describeScheduleTiming(rule: ScheduleRule): string {
+function normalizeTime(value: string): ISOTimeString | undefined {
+  const m = /^(\d{1,2}):(\d{1,2})$/.exec(value.trim());
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return undefined;
+  return `${m[1].padStart(2, '0')}:${m[2].padStart(2, '0')}` as ISOTimeString;
+}
+
+function splitOnceDatetime(runAt: string): { date?: ISODateString; time?: ISOTimeString } {
+  const normalized = runAt.trim().replace(' ', 'T');
+  if (!normalized) return { date: undefined, time: undefined };
+  const [datePart = '', timePart = ''] = normalized.split('T');
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(datePart) ? (datePart as ISODateString) : undefined;
+  const time = normalizeTime(timePart.slice(0, 5));
+  return { date, time };
+}
+
+function joinOnceDatetime(date?: string, time?: string): string {
+  if (!date && !time) return '';
+  return `${date ?? ''}T${time ?? ''}`;
+}
+
+/** Request from another page to open the schedule editor. */
+export type ScheduleIntent =
+  | { type: 'edit'; ruleId: string; nonce: number }
+  | {
+    type: 'create';
+    deviceId: string;
+    taskKey: string;
+    times: number | null;
+    options: Record<string, unknown>;
+    nonce: number;
+  };
+
+interface WeekEntry {
+  rule: ScheduleRule;
+  time: string;
+}
+
+function startOfWeek(now: Date): Date {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  return start;
+}
+
+/** Daily rules and this week's one-off rules, grouped by weekday (0 = Monday). */
+function buildWeek(rules: ScheduleRule[], now: Date): WeekEntry[][] {
+  const days: WeekEntry[][] = Array.from({ length: 7 }, () => []);
+  const weekStart = startOfWeek(now);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekEnd.getDate() + 7);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  for (const rule of rules) {
+    if (rule.kind === 'daily') {
+      for (const day of rule.weekdays) days[day]?.push({ rule, time: rule.time_hhmm });
+    } else if (rule.kind === 'once' && rule.run_at) {
+      const at = new Date(rule.run_at);
+      if (at >= weekStart && at < weekEnd) {
+        days[(at.getDay() + 6) % 7].push({ rule, time: `${pad(at.getHours())}:${pad(at.getMinutes())}` });
+      }
+    }
+  }
+  for (const day of days) day.sort((a, b) => a.time.localeCompare(b.time));
+  return days;
+}
+
+function describeTiming(rule: ScheduleRule): string {
   if (rule.kind === 'daily') {
-    const days =
-      rule.weekdays.length === 7
-        ? '每天'
-        : `每周${rule.weekdays.map((d) => WEEKDAY_NAMES[d] ?? d).join('、')}`;
+    const days = rule.weekdays.length === 7
+      ? '每天'
+      : `每周${rule.weekdays.map((d) => WEEKDAY_NAMES[d] ?? d).join('、')}`;
     return `${days} ${rule.time_hhmm}`;
   }
   if (rule.kind === 'interval') {
@@ -79,29 +146,20 @@ function describeScheduleTiming(rule: ScheduleRule): string {
   return rule.run_at ? `单次 ${rule.run_at.replace('T', ' ').slice(0, 16)}` : '单次执行';
 }
 
-function defaultOnceDatetime(): string {
-  const date = new Date(Date.now() + 30 * 60 * 1000);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+export interface SchedulesViewProps {
+  devices: Device[];
+  selectedDeviceId: string;
+  tasks: TaskCatalogEntry[];
+  presets: QueuePreset[];
+  schedules: SchedulesState;
+  isPhone: boolean;
+  intent?: ScheduleIntent;
+  onIntentHandled?: () => void;
+  onRuleCreated: (rule: ScheduleRule) => void;
+  onRuleEnabled: (rule: ScheduleRule) => void;
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string, isError?: boolean) => void;
 }
-
-function scheduleTime(value: string): string {
-  const parts = /^(\d{1,2}):(\d{1,2})$/.exec(value.trim());
-  if (!parts || Number(parts[1]) > 23 || Number(parts[2]) > 59) return '';
-  return parts.slice(1).map((part) => part.padStart(2, '0')).join(':');
-}
-
-function scheduleOffset(value: string): string {
-  return /(?:Z|[+-]\d{2}:?\d{2})$/i.exec(value.trim())?.[0] ?? '';
-}
-
-// Tasks that can run in the middle of another task. Must match CUT_IN_KEYS in yys/tasks.py
-// (tests/test_console_form_options.py compares the two).
-export const CUT_IN_TASK_KEYS = new Set([
-  'sougenbi', 'spirit', 'awakening', 'personal', 'guild', 'exploration',
-  'signin', 'agency', 'mail', 'share', 'bond', 'flower', 'shop', 'weekly_shop',
-  'foster', 'bounty', 'illustration', 'courtyard_bonus',
-]);
 
 export function SchedulesView({
   devices,
@@ -109,761 +167,796 @@ export function SchedulesView({
   tasks,
   presets,
   schedules,
-  locateSchedule,
-  onScheduleLocated,
-  embedded = false,
-  uiConfig,
-  dismissedTips,
-  onDismissTip,
+  isPhone,
+  intent,
+  onIntentHandled,
+  onRuleCreated,
   onRuleEnabled,
   onRefresh,
   onNotify,
 }: SchedulesViewProps) {
-  const { isPhone } = useBreakpoint();
-  const defaultDeviceId = selectedDeviceId && devices.some((device) => device.id === selectedDeviceId)
-    ? selectedDeviceId : devices[0]?.id ?? '';
-  const timeZoneNote = useId();
-  const [ruleScope, setRuleScope] = useState<'device' | 'all'>('device');
-  const [ruleSearch, setRuleSearch] = useState('');
-  const [rulePage, setRulePage] = useState<{ device: string | null; query: string; limit: number }>();
-  const ruleFiltersRef = useRef<HTMLDivElement>(null);
-  const ruleLocationRef = useRef<HTMLButtonElement>(null);
-  const fosterDetailsRef = useRef<HTMLDetailsElement>(null);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string>('');
-  const [name, setName] = useState('');
-  const [deviceId, setDeviceId] = useState(defaultDeviceId);
-  const [kind, setKind] = useState<ScheduleKind>('daily');
-  const [timeHhmm, setTimeHhmm] = useState(DEFAULT_DAILY_TIME);
-  const [weekdays, setWeekdays] = useState(EVERY_DAY);
-  const [enabled, setEnabled] = useState(true);
-  const [intervalMinutes, setIntervalMinutes] = useState(DEFAULT_INTERVAL);
-  const [runAt, setRunAt] = useState(defaultOnceDatetime);
-  const [originalOnceOffset, setOriginalOnceOffset] = useState('');
-  const [targetType, setTargetType] = useState<'task' | 'preset'>('task');
-  const defaultTargets = { task: tasks[0]?.key ?? 'daily', preset: presets[0]?.id ?? '' };
-  const [targetKeys, setTargetKeys] = useState(defaultTargets);
-  const targetKey = targetKeys[targetType] || defaultTargets[targetType];
-  const [cardPriority, setCardPriority] = useState(readBarrierCardPriority);
-  const [times, setTimes] = useState(1);
-  const [useDefaultTimes, setUseDefaultTimes] = useState(false);
-  const [autoStart, setAutoStart] = useState(true);
-  const [cutIn, setCutIn] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
-  const [ruleToggles, setRuleToggles] = useState(() => new Map<string, { enabled?: boolean; error?: string }>());
-  const togglesInFlight = useRef(new Set<string>());
+  const activeDeviceId = devices.some((d) => d.id === selectedDeviceId)
+    ? selectedDeviceId
+    : (devices[0]?.id ?? '');
 
-
-  const [fosterEnabled, setFosterEnabled] = useState(schedules.foster.auto_refoster);
-  const [fosterDeviceId, setFosterDeviceId] = useState(
-    schedules.foster.device_id || devices[0]?.id || '',
-  );
-  const [fosterAutoStart, setFosterAutoStart] = useState(schedules.foster.auto_start);
-
-  useEffect(() => {
-    setFosterEnabled(schedules.foster.auto_refoster);
-    setFosterDeviceId(schedules.foster.device_id || devices[0]?.id || '');
-    setFosterAutoStart(schedules.foster.auto_start);
-  }, [schedules.foster.auto_refoster, schedules.foster.device_id, schedules.foster.auto_start, devices[0]?.id]);
-
-  const deviceNameById = useMemo(
-    () => new Map(devices.map((d) => [d.id, d.name])),
-    [devices],
-  );
+  const deviceNameById = useMemo(() => new Map(devices.map((d) => [d.id, d.name])), [devices]);
   const taskByKey = useMemo(() => new Map(tasks.map((t) => [t.key, t])), [tasks]);
   const presetById = useMemo(() => new Map(presets.map((p) => [p.id, p])), [presets]);
-  const showRuleScope = isPhone && devices.length > 1 && selectedDeviceId === defaultDeviceId;
-  const deviceRules = useMemo(
-    () => showRuleScope ? schedules.rules.filter((rule) => rule.device_id === defaultDeviceId) : schedules.rules,
-    [showRuleScope, schedules.rules, defaultDeviceId],
-  );
-  const showDeviceRules = showRuleScope && ruleScope === 'device';
-  const ruleDevice = showDeviceRules ? defaultDeviceId : null;
-  const scopedRules = showDeviceRules ? deviceRules : schedules.rules;
-  const ruleQuery = isPhone ? ruleSearch.trim().toLowerCase() : '';
-  const ruleTargetName = (rule: ScheduleRule) => (
-    (rule.target_type === 'task' ? taskByKey.get(rule.target_key) : presetById.get(rule.target_key))?.name
-    ?? rule.target_key
-  );
-  const matchingRules = ruleQuery ? scopedRules.filter((rule) => [
-    rule.name, ruleTargetName(rule), deviceNameById.get(rule.device_id) ?? '默认设备',
-    ...(cardTypesFromOptions(rule.options) ?? []),
-  ].some((text) => text.toLowerCase().includes(ruleQuery))) : scopedRules;
-  const ruleLimit = rulePage?.device === ruleDevice && rulePage.query === ruleQuery ? rulePage.limit : PHONE_RULE_BATCH;
-  const hasMoreRules = isPhone && matchingRules.length > ruleLimit;
-  const visibleRules = hasMoreRules ? matchingRules.slice(0, ruleLimit) : matchingRules;
 
-  const locatingRuleId = locateSchedule?.kind === 'rule' ? locateSchedule.ruleId : undefined;
-  const locatingIndex = locatingRuleId === undefined ? -1 : matchingRules.findIndex((rule) => rule.id === locatingRuleId);
-  const filteredLocation = locatingRuleId !== undefined && locatingIndex < 0 && Boolean(ruleQuery)
-    && scopedRules.some((rule) => rule.id === locatingRuleId);
-  useLayoutEffect(() => {
-    if (!locateSchedule) return;
-    if (!isPhone || locateSchedule.deviceId !== defaultDeviceId) {
-      onScheduleLocated?.();
-      return;
-    }
-    if (filteredLocation) {
-      setRuleSearch('');
-      setRulePage(undefined);
-      return;
-    }
-    if (locatingIndex >= ruleLimit) {
-      setRulePage({ device: ruleDevice, query: ruleQuery, limit: locatingIndex + 1 });
-      return;
-    }
-    let target: HTMLElement | null | undefined = ruleLocationRef.current;
-    if (locateSchedule.kind === 'foster' && fosterDetailsRef.current) {
-      fosterDetailsRef.current.open = true;
-      target = fosterDetailsRef.current.querySelector('summary');
-    }
-    target ??= document.getElementById('home-schedules');
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView?.({ block: 'center' });
-    onScheduleLocated?.();
-  }, [locateSchedule, onScheduleLocated, isPhone, defaultDeviceId, filteredLocation, locatingIndex, ruleDevice, ruleQuery, ruleLimit]);
+  const [clearingMissed, setClearingMissed] = useState(false);
+  const [togglingId, setTogglingId] = useState('');
+  const [deletingId, setDeletingId] = useState('');
 
-  const deviceOptions = devices.map((d) => ({ value: d.id, label: d.name }));
-  const taskOptions = tasks.map((t) => ({ value: t.key, label: t.name }));
-  const presetOptions = presets.map((p) => ({ value: p.id, label: p.name }));
+  // Modal state
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalSession, setModalSession] = useState(0);
+  const [editingId, setEditingId] = useState('');
+  const [targetType, setTargetType] = useState<'task' | 'preset'>('task');
+  const [targetKey, setTargetKey] = useState('mail');
+  const [deviceId, setDeviceId] = useState(activeDeviceId);
+  const [kind, setKind] = useState<ScheduleKind>('daily');
+  const [timeHhmm, setTimeHhmm] = useState<ISOTimeString | undefined>(DEFAULT_TIME);
+  const [weekdays, setWeekdays] = useState<number[]>(EVERY_DAY);
+  const [intervalMinutes, setIntervalMinutes] = useState<number>(120);
+  const [runAt, setRunAt] = useState(defaultOnceDatetime);
+  const [times, setTimes] = useState<string>('');
+  const [cutIn, setCutIn] = useState(false);
+  // Task options brought into the form or edited there; only sent for that task.
+  const [carriedParams, setCarriedParams] = useState<{ key: string; times: number | null; options: Record<string, unknown> }>();
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [invalidTime, setInvalidTime] = useState(false);
+  const [invalidInterval, setInvalidInterval] = useState(false);
+  const [invalidDate, setInvalidDate] = useState(false);
+  const [invalidOnceTime, setInvalidOnceTime] = useState(false);
+  const handledIntent = useRef<number | undefined>(undefined);
+  const kindControlId = useId();
+  const kindLabelId = useId();
+  const weekdaysGroupId = useId();
+  const weekdaysLabelId = useId();
 
-  const openCreateModal = () => {
+  const openCreate = () => {
     setEditingId('');
-    setName('');
-    setDeviceId(defaultDeviceId);
-    setKind('daily');
-    setTimeHhmm(DEFAULT_DAILY_TIME);
-    setWeekdays(EVERY_DAY);
-    setEnabled(true);
-    setIntervalMinutes(DEFAULT_INTERVAL);
-    setRunAt(defaultOnceDatetime());
-    setOriginalOnceOffset('');
     setTargetType('task');
-    setTargetKeys(defaultTargets);
-    setCardPriority(readBarrierCardPriority());
-    setTimes(1);
-    setUseDefaultTimes(false);
-    setAutoStart(true);
+    setTargetKey(taskByKey.has('mail') ? 'mail' : (tasks[0]?.key ?? ''));
+    setDeviceId(activeDeviceId);
+    setKind('daily');
+    setTimeHhmm(DEFAULT_TIME);
+    setWeekdays(EVERY_DAY);
+    setIntervalMinutes(120);
+    setRunAt(defaultOnceDatetime());
+    setTimes('');
     setCutIn(false);
-    setSaveError('');
+    setCarriedParams(undefined);
+    setFormError('');
+    setInvalidTime(false);
+    setInvalidInterval(false);
+    setInvalidDate(false);
+    setInvalidOnceTime(false);
+    setModalSession((n) => n + 1);
     setModalOpen(true);
   };
 
-  const openEditModal = (rule: ScheduleRule) => {
+  const openCreateFrom = (prefill: Extract<ScheduleIntent, { type: 'create' }>) => {
+    if (!deviceNameById.has(prefill.deviceId)) {
+      onNotify('来源模拟器已移除，无法从该队列任务创建定时。', true);
+      return;
+    }
+    openCreate();
+    setTargetKey(prefill.taskKey);
+    setDeviceId(prefill.deviceId);
+    setTimes(prefill.times != null ? String(prefill.times) : '');
+    setCarriedParams({ key: prefill.taskKey, times: prefill.times, options: prefill.options ?? {} });
+  };
+
+  const openEdit = (rule: ScheduleRule) => {
     setEditingId(rule.id);
-    setName(rule.name);
-    setDeviceId(rule.device_id);
-    setKind(rule.kind);
-    setTimeHhmm(rule.time_hhmm || DEFAULT_DAILY_TIME);
-    setWeekdays(rule.weekdays);
-    setEnabled(rule.enabled);
-    setIntervalMinutes(rule.interval_minutes || DEFAULT_INTERVAL);
-    setRunAt(rule.run_at || defaultOnceDatetime());
-    setOriginalOnceOffset(scheduleOffset(rule.run_at));
     setTargetType(rule.target_type);
-    setTargetKeys({ ...defaultTargets, [rule.target_type]: rule.target_key });
-    setCardPriority(readBarrierCardPriority(rule.options));
-    setTimes(rule.times ?? 1);
-    setUseDefaultTimes(rule.target_type === 'task' && rule.times == null);
-    setAutoStart(rule.auto_start);
+    setTargetKey(rule.target_key);
+    setDeviceId(rule.device_id || activeDeviceId);
+    setKind(rule.kind);
+    setTimeHhmm(normalizeTime(rule.time_hhmm) ?? DEFAULT_TIME);
+    setWeekdays(rule.weekdays.length ? rule.weekdays : EVERY_DAY);
+    setIntervalMinutes(rule.interval_minutes || 120);
+    setRunAt(rule.run_at || defaultOnceDatetime());
+    setTimes(rule.times != null ? String(rule.times) : '');
     setCutIn(Boolean(rule.cut_in));
-    setSaveError('');
+    setCarriedParams(rule.target_type === 'task'
+      ? { key: rule.target_key, times: rule.times, options: rule.options ?? {} }
+      : undefined);
+    setFormError('');
+    setInvalidTime(false);
+    setInvalidInterval(false);
+    setInvalidDate(false);
+    setInvalidOnceTime(false);
+    setModalSession((n) => n + 1);
     setModalOpen(true);
   };
+
+  useEffect(() => {
+    if (!intent || handledIntent.current === intent.nonce) return;
+    handledIntent.current = intent.nonce;
+    if (intent.type === 'edit') {
+      const rule = schedules.rules.find((r) => r.id === intent.ruleId);
+      if (rule) openEdit(rule);
+      else onNotify('该定时规则已不存在。', true);
+    } else {
+      openCreateFrom(intent);
+    }
+    onIntentHandled?.();
+    // Consume the intent against the rules and devices available when it arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intent]);
+
+  const week = useMemo(() => buildWeek(schedules.rules, new Date()), [schedules.rules]);
+  const hasWeekEntries = week.some((day) => day.length > 0);
+  const intervalRules = schedules.rules.filter((r) => r.kind === 'interval');
+  const todayIndex = (new Date().getDay() + 6) % 7;
+  const targetLabel = (rule: ScheduleRule) => (rule.target_type === 'task'
+    ? (taskByKey.get(rule.target_key)?.name ?? rule.target_key)
+    : (presetById.get(rule.target_key)?.name ?? rule.target_key));
+  const ruleDisplayName = (rule: ScheduleRule) => (
+    rule.target_type === 'preset' ? formatScheduleRuleName(rule, targetLabel(rule)) : rule.name
+  );
+  const ruleDeviceName = (rule: ScheduleRule) => devices.length > 1
+    ? (deviceNameById.get(rule.device_id) ?? '未知模拟器')
+    : '';
+
+  const selectedTask = targetType === 'task' ? taskByKey.get(targetKey) : undefined;
+  const canCutIn = targetType === 'preset' || CUT_IN_TASK_KEYS.has(targetKey);
+  const selectedDeviceExists = deviceNameById.has(deviceId);
+  const carried = targetType === 'task' && carriedParams?.key === targetKey ? carriedParams : undefined;
+  const shopTask = selectedTask?.key === 'weekly_shop' ? selectedTask : undefined;
+  const taskOptions = carried?.options ?? (shopTask ? defaultMultiChoiceOptions(shopTask) : undefined);
+  const shopDefaultsState = useDeviceTaskDefaultsState(
+    modalOpen && shopTask && selectedDeviceExists && taskOptions?.selected_products === undefined ? deviceId : undefined,
+  );
+  const shopDefaults = shopDefaultsState.value?.weekly_shop;
+  const shopDefaultsUnavailable = shopDefaultsState.status === 'error' && !shopDefaults;
+  const optionsError = challengeValidationError(shopTask, taskOptions, true, shopDefaults);
+  const carriedSummary = describeChallengeOptions(selectedTask, carried?.options);
+  const cardTypes = cardTypesFromOptions(carried?.options);
+  if (cardTypes?.length) carriedSummary.push(cardTypes.join(' → '));
+  const carriedOptionCount = Object.keys(carried?.options ?? {}).length;
+  if (carriedOptionCount && !carriedSummary.length) carriedSummary.push(`${carriedOptionCount} 项任务选项`);
+  if (selectedTask?.takes_times && carried?.times != null && times === String(carried.times)) {
+    carriedSummary.unshift(`${carried.times} ${taskProgressUnit(targetKey)}`);
+  }
+
+  const { date: onceDate, time: onceTime } = splitOnceDatetime(runAt);
 
   const handleSaveRule = async () => {
-    if (!canSave || saving) return;
-    const chosenTask = taskByKey.get(targetKey);
-    const taskTimes = chosenTask?.takes_times ? (useDefaultTimes ? null : Math.max(1, times)) : 1;
-    const ruleLabel =
-      name.trim() ||
-      (targetType === 'task'
-        ? chosenTask?.name ?? '定时任务'
-        : presetById.get(targetKey)?.name ?? '定时方案');
+    if (saving || !selectedDeviceExists || !targetKey || optionsError) return;
+    const editingRule = editingId ? schedules.rules.find((rule) => rule.id === editingId) : undefined;
+    if (editingId && !editingRule) {
+      setFormError('该定时规则已不存在。');
+      return;
+    }
+    if (kind === 'daily' && (!timeHhmm || invalidTime || weekdays.length === 0)) {
+      setFormError('请输入有效的时间（例如 08:00）并至少选择一天');
+      return;
+    }
+    if (kind === 'interval' && (invalidInterval || !Number.isSafeInteger(intervalMinutes) || intervalMinutes < 1)) {
+      setFormError('间隔分钟数须为正整数');
+      return;
+    }
+    if (kind === 'once' && (!onceDate || !onceTime || invalidDate || invalidOnceTime)) {
+      setFormError('请选择有效的执行日期和时间');
+      return;
+    }
+    let parsedTimes: number | null = null;
+    if (targetType === 'task' && selectedTask?.takes_times && times.trim()) {
+      const n = Number(times.trim());
+      if (!/^\d+$/.test(times.trim()) || !Number.isSafeInteger(n) || n < 1) {
+        setFormError('次数须为正整数（留空按默认次数）');
+        return;
+      }
+      parsedTimes = n;
+    }
+
+    const chosenTargetLabel = targetType === 'task'
+      ? (selectedTask?.name ?? targetKey)
+      : (presetById.get(targetKey)?.name ?? targetKey);
+    const autoName = kind === 'daily'
+      ? `${timeHhmm} ${chosenTargetLabel}`
+      : kind === 'interval'
+        ? `每${intervalMinutes}分 ${chosenTargetLabel}`
+        : `单次 ${chosenTargetLabel}`;
 
     setSaving(true);
-    setSaveError('');
+    setFormError('');
     try {
-      await consoleApi.upsertSchedule({
+      const saved = await consoleApi.upsertSchedule({
         id: editingId || undefined,
-        name: ruleLabel,
+        name: autoName,
         device_id: deviceId,
         kind,
-        time_hhmm: dailyTime || DEFAULT_DAILY_TIME,
-        weekdays: weekdays.length > 0 ? weekdays : EVERY_DAY,
-        interval_minutes: validInterval ? intervalMinutes : DEFAULT_INTERVAL,
-        run_at: kind === 'once' ? runAt : '',
+        time_hhmm: timeHhmm ?? DEFAULT_TIME,
+        weekdays: weekdays.length ? weekdays : EVERY_DAY,
+        interval_minutes: intervalMinutes,
+        run_at: kind === 'once' ? `${onceDate}T${onceTime}` : '',
         target_type: targetType,
         target_key: targetKey,
-        times: targetType === 'task' ? taskTimes : null,
-        ...(targetType === 'task' && chosenTask?.card_types
-          ? { options: barrierCardOptions(chosenTask.card_types, cardPriority) }
-          : {}),
-        auto_start: autoStart,
-        cut_in: cutIn,
-        enabled,
+        times: targetType === 'task' ? (selectedTask?.takes_times ? parsedTimes : 1) : null,
+        auto_start: editingRule?.auto_start ?? true,
+        cut_in: canCutIn && cutIn,
+        ...(taskOptions && Object.keys(taskOptions).length ? { options: taskOptions } : {}),
+        enabled: editingRule?.enabled ?? true,
       });
+      if (!editingId && saved.id) onRuleCreated(saved);
+      setModalOpen(false);
+      await onRefresh();
+      onNotify(editingId ? '定时已更新' : '定时已创建');
     } catch (err) {
-      setSaveError(formatActionableError(err, '保存计划失败'));
-      return;
+      setFormError(formatActionableError(err, '保存定时失败'));
     } finally {
       setSaving(false);
-    }
-    setModalOpen(false);
-    try {
-      await onRefresh();
-      onNotify(editingId ? '计划已更新' : '新建计划成功');
-    } catch (err) {
-      onNotify('计划已保存。' + formatActionableError(err, '列表更新失败'), true);
     }
   };
 
   const handleToggleRule = async (rule: ScheduleRule, enabled: boolean) => {
-    if (togglesInFlight.current.has(rule.id)) return;
-    togglesInFlight.current.add(rule.id);
-    setRuleToggles((current) => new Map(current).set(rule.id, { enabled }));
+    if (togglingId) return;
+    setTogglingId(rule.id);
     try {
       const saved = await consoleApi.setScheduleEnabled(rule.id, enabled);
       onRuleEnabled(saved);
-      setRuleToggles((current) => {
-        const next = new Map(current);
-        next.delete(rule.id);
-        return next;
-      });
     } catch (err) {
-      const error = formatActionableError(err, enabled ? '启用计划失败，请重试。' : '暂停计划失败，请重试。');
-      setRuleToggles((current) => new Map(current).set(rule.id, { error }));
+      onNotify(formatActionableError(err, '切换状态失败'), true);
     } finally {
-      togglesInFlight.current.delete(rule.id);
+      setTogglingId('');
     }
   };
 
   const handleDeleteRule = async (ruleId: string) => {
+    if (deletingId) return;
+    setDeletingId(ruleId);
     try {
       await consoleApi.deleteSchedule(ruleId);
       await onRefresh();
-      onNotify('计划已删除');
+      onNotify('定时已删除');
     } catch (err) {
       onNotify(formatActionableError(err, '删除失败'), true);
-    }
-  };
-
-  const handleSaveFoster = async () => {
-    if (fosterEnabled && !fosterDeviceId) {
-      onNotify('请先选择执行寄养的设备。', true);
-      return;
-    }
-    setSaving(true);
-    try {
-      await consoleApi.updateFosterSchedule({
-        auto_refoster: fosterEnabled,
-        device_id: fosterDeviceId,
-        auto_start: fosterAutoStart,
-      });
-      await onRefresh();
-      onNotify('寄养自动续签设置已保存');
-    } catch (err) {
-      onNotify(formatActionableError(err, '保存寄养设置失败'), true);
     } finally {
-      setSaving(false);
+      setDeletingId('');
     }
   };
 
   const handleClearMissed = async () => {
+    setClearingMissed(true);
     try {
       await consoleApi.clearMissedSchedules();
       await onRefresh();
     } catch (err) {
-      onNotify(formatActionableError(err, '清理失败'), true);
+      onNotify(formatActionableError(err), true);
+    } finally {
+      setClearingMissed(false);
     }
   };
 
-  const selectedTask = taskByKey.get(targetKey);
-  const dailyTime = scheduleTime(timeHhmm);
-  const onceOffset = scheduleOffset(runAt) || originalOnceOffset;
-  const validInterval = Number.isInteger(intervalMinutes) && intervalMinutes > 0;
-  const validTime = kind === 'daily'
-    ? Boolean(dailyTime) && weekdays.length > 0
-    : kind === 'interval' ? validInterval : Boolean(runAt.trim());
-  const canSave = Boolean(targetKey && deviceId) && validTime;
-  const changeModalOpen = (open: boolean) => {
-    if (!saving) setModalOpen(open);
+  const targetOptions = useMemo(() => {
+    const taskOpts = tasks.filter((t) => !t.internal).map((t) => ({ value: `task:${t.key}`, label: t.name }));
+    const customPresets = presets
+      .map((p) => ({ value: `preset:${p.id}`, label: `方案 · ${p.name}` }));
+    return [...taskOpts, ...customPresets];
+  }, [tasks, presets]);
+
+  const toggleWeekday = (day: number) => {
+    setWeekdays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b),
+    );
   };
-  const planName = (
-    <TextInput
-      label="计划名称"
-      placeholder={isPhone ? '留空使用任务或方案名称' : '例如：每日睡前一键日常'}
-      value={name}
-      onChange={setName}
-      controlClassName={isPhone ? 'schedule-phone-input' : undefined}
+
+  const createButton = (
+    <Button
+      label="新建定时"
+      variant="primary"
+      size="sm"
+      icon={<Plus size={15} />}
+      isDisabled={devices.length === 0}
+      onClick={openCreate}
     />
   );
-  const targetFields = (
-    <section className="schedule-form-section">
-      <div className="console-col" style={{ gap: 8 }}>
-        <span className="field-label">执行内容</span>
-        <SegmentedControl
-          label="计划内容类型"
-          value={targetType}
-          size="sm"
-          onChange={(val) => setTargetType(val as 'task' | 'preset')}
-        >
-          <SegmentedControlItem value="task" label="单个任务" />
-          <SegmentedControlItem value="preset" label="组合方案" isDisabled={presets.length === 0} />
-        </SegmentedControl>
-      </div>
 
-      <Selector
-        key={targetType}
-        label={targetType === 'task' ? '选择任务' : '选择方案'}
-        options={targetType === 'task' ? taskOptions : presetOptions}
-        value={targetKey}
-        onChange={(key) => setTargetKeys((previous) => ({ ...previous, [targetType]: key }))}
-        size={isPhone ? 'lg' : undefined}
-        width={isPhone ? '100%' : undefined}
-        presentation={isPhone ? 'bottom-sheet' : 'popover'}
-        hasSearch={isPhone}
-        searchPlaceholder={targetType === 'task' ? '搜索任务名称' : '搜索方案名称'}
-        emptySearchText={targetType === 'task' ? '没有匹配的任务' : '没有匹配的方案'}
-        renderOption={isPhone ? (option) => <span className="phone-selector-option-label">{option.label}</span> : undefined}
-      />
-      {targetType === 'task' && (
-        <>
-          <BarrierCardPriorityField isPhone={isPhone} types={selectedTask?.card_types} value={cardPriority} onChange={setCardPriority} />
-          {selectedTask?.takes_times && <>
-            <Switch label="使用配置中的默认次数" value={useDefaultTimes} onChange={setUseDefaultTimes} />
-            {!useDefaultTimes && <NumberInput
-              label="执行次数"
-              min={1}
-              isIntegerOnly
-              hasNumberSteppers={!isPhone}
-              width={isPhone ? '100%' : undefined}
-              controlClassName={isPhone ? 'schedule-phone-input' : undefined}
-              value={times}
-              onChange={(v) => setTimes(Math.max(1, v))}
-            />}
-          </>}
-        </>
-      )}
-    </section>
-  );
-  const fosterDescription = schedules.foster.next_due_at
-    ? `下次预计到期：${schedules.foster.next_due_at.replace('T', ' ').slice(0, 16)}`
-    : '记录到结界寄养剩余时间后，到期自动派单重挂';
-  const fosterSave = (
-    <Button label="保存寄养设置" variant="secondary" size="sm" isDisabled={saving}
-      onClick={() => void handleSaveFoster()} />
-  );
-  const fosterSettings = (
-    <div className="schedule-foster-grid">
-      <Switch label="开启到期自动续签" value={fosterEnabled} onChange={setFosterEnabled} />
-      <Switch label="到期后立即自动运行" value={fosterAutoStart} onChange={setFosterAutoStart} />
-      <div className="schedule-foster-device">
-        <Selector label="执行设备" size="sm" options={deviceOptions} value={fosterDeviceId}
-          onChange={setFosterDeviceId} />
-      </div>
-    </div>
-  );
+  const showWeekBody = hasWeekEntries || intervalRules.length === 0;
 
   return (
-    <div
-      className="console-page"
-      data-testid="schedules-view"
-    >
-      <div className="console-section-header schedule-section-header">
-        <div>
-          {embedded ? <h3 className="panel-title">定时计划</h3> : <h2 className="console-title">定时计划</h2>}
-          {!isPhone && <p className="console-subtitle">到点自动加入队列并运行，适合每天定闹钟收菜或每隔几小时挂机</p>}
-        </div>
-        <Button
-          label="新建计划"
-          variant="primary"
-          className={isPhone ? 'schedule-phone-create' : undefined}
-          icon={<Plus size={16} />}
-          isDisabled={devices.length === 0}
-          onClick={openCreateModal}
-        />
-      </div>
-
-      {uiConfig && dismissedTips && onDismissTip && (
-        <ContextualTip
-          tipId="schedules"
-          uiConfig={uiConfig}
-          dismissedTips={dismissedTips}
-          onDismiss={onDismissTip}
-        />
-      )}
-
+    <AstryxZhCnProvider>
+      <VStack gap={3} maxWidth={1040} data-testid="schedules-view">
       {schedules.missed.length > 0 && (
         <Banner
           status="warning"
           container="card"
           collapsible={false}
-          title={`有 ${schedules.missed.length} 条计划没有执行（不会自动补跑）`}
-          description={schedules.missed.map((m) => (m.reason ? `${m.name}：${m.reason}` : `${m.name}（${m.missed_at}）`)).join('；')}
+          title={`有 ${schedules.missed.length} 条定时未能按时执行`}
+          description={schedules.missed.map((m) => m.reason ? `${m.name}：${m.reason}` : m.name).join('；')}
           endContent={
-            <Button label="知道了" variant="ghost" size="sm" onClick={() => void handleClearMissed()} />
+            <Button
+              label="知道了"
+              size="sm"
+              variant="ghost"
+              isLoading={clearingMissed}
+              onClick={() => void handleClearMissed()}
+            />
           }
         />
       )}
 
-      {!isPhone && (
-        <Card padding={4}>
-          <div className="panel-header-row">
-            <div>
-              <h3 className="panel-title">寄养到期自动续签</h3>
-              <span className="console-muted">{fosterDescription}</span>
-            </div>
-            {fosterSave}
-          </div>
-          {fosterSettings}
-        </Card>
-      )}
-
-      {/* 定时列表 */}
-      <Card padding={4}>
-        <div className="panel-header-row">
-          <h3 className="panel-title">我的计划</h3>
-          {!showRuleScope && <span className="console-muted">{schedules.rules.length} 条规则</span>}
-        </div>
-        {isPhone && (showRuleScope || scopedRules.length > 1 || ruleSearch !== '') && (
-          <div ref={ruleFiltersRef} tabIndex={-1} className="schedule-phone-filters" role="region" aria-label="计划筛选">
-            {showRuleScope && (
-              <div className="schedule-phone-scope">
-                <SegmentedControl label="计划设备范围" value={ruleScope} size="sm" onChange={(value) => {
-                  setRuleScope(value === 'all' ? 'all' : 'device');
-                  setRulePage(undefined);
-                }}>
-                  <SegmentedControlItem value="device" label={`当前设备 ${deviceRules.length}`} />
-                  <SegmentedControlItem value="all" label={`全部设备 ${schedules.rules.length}`} />
-                </SegmentedControl>
-              </div>
-            )}
-            {(scopedRules.length > 1 || ruleSearch !== '') && (
-              <div className="schedule-phone-search">
-                <TextInput label="搜索计划" isLabelHidden placeholder="计划名、任务、设备或卡种"
-                  value={ruleSearch} onChange={(value) => { setRuleSearch(value); setRulePage(undefined); }}
-                  hasClear size="lg" enterKeyHint="search" controlClassName="schedule-phone-input" />
-                {(hasMoreRules || (ruleQuery && matchingRules.length > 0)) && (
-                  <span className="console-muted" role="status">
-                    {hasMoreRules ? `已显示 ${visibleRules.length} / ${matchingRules.length} 条` : `找到 ${matchingRules.length} 条`}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {visibleRules.length === 0 ? (
-          <EmptyState
-            isCompact
-            title={ruleQuery && scopedRules.length > 0 ? '没有匹配的计划' : showDeviceRules ? '当前设备暂无计划' : '还没有定时计划'}
-            description={ruleQuery ? undefined : '点「新建计划」，可设置每天几点、每隔多久或单次执行。'}
-          />
-        ) : (
-          <div className={isPhone ? 'schedule-phone-list' : 'queue-list'}>
-            {visibleRules.map((rule) => {
-              const cardOrder = cardTypesFromOptions(rule.options)?.join(' → ');
-              const targetName = ruleTargetName(rule);
-              const defaultCount = rule.times == null && taskByKey.get(rule.target_key)?.takes_times;
-              const targetLabel =
-                rule.target_type === 'task'
-                  ? `${targetName}${cardOrder ? ` · ${cardOrder}` : ''}${defaultCount ? ' · 按配置次数' : ` × ${rule.times ?? 1}`}`
-                  : `方案：${targetName}`;
-              const timing = describeScheduleTiming(rule);
-              const deviceName = deviceNameById.get(rule.device_id) ?? '默认设备';
-              const nextRun = rule.next_run_at?.replace('T', ' ').slice(0, 16);
-              const toggleState = ruleToggles.get(rule.id);
-              const toggling = toggleState?.enabled !== undefined;
-              const toggleStatus = toggling && <span className="console-muted" role="status">
-                {toggleState.enabled ? '正在启用' : '正在暂停'}
-              </span>;
-              const toggleError = toggleState?.error && <span className="queue-row-error" role="alert">{toggleState.error}</span>;
-              const toggle = (
-                <div className="schedule-rule-toggle" aria-busy={toggling || undefined}>
-                  <Switch label={`启用 ${rule.name}`} isLabelHidden size="sm" value={toggleState?.enabled ?? rule.enabled}
-                    isDisabled={toggling} onChange={(next) => void handleToggleRule(rule, next)} />
-                </div>
-              );
-
-              if (isPhone) {
-                return (
-                  <div key={rule.id} className="schedule-phone-rule">
-                    <button ref={rule.id === locatingRuleId ? ruleLocationRef : undefined}
-                      type="button" className="schedule-phone-edit" aria-label={`编辑 ${rule.name}`}
-                      onClick={() => openEditModal(rule)}>
-                      <span className="schedule-phone-rule-name">{rule.name}</span>
-                      <span className="console-muted">{timing}</span>
-                    </button>
-                    <div className="schedule-phone-rule-actions">
-                      {toggle}
-                      <MoreMenu label={`计划操作 ${rule.name}`} size="sm" variant="ghost" presentation="bottom-sheet"
-                        items={[
-                          { label: '编辑计划', onClick: () => openEditModal(rule) },
-                          { label: '删除计划', variant: 'destructive', onClick: () => void handleDeleteRule(rule.id) },
-                        ]} />
-                    </div>
-                    <div className="schedule-phone-rule-meta">
-                      <span className="console-muted">{targetLabel} · {deviceName}</span>
-                      <div className="console-row">
-                        {nextRun && !(rule.kind === 'once' && timing === `单次 ${nextRun}`) &&
-                          <span className="schedule-phone-next">下次 {nextRun}</span>}
-                        {rule.cut_in && <Badge label="到点插队" variant="warning" />}
-                        {toggleStatus}
-                        {!toggling && !rule.enabled && <Badge label="已暂停" variant="neutral" />}
+      {schedules.rules.length > 0 && (
+        <Card padding={0} data-testid="schedule-week" role="region" aria-label="本周计划">
+          <Layout
+            height="auto"
+            defaultHasDividers={showWeekBody}
+            header={
+              <LayoutHeader padding={4}>
+                <HStack justify="between" align="center" gap={2} wrap="wrap">
+                  <Heading level={2}>本周</Heading>
+                  {intervalRules.length > 0 && (
+                    <HStack gap={1.5} wrap="wrap" align="center">
+                      {intervalRules.map((rule) => (
+                        <Token
+                          key={rule.id}
+                          size="sm"
+                          color={rule.enabled ? (rule.cut_in ? 'blue' : 'default') : 'gray'}
+                          className={rule.enabled ? undefined : 'yys-schedule-token-paused'}
+                          label={[`每 ${rule.interval_minutes} 分`, targetLabel(rule), ruleDeviceName(rule)].filter(Boolean).join(' · ')}
+                          onClick={() => openEdit(rule)}
+                        />
+                      ))}
+                    </HStack>
+                  )}
+                </HStack>
+              </LayoutHeader>
+            }
+            content={
+              showWeekBody ? (
+                <LayoutContent padding={4} isScrollable={false}>
+                  {hasWeekEntries ? (
+                    isPhone ? (
+                      <VStack gap={2} data-testid="schedule-week-agenda">
+                        {week.map((entries, day) => {
+                          const isToday = day === todayIndex;
+                          if (entries.length === 0 && !isToday) return null;
+                          return (
+                            <div
+                              key={day}
+                              className={`yys-schedule-week-day${isToday ? ' is-today' : ''}`}
+                            >
+                              <div className="yys-schedule-week-day-head">
+                                <span className="yys-schedule-week-day-name">周{WEEKDAY_NAMES[day]}</span>
+                                {isToday && <Token size="sm" color="blue" label="今天" />}
+                              </div>
+                              {entries.length === 0 ? (
+                                <Text type="supporting">今日暂无定时</Text>
+                              ) : (
+                                entries.map(({ rule, time }) => (
+                                  <button
+                                    key={`${rule.id}-${time}`}
+                                    type="button"
+                                    className={`yys-schedule-week-chip${rule.enabled ? '' : ' is-paused'}${rule.cut_in ? ' is-cut-in' : ''}`}
+                                    title={ruleDisplayName(rule)}
+                                    onClick={() => openEdit(rule)}
+                                  >
+                                    <span className="yys-schedule-week-chip-time">{time}</span>
+                                    <span>{targetLabel(rule)}</span>
+                                    {ruleDeviceName(rule) && (
+                                      <span className="yys-schedule-week-chip-meta">{ruleDeviceName(rule)}</span>
+                                    )}
+                                  </button>
+                                ))
+                              )}
+                            </div>
+                          );
+                        })}
+                      </VStack>
+                    ) : (
+                      <div className="yys-schedule-week-grid">
+                        {week.map((entries, day) => {
+                          const isToday = day === todayIndex;
+                          return (
+                            <div
+                              key={day}
+                              className={`yys-schedule-week-day${isToday ? ' is-today' : ''}${entries.length === 0 ? ' is-empty' : ''}`}
+                            >
+                              <div className="yys-schedule-week-day-head">
+                                <span className="yys-schedule-week-day-name">周{WEEKDAY_NAMES[day]}</span>
+                                {isToday && <Token size="sm" color="blue" label="今天" />}
+                              </div>
+                              {entries.map(({ rule, time }) => (
+                                <button
+                                  key={`${rule.id}-${time}`}
+                                  type="button"
+                                  className={`yys-schedule-week-chip${rule.enabled ? '' : ' is-paused'}${rule.cut_in ? ' is-cut-in' : ''}`}
+                                  title={ruleDisplayName(rule)}
+                                  onClick={() => openEdit(rule)}
+                                >
+                                  <span className="yys-schedule-week-chip-time">{time}</span>
+                                  <span>{targetLabel(rule)}</span>
+                                  {ruleDeviceName(rule) && (
+                                    <span className="yys-schedule-week-chip-meta">{ruleDeviceName(rule)}</span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        })}
                       </div>
-                      {toggleError}
-                    </div>
-                  </div>
-                );
-              }
-
-              return (
-                <div key={rule.id} className="queue-row">
-                  <div className="queue-row-main">
-                    <div className="queue-row-title-line">
-                      <span className="queue-row-name">{rule.name}</span>
-                      <Badge label={KIND_LABELS[rule.kind]} variant="info" />
-                      {rule.cut_in && <Badge label="到点插队" variant="warning" />}
-                      {toggling ? toggleStatus : <Badge
-                        label={rule.enabled ? '已启用' : '已暂停'}
-                        variant={rule.enabled ? 'success' : 'neutral'}
-                      />}
-                    </div>
-                    <div className="console-muted">
-                      {timing} · {deviceName} ·{' '}
-                      {targetLabel}
-                      {nextRun ? ` · 下次：${nextRun}` : ''}
-                    </div>
-                    {toggleError}
-                  </div>
-                  <div className="queue-row-actions">
-                    {toggle}
-                    <Button
-                      label="编辑"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => openEditModal(rule)}
-                    />
-                    <Button
-                      label="删除"
-                      variant="ghost"
-                      size="sm"
-                      icon={<Trash2 size={14} />}
-                      onClick={() => void handleDeleteRule(rule.id)}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-        {isPhone && visibleRules.length >= PHONE_RULE_BATCH && (
-          <div className="schedule-phone-footer">
-            {hasMoreRules && <Button label="显示更多计划" variant="secondary"
-              onClick={() => setRulePage({ device: ruleDevice, query: ruleQuery, limit: ruleLimit + PHONE_RULE_BATCH })} />}
-            <Button label="返回筛选" variant="ghost" icon={<ArrowUp size={15} />} onClick={() => {
-              ruleFiltersRef.current?.focus({ preventScroll: true });
-              ruleFiltersRef.current?.scrollIntoView?.({ block: 'start' });
-            }} />
-          </div>
-        )}
-      </Card>
-
-      {isPhone && (
-        <Card padding={4}>
-          <details ref={fosterDetailsRef} className="schedule-phone-foster">
-            <summary>
-              <span className="schedule-phone-foster-title">
-                <span className="panel-title">寄养到期自动续签</span>
-                {schedules.foster.next_due_at && <span className="console-muted">{fosterDescription}</span>}
-              </span>
-              <Badge label={schedules.foster.auto_refoster ? '已开启' : '未开启'}
-                variant={schedules.foster.auto_refoster ? 'success' : 'neutral'} />
-              <ChevronDown size={16} aria-hidden="true" />
-            </summary>
-            <div className="schedule-phone-foster-body">
-              {!schedules.foster.next_due_at && <span className="console-muted">{fosterDescription}</span>}
-              {fosterSettings}
-              {fosterSave}
-            </div>
-          </details>
+                    )
+                  ) : (
+                    <Text type="supporting">本周暂无按日期安排的任务。</Text>
+                  )}
+                </LayoutContent>
+              ) : undefined
+            }
+          />
         </Card>
       )}
+
+      <Card padding={0}>
+        <Layout
+          height="auto"
+          defaultHasDividers
+          header={
+            <LayoutHeader padding={4}>
+              <HStack justify="between" align="center" gap={2} wrap="wrap">
+                <Heading level={2}>定时开跑</Heading>
+                {schedules.rules.length > 0 && createButton}
+              </HStack>
+            </LayoutHeader>
+          }
+          content={
+            <LayoutContent padding={4} isScrollable={false}>
+              {schedules.rules.length === 0 ? (
+                <EmptyState
+                  title="还没有定时任务"
+                  description={devices.length === 0 ? '连接模拟器后即可新建定时。' : undefined}
+                  icon={<CalendarClock size={24} aria-hidden="true" />}
+                  actions={createButton}
+                  isCompact
+                />
+              ) : (
+                <List edge="flush" hasDividers aria-label="定时开跑">
+                  {schedules.rules.map((rule) => {
+                    const devName = ruleDeviceName(rule);
+                    const description = [
+                      describeTiming(rule),
+                      rule.times && rule.times > 1 ? `${rule.times} 次` : '',
+                      devName,
+                      rule.enabled && rule.next_run_at ? `下次 ${rule.next_run_at.replace('T', ' ').slice(5, 16)}` : '',
+                    ].filter(Boolean).join(' · ');
+                    return (
+                      <ListItem
+                        key={rule.id}
+                        align="center"
+                        label={
+                          <HStack gap={1.5} align="center" wrap="wrap">
+                            <Text weight="semibold" color={rule.enabled ? 'primary' : 'secondary'}>
+                              {targetLabel(rule)}
+                            </Text>
+                            {!rule.enabled && <Token size="sm" color="gray" label="已暂停" />}
+                            {rule.cut_in && <Token size="sm" color="blue" label="插队" />}
+                          </HStack>
+                        }
+                        description={description}
+                        endContent={
+                          <HStack gap={1} align="center">
+                            <Switch
+                              label={`开关 ${ruleDisplayName(rule)}`}
+                              isLabelHidden
+                              value={rule.enabled}
+                              isDisabled={togglingId === rule.id}
+                              onChange={(val) => void handleToggleRule(rule, val)}
+                            />
+                            <IconButton
+                              label={`编辑 ${ruleDisplayName(rule)}`}
+                              tooltip="编辑定时"
+                              icon={<Pencil size={14} />}
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => openEdit(rule)}
+                            />
+                            <IconButton
+                              label={`删除 ${ruleDisplayName(rule)}`}
+                              tooltip="删除定时"
+                              icon={<Trash2 size={14} />}
+                              size="sm"
+                              variant="ghost"
+                              isDisabled={deletingId === rule.id}
+                              onClick={() => void handleDeleteRule(rule.id)}
+                            />
+                          </HStack>
+                        }
+                      />
+                    );
+                  })}
+                </List>
+              )}
+            </LayoutContent>
+          }
+        />
+      </Card>
 
       <Dialog
         isOpen={modalOpen}
-        onOpenChange={changeModalOpen}
+        onOpenChange={(open) => {
+          if (!open && !saving) setModalOpen(false);
+        }}
         variant={isPhone ? 'fullscreen' : 'standard'}
-        width={isPhone ? undefined : '540px'}
+        width={isPhone ? undefined : '480px'}
+        maxHeight={isPhone ? undefined : '86vh'}
         purpose="form"
-        className={isPhone ? 'schedule-dialog-phone' : undefined}
-        data-testid="schedule-dialog"
+        data-testid="schedule-modal"
       >
         <Layout
+          height="fill"
+          defaultHasDividers
           header={
             <DialogHeader
-              title={editingId ? '编辑计划' : '新建计划'}
-              onOpenChange={changeModalOpen}
-              hasDivider
+              title={editingId ? '编辑定时' : '新建定时'}
+              onOpenChange={(open) => {
+                if (!open && !saving) setModalOpen(false);
+              }}
             />
           }
           content={
-            <LayoutContent>
-              <div className="dialog-stack">
-                {isPhone ? targetFields : planName}
+            <LayoutContent padding={4} isScrollable label="定时规则表单">
+              <FormLayout key={modalSession} direction="vertical">
+                {(formError || optionsError) && <Banner status="error" role="alert" title={formError || optionsError} />}
+                {modalOpen && !selectedDeviceExists && (
+                  <Banner status="warning" title="原模拟器已不可用，请重新选择运行模拟器。" />
+                )}
 
                 <Selector
-                  label="执行设备"
-                  options={deviceOptions}
-                  value={deviceId}
-                  onChange={setDeviceId}
+                  label="要运行的任务"
+                  options={targetOptions}
+                  value={`${targetType}:${targetKey}`}
+                  hasSearch
+                  placeholder="请选择任务"
+                  searchPlaceholder="搜索任务"
+                  emptyText="暂无可选任务"
+                  emptySearchText="没有匹配的任务"
+                  width="100%"
+                  presentation={isPhone ? 'bottom-sheet' : undefined}
+                  isDisabled={saving}
+                  onChange={(val) => {
+                    if (val === `${targetType}:${targetKey}`) return;
+                    const idx = val.indexOf(':');
+                    setTargetType(val.slice(0, idx) as 'task' | 'preset');
+                    setTargetKey(val.slice(idx + 1));
+                    setTimes('');
+                    setCutIn(false);
+                    setCarriedParams(undefined);
+                    setFormError('');
+                  }}
                 />
 
-                <section className="schedule-form-section">
-                  <div className="console-col" style={{ gap: 8 }}>
-                    <span className="field-label">什么时候执行</span>
-                    <SegmentedControl
-                      label="触发周期"
-                      value={kind}
-                      size="sm"
-                      onChange={(val) => setKind(val as ScheduleKind)}
-                    >
-                      <SegmentedControlItem value="daily" label="每天几点" />
-                      <SegmentedControlItem value="interval" label="每隔多久" />
-                      <SegmentedControlItem value="once" label="只一次" />
-                    </SegmentedControl>
-                  </div>
+                {(devices.length > 1 || (!selectedDeviceExists && devices.length > 0)) && (
+                  <Selector
+                    label="运行模拟器"
+                    options={devices.map((d) => ({ value: d.id, label: d.name }))}
+                    value={selectedDeviceExists ? deviceId : undefined}
+                    placeholder="请选择模拟器"
+                    emptyText="暂无可用模拟器"
+                    emptySearchText="没有匹配的模拟器"
+                    width="100%"
+                    presentation={isPhone ? 'bottom-sheet' : undefined}
+                    isDisabled={saving}
+                    onChange={setDeviceId}
+                  />
+                )}
 
-                  {kind === 'daily' && (
-                    <>
-                      {isPhone ? (
-                        <label className="schedule-phone-time">
-                          <span className="field-label">执行时间</span>
-                          <input type="time" aria-label="执行时间" aria-describedby={timeZoneNote}
-                            value={dailyTime} onChange={(event) => setTimeHhmm(event.target.value)} />
-                          <small id={timeZoneNote} className="console-muted">按控制台本地时间</small>
-                        </label>
-                      ) : (
-                        <TextInput
-                          label="每天执行时间（24 小时制 HH:MM）"
-                          placeholder={DEFAULT_DAILY_TIME}
-                          value={timeHhmm}
-                          onChange={setTimeHhmm}
+                {targetType === 'task' && selectedTask?.takes_times && (
+                  <TextInput
+                    label={`${selectedTask.times_label || '运行次数'}（留空按默认）`}
+                    inputMode="numeric"
+                    placeholder="默认"
+                    width="100%"
+                    value={times}
+                    isDisabled={saving}
+                    onChange={setTimes}
+                  />
+                )}
+
+                {shopTask && (
+                  shopDefaultsState.status === 'loading' && !shopDefaults
+                    ? <Text type="supporting" role="status">正在读取设备商品清单…</Text>
+                    : <>
+                      {shopDefaultsUnavailable && (
+                        <Banner status="warning" title="设备商品清单暂不可用" description="可勾选商品为这条定时任务指定购买清单。" />
+                      )}
+                      <TaskChallengeFields
+                        task={shopTask}
+                        options={shopDefaultsUnavailable ? { selected_products: [] } : taskOptions}
+                        defaults={shopDefaults}
+                        onChange={(options) => setCarriedParams({ key: shopTask.key, times: null, options })}
+                        isPhone={isPhone}
+                        inFormLayout
+                        disabled={saving}
+                      />
+                    </>
+                )}
+
+                {!shopTask && carriedSummary.length > 0 && (
+                  <Card variant="muted" padding={3}>
+                    <HStack justify="between" align="center" gap={2} wrap="wrap">
+                      <VStack gap={0.5}>
+                        <Text type="label" weight="semibold">带入的任务参数</Text>
+                        <Text type="supporting">{carriedSummary.join(' · ')}</Text>
+                      </VStack>
+                      {carriedOptionCount > 0 && carried && (
+                        <Button
+                          label="清除带入选项"
+                          variant="ghost"
+                          size="sm"
+                          isDisabled={saving}
+                          onClick={() => setCarriedParams({ ...carried, options: {} })}
                         />
                       )}
-                      {isPhone && (
-                        <div className="schedule-day-choices" role="group" aria-label="执行日期快捷选择">
-                          {WEEKDAY_SHORTCUTS.map(({ label, days }) => {
-                            const selected = weekdays.length === days.length && days.every((day) => weekdays.includes(day));
-                            return <Button key={label} label={label} size="sm" variant={selected ? 'secondary' : 'ghost'}
-                              aria-pressed={selected} onClick={() => setWeekdays(days)} />;
+                    </HStack>
+                  </Card>
+                )}
+
+                <Field
+                  label="触发频率"
+                  isGroupLabel
+                  labelID={kindLabelId}
+                  inputID={kindControlId}
+                  width="100%"
+                >
+                  <SegmentedControl
+                    id={kindControlId}
+                    aria-labelledby={kindLabelId}
+                    label="触发频率"
+                    value={kind}
+                    size="sm"
+                    layout={isPhone ? 'fill' : 'hug'}
+                    isDisabled={saving}
+                    onChange={(value) => {
+                      setKind(value as ScheduleKind);
+                      setInvalidTime(false);
+                      setInvalidInterval(false);
+                      setInvalidDate(false);
+                      setInvalidOnceTime(false);
+                      setFormError('');
+                    }}
+                  >
+                    <SegmentedControlItem value="daily" label="每天定时" />
+                    <SegmentedControlItem value="interval" label="每隔多久" />
+                    <SegmentedControlItem value="once" label="单次执行" />
+                  </SegmentedControl>
+                </Field>
+
+                {kind === 'daily' && (
+                  <>
+                    <TimeInput
+                      label="时间"
+                      hourFormat="24h"
+                      placeholder="选择时间"
+                      presentation={isPhone ? 'bottom-sheet' : undefined}
+                      width={isPhone ? '100%' : 160}
+                      value={timeHhmm}
+                      isDisabled={saving}
+                      onChange={setTimeHhmm}
+                      onEntryErrorChange={(error) => setInvalidTime(Boolean(error))}
+                      status={invalidTime ? { type: 'error', message: '请输入有效的时间（例如 08:00）' } : undefined}
+                    />
+                    <Field
+                      label="重复日期"
+                      isGroupLabel
+                      labelID={weekdaysLabelId}
+                      inputID={weekdaysGroupId}
+                      width="100%"
+                    >
+                      <VStack id={weekdaysGroupId} role="group" aria-labelledby={weekdaysLabelId} gap={2}>
+                        <HStack gap={1.5} wrap="wrap">
+                          {WEEKDAY_SHORTCUTS.map((s) => {
+                            const active = weekdays.length === s.days.length && s.days.every((day) => weekdays.includes(day));
+                            return (
+                              <ToggleButton
+                                key={s.label}
+                                label={s.label}
+                                size="sm"
+                                isPressed={active}
+                                isDisabled={saving}
+                                onPressedChange={() => setWeekdays(s.days)}
+                              />
+                            );
                           })}
-                        </div>
-                      )}
-                      <div className="weekday-pill-group" role="group" aria-label="每周执行日期">
-                        {WEEKDAY_NAMES.map((day, index) => (
-                          <label
-                            key={day}
-                            className={`weekday-pill${weekdays.includes(index) ? ' is-checked' : ''}`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={weekdays.includes(index)}
-                              onChange={(event) =>
-                                setWeekdays((prev) =>
-                                  event.target.checked
-                                    ? [...prev, index].sort()
-                                    : prev.filter((value) => value !== index),
-                                )
-                              }
-                            />
-                            <span>周{day}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </>
-                  )}
+                        </HStack>
+                        <Grid columns={7} gap={1} className="yys-weekday-grid">
+                          {WEEKDAY_NAMES.map((label, day) => {
+                            const active = weekdays.includes(day);
+                            return (
+                              <ToggleButton
+                                key={day}
+                                label={`周${label}`}
+                                size="sm"
+                                isPressed={active}
+                                isDisabled={saving}
+                                onPressedChange={() => toggleWeekday(day)}
+                              >
+                                {label}
+                              </ToggleButton>
+                            );
+                          })}
+                        </Grid>
+                      </VStack>
+                    </Field>
+                  </>
+                )}
 
-                  {kind === 'interval' && (
-                    <NumberInput
-                      label="间隔时间（分钟）"
-                      min={1}
-                      max={10080}
-                      isIntegerOnly
-                      hasNumberSteppers={!isPhone}
-                      width={isPhone ? '100%' : undefined}
-                      controlClassName={isPhone ? 'schedule-phone-input' : undefined}
-                      value={intervalMinutes}
-                      onChange={(v) => setIntervalMinutes(Math.max(1, v))}
-                    />
-                  )}
-
-                  {kind === 'once' && (isPhone ? (
-                    <label className="schedule-phone-time">
-                      <span className="field-label">指定时间</span>
-                      <input type="datetime-local" aria-label="指定时间" aria-describedby={timeZoneNote}
-                        value={runAt.trim().replace(' ', 'T').slice(0, 16)}
-                        onChange={(event) => setRunAt(event.target.value ? event.target.value + onceOffset : '')} />
-                      <small id={timeZoneNote} className="console-muted">{onceOffset ? `UTC${onceOffset.toUpperCase() === 'Z' ? '' : onceOffset}` : '按控制台本地时间'}</small>
-                    </label>
-                  ) : (
-                    <TextInput
-                      label="指定时间（YYYY-MM-DDTHH:MM）"
-                      placeholder="2026-11-15T09:30"
-                      value={runAt}
-                      onChange={setRunAt}
-                    />
-                  ))}
-                </section>
-
-                {isPhone ? planName : targetFields}
-
-                <section className="schedule-form-section">
-                  {isPhone && <span className="field-label">到点后</span>}
-                  <Switch
-                    label="到点自动开始执行（否则仅加入排队）"
-                    value={autoStart}
-                    onChange={setAutoStart}
+                {kind === 'interval' && (
+                  <NumberInput
+                    label="每隔多少分钟运行一次"
+                    min={1}
+                    isIntegerOnly
+                    width={isPhone ? '100%' : 160}
+                    value={intervalMinutes}
+                    isDisabled={saving}
+                    onChange={(val) => setIntervalMinutes(Math.max(1, val))}
+                    onEntryErrorChange={(error) => setInvalidInterval(Boolean(error))}
+                    status={invalidInterval ? { type: 'error', message: '间隔分钟数须为正整数' } : undefined}
                   />
-                  <Switch
-                    label="到点插队（不等正在跑的任务结束）"
+                )}
+
+                {kind === 'once' && (
+                  <>
+                    <DateInput
+                      label="执行日期"
+                      placeholder="选择日期"
+                      presentation={isPhone ? 'bottom-sheet' : undefined}
+                      width="100%"
+                      value={onceDate}
+                      isDisabled={saving}
+                      onChange={(value) => setRunAt((prev) => joinOnceDatetime(value, splitOnceDatetime(prev).time))}
+                      onEntryErrorChange={(error) => setInvalidDate(Boolean(error))}
+                      status={invalidDate ? { type: 'error', message: '请选择有效的执行日期' } : undefined}
+                    />
+                    <TimeInput
+                      label="执行时间"
+                      hourFormat="24h"
+                      placeholder="选择时间"
+                      presentation={isPhone ? 'bottom-sheet' : undefined}
+                      width={isPhone ? '100%' : 160}
+                      value={onceTime}
+                      isDisabled={saving}
+                      onChange={(value) => setRunAt((prev) => joinOnceDatetime(splitOnceDatetime(prev).date, value))}
+                      onEntryErrorChange={(error) => setInvalidOnceTime(Boolean(error))}
+                      status={invalidOnceTime ? { type: 'error', message: '请输入有效的时间（例如 08:00）' } : undefined}
+                    />
+                  </>
+                )}
+
+                {canCutIn && (
+                  <CheckboxInput
+                    label={targetType === 'preset'
+                      ? '到点时排到队首（当前任务结束后优先运行）'
+                      : '到点时允许插队（轮次间隙执行，结束后恢复）'}
                     value={cutIn}
+                    isDisabled={saving}
                     onChange={setCutIn}
                   />
-                  {cutIn && (
-                    <p className="console-muted" data-testid="schedule-cut-in-hint">
-                      {targetType === 'preset'
-                        ? '方案包含多个任务：到点后整体排到等待队列最前面，在当前任务结束后立刻执行。'
-                        : !CUT_IN_TASK_KEYS.has(targetKey)
-                        ? '这个任务需要手动进入界面或由多个任务组成，无法中途插入：到点后排到等待队列最前面，在当前任务结束后立刻执行。'
-                        : '到点后，正在跑的探索、个人突破、寮突、业原火、御灵、觉醒会在这一轮结束时让出画面，本计划执行完再回去继续，次数不重算。其他任务不会被打断，本计划在它结束后立刻执行。'}
-                    </p>
-                  )}
-                </section>
-              </div>
+                )}
+              </FormLayout>
             </LayoutContent>
           }
           footer={
-            <LayoutFooter hasDivider>
-              <div className="schedule-dialog-footer">
-                {saveError && <Banner status="error" title="计划未保存" description={saveError} />}
-                <div className="dialog-footer-actions">
-                  <Button label="取消" variant="ghost" isDisabled={saving} onClick={() => changeModalOpen(false)} />
-                  <Button
-                    label={saving ? '保存中…' : '保存计划'}
-                    variant="primary"
-                    isDisabled={saving || !canSave}
-                    onClick={() => void handleSaveRule()}
-                  />
-                </div>
-              </div>
+            <LayoutFooter padding={4}>
+              <HStack justify="end" gap={2} width="100%">
+                <Button label="取消" variant="ghost" isDisabled={saving} onClick={() => setModalOpen(false)} />
+                <Button
+                  label="保存"
+                  variant="primary"
+                  isDisabled={!selectedDeviceExists || Boolean(optionsError)}
+                  isLoading={saving}
+                  onClick={() => void handleSaveRule()}
+                />
+              </HStack>
             </LayoutFooter>
           }
         />
       </Dialog>
-    </div>
+      </VStack>
+    </AstryxZhCnProvider>
   );
 }
 

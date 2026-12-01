@@ -23,13 +23,14 @@ def screen_locator(screen, key):
     return SCREENS[screen].LOCATORS[key]
 
 
-def click(tick, group, key):
+def click(tick, group, key, *, post_delay=None):
     """One observation and at most one input; clickRegion takes precedence."""
     hit = tick.match(locator(group, key))
     if not hit:
         return False
     area = namespace(group).CLICK_AREAS.get(key)
-    ok = tick.click_area(area) if area else hit.click()
+    timing = {} if post_delay is None else {'post_delay': post_delay}
+    ok = tick.click_area(area, **timing) if area else hit.click(**timing)
     if not ok:
         raise RuntimeError(f'点击失败: {group}/{key}')
     return True
@@ -39,5 +40,5 @@ def any_hit(tick, group, keys):
     return any(tick.match(locator(group, key)) for key in keys)
 
 
-def click_any(tick, group, keys):
-    return any(click(tick, group, key) for key in keys)
+def click_any(tick, group, keys, *, post_delay=None):
+    return any(click(tick, group, key, post_delay=post_delay) for key in keys)

@@ -47,6 +47,9 @@
           57
         ]
       },
+      "sougenbi_challenge/贪之阵已选": {"hit": true},
+      "sougenbi_challenge/嗔之阵已选": {"hit": false},
+      "sougenbi_challenge/痴之阵已选": {"hit": false},
       "业原火/业原火解锁": {
         "hit": true,
         "box": [

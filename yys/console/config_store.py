@@ -6,11 +6,19 @@ import os
 import sys
 import uuid
 from dataclasses import asdict, fields, is_dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from ..diagnostics import validate_live_settings
 from ..settings import Settings
-from ..tasks import BattleSpec, task_run_settings, validate_task_run
+from ..tasks import (
+    BattleSpec, NON_BATTLE_ONCE_KEYS, TASK_CHALLENGE_OPTIONS, TEAM_PRESET_KEYS,
+    task_run_settings, validate_task_run, validate_task_times,
+)
+from .models import TaskRunParameters
+
+
+TaskFormDefaults = dict[str, dict[str, str | int | bool | tuple[str, ...]]]
 
 
 # ── 任务配置 ────────────────────────────────────────────────────
@@ -26,13 +34,19 @@ def prepare_task_settings(
     options: dict[str, Any] | None = None,
 ) -> tuple[Settings, dict[str, dict[str, Any]] | None]:
     """Validate and adjust settings for a task run, applying --live-check rules when safe_mode."""
-    validate_task_run(settings, spec.key, times)
+    if safe_mode and spec.key == 'digui' and times is None:
+        times = settings.digui.times
+    validate_task_times(spec.key, times)
+    effective, overrides = task_run_settings(settings, spec.key, times, options=options)
+    validate_task_run(effective, spec.key, times)
     if safe_mode:
-        validate_live_settings(settings, spec, times)
+        # The queue permits device defaults. CLI --live-check still requires an explicit --times.
+        validation_times = times if times is not None else getattr(getattr(effective, spec.key), 'times', 1)
+        validate_live_settings(effective, spec, validation_times)
         if device_serial and device_serial != settings.device.serial:
             raise ValueError('safe_mode (live-check) forbids overriding the safe profile device address')
 
-    return task_run_settings(settings, spec.key, times, options=options)
+    return effective, overrides
 
 
 # ── 配置读写 ────────────────────────────────────────────────────
@@ -134,6 +148,43 @@ def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
 
 def validate_toml_text(raw_toml: str, target_path: Path) -> Settings:
     return parse_toml(raw_toml, source=target_path)
+
+
+def task_form_values(task, config):
+    fields = TASK_CHALLENGE_OPTIONS.get(task, {})
+    condition_keys = set()
+    for field in fields.values():
+        if condition := field.get('visible_when'):
+            condition_keys.update(clause['field'] for clause in condition.get('all_of', (condition,)))
+    options = {key: getattr(config, key) for key in sorted(fields.keys() | condition_keys)}
+    if task == 'team':
+        options.update(role=config.role, create_room=config.create_room)
+    if task in TEAM_PRESET_KEYS:
+        options['team_preset'] = config.preset if config.preset_enabled else False
+    return options
+
+
+@lru_cache(maxsize=16)
+def task_form_defaults(raw_toml: str, target_path: Path) -> TaskFormDefaults:
+    """Project task options and their display conditions from a validated configuration."""
+    settings = validate_toml_text(raw_toml, target_path)
+    defaults = {task: task_form_values(task, getattr(settings, task))
+                for task in sorted(TASK_CHALLENGE_OPTIONS.keys() | TEAM_PRESET_KEYS)}
+    shop = settings.weekly_shop
+    # Editing an older queue entry can override this device's scope or products separately.
+    defaults['weekly_shop'].update(shelf=shop.shelf, pages=shop.pages, products=shop.products)
+    return defaults
+
+
+def record_task_parameters(task, config, times=None) -> TaskRunParameters | None:
+    """Capture the task form fields from the approved settings for this attempt."""
+    options = task_form_values(task, config)
+    if task == 'barrier_card':
+        options['card_types'] = list(config.card_types)
+    count = None if task in NON_BATTLE_ONCE_KEYS else times if times is not None else getattr(config, 'times', None)
+    if not options and count is None:
+        return None
+    return {'times': count, 'options': _convert_tuples(options)}
 
 
 def read_config_view(config_path: Path, *, fallback_dir: Path | None = None) -> dict[str, Any]:

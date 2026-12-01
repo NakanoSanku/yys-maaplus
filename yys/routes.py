@@ -1,20 +1,39 @@
 """导航路线：每日（庭院、商店、寄养、结界）、副本（秘闻、英杰、契灵）和组队房间的场景与连线。"""
 
 from .decisions import qiling_map, steady_box
-from .handlers.shop import gift_shelf
+from .dungeon_choices import TEAM_SOUL_DUNGEONS
+from .handlers.shop import gift_offer, gift_shelf
 from .navigation import Scene, SIX_PATHS_LOBBIES, six_paths_hub, six_paths_lobby
 from .steps import boxes, now, region_box
 from .ui import any_hit, click, click_any, GROUPS, locator
+from .ui.screens.activities.activity_overview import ActivityOverviewUI
+from .ui.screens.activities.monthly_genji import MonthlyGenjiUI
+from .ui.screens.activities.ultra_campaign import UltraCampaignUI
+from .ui.screens.battle.preset import RosterPresetUI
+from .ui.screens.bounty.bounty_locations import is_location as bounty_location
+from .ui.screens.courtyard.martial_hall import MartialHallUI
 from .ui.screens.courtyard.town import TownUI
 from .ui.screens.courtyard.town_guide import TownGuideUI
 from .ui.screens.courtyard.town_mode import TownModeUI
 from .ui.screens.daily.gallery import GalleryUI
+from .ui.screens.duel.duel_match import is_lobby as duel_lobby
+from .ui.screens.duel.duel_ranking_prompt import DuelRankingPromptUI
+from .ui.screens.duel.duel_win_reward import win_reward_open as duel_reward_open
+from .ui.screens.foster.foster_placement import FOSTER_ENTRY_AREA
+from .ui.screens.guild.yinjie_challenge import challenge_open as yinjie_challenge_open
+from .ui.screens.guild.yinjie_map import YinjieMapUI
 from .ui.screens.hero.hero_experience_challenge import HeroExperienceChallengeUI
+from .ui.screens.hero.hero_experience_cost import HeroExperienceCostUI
 from .ui.screens.hero.hero_skill_challenge import HeroSkillChallengeUI
+from .ui.screens.hyakki.hyakki_bet import HyakkiBetUI, exit_prompt as hyakki_exit_prompt
 from .ui.screens.hyakki.hyakki_entry import is_entry as hyakki_entry
+from .ui.screens.hyakki.hyakki_entry import title_marker as hyakki_title
 from .ui.screens.liudao.six_paths_picker import SixPathsPickerUI
-from .ui.screens.qiling.qiling_map import QilingMapUI, map_overlay_open
+from .ui.screens.qiling.qiling_map import QilingMapUI, dismiss_search_card_prompt, map_overlay_open, target_count
 from .ui.screens.qiling.qiling_search_settings import QilingSearchSettingsUI, search_settings_open
+from .ui.screens.qiling.qiling_team_room import team_room as qiling_team_room
+from .ui.screens.secret.secret_selection import SecretSelectionUI
+from .ui.screens.team.team_create_dialog import TeamCreateLiveUI
 
 
 # ── 组队房间路线 ────────────────────────────────────────────────
@@ -74,10 +93,19 @@ def select_dungeon(tick, config):
 
 def create_room(tick, config):
     authorized(config)
-    if click(tick, 'team_create_dialog', '权限未勾选'):
+    if now(tick) < tick.state.get('team_create_next', 0):
         return
-    # Source clickRegion on the checked permission marker is the Create button.
-    click(tick, 'team_create_dialog', '权限已勾选')
+    difficulty = locator('team_create_dialog', TEAM_SOUL_DUNGEONS[config.dungeon])
+    if not tick.match(TeamCreateLiveUI.御魂副本) or not tick.match(difficulty):
+        if click(tick, 'team_create_dialog', '取消建房'):
+            tick.state['team_create_next'] = now(tick) + 1200
+        return
+    if click(tick, 'team_create_dialog', '权限未勾选'):
+        tick.state['team_create_next'] = now(tick) + 1200
+        return
+    if tick.match(locator('team_create_dialog', '权限已勾选')) and click(tick, 'team_create_dialog', '提交建房'):
+        tick.state['team_create_next'] = now(tick) + 1200
+        tick.state['team_create_submitted'] = True
 
 
 # ── 副本路线 ────────────────────────────────────────────────────
@@ -124,11 +152,13 @@ def register_dungeon_scenes(nav):
         nav.scene(scene, lambda tick, marker=marker: six_paths_lobby(tick, marker))
     nav.scene(Scene.CONTRACT_SEARCH_SETTINGS, search_settings_open)
     nav.scene(Scene.CONTRACT_MAP_OVERLAY, map_overlay_open)
+    nav.scene(Scene.TEAM_EXIT, locator('副本组队', '确认退出'))
+    # The permission artwork can match the exploration map while a dungeon is opening.
+    nav.scene(Scene.TEAM_CREATE, lambda tick: any_hit(tick, 'team_create_dialog', ('权限未勾选', '权限已勾选'))
+              and bool(tick.match(TeamCreateLiveUI.建房标题)))
+    nav.scene(Scene.CONTRACT_SUMMON, lambda tick: any_hit(tick, '契灵', ('全部召唤', '鸣契召唤')))
+    nav.scene(Scene.CONTRACT_TEAM, qiling_team_room)
     definitions = (
-        (Scene.TEAM_EXIT, '副本组队', ('确认退出',)),
-        (Scene.TEAM_CREATE, '副本组队', ('权限未勾选', '权限已勾选')),
-        (Scene.CONTRACT_SUMMON, '契灵', ('全部召唤', '鸣契召唤')),
-        (Scene.CONTRACT_TEAM, '契灵', ('组队挑战', '点击加号')),
         (Scene.CONTRACT, '契灵', ('契灵上锁', '契灵解锁', '求援')),
         (Scene.DIGUI_CHALLENGE, '地域鬼王', ('地鬼上锁', '地鬼解锁', '地鬼挑战按钮')),
         (Scene.DIGUI, '地域鬼王', ('筛选',)),
@@ -143,6 +173,8 @@ def register_dungeon_scenes(nav):
     # The legacy 契灵/契灵之境 template is only the glyph 境: it matched 兵藏秘境 live and no
     # longer matches the current title bar, so it is not a scene marker.
     nav.scene(Scene.CONTRACT_SELECT, lambda tick: bool(tick.match(QilingMapUI.qiling_title)))
+    nav.scene(Scene.CONTRACT_REGIONS, QilingMapUI.地域页标题)
+    nav.scene(Scene.HERO_EXPERIENCE_COST, HeroExperienceCostUI.消耗五勾玉)
     nav.scene(Scene.HERO_EXPERIENCE, lambda tick: bool(tick.match(HeroExperienceChallengeUI.hero_experience_label))
               and any_hit(tick, 'hero_experience_challenge', ('经验本已上锁', '经验本未上锁')))
     nav.scene(Scene.HERO_SKILL, lambda tick: bool(tick.match(HeroSkillChallengeUI.hero_skill_label))
@@ -157,10 +189,10 @@ def register_dungeon_links(nav, settings):
 
     link(Scene.EXPLORE, Scene.DIGUI, '地域鬼王', '地鬼入口')
     nav.link(Scene.EXPLORE, Scene.SIX_PATHS, StableLink('explore', ('六道快捷入口', '六道之门入口')))
-    link(Scene.SIX_PATHS, Scene.EXPLORE, '六道椒图', '左上角返回')
+    nav.link(Scene.SIX_PATHS, Scene.EXPLORE, six_paths_back_link(Scene.SIX_PATHS))
     for scene, banner in ((Scene.LIUDAO, '月之海'), (Scene.LIUDAO_JUE, '孔雀国')):
         nav.link(Scene.SIX_PATHS, scene, six_paths_lobby_link(banner))
-        link(scene, Scene.SIX_PATHS, '六道椒图', '左上角返回')
+        nav.link(scene, Scene.SIX_PATHS, six_paths_back_link(scene))
     link(Scene.DIGUI_CHALLENGE, Scene.DIGUI, '地域鬼王', '地鬼红叉')
     link(Scene.DIGUI, Scene.EXPLORE, '地域鬼王', '返回庭院')
     nav.link(Scene.DIGUI, Scene.DIGUI_CHALLENGE, digui_target)
@@ -174,9 +206,11 @@ def register_dungeon_links(nav, settings):
     for scene, group in ((Scene.HERO_EXPERIENCE, '英杰经验本'), (Scene.HERO_SKILL, '英杰技能本')):
         link(Scene.HERO_TRIAL, scene, group, '鬼兵演武副本', '传承试炼副本')
         link(scene, Scene.HERO_TRIAL, group, '退出')
+    link(Scene.HERO_EXPERIENCE_COST, Scene.HERO_EXPERIENCE, 'hero_experience_cost', '取消')
     nav.link(Scene.HERO_TRIAL, Scene.EXPLORE, lambda tick: StableLink(
         '英杰技能本' if tick.context.task_name == '英杰技能本' else '英杰经验本', ('退出',))(tick))
     link(Scene.EXPLORE, Scene.CONTRACT_SELECT, '契灵', '契灵之境入口')
+    link(Scene.CONTRACT_REGIONS, Scene.CONTRACT_SELECT, '契灵', '契灵返回')
     nav.link(Scene.CONTRACT_SEARCH_SETTINGS, Scene.CONTRACT_SELECT, close_qiling_search_settings)
     nav.link(Scene.CONTRACT_MAP_OVERLAY, Scene.CONTRACT_SELECT, close_qiling_map_overlay)
     nav.link(Scene.CONTRACT_SELECT, Scene.CONTRACT, lambda tick: contract_entry(tick, settings.qiling.target))
@@ -189,7 +223,27 @@ def register_dungeon_links(nav, settings):
     link(Scene.TEAM_SELECT, Scene.COURTYARD, '副本组队', '返回')
     nav.link(Scene.COURTYARD, Scene.TEAM_SELECT, lambda tick: team_entry(tick, settings.team))
     nav.link(Scene.TEAM_SELECT, Scene.TEAM_CREATE, lambda tick: select_dungeon(tick, settings.team))
+    link(Scene.TEAM_CREATE, Scene.TEAM_SELECT, 'team_create_dialog', '取消建房')
     nav.link(Scene.TEAM_CREATE, Scene.TEAM_ROOM, lambda tick: create_room(tick, settings.team))
+
+
+def six_paths_back_link(source):
+    def back(tick):
+        # The navigator already recognized the source page on this screenshot.
+        last_page, retry_at, attempts = tick.state.get('six_paths_back', (None, 0, 0))
+        current = now(tick)
+        if last_page is not source or current - retry_at > STALE_OBSERVATION_MS:
+            retry_at = attempts = 0
+        if current < retry_at or tick.match(locator('liudao_map', '场景加载')):
+            return False
+        if attempts >= 6 and tick.match(locator('六道椒图', '左上角返回')):
+            raise RuntimeError('Navigation unchanged: 六道椒图/左上角返回')
+        if not click(tick, '六道椒图', '左上角返回', post_delay=100):
+            return False
+        tick.state['six_paths_back'] = (source, now(tick) + RECLICK_DELAY_MS, attempts + 1)
+        return True
+
+    return back
 
 
 def six_paths_lobby_link(banner):
@@ -217,7 +271,7 @@ def close_qiling_map_overlay(tick):
     if close := tick.match(QilingMapUI.说明关闭):
         return close.click()
     if tick.match(QilingMapUI.强力探查符标题):
-        return tick.click_area((940, 345, 80, 80))
+        return dismiss_search_card_prompt(tick)
     if tick.match(locator('reward_dialog', '每周商店_获得奖励')):
         return tick.click_area((609, 480, 64, 40))
 
@@ -226,6 +280,9 @@ def secret_entry(tick):
     state = tick.state.setdefault('secret_entry', {'selected': False})
     if now(tick) < state.get('next', 0):
         return
+    if not state['selected']:
+        corners = boxes(tick.match(SecretSelectionUI.选中副本右上角))
+        state['selected'] = any(426 <= x <= 447 and 138 <= y <= 154 for x, y, _, _ in corners)
     key = '进入秘闻' if state['selected'] else '选择秘闻'
     if click(tick, '秘闻副本', key):
         state['selected'] = not state['selected']
@@ -252,7 +309,7 @@ def contract_entry(tick, target):
 
     Searching (探查) spends 体力 and belongs to the qiling flow, never to navigation.
     """
-    from .handlers.qiling import TARGET_REGIONS, target_count
+    from .handlers.qiling import TARGET_REGIONS
     in_heian, index = qiling_map(target)
     state = tick.state.setdefault('contract_entry', {})
     if not in_heian or now(tick) < state.get('next', 0):
@@ -276,17 +333,33 @@ def close_agency_reward(tick):
     return False
 
 
-def register_scenes(nav):
-    nav.scene(Scene.HYAKKI, hyakki_entry)
+def register_scenes(nav, settings):
+    nav.scene(Scene.ROSTER_PRESETS, lambda tick: bool(
+        tick.match(RosterPresetUI.式神录标题) and tick.match(RosterPresetUI.式神录队伍预设)))
+    nav.scene(Scene.ROSTER, RosterPresetUI.式神录标题)
+    nav.scene(Scene.ACTIVITY_OVERVIEW, ActivityOverviewUI.标题)
+    nav.scene(Scene.ULTRA_CAMPAIGN, UltraCampaignUI.标题)
+    nav.scene(Scene.MONTHLY_GENJI, MonthlyGenjiUI.标题)
+    nav.scene(Scene.YINJIE_CHALLENGE, yinjie_challenge_open)
+    nav.scene(Scene.YINJIE_MAP, YinjieMapUI.标题)
+    bet_title = hyakki_title(settings.hyakki.page_title or '百鬼夜行', task_key='hyakki')
+    nav.scene(Scene.HYAKKI, lambda tick: hyakki_entry(tick) or (
+        tick.context.task_name == '百鬼夜行' and (
+            hyakki_exit_prompt(tick) or bool(tick.match(HyakkiBetUI.百鬼开始) and tick.match(bet_title)))))
     nav.scene(Scene.TOWN_MODE, TownModeUI.町中模式标题)
     nav.scene(Scene.TOWN_GUIDE, lambda tick: bool(
         tick.match(TownGuideUI.町中设置路径) and tick.match(TownGuideUI.町中提示继续)))
+    nav.scene(Scene.MARTIAL_HALL, lambda tick: bool(
+        tick.match(MartialHallUI.武馆返回) and tick.match(MartialHallUI.斗技招牌)))
+    nav.scene(Scene.DUEL, duel_lobby)
     nav.scene(Scene.TOWN, lambda tick: bool(
         tick.match(TownUI.町中返回) and tick.match(TownUI.百鬼夜行招牌)))
     # The shrine control stays visible behind both the shelf and the product dialog.
     nav.scene(Scene.MERIT_SHOP_DIALOG, lambda tick: bool(tick.match(locator('merit_shop', '弹窗后货架标题')))
               and bool(tick.match(locator('shop_purchase_dialog', '功勋购买'))))
     nav.scene(Scene.MERIT_SHOP, locator('merit_shop', '货架标题'))
+    nav.scene(Scene.BARRIER_INVITES, lambda tick: bool(
+        tick.match(locator('barrier_invites', '标题')) and tick.match(locator('barrier_invites', '关闭'))))
     nav.scene(Scene.BARRIER_CARDS, lambda tick: bool(
         tick.match(locator('barrier_cards', '标题'))
         and tick.match(locator('barrier_cards', '关闭'))
@@ -294,16 +367,18 @@ def register_scenes(nav):
         and not tick.match(locator('barrier_invite_edit', '人数标题'))))
     nav.scene(Scene.FOSTER_LIST, lambda tick: bool(
         tick.match(locator('foster_friends', '列表标题')) or tick.match(locator('guild', '进入结界2'))))
+    nav.scene(Scene.BOUNTY_LOCATION, bounty_location)
     definitions = (
         (Scene.FOSTER_TIME, '寄养', ('剩余时间',)),
+        # The own panel's record sign identifies the page even when the friend's
+        # occupied slot also matches the placement success badge.
+        (Scene.FOSTER, '寄养', ('寄养界面',)),
         # After a successful placement the slot shows the placed card and 结界好友位 misses
         # (live 2026-11-14); 寄养成功_友 marks the same page.
         (Scene.FOSTER_FRIEND, '寄养', ('结界好友位', '寄养成功_友')),
-        (Scene.FOSTER, '寄养', ('寄养界面',)),
         (Scene.BARRIER, '寄养', ('结界换肤',)),
         (Scene.MAIL, '领取邮箱', ('一键领取', '一键已读', '删除已读', '无邮件')),
         (Scene.COURTYARD_AGENCY, '庭院事务', ('日常未点击', '日常已点击', '领取成功界面')),
-        (Scene.BOUNTY_LOCATION, '悬赏封印', ('发现地点',)),
         (Scene.BOUNTY_FRAGMENT, '悬赏封印', ('式神碎片挑战',)),
         # Auto.js 秘闻副本.js:46-48 accepts the formation lock icon (locked or unlocked) or the
         # challenge button; live 2026-11-13 the button template missed while 秘闻解锁 hit.
@@ -321,6 +396,8 @@ def register_scenes(nav):
     )
     for scene, group, keys in definitions:
         nav.scene(scene, lambda tick, group=group, keys=keys: any_hit(tick, group, keys))
+    # Dismissing the reward can leave the offer dialog over the daily shelf.
+    nav.scene(Scene.SHOP_GIFT_DIALOG, gift_offer)
     nav.scene(Scene.SHOP_GIFT, gift_shelf)
     nav.scene(Scene.SHOP, lambda tick: bool(tick.match(locator('shop_gifts', '礼包屋'))))
     # Live 2026-11-14: after cancelling a foster the game shows the friend's barrier main
@@ -402,7 +479,7 @@ def foster_list_entry(tick):
     if now(tick) < state['next']:
         return False
     state['next'] = now(tick) + FOSTER_LIST_RECLICK_MS
-    return bool(tick.click_area((1151, 58, 64, 57)))
+    return bool(tick.click_area(FOSTER_ENTRY_AREA))
 
 
 FRIEND_ENTER_RECLICK_MS = 3000
@@ -443,10 +520,41 @@ def register_links(nav):
     def link(source, target, group, key):
         nav.link(source, target, lambda tick: click(tick, group, key))
 
+    return_from_roster = StableLink('preset', ('式神录返回',))
+    nav.link(Scene.COURTYARD, Scene.ROSTER, StableLink('courtyard', ('式神录入口', '式神录文字')))
+    nav.link(Scene.ROSTER, Scene.ROSTER_PRESETS, StableLink('preset', ('式神录预设',)))
+    nav.link(Scene.ROSTER, Scene.COURTYARD, return_from_roster)
+    nav.link(Scene.ROSTER_PRESETS, Scene.COURTYARD, return_from_roster)
+    open_version_activity = StableLink('activity_overview', ('前往活动',))
+    choose_genji = StableLink('activity_overview', ('源氏秘造活动标签', '源氏秘造活动'))
+    nav.link(Scene.COURTYARD, Scene.ACTIVITY_OVERVIEW, StableLink('courtyard', ('版本活动入口',)))
+    nav.link(Scene.ACTIVITY_OVERVIEW, Scene.ULTRA_CAMPAIGN,
+             lambda tick: tick.match(ActivityOverviewUI.祸至无日横幅) and open_version_activity(tick))
+    nav.link(Scene.ACTIVITY_OVERVIEW, Scene.MONTHLY_GENJI,
+             lambda tick: open_version_activity(tick) if tick.match(ActivityOverviewUI.源氏秘造横幅)
+             else choose_genji(tick))
+    nav.link(Scene.ULTRA_CAMPAIGN, Scene.ACTIVITY_OVERVIEW, StableLink('ultra_campaign', ('返回',)))
+    nav.link(Scene.MONTHLY_GENJI, Scene.ACTIVITY_OVERVIEW, StableLink('monthly_genji', ('返回',)))
+    nav.link(Scene.ACTIVITY_OVERVIEW, Scene.COURTYARD, StableLink('activity_overview', ('返回',)))
     nav.link(Scene.COURTYARD, Scene.TOWN, StableLink('courtyard', ('町中招牌',)))
     nav.link(Scene.TOWN_MODE, Scene.TOWN_GUIDE, StableLink('town_mode', ('町中模式关闭',)))
     nav.link(Scene.TOWN_GUIDE, Scene.TOWN, StableLink('town_guide', ('町中提示继续',)))
     nav.link(Scene.TOWN, Scene.COURTYARD, StableLink('town', ('町中返回',)))
+    nav.link(Scene.TOWN, Scene.MARTIAL_HALL, StableLink('town', ('町中武馆招牌',)))
+    nav.link(Scene.MARTIAL_HALL, Scene.TOWN, StableLink('martial_hall', ('武馆返回',)))
+    nav.link(Scene.MARTIAL_HALL, Scene.DUEL, StableLink('martial_hall', ('斗技招牌',)))
+    duel_return = StableLink('duel_match', ('斗技返回',))
+    duel_dismiss = StableLink('duel_ranking_prompt', ('取消',))
+    duel_reward = StableLink('duel_win_reward', ('点击屏幕继续',))
+
+    def leave_duel(tick):
+        if tick.match(DuelRankingPromptUI.排名展示提示):
+            return duel_dismiss(tick)
+        if duel_reward_open(tick):
+            return duel_reward(tick)
+        return duel_return(tick)
+
+    nav.link(Scene.DUEL, Scene.MARTIAL_HALL, leave_duel)
     nav.link(Scene.TOWN, Scene.HYAKKI, StableLink('town', ('百鬼夜行招牌',)))
     nav.link(Scene.HYAKKI, Scene.TOWN, StableLink('hyakki_entry', ('百鬼入口关闭',)))
     link(Scene.COURTYARD, Scene.MAIL, '领取邮箱', '邮箱入口图片')
@@ -456,6 +564,7 @@ def register_links(nav):
              lambda tick: close_agency_reward(tick) or click(tick, '庭院事务', '返回'))
     nav.link(Scene.COURTYARD, Scene.SHOP, lambda tick: scroll_entry(tick, '每周商店', '加号按钮_商店'))
     nav.link(Scene.SHOP, Scene.SHOP_GIFT, shop_gift_entry)
+    link(Scene.SHOP_GIFT_DIALOG, Scene.SHOP, 'shop_gifts', '每日礼包')
     nav.link(Scene.SHOP_GIFT, Scene.COURTYARD, shop_return_home)
     link(Scene.SHOP, Scene.WEEKLY_SHOP, '每周商店', '杂货铺')
     link(Scene.SHOP_GIFT, Scene.WEEKLY_SHOP, '每周商店', '杂货铺')
@@ -465,10 +574,15 @@ def register_links(nav):
              lambda tick: area(tick, '每周商店', '购买弹窗关闭区域'))
     nav.link(Scene.COURTYARD, Scene.GUILD, lambda tick: scroll_entry(tick, '寄养', '阴阳寮'))
     link(Scene.GUILD, Scene.COURTYARD, '庭院事务', '阴阳寮返回')
+    link(Scene.GUILD, Scene.YINJIE_MAP, 'guild', '阴界之门入口')
+    link(Scene.YINJIE_MAP, Scene.GUILD, 'yinjie_map', '返回')
+    link(Scene.YINJIE_MAP, Scene.YINJIE_CHALLENGE, 'yinjie_map', '阴界之门入口')
+    link(Scene.YINJIE_CHALLENGE, Scene.YINJIE_MAP, 'yinjie_challenge', '关闭')
     link(Scene.GUILD, Scene.BARRIER, '寄养', '进入结界')
     link(Scene.BARRIER, Scene.GUILD, '寄养', '一键返回')
     nav.link(Scene.BARRIER, Scene.BARRIER_CARDS, StableLink('barrier', ('结界卡入口',)))
     nav.link(Scene.BARRIER_CARDS, Scene.BARRIER, StableLink('barrier_cards', ('关闭',)))
+    nav.link(Scene.BARRIER_INVITES, Scene.BARRIER_CARDS, StableLink('barrier_invites', ('关闭',)))
     link(Scene.FRIEND_BARRIER, Scene.COURTYARD, '寄养', '返回庭院')
     nav.link(Scene.BARRIER, Scene.FOSTER, lambda tick: tick.click_area((599, 296, 31, 91)))
     link(Scene.FOSTER, Scene.BARRIER, '寄养', '寄养界面')
@@ -482,16 +596,18 @@ def register_links(nav):
     link(Scene.GUILD, Scene.GUILD_INFO, '每周商店', '寮信息')
     link(Scene.GUILD_INFO, Scene.SHRINE, '每周商店', '神社')
     link(Scene.SHRINE, Scene.MERIT_SHOP, 'shrine', '功勋商店卡片')
+    nav.link(Scene.SHRINE, Scene.DOJO_OVERVIEW, StableLink('shrine', ('道馆卡片',)))
+    nav.link(Scene.DOJO_OVERVIEW, Scene.SHRINE, StableLink('dojo_overview', ('返回',)))
     nav.link(Scene.MERIT_SHOP_DIALOG, Scene.MERIT_SHOP, lambda tick: tick.click_area((237, 115, 20, 16)))
     link(Scene.MERIT_SHOP, Scene.SHRINE, '每周商店', '功勋商店退出')
     link(Scene.SHRINE, Scene.GUILD, '每周商店', '一键返回')
     link(Scene.GUILD_INFO, Scene.GUILD, '每周商店', '一键返回')
     nav.link(Scene.COURTYARD, Scene.BOUNTY, StableLink('courtyard', ('悬赏封印入口', '悬赏对勾入口', '封')))
     link(Scene.BOUNTY, Scene.COURTYARD, '悬赏封印', '悬赏封印界面')
-    link(Scene.BOUNTY_LOCATION, Scene.BOUNTY, '悬赏封印', '发现地点')
-    link(Scene.BOUNTY_FRAGMENT, Scene.EXPLORE, '悬赏封印', '发现地点关闭')
-    nav.link(Scene.BOUNTY_LOCATION, Scene.BOUNTY_FRAGMENT, bounty_forward)
-    nav.link(Scene.BOUNTY_LOCATION, Scene.SECRET, bounty_forward)
+    nav.link(Scene.BOUNTY_LOCATION, Scene.BOUNTY, lambda tick: (
+        click(tick, 'bounty_locations', '关闭目标') or click(tick, '悬赏封印', '发现地点')))
+    nav.link(Scene.BOUNTY_FRAGMENT, Scene.EXPLORE, lambda tick: (
+        click(tick, '进入突破界面', '返回庭院') or click(tick, '悬赏封印', '发现地点关闭')))
     # Round 4 supplies the secret challenge -> selection -> Explore route.
     nav.link(Scene.COURTYARD, Scene.FRIENDS, lambda tick: scroll_entry(tick, '一键每日', '加号按钮_好友'))
     link(Scene.FRIENDS, Scene.JIWEN, '一键每日', '吉闻图色')
@@ -515,15 +631,3 @@ def gallery_entry(tick):
     if tick.match(locator('courtyard', '一键每日_加号按钮')):
         return tick.click_area((74, 608, 75, 81))
     return area(tick, '一键每日', '打开卷轴区域')
-
-
-def bounty_forward(tick):
-    selected = tick.state.get('bounty_forward')
-    if selected is None:
-        raise RuntimeError('No bounty location selected by gameplay')
-    # Re-recognize before navigating; never reuse an unverified stale click box.
-    result = tick.match(locator('bounty_locations', '前往'))
-    boxes = result.boxes or ((result.box,) if result.box else ())
-    if selected not in boxes:
-        raise RuntimeError('Selected bounty location disappeared')
-    return tick.click_area(selected)

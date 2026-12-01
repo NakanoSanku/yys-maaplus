@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from ..maintenance import CleanupPolicy, run_cleanup, storage_usage
 from .models import read_json, write_json
+from .scheduler import parse_iso_dt
 
 CLEANUP_INTERVAL_SECONDS = 24 * 3600
 FIRST_RUN_DELAY_SECONDS = 120
@@ -99,16 +100,31 @@ class CleanupManager:
     def stop_background(self) -> None:
         self._stop.set()
 
+    def _remaining_interval(self, last_result: Any) -> float:
+        if not isinstance(last_result, dict) or last_result.get('dry_run'):
+            return 0
+        try:
+            finished = parse_iso_dt(last_result.get('finished_at'))
+            if finished is not None:
+                elapsed = max(0, self._clock() - finished.timestamp())
+                return max(0, CLEANUP_INTERVAL_SECONDS - elapsed)
+        except (ValueError, OSError, OverflowError):
+            pass
+        return 0
+
     def _loop(self) -> None:
-        if self._stop.wait(FIRST_RUN_DELAY_SECONDS):
-            return
-        while not self._stop.is_set():
+        delay = FIRST_RUN_DELAY_SECONDS
+        while not self._stop.wait(delay):
             with self._state_lock:
-                enabled = bool(self._load().get('enabled', True))
-            if enabled:
-                try:
-                    self.run_now()
-                except Exception:
-                    pass
-            if self._stop.wait(CLEANUP_INTERVAL_SECONDS):
-                return
+                raw = self._load()
+            delay = CLEANUP_INTERVAL_SECONDS
+            if not raw.get('enabled', True):
+                continue
+            remaining = self._remaining_interval(raw.get('last_result'))
+            if remaining > 0:
+                delay = remaining
+                continue
+            try:
+                self.run_now()
+            except Exception:
+                pass

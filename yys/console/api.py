@@ -22,7 +22,7 @@ from .auth import (
     is_allowed_origin,
     is_loopback_client,
 )
-from .service import ConsoleService
+from .service import ConsoleService, QueueEditConflict
 
 
 # All other writes default to administrator-only, including routes added later.
@@ -34,9 +34,11 @@ OPERATOR_WRITES = frozenset({
     ('PATCH', '/api/devices/{device_id}/queue/{item_id}'),
     ('POST', '/api/devices/{device_id}/queue/repeat'),
     ('POST', '/api/devices/{device_id}/queue/end-loops'),
+    ('POST', '/api/devices/{device_id}/queue/loop'),
     ('POST', '/api/devices/{device_id}/queue/{item_id}/prioritize'),
     ('POST', '/api/devices/{device_id}/queue/{item_id}/move'),
     ('POST', '/api/devices/{device_id}/queue/{item_id}/retry'),
+    ('POST', '/api/devices/{device_id}/queue/{item_id}/remaining'),
     ('DELETE', '/api/devices/{device_id}/queue/{item_id}'),
     ('POST', '/api/presets'), ('DELETE', '/api/presets/{preset_id}'),
     ('POST', '/api/devices/{device_id}/presets/{preset_id}/apply'),
@@ -49,7 +51,7 @@ OPERATOR_WRITES = frozenset({
     ('POST', '/api/devices/{device_id}/feedback'),
     ('POST', '/api/schedules'), ('DELETE', '/api/schedules/{rule_id}'),
     ('PATCH', '/api/schedules/{rule_id}/enabled'),
-    ('POST', '/api/schedules/foster'), ('POST', '/api/schedules/missed/clear'),
+    ('POST', '/api/schedules/missed/clear'),
 })
 
 
@@ -142,8 +144,6 @@ def create_app(
                   dependencies=[Depends(require_write_permission)])
     app.state.console_service = resolved_service
     app.state.lan_auth = resolved_auth
-    from .workbench import router as workbench_router
-    app.include_router(workbench_router(resolved_service, require_admin))
 
     @app.middleware('http')
     async def reject_foreign_origin_and_require_session(request: Request, call_next):
@@ -182,6 +182,8 @@ def create_app(
             return fn(*args, **kwargs)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except QueueEditConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (ValueError, RuntimeError, TypeError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -281,9 +283,22 @@ def create_app(
         _call(resolved_service.delete_device, device_id)
         return {'ok': True}
 
+    @app.get('/api/devices/{device_id}/roster-presets')
+    def get_roster_presets(device_id: str) -> dict[str, Any]:
+        return _call(resolved_service.get_roster_presets, device_id)
+
+    @app.get('/api/devices/{device_id}/task-defaults')
+    def get_task_defaults(device_id: str) -> dict[str, Any]:
+        return {'defaults': _call(resolved_service.get_task_defaults, device_id)}
+
     @app.get('/api/devices/{device_id}/queue')
     def get_queue(device_id: str) -> dict[str, Any]:
         return {'items': _call(resolved_service.get_queue, device_id)}
+
+    @app.get('/api/devices/{device_id}/history')
+    def get_device_history(device_id: str, response: Response) -> dict[str, Any]:
+        response.headers['Cache-Control'] = 'no-store'
+        return {'items': _call(resolved_service.list_device_history, device_id)}
 
     @app.post('/api/devices/{device_id}/queue')
     def enqueue(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
@@ -318,6 +333,10 @@ def create_app(
     def retry_queue_item(device_id: str, item_id: str) -> dict[str, Any]:
         return {'items': _call(resolved_service.retry_queue_item, device_id, item_id)}
 
+    @app.post('/api/devices/{device_id}/queue/{item_id}/remaining')
+    def queue_remaining(device_id: str, item_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return {'item': _call(resolved_service.queue_remaining, device_id, item_id, payload.get('result_id'))}
+
     @app.patch('/api/devices/{device_id}/queue/{item_id}')
     def update_queue_item(device_id: str, item_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         return {'items': _call(resolved_service.update_queue_item, device_id, item_id, payload)}
@@ -326,6 +345,10 @@ def create_app(
     def repeat_queue(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         return {'items': _call(resolved_service.repeat_queue, device_id, payload.get('item_ids'),
                                rounds=payload.get('rounds', 1))}
+
+    @app.post('/api/devices/{device_id}/queue/loop')
+    def set_queue_loop(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _call(resolved_service.set_queue_loop, device_id, payload.get('enabled'))
 
     @app.post('/api/devices/{device_id}/queue/end-loops')
     def end_queue_loops(device_id: str) -> dict[str, Any]:
@@ -361,8 +384,11 @@ def create_app(
         return {'items': _call(resolved_service.apply_preset, device_id, preset_id)}
 
     @app.post('/api/devices/{device_id}/start')
-    def start_device(device_id: str) -> dict[str, Any]:
-        return _call(resolved_service.start_device, device_id)
+    def start_device(device_id: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        manual_run_id = payload.get('manual_run_id')
+        if manual_run_id is not None and (not isinstance(manual_run_id, str) or not manual_run_id):
+            raise HTTPException(status_code=400, detail='manual_run_id 必须是运行编号')
+        return _call(resolved_service.start_device, device_id, manual_run_id=manual_run_id)
 
     @app.post('/api/devices/{device_id}/pause')
     def pause_device(device_id: str) -> dict[str, Any]:
@@ -445,9 +471,14 @@ def create_app(
         )
         return {'entries': entries}
 
+    @app.get('/api/devices/{device_id}/logs/failure-images')
+    def get_failure_images(device_id: str, run_id: str, report_id: str) -> JSONResponse:
+        images = _call(resolved_service.get_failure_images, device_id, run_id, report_id)
+        return JSONResponse({'images': images}, headers={'Cache-Control': 'no-store'})
+
     @app.get('/api/devices/{device_id}/logs/failure-image')
-    def get_failure_image(device_id: str, run_id: str, report_id: str) -> Response:
-        path = _call(resolved_service.get_failure_image, device_id, run_id, report_id)
+    def get_failure_image(device_id: str, run_id: str, report_id: str, image_index: int | None = Query(None, ge=0)) -> Response:
+        path = _call(resolved_service.get_failure_image, device_id, run_id, report_id, image_index)
         missing = HTTPException(status_code=404, detail='没有可预览的故障截图')
         if path is None:
             raise missing
@@ -508,15 +539,6 @@ def create_app(
     def delete_schedule(rule_id: str) -> dict[str, Any]:
         _call(resolved_service.delete_schedule, rule_id)
         return {'ok': True}
-
-    @app.post('/api/schedules/foster')
-    def update_foster(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return _call(
-            resolved_service.update_foster_schedule,
-            auto_refoster=bool(payload.get('auto_refoster', False)),
-            device_id=str(payload.get('device_id') or ''),
-            auto_start=bool(payload.get('auto_start', True)),
-        )
 
     @app.post('/api/schedules/missed/clear')
     def clear_missed() -> dict[str, Any]:

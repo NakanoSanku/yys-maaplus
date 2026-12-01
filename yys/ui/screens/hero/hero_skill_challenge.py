@@ -58,5 +58,10 @@ class HeroSkillChallengeUI(HeroSkillChallengeUI):
     hero_skill_label = JTemplateMatch(
         template=['live/hero_skill_label.png'], roi=(15, 405, 115, 95), threshold=[0.85]
     )
+    当前关卡边框 = JTemplateMatch(template=['live/hero_skill_current_ring.png'],
+                                    roi=(1138, 175, 43, 310), threshold=[0.91])
+    关卡序号 = JOCR(roi=(1165, 444, 38, 39), expected=[r'^[1-9][0-9]?$'], threshold=0.48, only_rec=True)
+    敌方阵容预览 = JTemplateMatch(template=['live/hero_skill_enemy_preview.png'],
+                                  roi=(706, 52, 144, 66), threshold=[0.88])
 
 LOCATORS = HeroSkillChallengeUI.locators()

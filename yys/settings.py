@@ -4,6 +4,24 @@ from __future__ import annotations
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 import re
+from typing import ClassVar
+
+from .dungeon_choices import (
+    AWAKENING_CURRENT_FLOOR, AWAKENING_KIRINS, AWAKENING_MAX_FLOOR, BOUNTY_MODES, BOUNTY_ROUTES,
+    DARK_BATTLE_SECONDS, DARK_DOMAINS, DARK_ORDERS,
+    DIGUI_HOT_RANKS, DIGUI_MAX_LEVEL,
+    EXPLORATION_CHAPTERS, EXPLORATION_DIFFICULTIES, EXPLORATION_FODDER_LIMIT, EXPLORATION_FODDER_MODES,
+    EXPLORATION_GAME_DIFFICULTY, HERO_EXPERIENCE_MODES, HERO_SKILL_STAGE_LIMITS, HYAKKI_BEAN_COUNTS,
+    HYAKKI_GHOST_POSITIONS, HYAKKI_MAX_TICKET_RESERVE, HYAKKI_THROW_INTERVALS_MS,
+    INVESTIGATION_MODES,
+    INVESTIGATION_NO_TARGET, INVESTIGATION_STOP_TARGETS, QILING_MAX_SEARCH_ATTACKS, QILING_TARGET_POLICIES, QILING_TARGETS,
+    SECRET_AUTO_DUNGEON, SECRET_CHOICES, SECRET_FLOOR_PREFIXES, SIX_PATHS_DEFAULT_LOW_RATING_LIMIT,
+    SIX_PATHS_LOW_RATING_LIMITS, SOLO_CURRENT_PAGE, SOLO_SOUL_STAGES,
+    SOUGENBI_FORMATIONS, SPIRIT_BOSSES, SPIRIT_CURRENT_FLOOR, SPIRIT_MAX_FLOOR,
+    TEAM_SOUL_DUNGEONS,
+    TEAM_WAIT_SECONDS,
+)
+from .shop_choices import ALL_SHOP_PRODUCTS, WEEKLY_SHOP_PRODUCTS, validate_shop_products
 
 try:
     import tomllib
@@ -11,10 +29,42 @@ except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib
 
 BUFFS = ('觉醒加成', '御魂加成', '经验加成', '金币加成', '金币经验加成', '封魔加成')
+MAX_PAGE_TITLE_LENGTH = 80
+MAX_ROSTER_GROUP_LENGTH = 80
+ROSTER_READ_MODES = {'all': '全部分组', 'group': '指定分组'}
+
+
+def valid_preset_reference(value):
+    # Only the first slash separates the group. A team name may have its own slash.
+    return isinstance(value, str) and bool(re.fullmatch(r'[1-8]-[1-4]|[^/\s][^/\r\n]*/[^/\s][^\r\n]*', value))
+
+
+def preset_name(text):
+    # OCR can put the row number in the same result as the name.
+    if '【' in text and text.split('【', 1)[0].strip().isdigit():
+        text = text[text.index('【'):]
+    return ''.join(char for char in text.casefold() if char.isalnum())
+
+
+def validate_page_title(value, *, label='挑战页标题'):
+    if not isinstance(value, str) or len(value) > MAX_PAGE_TITLE_LENGTH:
+        raise ValueError(f'{label}最多 {MAX_PAGE_TITLE_LENGTH} 个字符')
+    if value and (len(value.strip()) < 2 or value.strip() in ('活动', '挑战', '确定', '准备')):
+        raise ValueError(f'请填写具体的{label}')
+
+
+def validate_roster_group(value):
+    if not isinstance(value, str) or len(value.strip()) > MAX_ROSTER_GROUP_LENGTH or any(char in value for char in '/\r\n'):
+        raise ValueError(f'请填写单行分组名，最多 {MAX_ROSTER_GROUP_LENGTH} 个字符')
+    name = value.strip()
+    if name and not preset_name(name):
+        raise ValueError('请填写有效的预设分组名')
+    return name
 
 
 @dataclass(frozen=True)
 class BattleSettings:
+    _min_difficulty: ClassVar[int] = 1
     times: int = 10
     timeout_ms: int = 3_600_000
     wait_timeout_ms: int = 30_000
@@ -27,11 +77,13 @@ class BattleSettings:
     kirin: str = '火麒麟'
 
     def __post_init__(self):
-        for name in ('times', 'timeout_ms', 'wait_timeout_ms', 'battle_timeout_ms', 'prepare_stable_ms', 'difficulty'):
+        for name in ('times', 'timeout_ms', 'wait_timeout_ms', 'battle_timeout_ms', 'prepare_stable_ms'):
             value = getattr(self, name)
             minimum = 0 if name == 'prepare_stable_ms' else 1
             if type(value) is not int or value < minimum:
                 raise ValueError(f'{name} 必须为 >= {minimum} 的整数')
+        if type(self.difficulty) is not int or self.difficulty < self._min_difficulty:
+            raise ValueError(f'difficulty 必须为 >= {self._min_difficulty} 的整数')
         if type(self.lock_team) is not bool:
             raise ValueError('lock_team 必须为布尔值')
         if not isinstance(self.buffs, (list, tuple)) or any(b not in BUFFS for b in self.buffs):
@@ -39,9 +91,9 @@ class BattleSettings:
         if len(set(self.buffs)) != len(self.buffs):
             raise ValueError('buffs 不能重复')
         object.__setattr__(self, 'buffs', tuple(self.buffs))
-        if self.formation not in ('贪之阵', '嗔之阵', '痴之阵'):
+        if self.formation not in SOUGENBI_FORMATIONS:
             raise ValueError('formation 必须为 贪之阵/嗔之阵/痴之阵')
-        if self.kirin not in ('火麒麟', '风麒麟', '水麒麟', '雷麒麟'):
+        if self.kirin not in AWAKENING_KIRINS:
             raise ValueError('kirin 必须为 火/风/水/雷麒麟')
 
 
@@ -54,23 +106,78 @@ class PresetSettings(BattleSettings):
         super().__post_init__()
         if type(self.preset_enabled) is not bool:
             raise ValueError('preset_enabled must be boolean')
-        # Only the first slash separates the group. Some saved teams contain
-        # their own slash, e.g. 【地鬼】/【悬赏】.
-        if not isinstance(self.preset, str) or not re.fullmatch(r'[1-8]-[1-4]|[^/\s][^/\r\n]*/[^/\s][^\r\n]*', self.preset):
+        if not valid_preset_reference(self.preset):
             raise ValueError('preset must be 1-1 .. 8-4 or 分组名/队伍名')
+
+
+SOLO_START_WAIT_SECONDS = (0, 5, 10, 15, 30, 60)
+
+
+def _validate_start_wait_seconds(value: int):
+    if type(value) is not int or value not in SOLO_START_WAIT_SECONDS:
+        raise ValueError('入战等待请选择默认值，或 5、10、15、30、60 秒')
+
+
+@dataclass(frozen=True)
+class SoloBattleSettings(PresetSettings):
+    start_wait_seconds: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        _validate_start_wait_seconds(self.start_wait_seconds)
+
+
+@dataclass(frozen=True)
+class SougenbiSettings(SoloBattleSettings):
+    pass
+
+
+@dataclass(frozen=True)
+class SoloSettings(SoloBattleSettings):
+    soul_stage: str = SOLO_CURRENT_PAGE
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.soul_stage not in SOLO_SOUL_STAGES:
+            raise ValueError('solo.soul_stage 必须为当前挑战页、第1～10层、悲鸣或神罚')
+
+
+@dataclass(frozen=True)
+class SpiritSettings(SoloBattleSettings):
+    _min_difficulty = SPIRIT_CURRENT_FLOOR
+    boss: str = '暗白藏主'
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.boss not in SPIRIT_BOSSES:
+            raise ValueError(f'spirit.boss 必须为 {"/".join(SPIRIT_BOSSES)}')
+
+
+@dataclass(frozen=True)
+class AwakeningSettings(SoloBattleSettings):
+    _min_difficulty = AWAKENING_CURRENT_FLOOR
+    difficulty: int = AWAKENING_MAX_FLOOR
+
+
+RAID_MAX_ATTACKS = 30
+GUILD_MAX_SCROLLS = 4
+PERSONAL_STRATEGIES = {'auto': '按对手等级自动', 'off': '正常进攻', 'keep': '保级', 'drop': '降级'}
 
 
 @dataclass(frozen=True)
 class RaidSettings(PresetSettings):
     times: int = 1
+    attack_limit: int = 0
     strategy: str = 'off'
     mark: bool = False
     mark_position: int = 0
 
     def __post_init__(self):
         super().__post_init__()
-        if self.strategy not in ('auto', 'off', 'keep', 'drop'):
+        if not isinstance(self.strategy, str) or self.strategy not in PERSONAL_STRATEGIES:
             raise ValueError('strategy must be auto/off/keep/drop')
+        if type(self.attack_limit) is not int or not 0 <= self.attack_limit <= RAID_MAX_ATTACKS:
+            raise ValueError(f'突破进攻上限必须为 0..{RAID_MAX_ATTACKS}，0 表示不限')
         if self.buffs:
             raise ValueError('Round 2 does not enable buffs')
         if type(self.mark) is not bool:
@@ -80,18 +187,39 @@ class RaidSettings(PresetSettings):
 
 
 @dataclass(frozen=True)
-class ExplorationSettings(PresetSettings):
-    times: int = 1
-    chapter: int = 28
-    fodder: str = 'off'
-    stop_when_tickets_full: bool = False
+class PersonalSettings(RaidSettings):
+    strategy: str = 'auto'
+
+
+@dataclass(frozen=True)
+class GuildSettings(RaidSettings):
+    max_scrolls: int = GUILD_MAX_SCROLLS
 
     def __post_init__(self):
         super().__post_init__()
-        if type(self.chapter) is not int or self.chapter not in (1, 28):
-            raise ValueError('chapter must be 1 or 28 (legacy supported chapters)')
-        if self.fodder not in ('off', 'n', 'material'):
-            raise ValueError('fodder must be off/n/material')
+        if type(self.max_scrolls) is not int or not 0 <= self.max_scrolls <= GUILD_MAX_SCROLLS:
+            raise ValueError(f'寮突破最多向下翻页必须为 0..{GUILD_MAX_SCROLLS}')
+
+
+@dataclass(frozen=True)
+class ExplorationSettings(SoloBattleSettings):
+    times: int = 1
+    chapter: int = 28
+    fodder: str = 'off'
+    fodder_limit: int = EXPLORATION_FODDER_LIMIT
+    stop_when_tickets_full: bool = False
+    difficulty_mode: str = EXPLORATION_GAME_DIFFICULTY
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.chapter) is not int or self.chapter not in EXPLORATION_CHAPTERS:
+            raise ValueError(f'chapter must be 1..{EXPLORATION_CHAPTERS[-1]}')
+        if not isinstance(self.difficulty_mode, str) or self.difficulty_mode not in EXPLORATION_DIFFICULTIES:
+            raise ValueError('探索难度必须是按游戏选择、普通或困难')
+        if not isinstance(self.fodder, str) or self.fodder not in EXPLORATION_FODDER_MODES:
+            raise ValueError('探索阵容模式超出可选范围')
+        if type(self.fodder_limit) is not int or not 1 <= self.fodder_limit <= EXPLORATION_FODDER_LIMIT:
+            raise ValueError(f'探索候补人数必须为 1～{EXPLORATION_FODDER_LIMIT}')
         if type(self.stop_when_tickets_full) is not bool:
             raise ValueError('stop_when_tickets_full must be boolean')
         if self.buffs:
@@ -137,10 +265,6 @@ class DeviceSettings:
             raise ValueError('interval_ms 必须为非负整数')
 
 
-DAILY_TASK_KEYS = ('signin', 'agency', 'share', 'bounty', 'exploration', 'digui', 'bond',
-                   'flower', 'shop', 'weekly_shop', 'mail', 'illustration', 'courtyard_bonus')
-
-
 @dataclass(frozen=True)
 class TaskTimingSettings:
     timeout_ms: int = 180_000
@@ -153,77 +277,85 @@ class TaskTimingSettings:
 
 
 @dataclass(frozen=True)
-class AgencySettings(TaskTimingSettings):
-    # Auto.js 庭院事务.js: 日常页签见到「完成」标记就点「一键完成」。一键完成会一起做
-    # 每日首抽免费（召唤）、宠物喂养（金币/寿司）、寮集体任务（交材料）；确认框点取消（最多 2 次）。
-    one_click: bool = False
+class YinjieSettings(TaskTimingSettings):
+    preset_enabled: bool = False
+    preset: str = '1-1'
 
     def __post_init__(self):
         super().__post_init__()
-        if type(self.one_click) is not bool:
-            raise ValueError('agency.one_click must be a boolean')
+        if type(self.preset_enabled) is not bool:
+            raise ValueError('preset_enabled must be boolean')
+        if not valid_preset_reference(self.preset):
+            raise ValueError('preset must be 1-1 .. 8-4 or 分组名/队伍名')
+
+
+SHARE_FEEDBACK_WAIT_SECONDS = (3, 5, 10, 15, 30)
+
+
+@dataclass(frozen=True)
+class ShareSettings(TaskTimingSettings):
+    feedback_wait_seconds: int = 3
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.feedback_wait_seconds) is not int or self.feedback_wait_seconds not in SHARE_FEEDBACK_WAIT_SECONDS:
+            raise ValueError('分享反馈等待时限可选 3、5、10、15 或 30 秒')
+
+
+MAIL_CONFIRM_WAIT_SECONDS = (0, 5, 10, 15, 30, 60)
+
+
+@dataclass(frozen=True)
+class MailSettings(TaskTimingSettings):
+    confirm_wait_seconds: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.confirm_wait_seconds) is not int or self.confirm_wait_seconds not in MAIL_CONFIRM_WAIT_SECONDS:
+            raise ValueError('邮箱确认框等待请选择默认值，或 5、10、15、30、60 秒')
+
+
+@dataclass(frozen=True)
+class RosterCatalogSettings(TaskTimingSettings):
+    timeout_ms: int = 300_000
+    mode: str = 'all'
+    group: str = ''
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not isinstance(self.mode, str) or self.mode not in ROSTER_READ_MODES:
+            raise ValueError('预设读取范围请选择全部分组或指定分组')
+        group = validate_roster_group(self.group)
+        if self.mode == 'group' and not group:
+            raise ValueError('请选择或填写要读取的分组名')
+        object.__setattr__(self, 'group', group)
+
+
 
 
 @dataclass(frozen=True)
 class BondSettings(TaskTimingSettings):
-    # Auto.js 一键每日.js 吉闻祝福：好友 → 吉闻 → 一键祝福，填入祝福语并提交（会向好友发送文字）。
-    blessing: bool = False
     blessing_text: str = '春风有信，花开有期'
 
     def __post_init__(self):
         super().__post_init__()
-        if type(self.blessing) is not bool:
-            raise ValueError('bond.blessing must be a boolean')
         if not isinstance(self.blessing_text, str) or not 1 <= len(self.blessing_text.strip()) <= 30:
             raise ValueError('bond.blessing_text must be 1-30 characters')
 
 
-@dataclass(frozen=True)
-class IllustrationSettings(TaskTimingSettings):
-    # Auto.js 领取邮箱.js: 出现「确定启用」（启用新插画）时点确认，再关掉分享/奖励界面。
-    confirm_enable: bool = False
-
-    def __post_init__(self):
-        super().__post_init__()
-        if type(self.confirm_enable) is not bool:
-            raise ValueError('illustration.confirm_enable must be a boolean')
 
 
-@dataclass(frozen=True)
-class DailySettings:
-    order: tuple[str, ...] = DAILY_TASK_KEYS
-    signin: bool = True
-    agency: bool = True
-    share: bool = False
-    bounty: bool = False
-    exploration: bool = False
-    digui: bool = True
-    bond: bool = False
-    flower: bool = False
-    shop: bool = False
-    weekly_shop: bool = False
-    mail: bool = True
-    illustration: bool = False
-    courtyard_bonus: bool = False
-
-    def __post_init__(self):
-        if not isinstance(self.order, (tuple, list)) or any(key not in DAILY_TASK_KEYS for key in self.order):
-            raise ValueError('daily.order contains an unknown task')
-        if len(set(self.order)) != len(self.order):
-            raise ValueError('daily.order must not contain duplicates')
-        object.__setattr__(self, 'order', tuple(self.order))
-        for key in DAILY_TASK_KEYS:
-            if type(getattr(self, key)) is not bool:
-                raise ValueError(f'daily.{key} must be a boolean')
+WEEKLY_SHOP_PAGES = tuple(WEEKLY_SHOP_PRODUCTS)
+WEEKLY_SHOP_SHELVES = {'profile_pages': '使用配置中的货架', **{page: page for page in WEEKLY_SHOP_PAGES}}
 
 
 @dataclass(frozen=True)
 class ShopSettings(TaskTimingSettings):
-    pages: tuple[str, ...] = ('特殊', '勋章', '友情页', '功勋商店')
+    pages: tuple[str, ...] = WEEKLY_SHOP_PAGES
 
     def __post_init__(self):
         super().__post_init__()
-        if not isinstance(self.pages, (tuple, list)) or any(p not in ('特殊', '勋章', '友情页', '功勋商店') for p in self.pages):
+        if not isinstance(self.pages, (tuple, list)) or any(p not in WEEKLY_SHOP_PAGES for p in self.pages):
             raise ValueError('Unknown weekly shop page')
         if len(set(self.pages)) != len(self.pages):
             raise ValueError('Duplicate weekly shop pages')
@@ -231,20 +363,64 @@ class ShopSettings(TaskTimingSettings):
 
 
 @dataclass(frozen=True)
-class FosterSettings(TaskTimingSettings):
-    strategy: str = 'all_cards'
-    max_pages: int = 10
-    retry_seconds: int = 1800
+class WeeklyShopSettings(ShopSettings):
+    shelf: str = 'profile_pages'
+    products: tuple[str, ...] = (ALL_SHOP_PRODUCTS,)
 
     def __post_init__(self):
         super().__post_init__()
-        if self.strategy not in ('all_cards', 'taiko_only', 'douyu_only'):
+        if not isinstance(self.shelf, str) or self.shelf not in WEEKLY_SHOP_SHELVES:
+            raise ValueError('请选择每周商店货架')
+        object.__setattr__(self, 'products', validate_shop_products(self.products))
+
+    @property
+    def selected_pages(self):
+        pages = self.pages if self.shelf == 'profile_pages' else (self.shelf,)
+        return tuple(page for page in pages if self.products_for(page))
+
+    @property
+    def selected_products(self):
+        pages = self.selected_pages
+        if self.products == (ALL_SHOP_PRODUCTS,) and set(pages) == set(WEEKLY_SHOP_PAGES):
+            return self.products
+        return tuple(f'{page}/{product}' for page in pages for product in self.products_for(page))
+
+    def products_for(self, page):
+        products = WEEKLY_SHOP_PRODUCTS[page]
+        if self.products == (ALL_SHOP_PRODUCTS,):
+            return products
+        return tuple(product for product in products if f'{page}/{product}' in self.products)
+
+
+FOSTER_SEARCH_SCOPES = {'all': '好友和跨区好友', 'friends': '仅好友', 'cross_region': '仅跨区好友'}
+FOSTER_STRATEGIES = {
+    'all_cards': '按综合收益排序',
+    'taiko_only': '优先太鼓',
+    'douyu_only': '优先斗鱼',
+    'taiko_required': '仅太鼓',
+    'douyu_required': '仅斗鱼',
+}
+FOSTER_MAX_PAGES = 10
+
+
+@dataclass(frozen=True)
+class FosterSettings(TaskTimingSettings):
+    strategy: str = 'all_cards'
+    max_pages: int = FOSTER_MAX_PAGES
+    retry_seconds: int = 1800
+    search_scope: str = 'all'
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not isinstance(self.search_scope, str) or self.search_scope not in FOSTER_SEARCH_SCOPES:
+            raise ValueError('寄养扫描范围请选择好友和跨区好友、仅好友或仅跨区好友')
+        if not isinstance(self.strategy, str) or self.strategy not in FOSTER_STRATEGIES:
             raise ValueError('Unknown foster strategy')
         for key in ('max_pages', 'retry_seconds'):
             if type(getattr(self, key)) is not int or getattr(self, key) <= 0:
                 raise ValueError(f'foster.{key} must be positive')
-        if self.max_pages > 10:
-            raise ValueError('foster.max_pages cannot exceed the source limit 10')
+        if self.max_pages > FOSTER_MAX_PAGES:
+            raise ValueError(f'foster.max_pages cannot exceed the source limit {FOSTER_MAX_PAGES}')
 
 
 BARRIER_CARD_TYPES = ('太鼓', '斗鱼', '伞室内', '太阴符咒', '特殊变异')
@@ -269,13 +445,21 @@ class BountySettings(BattleSettings):
     times: int = 2
     max_scrolls: int = 5
     owned_only: bool = True
+    mode: str = 'fight'
+    route: str = 'auto'
+    start_wait_seconds: int = 0
 
     def __post_init__(self):
         super().__post_init__()
+        _validate_start_wait_seconds(self.start_wait_seconds)
         if self.owned_only is not True:
             raise ValueError('Only already-owned bounties are supported; new acceptance is not ported')
         if self.buffs:
             raise ValueError('Bounty buffs are not supported')
+        if not isinstance(self.mode, str) or self.mode not in BOUNTY_MODES:
+            raise ValueError('悬赏封印执行方式超出可选范围')
+        if not isinstance(self.route, str) or self.route not in BOUNTY_ROUTES:
+            raise ValueError('悬赏路线请选择自动选择、仅式神碎片或仅秘闻挑战')
         for key in ('max_scrolls',):
             if type(getattr(self, key)) is not int or getattr(self, key) < 1:
                 raise ValueError(f'bounty.{key} must be positive')
@@ -290,6 +474,7 @@ class LiudaoSettings(BattleSettings):
     boss_timeout_ms: int = 65_000     # 六道椒图首领战斗超时秒数 = 65
     double_chest: bool = True         # normal clears use the 双倍宝箱 (legacy behaviour)
     stuck_timeout_ms: int = 300_000   # no recognisable screen/action for this long -> stop
+    low_rating_limit: int = SIX_PATHS_DEFAULT_LOW_RATING_LIMIT
 
     def __post_init__(self):
         super().__post_init__()
@@ -299,6 +484,8 @@ class LiudaoSettings(BattleSettings):
         for name in ('boss_timeout', 'double_chest'):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f'liudao.{name} must be boolean')
+        if type(self.low_rating_limit) is not int or self.low_rating_limit not in SIX_PATHS_LOW_RATING_LIMITS:
+            raise ValueError(f'连续低评分上限必须为 1～{SIX_PATHS_LOW_RATING_LIMITS[-1]} 局')
         if self.buffs:
             raise ValueError('Legacy 六道椒图 has no buff management')
 
@@ -324,42 +511,74 @@ class TeamSettings(DungeonSettings):
     role: str = 'member'
     size: int = 2
     dungeon: str = '魂十'
+    teammate_wait_seconds: int = 90
     create_room: bool = False
+    # Kept for existing TOML profiles. Invitations are handled manually in the game.
     invite_friends: bool = False
-    auto_invite: bool = True
-    accept_invites: bool = True
+    auto_invite: bool = False
+    accept_invites: bool = False
 
     def __post_init__(self):
         super().__post_init__()
         if self.role not in ('leader', 'member') or type(self.size) is not int or self.size not in (2, 3):
             raise ValueError('team role=leader/member, size=2/3')
-        if self.dungeon not in ('魂十', '魂土', '魂王', '虚无'):
+        if not isinstance(self.dungeon, str) or self.dungeon not in TEAM_SOUL_DUNGEONS:
             raise ValueError('Unknown team dungeon')
+        if type(self.teammate_wait_seconds) is not int or self.teammate_wait_seconds not in TEAM_WAIT_SECONDS:
+            raise ValueError('组队等候队友时间可选 15、30、60、90 或 120 秒')
         for name in ('create_room', 'invite_friends', 'auto_invite', 'accept_invites'):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f'{name} must be boolean')
-        if self.role == 'member' and (self.create_room or self.invite_friends):
-            raise ValueError('Only leader may create rooms or invite friends')
+        if self.role == 'member' and self.create_room:
+            raise ValueError('Only leader may create rooms')
         if self.preset_enabled or self.mark or self.share_reward:
             raise ValueError('Legacy team battles do not expose preset/mark/share options')
 
 
 @dataclass(frozen=True)
-class DiguiSettings(DungeonSettings):
+class SoloDungeonSettings(DungeonSettings):
+    start_wait_seconds: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        _validate_start_wait_seconds(self.start_wait_seconds)
+
+
+@dataclass(frozen=True)
+class DiguiSettings(SoloDungeonSettings):
     times: int = 3
     extreme: bool = False
+    normal_level: int = 1
     failure_retries: int = 1
+    hot_rank: int = 0
 
     def __post_init__(self):
         super().__post_init__()
         if type(self.extreme) is not bool or type(self.failure_retries) is not int or self.failure_retries < 0:
             raise ValueError('Invalid digui extreme/failure_retries')
+        if type(self.normal_level) is not int or not 1 <= self.normal_level <= DIGUI_MAX_LEVEL:
+            raise ValueError(f'地域鬼王普通等级必须为 1～{DIGUI_MAX_LEVEL} 的整数')
+        if type(self.hot_rank) is not int or self.hot_rank not in DIGUI_HOT_RANKS:
+            raise ValueError('地域鬼王热门榜名次必须为 0～5 的整数')
         if self.mark or self.buffs:
             raise ValueError('Legacy digui does not expose marking or buffs')
 
 
 @dataclass(frozen=True)
-class HeroSettings(DungeonSettings):
+class SecretSettings(SoloDungeonSettings):
+    dungeon: str = SECRET_AUTO_DUNGEON
+    floor: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.dungeon not in SECRET_CHOICES:
+            raise ValueError('秘闻副本名称超出可选范围')
+        if type(self.floor) is not int or not 0 <= self.floor <= len(SECRET_FLOOR_PREFIXES):
+            raise ValueError(f'秘闻层数必须为 0～{len(SECRET_FLOOR_PREFIXES)} 的整数')
+
+
+@dataclass(frozen=True)
+class HeroSettings(SoloDungeonSettings):
     times: int = 520
     stop_at_max_level: bool = True
     upgrade_skill: bool = True
@@ -375,25 +594,57 @@ class HeroSettings(DungeonSettings):
 
 
 @dataclass(frozen=True)
+class HeroExperienceSettings(HeroSettings):
+    experience_mode: str = 'normal'
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not isinstance(self.experience_mode, str) or self.experience_mode not in HERO_EXPERIENCE_MODES:
+            raise ValueError('英杰经验倍率超出可选范围')
+
+
+@dataclass(frozen=True)
+class HeroSkillSettings(HeroSettings):
+    stage_limit: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.stage_limit) is not int or self.stage_limit not in HERO_SKILL_STAGE_LIMITS:
+            raise ValueError('英杰技能本最高挑战关卡必须为 0～99 的整数')
+
+
+@dataclass(frozen=True)
 class QilingSettings(DungeonSettings):
     times: int = 520
     target: str = '镇墓兽'
+    target_policy: str = 'search'
+    search_attack_limit: int = 0
     mode: str = 'single'
     auto_summon: bool = True
     # User decision 2026-11-13: 式盘 choice follows the in-game 结契设置; never click a compass.
     intermediate_compass: bool = False
     create_room: bool = True
-    invite_friends: bool = True
-    auto_invite: bool = True
-    accept_invites: bool = True
+    teammate_wait_seconds: int = 15
+    # Kept for existing TOML profiles. Invitations are handled manually in the game.
+    invite_friends: bool = False
+    auto_invite: bool = False
+    accept_invites: bool = False
     # New 契灵之境 (2026-11-13): 探查 costs 6 体力 per battle and may reveal a 契灵.
 
     def __post_init__(self):
         super().__post_init__()
-        if self.target not in ('镇墓兽', '火灵', '茨球', '小黑', '针女', '薙魂', '月魔兔', '狐火'):
+        if self.target not in QILING_TARGETS:
             raise ValueError('Unknown qiling target')
         if self.mode not in ('single', 'leader', 'member'):
             raise ValueError('qiling mode must be single/leader/member')
+        if not isinstance(self.target_policy, str) or self.target_policy not in QILING_TARGET_POLICIES:
+            raise ValueError('请选择契灵目标处理方式')
+        if self.target_policy != 'search' and self.mode != 'single':
+            raise ValueError('仅结契已有目标和仅核对数量适用于单人契灵')
+        if type(self.search_attack_limit) is not int or not 0 <= self.search_attack_limit <= QILING_MAX_SEARCH_ATTACKS:
+            raise ValueError(f'契灵探查上限必须为 0～{QILING_MAX_SEARCH_ATTACKS} 的整数')
+        if type(self.teammate_wait_seconds) is not int or self.teammate_wait_seconds not in TEAM_WAIT_SECONDS:
+            raise ValueError('契灵组队等候时间可选 15、30、60、90 或 120 秒')
         for name in ('auto_summon', 'intermediate_compass', 'create_room', 'invite_friends', 'auto_invite', 'accept_invites'):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f'{name} must be boolean')
@@ -402,25 +653,11 @@ class QilingSettings(DungeonSettings):
         if self.mark or self.share_reward:
             raise ValueError('Legacy qiling has no marking/share option')
 
-
-@dataclass(frozen=True)
-class ScrollSettings:
-    times: int = 520
-    exploration_times: int = 20
-    personal_times: int = 30
-    guild: bool = False
-    random_rest: bool = True
-
-    def __post_init__(self):
-        for name in ('times', 'exploration_times', 'personal_times'):
-            if type(getattr(self, name)) is not int or getattr(self, name) < 1:
-                raise ValueError(f'scroll.{name} must be positive')
-        for name in ('guild', 'random_rest'):
-            if type(getattr(self, name)) is not bool:
-                raise ValueError(f'scroll.{name} must be boolean')
+    @property
+    def summon_enabled(self):
+        return self.auto_summon and self.target_policy == 'search'
 
 
-from yys.handlers.dark_domain import DOMAINS, MODES
 
 
 def booleans(obj, *names):
@@ -451,15 +688,18 @@ class DarkSettings(BattleSettings):
     leader_seconds: int = 10
     enable_snake: bool = False
     only_snake: bool = False
+    fallback_domains: bool = True
 
     def __post_init__(self):
         super().__post_init__()
-        if self.order not in MODES or self.first_domain not in DOMAINS or self.second_domain not in DOMAINS:
-            raise ValueError('Invalid dark-domain order/domain')
+        if (not isinstance(self.order, str) or self.order not in DARK_ORDERS
+                or self.first_domain not in DARK_DOMAINS or self.second_domain not in DARK_DOMAINS):
+            raise ValueError('狭间暗域的进攻顺序或区域无效')
+        minimum, maximum = DARK_BATTLE_SECONDS
         for name in ('elite_seconds', 'deputy_seconds', 'leader_seconds'):
-            if type(getattr(self, name)) is not int or not 1 <= getattr(self, name) <= 180:
-                raise ValueError(f'{name} must be 1..180')
-        booleans(self, 'timed_battle', 'enable_snake', 'only_snake')
+            if type(getattr(self, name)) is not int or not minimum <= getattr(self, name) <= maximum:
+                raise ValueError(f'{name} 必须为 {minimum}～{maximum} 秒')
+        booleans(self, 'fallback_domains', 'timed_battle', 'enable_snake', 'only_snake')
         if self.buffs:
             raise ValueError('dark_domain has no buff management')
 
@@ -471,12 +711,52 @@ class ManualSettings(DungeonSettings):
 
     def __post_init__(self):
         super().__post_init__()
-        if not isinstance(self.page_title, str) or len(self.page_title) > 80:
-            raise ValueError('page_title must be a literal title of at most 80 characters')
-        if self.page_title and (len(self.page_title.strip()) < 2 or self.page_title.strip() in ('活动', '挑战', '确定', '准备')):
-            raise ValueError('page_title must identify a specific page, not a generic button or single glyph')
+        validate_page_title(self.page_title)
         if self.buffs or self.share_reward:
             raise ValueError('These legacy tasks have no buff/share management')
+
+
+@dataclass(frozen=True)
+class DuelSettings(ManualSettings):
+    start_wait_seconds: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        _validate_start_wait_seconds(self.start_wait_seconds)
+
+
+@dataclass(frozen=True)
+class InvestigationSettings(ManualSettings):
+    search_mode: str = 'current'
+    stop_target: str = INVESTIGATION_NO_TARGET
+    start_wait_seconds: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        _validate_start_wait_seconds(self.start_wait_seconds)
+        if not isinstance(self.search_mode, str) or self.search_mode not in INVESTIGATION_MODES:
+            raise ValueError('探查倍率必须为 current、normal 或 fivefold')
+        if self.stop_target not in INVESTIGATION_STOP_TARGETS:
+            raise ValueError('探查停止条件请选择按胜场，或指定一只平安京契灵')
+
+
+@dataclass(frozen=True)
+class HyakkiSettings(ManualSettings):
+    ghost_position: str = 'random'
+    beans_per_throw: int = 0
+    ticket_reserve: int = 0
+    throw_interval_ms: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not isinstance(self.ghost_position, str) or self.ghost_position not in HYAKKI_GHOST_POSITIONS:
+            raise ValueError('鬼王位置请选择随机、左侧、中间或右侧')
+        if type(self.beans_per_throw) is not int or self.beans_per_throw not in HYAKKI_BEAN_COUNTS:
+            raise ValueError('每次投豆数量请选择 1 至 10 颗，或填 0 沿用游戏')
+        if type(self.ticket_reserve) is not int or not 0 <= self.ticket_reserve <= HYAKKI_MAX_TICKET_RESERVE:
+            raise ValueError(f'保留门票数量必须为 0～{HYAKKI_MAX_TICKET_RESERVE} 的整数')
+        if type(self.throw_interval_ms) is not int or self.throw_interval_ms not in HYAKKI_THROW_INTERVALS_MS:
+            raise ValueError('投豆间隔请选择随机、1 秒、1.5 秒或 2.5 秒')
 
 
 @dataclass(frozen=True)
@@ -490,9 +770,19 @@ class UltraSettings(ManualSettings):
 
 
 @dataclass(frozen=True)
+class DojoSettings(ManualSettings):
+    attack_limit: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.attack_limit) is not int or not 0 <= self.attack_limit <= RAID_MAX_ATTACKS:
+            raise ValueError(f'道馆进攻上限必须为 0～{RAID_MAX_ATTACKS} 的整数')
+
+
+@dataclass(frozen=True)
 class LBSSettings(ManualSettings):
     times: int = 40
-    create_room: bool = True
+    create_room: bool = False  # Retained so existing profiles still load.
     mark: bool = True
     mark_region: tuple = (603, 564, 642, 623)
     page_title: str = '现世'
@@ -522,49 +812,49 @@ class EventSettings(ManualSettings):
 
 
 
+
+@dataclass(frozen=True)
+class MonthlySettings(EventSettings):
+    pass
+
+
 @dataclass(frozen=True)
 class Settings:
     device: DeviceSettings = field(default_factory=DeviceSettings)
     guards: GuardSettings = field(default_factory=GuardSettings)
-    solo: PresetSettings = field(default_factory=PresetSettings)
-    sougenbi: PresetSettings = field(default_factory=PresetSettings)
-    spirit: PresetSettings = field(default_factory=PresetSettings)
-    awakening: PresetSettings = field(default_factory=lambda: PresetSettings(difficulty=10))
+    solo: SoloSettings = field(default_factory=SoloSettings)
+    sougenbi: SougenbiSettings = field(default_factory=SougenbiSettings)
+    spirit: SpiritSettings = field(default_factory=SpiritSettings)
+    awakening: AwakeningSettings = field(default_factory=AwakeningSettings)
     # Auto.js 默认开启「是否保级」：按对手等级自动选择保级/降级/普通进攻。
-    personal: RaidSettings = field(default_factory=lambda: RaidSettings(strategy='auto'))
-    guild: RaidSettings = field(default_factory=RaidSettings)
+    personal: PersonalSettings = field(default_factory=PersonalSettings)
+    guild: GuildSettings = field(default_factory=GuildSettings)
+    yinjie: YinjieSettings = field(default_factory=YinjieSettings)
     exploration: ExplorationSettings = field(default_factory=ExplorationSettings)
-    daily: DailySettings = field(default_factory=DailySettings)
-    signin: TaskTimingSettings = field(default_factory=TaskTimingSettings)
-    agency: AgencySettings = field(default_factory=AgencySettings)
-    mail: TaskTimingSettings = field(default_factory=TaskTimingSettings)
-    share: TaskTimingSettings = field(default_factory=TaskTimingSettings)
+    agency: TaskTimingSettings = field(default_factory=TaskTimingSettings)
+    mail: MailSettings = field(default_factory=MailSettings)
+    share: ShareSettings = field(default_factory=ShareSettings)
     bond: BondSettings = field(default_factory=BondSettings)
-    flower: TaskTimingSettings = field(default_factory=TaskTimingSettings)
-    illustration: IllustrationSettings = field(default_factory=IllustrationSettings)
-    courtyard_bonus: TaskTimingSettings = field(default_factory=TaskTimingSettings)
+    roster_catalog: RosterCatalogSettings = field(default_factory=RosterCatalogSettings)
     digui: DiguiSettings = field(default_factory=DiguiSettings)
     team: TeamSettings = field(default_factory=TeamSettings)
-    secret: DungeonSettings = field(default_factory=DungeonSettings)
+    secret: SecretSettings = field(default_factory=SecretSettings)
     qiling: QilingSettings = field(default_factory=QilingSettings)
-    hero_experience: HeroSettings = field(default_factory=HeroSettings)
-    hero_skill: HeroSettings = field(default_factory=HeroSettings)
-    scroll: ScrollSettings = field(default_factory=ScrollSettings)
+    hero_experience: HeroExperienceSettings = field(default_factory=HeroExperienceSettings)
+    hero_skill: HeroSkillSettings = field(default_factory=HeroSkillSettings)
     liudao: LiudaoSettings = field(default_factory=LiudaoSettings)
     liudao_jue: JueSettings = field(default_factory=JueSettings)
     dark_domain: DarkSettings = field(default_factory=DarkSettings)
-    investigation: ManualSettings = field(default_factory=ManualSettings)
-    duel: ManualSettings = field(default_factory=ManualSettings)
-    hyakki: ManualSettings = field(default_factory=ManualSettings)
+    investigation: InvestigationSettings = field(default_factory=InvestigationSettings)
+    duel: DuelSettings = field(default_factory=DuelSettings)
+    hyakki: HyakkiSettings = field(default_factory=HyakkiSettings)
     ultra: UltraSettings = field(default_factory=UltraSettings)
-    dojo: ManualSettings = field(default_factory=ManualSettings)
+    dojo: DojoSettings = field(default_factory=DojoSettings)
     lbs: LBSSettings = field(default_factory=LBSSettings)
-    monthly: EventSettings = field(default_factory=EventSettings)
-    golden: EventSettings = field(default_factory=lambda: EventSettings(enabled=False, page_title='黄金之河'))
-    event_phase2: EventSettings = field(default_factory=lambda: EventSettings(enabled=False))
+    monthly: MonthlySettings = field(default_factory=MonthlySettings)
     explicit_keys: frozenset[str] = field(default_factory=frozenset, init=False, compare=False)
     shop: ShopSettings = field(default_factory=ShopSettings)
-    weekly_shop: ShopSettings = field(default_factory=ShopSettings)
+    weekly_shop: WeeklyShopSettings = field(default_factory=WeeklyShopSettings)
     foster: FosterSettings = field(default_factory=FosterSettings)
     barrier_card: BarrierCardSettings = field(default_factory=BarrierCardSettings)
     bounty: BountySettings = field(default_factory=BountySettings)
@@ -575,15 +865,13 @@ class Settings:
         for key in ('duel', 'hyakki', 'ultra', 'dojo', 'lbs'):
             if getattr(self, key).preset_enabled:
                 raise ValueError(f'{key}: legacy task has no preset option')
-        for key in ('investigation', 'hyakki', 'ultra', 'monthly', 'golden', 'event_phase2'):
+        for key in ('investigation', 'hyakki', 'ultra', 'monthly'):
             if getattr(self, key).mark:
                 raise ValueError(f'{key}: legacy task has no marking option')
-        if self.golden.timed_exit or self.event_phase2.timed_exit:
-            raise ValueError('Legacy golden/event_phase2 have no timed-exit option')
-        if not 1 <= self.spirit.difficulty <= 3:
-            raise ValueError('spirit.difficulty 必须为 1..3')
-        if not 1 <= self.awakening.difficulty <= 10:
-            raise ValueError('awakening.difficulty 必须为 1..10')
+        if not SPIRIT_CURRENT_FLOOR <= self.spirit.difficulty <= SPIRIT_MAX_FLOOR:
+            raise ValueError(f'spirit.difficulty 必须为 0..{SPIRIT_MAX_FLOOR}')
+        if not AWAKENING_CURRENT_FLOOR <= self.awakening.difficulty <= AWAKENING_MAX_FLOOR:
+            raise ValueError(f'awakening.difficulty 必须为 0..{AWAKENING_MAX_FLOOR}')
 
 
 def load(path: Path | str | None = None) -> Settings:
@@ -597,10 +885,31 @@ def load(path: Path | str | None = None) -> Settings:
     return parse_toml(text, source=path)
 
 
+# Sections of tasks that were removed. Older profiles may still contain them; they are ignored
+# so an existing config keeps loading.
+REMOVED_SECTIONS = frozenset({
+    'daily', 'scroll', 'signin', 'flower', 'courtyard_bonus', 'golden', 'event_phase2', 'illustration',
+})
+# Older profiles may still select removed run modes or switches. Drop those fields on load.
+RETIRED_FIELDS = {
+    **{section: frozenset({'mode'}) for section in (
+        'sougenbi', 'personal', 'guild', 'share', 'mail', 'weekly_shop',
+        'foster', 'barrier_card', 'team', 'hyakki', 'lbs')},
+    'agency': frozenset({'mode', 'one_click'}),
+    'bond': frozenset({'mode', 'inspection_exit', 'blessing'}),
+    'shop': frozenset({'mode', 'end_location'}),
+    'dojo': frozenset({'mode', 'inspection_exit'}),
+    'monthly': frozenset({'mode', 'genji_boss'}),
+}
+RETIRED_VALUES = {('qiling', 'target_policy'): frozenset({'inspect'})}
+
+
 def parse_toml(text: str, *, source: Path | str) -> Settings:
     """Validate TOML text and attach its source to any error."""
     try:
         data = tomllib.loads(text.removeprefix('\ufeff'))
+        for section in REMOVED_SECTIONS:
+            data.pop(section, None)
         defaults = Settings()
         unknown = set(data) - {f.name for f in fields(Settings) if f.init}
         if unknown:
@@ -610,6 +919,11 @@ def parse_toml(text: str, *, source: Path | str) -> Settings:
             default = getattr(defaults, section)
             if not isinstance(values, dict):
                 raise ValueError(f'{section} 必须为 TOML 表')
+            for key in RETIRED_FIELDS.get(section, ()):
+                values.pop(key, None)
+            for (owner, key), retired in RETIRED_VALUES.items():
+                if section == owner and values.get(key) in retired:
+                    values.pop(key)
             if section == 'exploration':
                 # Retired: older profiles must not restore the removed battle cap.
                 values.pop('max_battles', None)

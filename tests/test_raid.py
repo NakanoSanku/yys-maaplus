@@ -11,11 +11,13 @@ from yys.handlers.guild import guild
 from yys.handlers.personal import PersonalHandler, personal
 from yys.navigation import create_navigator
 from yys.settings import Settings, load
+from yys.steps import Outcome, Withdrawal
 from yys.persistence import RefreshCooldown
 from yys.tasks import register_tasks, find_task
 from yys.ui import locator
 from yys.ui.screens.raid.guild_board import GuildStampUI
 from yys.ui.screens.raid.personal_board import PersonalCells
+from yys.ui.screens.raid.raid_target_dialog import GUILD_ATTACK_BUTTONS, PERSONAL_ATTACK_BUTTONS, guild_team_label
 from .fakes import FakeDevice, Frame, evidence, guild_card_row
 
 
@@ -36,8 +38,10 @@ def eighth_opponent(fake_clock, frames):
     return device, run, advance
 
 
-def test_personal_missed_selection_retries_only_the_cell_and_sends_one_attack(fake_clock):
-    popup = evidence(('个人突破', '个突_进攻'))
+@pytest.mark.parametrize('expected_slot', [True, False], ids=['slot-match', 'wide-fallback'])
+def test_personal_missed_selection_retries_only_the_cell_and_sends_one_attack(fake_clock, expected_slot):
+    attack = PERSONAL_ATTACK_BUTTONS[7] if expected_slot else locator('个人突破', '个突_进攻')
+    popup = {id(attack): (663, 639, 110, 38)}
     def frames(board):
         return [Frame('missed', board, 'popup'), Frame('popup', popup),
                 Frame('reward', board | popup | evidence(('结算', 'settlements/个突达摩结算'))),
@@ -58,7 +62,12 @@ def test_personal_missed_selection_retries_only_the_cell_and_sends_one_attack(fa
     for _ in range(4):
         advance()
     assert [name for name, _ in device.actions] == ['board', 'missed', 'popup']
-    assert run.phase is Phase.BATTLE and (run.attacks, run.completed) == (4, 3)
+    assert run.phase is Phase.ENTER_BATTLE and (run.attacks, run.completed) == (3, 3)
+    with pytest.raises(TimeoutError, match='第 8 格已点击进攻，尚未确认入战'):
+        for _ in range(70):
+            advance()
+    assert (run.attacks, run.completed) == (3, 3)
+    assert [name for name, _ in device.actions] == ['board', 'missed', 'popup']
 
 
 def test_personal_rechecks_changed_board_before_selecting_a_different_opponent(fake_clock):
@@ -95,6 +104,90 @@ def raid_with_preset(key):
         board.update(guild_card_row())
     board[id(locator(*handler.preset_entry))] = (1208, 537, 38, 37)
     return handler, board
+
+
+def raid_popup(key, column=0):
+    if key == 'personal':
+        return evidence(('个人突破', '个突_进攻'))
+    x, y = (606, 362) if column == 0 else (943, 362)
+    return {id(GUILD_ATTACK_BUTTONS[column]): (x, y, 110, 38),
+            id(guild_team_label(x, y)): (x - 138, y + 7, 69, 30)}
+
+
+def test_guild_uses_only_the_solo_button_on_the_selected_column(fake_clock):
+    handler, _ = raid_with_preset('guild')
+    handler.settings = replace(handler.settings, preset_enabled=False)
+    broad = locator('寮突', '进攻')
+    frames = [
+        Frame('personal_popup', {id(broad): (663, 504, 110, 38)}),
+        Frame('other_column', raid_popup('guild', 1) | {id(broad): (943, 362, 110, 38)}),
+        Frame('group_only', {id(guild_team_label(606, 362)): (468, 369, 69, 30)}),
+        Frame('correct_popup', raid_popup('guild')),
+    ]
+    device = FakeDevice(frames, 'personal_popup', fake_clock)
+    context = ExecutionContext('寮突')
+    run = context.state['battle'] = RaidRun(phase=Phase.SELECT, target=0)
+    for frame in frames:
+        device.current = frame.name
+        handler(Tick(device, device.screenshot(), context))
+    assert device.actions == [('correct_popup', (606, 362, 110, 38))]
+    assert run.phase is Phase.ENTER_BATTLE and run.attacks == 0
+
+
+@pytest.mark.parametrize('opens', [True, False], ids=['opens-after-retry', 'still-unanswered'])
+def test_guild_reselects_a_missed_card_with_fresh_positions(fake_clock, opens):
+    handler, board = raid_with_preset('guild')
+    handler.settings = replace(handler.settings, preset_enabled=False, times=6)
+    stamp = id(GuildStampUI.失败印章)
+    board[stamp] = {'results': [{'box': (705, 142, 14, 28)}]}
+    moved = dict(board)
+    moved[id(locator('guild_board', '左列亮卡'))] = (418, 155, 20, 13)
+    moved[id(locator('guild_board', '右列亮卡'))] = (755, 155, 20, 13)
+    moved[stamp] = {'results': [{'box': (705, 162, 14, 28)}]}
+    device = FakeDevice([
+        Frame('original', board, 'waiting'),
+        Frame('waiting', moved, 'selected' if opens else None),
+        Frame('selected', raid_popup('guild', 1)),
+    ], 'original', fake_clock)
+    context = ExecutionContext('寮突', started_monotonic=fake_clock[0])
+    run = context.state['battle'] = RaidRun(completed=4, attacks=6)
+
+    def advance():
+        return handler(Tick(device, device.screenshot(), context))
+
+    advance()
+    assert run.phase is Phase.SELECT and run.target == 1
+    for _ in range(5):
+        advance()
+    first = ('original', (851, 160, 190, 64))
+    retry = ('waiting', (851, 180, 190, 64))
+    assert device.actions == [first]
+    if opens:
+        for _ in range(4):
+            advance()
+            if run.phase is Phase.ENTER_BATTLE:
+                break
+        assert run.phase is Phase.ENTER_BATTLE
+        assert device.actions == [first, retry, ('selected', (943, 362, 110, 38))]
+    else:
+        with pytest.raises(TimeoutError, match='重选两次.*未发起进攻'):
+            for _ in range(75):
+                advance()
+        assert device.actions == [first, retry, retry]
+    assert (run.attacks, run.completed) == (6, 4)
+
+
+@pytest.mark.parametrize('limit', [0, 2])
+def test_guild_respects_per_run_scroll_limit(fake_clock, limit):
+    handler, board = raid_with_preset('guild')
+    handler.settings = replace(handler.settings, preset_enabled=False, max_scrolls=limit)
+    board[id(GuildStampUI.失败印章)] = {'results': [{'box': (705, 142, 14, 28)}, {'box': (1043, 142, 14, 28)}]}
+    device = FakeDevice([Frame('board', board)], 'board', fake_clock)
+    with App.from_runtime(device) as app:
+        app.task('寮突', handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert handler.last_run.attacks == 0 and handler.last_run.phase is Phase.FINISHED
+    assert device.actions == [('board', ((564, 520), (576, 280)))] * limit
 
 
 def test_scrolled_guild_requires_visible_stationary_card_corners(fake_clock):
@@ -179,7 +272,7 @@ def test_raid_finishes_preset_above_board_and_reselects_current_opponent(key, ne
         Frame('panel', panel, 'verified'),
         Frame('verified', panel | evidence(('preset', '预设御魂已使用')), 'changed_board'),
         Frame('changed_board', after_preset, 'popup'),
-        Frame('popup', evidence((handler.spec.group, handler.attack_key)), 'fight'),
+        Frame('popup', raid_popup(key, column=1), 'fight'),
         Frame('fight', evidence(('准备', '检测在战斗场景')), after_captures=(2, 'result')),
         Frame('result', evidence(('结算', 'settlements/' + handler.spec.success[-1])), 'end'),
         Frame('end', after_preset),
@@ -316,13 +409,12 @@ def test_raid_fake_navigation_battle_duplicate_result_return(key, fake_clock, tm
                              ('个人突破', '阵容上锁'), ('进入突破界面', '寮突'))
     page = personal_page if key == 'personal' else evidence(
         ('进入突破界面', '寮突一'), ('寮突', '寮突一'), ('寮突', '寮突上锁')) | guild_card_row()
-    attack = '个突_进攻' if key == 'personal' else '进攻'
     frames = [
         Frame('home', evidence(('庭院灯笼', '加成'), ('庭院灯笼', '庭院灯笼')), 'explore'),
         Frame('explore', evidence(('加成管理', '探索主界面加成'), ('进入突破界面', '结界突破')), 'personal'),
         Frame('personal', personal_page, 'popup' if key == 'personal' else 'guild'),
         Frame('guild', page, 'popup'),
-        Frame('popup', evidence((spec.group, attack)), 'prepare'),
+        Frame('popup', raid_popup(key), 'prepare'),
         Frame('prepare', evidence(('准备', '准备')), 'battle'),
         Frame('battle', evidence(('准备', '检测在战斗场景')), after_captures=(2, 'result')),
         Frame('result', evidence(('结算', 'settlements/' + spec.success[-1])), 'duplicate'),
@@ -350,6 +442,29 @@ def test_live_strategy_and_fodder_rejected():
             validate_live_settings(replace(settings, personal=replace(settings.personal, strategy=strategy)), find_task('personal'), 1)
     with pytest.raises(ValueError):
         validate_live_settings(replace(settings, exploration=replace(settings.exploration, fodder='n')), find_task('personal'), 1)
+
+
+@pytest.mark.parametrize('key', ['personal', 'guild'])
+def test_raid_attack_limit_stops_after_the_current_loss_is_settled(key, fake_clock, monkeypatch):
+    monkeypatch.setattr(RefreshCooldown, 'read', lambda self: 0)
+    handler, board = raid_with_preset(key)
+    handler.settings = replace(handler.settings, preset_enabled=False, attack_limit=1, times=2)
+    failure = evidence(('结算', 'settlements/失败结算通用'))
+    device = FakeDevice([
+        Frame('board', board, 'popup'),
+        Frame('popup', raid_popup(key), 'loading'),
+        Frame('loading', after_captures=(2, 'fight')),
+        Frame('fight', evidence(('准备', '检测在战斗场景')), after_captures=(2, 'result')),
+        Frame('result', failure, 'duplicate'),
+        Frame('duplicate', failure, 'end'),
+        Frame('end', board, 'popup'),
+    ], 'board', fake_clock)
+    with App.from_runtime(device) as app:
+        app.task(key, handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert handler.last_run.reason == '已达到进攻上限'
+    assert (handler.last_run.attacks, handler.completed) == (1, 0)
+    assert [scene for scene, _ in device.actions] == ['board', 'popup', 'result', 'duplicate']
 
 
 def test_three_failures_skip_target_and_duplicate_results_do_not_double_count(fake_clock, monkeypatch):
@@ -402,6 +517,91 @@ def test_deliberate_loss_unlocks_and_withdraws_without_prepare(fake_clock, monke
         assert handler.last_run.failures == [0] * 9
 
 
+@pytest.mark.parametrize('arrival', [
+    'battle', 'confirm', 'already-checked', 'no-tickets', 'resend', 'settlement', 'late-battle',
+])
+def test_personal_retries_from_defeat_and_counts_only_new_entries(fake_clock, monkeypatch, arrival):
+    monkeypatch.setattr(RefreshCooldown, 'read', lambda self: 0)
+    settings = Settings(personal=replace(Settings().personal, strategy='drop', attack_limit=2))
+    board = evidence(('个人突破', '达摩'), ('进入突破界面', '个人突破'), ('个人突破', '阵容解锁'))
+    team = evidence(('个人突破', '配置队伍'), ('返回', '默认返回'))
+    exit_confirm = evidence(('返回', '退出确认'))
+    retry_box = (817, 548, 95, 30)
+    defeat = evidence(('结算', 'settlements/失败结算通用')) | {
+        id(locator('battle_retry_dialog', '个突_再次挑战')): retry_box,
+    }
+    reminder = evidence(('battle_retry_dialog', '不再提醒'), ('battle_retry_dialog', '确定按钮'))
+    checked_reminder = evidence(('battle_retry_dialog', '个突_再次挑战确认'), ('battle_retry_dialog', '确定按钮'))
+    blocked = evidence(('结算', 'guards/御魂满'))
+    after_loading = 'stalled' if arrival in ('resend', 'settlement', 'late-battle') else arrival
+    frames = [
+        Frame('board', board, 'popup'),
+        Frame('popup', raid_popup('personal'), 'prepare'),
+        Frame('prepare', team, 'exit'),
+        Frame('exit', exit_confirm, 'blocked'),
+        Frame('blocked', defeat | blocked, after_captures=(1, 'defeat')),
+        Frame('defeat', defeat, 'loading'),
+        Frame('loading', defeat | team, after_captures=(2, after_loading)),
+        Frame('confirm', reminder, 'checked-reminder'),
+        Frame('checked-reminder', checked_reminder, 'same-confirm'),
+        Frame('already-checked', checked_reminder, 'same-confirm'),
+        Frame('same-confirm', checked_reminder, after_captures=(1, 'battle')),
+        Frame('stalled', defeat, 'battle' if arrival == 'resend' else 'still-defeated'),
+        Frame('still-defeated', defeat, 'battle' if arrival == 'late-battle' else 'retry-board'),
+        Frame('retry-board', board, 'retry-popup'),
+        Frame('retry-popup', raid_popup('personal'), 'battle'),
+        Frame('battle', team, 'second-exit'),
+        Frame('second-exit', exit_confirm, 'final-defeat'),
+        Frame('final-defeat', defeat, 'end'),
+        Frame('end', board),
+        Frame('no-tickets', board | evidence(('个人突破', '突破无票'))),
+    ]
+    device = FakeDevice(frames, 'board', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handle, handler = register_tasks(app, settings)['personal']
+        handle.submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert ('defeat', (826, 489, 68, 65)) in device.actions
+    expected = ['board', 'popup', 'prepare', 'exit', 'defeat']
+    expected += {
+        'confirm': ['confirm', 'checked-reminder'],
+        'already-checked': ['already-checked'],
+        'resend': ['stalled'],
+        'settlement': ['stalled', 'still-defeated', 'retry-board', 'retry-popup'],
+        'late-battle': ['stalled', 'still-defeated'],
+    }.get(arrival, [])
+    if arrival != 'no-tickets':
+        expected += ['battle', 'second-exit', 'final-defeat']
+    assert [name for name, _ in device.actions] == expected
+    if arrival == 'confirm':
+        assert ('confirm', (545, 350, 20, 20)) in device.actions
+    if 'stalled' in expected:
+        assert ('stalled', retry_box) in device.actions
+    if 'still-defeated' in expected:
+        assert ('still-defeated', (1028, 361, 240, 301)) in device.actions
+    assert handler.last_run.attacks == handler.last_run.deliberate == (1 if arrival == 'no-tickets' else 2)
+    assert handler.completed == 0
+    assert handler.last_run.reason == ('no tickets' if arrival == 'no-tickets' else '已达到进攻上限')
+
+
+@pytest.mark.parametrize(('strategy', 'before', 'defeated'), [(Strategy.KEEP, 3, 8), (Strategy.DROP, 8, 0)])
+def test_personal_dismisses_defeat_when_the_withdrawal_target_is_reached(fake_clock, strategy, before, defeated):
+    handler = PersonalHandler(find_task('personal'), replace(Settings().personal, strategy=strategy.value))
+    defeat = evidence(('结算', 'settlements/失败结算通用'), ('battle_retry_dialog', '个突_再次挑战'))
+    board = evidence(('个人突破', '达摩'))
+    device = FakeDevice([Frame('defeat', defeat, 'board'), Frame('board', board)], 'defeat', fake_clock)
+    context = ExecutionContext('个人突破')
+    run = context.state['battle'] = RaidRun(phase=Phase.BATTLE, target=defeated, strategy=strategy,
+                                          previous_defeated=defeated, intent=Action.LOSE,
+                                          withdrawal=Withdrawal.RESULT, deliberate=before, attacks=before + 1)
+    handler(Tick(device, device.screenshot(), context))
+    assert run.phase is Phase.RESULT and run.outcome is Outcome.FAILURE
+    assert device.actions == [('defeat', (1028, 361, 240, 301))]
+    handler(Tick(device, device.screenshot(), context))
+    assert run.phase is Phase.BOARD and run.deliberate == before + 1
+
+
 def test_refresh_write_ahead_and_automatic_reset(tmp_path, fake_clock):
     from maaplus import Tick, ExecutionContext
     from yys.handlers.personal import PersonalHandler
@@ -424,6 +624,51 @@ def test_refresh_write_ahead_and_automatic_reset(tmp_path, fake_clock):
     handler(Tick(device, device.screenshot(), context))
     assert context.state['battle'].failures == [0] * 9
     assert context.state['battle'].phase is Phase.BOARD
+
+
+@pytest.mark.parametrize('outcome', ['confirm', 'ignored', 'changed'])
+def test_personal_refresh_retries_only_on_the_original_board(tmp_path, fake_clock, monkeypatch, outcome):
+    settings = replace(Settings().personal, strategy='drop', wait_timeout_ms=6000)
+    cooldown = RefreshCooldown(tmp_path / 'personal.json')
+    handler = PersonalHandler(find_task('personal'), settings, cooldown)
+    page = evidence(('个人突破', '达摩'), ('个人突破', '刷新'))
+    device = FakeDevice([
+        Frame('board', page, 'waiting'),
+        Frame('waiting', page, 'confirm' if outcome == 'confirm' else None),
+        Frame('confirm', evidence(('个人突破', '刷新确认')), 'new'),
+        Frame('new', page),
+    ], 'board', fake_clock)
+    waiting_board = b'new' if outcome == 'changed' else b'old'
+    monkeypatch.setattr('yys.handlers.personal.opponent_name_pixels',
+                        lambda tick: waiting_board if tick.image['frame'] == 'waiting' else b'old')
+    context = ExecutionContext('个人突破', started_monotonic=fake_clock[0])
+    run = context.state['battle'] = RaidRun(attacks=9, deliberate=9)
+
+    def advance():
+        return handler(Tick(device, device.screenshot(), context))
+
+    advance()
+    for _ in range(6):
+        advance()
+    assert run.phase is Phase.REFRESH and cooldown.read() == 0
+    assert [frame for frame, _ in device.actions] == ['board']
+    advance()
+    expected = ['board'] if outcome == 'changed' else ['board', 'waiting']
+    assert [frame for frame, _ in device.actions] == expected
+    assert run.deliberate == 9 and cooldown.read() == 0
+    if outcome == 'confirm':
+        advance()
+        assert run.phase is Phase.REFRESH_RETURN and cooldown.read() > 0
+        advance()
+        assert run.phase is Phase.BOARD and run.deliberate == 0
+        expected.append('confirm')
+    else:
+        with pytest.raises(TimeoutError, match='REFRESH timed out; .*确认弹窗'):
+            for _ in range(8):
+                advance()
+        assert cooldown.read() == 0
+    assert [frame for frame, _ in device.actions] == expected
+    assert run.attacks == 9
 
 
 def test_level_strategy_follows_legacy_priority_and_threshold():

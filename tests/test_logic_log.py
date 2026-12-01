@@ -10,7 +10,7 @@ from yys.logic import explain, traced_handler
 from yys.navigation import create_navigator
 from yys.settings import Settings
 from yys.tasks import register_tasks
-from .fakes import FakeDevice, Frame, evidence
+from .fakes import FakeDevice, Frame, chapter_preview, evidence
 
 
 class Recorder:
@@ -30,7 +30,7 @@ def test_exploration_logs_progress_without_a_battle_cap(fake_clock):
     settings = replace(settings, exploration=replace(settings.exploration, times=1))
     map_hits = evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '探索阵容上锁'),
                         ('探索', '探索退出按钮'), ('探索', '小怪'))
-    frames = []
+    frames = [Frame('initial-preview', chapter_preview(), 'map0')]
     for i in range(3):
         frames.append(Frame(f'map{i}', map_hits, f'fight{i}'))
         frames.append(Frame(f'fight{i}', evidence(('准备', '检测在战斗场景')), after_captures=(2, f'result{i}')))
@@ -48,7 +48,7 @@ def test_exploration_logs_progress_without_a_battle_cap(fake_clock):
         Frame('late_chapter', chapter, 'main'),
         Frame('main', main),
     ])
-    device = FakeDevice(frames, 'map0', fake_clock)
+    device = FakeDevice(frames, 'initial-preview', fake_clock)
     device.trace = Recorder()
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
         handle, _ = register_tasks(app, settings)['exploration']
@@ -57,13 +57,13 @@ def test_exploration_logs_progress_without_a_battle_cap(fake_clock):
         assert handle.status is TaskStatus.DONE
     phases = [fields['phase'] for event, fields in device.trace.events if event == 'task.phase']
     outcomes = [fields for event, fields in device.trace.events if event == 'task.outcome']
-    assert phases[0] == 'SEARCH'
+    assert phases[0] == 'ENTER'
     assert {'BATTLE', 'RESULT', 'EXIT', 'LIST_CHEST'}.issubset(phases)
     assert len(outcomes) == 1
     assert outcomes[0]['completed'] == 1
     assert outcomes[0]['attacks'] == outcomes[0]['victories'] == 4
     assert any(frame == 'late_chapter' for frame, _ in device.actions)
-    assert device.trace.lines() == []
+    assert device.trace.lines() == ['已确认进入探索第28章']
 
 
 def test_explain_without_a_trace_or_with_a_broken_one_never_fails_the_task():

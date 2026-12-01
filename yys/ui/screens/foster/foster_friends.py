@@ -70,9 +70,16 @@ class FosterListUI(UI):
     列表已就绪 = JCustomRecognition(roi=(661, 114, 38, 15), custom_recognition='LegacyMultiColor',
                                  custom_recognition_param={'first': '#9e876d', 'tolerance': 22,
                                                            'points': [[12, 0, '#9e876d'], [9, 6, '#9e876d']]})
+    列表顶部滑块 = JTemplateMatch(template=['live/foster_list_scroll_thumb.png'], roi=(167, 167, 46, 51), threshold=[0.9])
     好友选中 = tab_highlight(226)
     跨区选中 = tab_highlight(344)
     首行选中, 第二行选中, 第三行选中, 第四行选中 = tuple(selected_border(y) for y in ROW_CENTERS)
+    好友行太鼓 = JTemplateMatch(template=['阴阳寮/寄养/好友行太鼓.png', '阴阳寮/寄养/好友行高星太鼓.png'],
+                              roi=(538, 180, 77, 411), threshold=[0.92, 0.92])
+    好友行斗鱼 = JTemplateMatch(template=['阴阳寮/寄养/好友行斗鱼.png'],
+                              roi=(538, 180, 77, 411), threshold=[0.92])
+    好友行伞室内 = JTemplateMatch(template=['live/foster_list_umbrella.png'],
+                                roi=(538, 180, 77, 411), threshold=[0.94])
 
 
 LOCATORS.update(FosterListUI.locators())

@@ -32,6 +32,10 @@ class BarrierCardsUI(UI):
                                                        'thresholds': [0.9], 'tolerance': 35, 'samples': 36, 'ratio': 0.8})
     星级降序 = JTemplateMatch(template=['live/own_barrier_sort_desc.png'], roi=(210, 94, 130, 55), threshold=[0.94])
     星级升序 = JTemplateMatch(template=['live/own_barrier_sort_asc.png'], roi=(210, 94, 130, 55), threshold=[0.94])
+    库存滑块到顶 = JTemplateMatch(template=['live/own_barrier_inventory_thumb_top.png'],
+                               roi=(128, 163, 27, 29), threshold=[0.97])
+    库存首行对齐 = JTemplateMatch(template=['live/own_barrier_inventory_row_top.png'],
+                               roi=(172, 164, 30, 22), threshold=[0.97])
     打开卡种 = JTemplateMatch(template=['live/own_barrier_filter_arrow.png'], roi=(473, 94, 56, 54), threshold=[0.91])
     卡种菜单 = JTemplateMatch(template=['live/own_barrier_filter_list.png'], roi=(350, 169, 170, 65), threshold=[0.95])
     选太鼓 = filter_item('taiko', 238)

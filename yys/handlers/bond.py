@@ -5,6 +5,7 @@ from ..navigation import Scene
 from ..routes import area
 from ..steps import now, Outcome, step
 from ..ui import click, locator
+from ..ui.screens.daily.jiwen import jiwen_page
 from .common import Handler, Status, navigate
 
 
@@ -18,14 +19,11 @@ def input_text(tick, text):
 
 
 class BondHandler(Handler):
-    """Auto.js 一键每日.js 吉闻祝福 when `blessing` is on: 好友 → 吉闻 → 一键祝福 → 填写 → 保存 → 提交."""
+    """好友 → 吉闻 → 一键祝福 → 填写 → 保存 → 提交。"""
 
     def start(self, s, run):
         if click(s.tick, 'bond_dialog', '羁绊提升'):
             yield CONTINUE
-        if not self.settings.blessing:
-            yield from navigate(s, self.navigator, Scene.COURTYARD)
-            return self.finish(Status.SKIPPED, '吉闻祝福未开启（[bond] blessing = false）')
         yield from navigate(s, self.navigator, Scene.JIWEN)
         return self.open_blessing
 
@@ -89,7 +87,6 @@ class BondHandler(Handler):
         started = now(s.tick)
         rewarded = False
         returned = False
-        jiwen = locator('jiwen', '吉闻界面')
         dialog = locator('blessing_dialog', '祝福按钮')
         while now(s.tick) - started <= 12_000:
             outcome = step(s.tick, success=('通用达摩奖励',), failure=(), intermediate=())
@@ -98,7 +95,7 @@ class BondHandler(Handler):
                 rewarded = rewarded or outcome is Outcome.SUCCESS or popup == '获得奖励'
                 returned = False
             else:
-                visible = bool(s.tick.match(jiwen)) and not s.tick.match(dialog)
+                visible = jiwen_page(s.tick) and not s.tick.match(dialog)
                 if visible and returned and (rewarded or now(s.tick) - started >= 2_000):
                     return rewarded
                 returned = visible

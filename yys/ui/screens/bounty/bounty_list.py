@@ -79,3 +79,10 @@ SETTLEMENTS = {}
 DATA = {('悬赏封印', '勾玉奖励完整卡片X范围'): [100, 1180], ('悬赏封印', '悬赏卡片横向滑动区域'): [242, 216, 998, 334]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+
+class BountyProgressUI(UI):
+    委托进度 = JOCR(roi=(128, 444, 1045, 80), expected=[r'^[0-9]+\s*/\s*[0-9]+$'], threshold=0.7)
+
+
+LOCATORS.update(BountyProgressUI.locators())

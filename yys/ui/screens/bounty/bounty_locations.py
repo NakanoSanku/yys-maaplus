@@ -52,3 +52,22 @@ SETTLEMENTS = {}
 DATA = {('悬赏封印', '地点列表滑动区域'): [556, 229, 906, 525]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+from dataclasses import replace
+
+
+_LOCATION_TAGS = (616, 254, 149, 343)
+LOCATION_ROW_LABELS = (634, 254, 1020, 597)
+
+
+class BountyTargetUI(UI):
+    悬赏目标 = JTemplateMatch(template=['live/bounty_target_title.png'], roi=(610, 138, 169, 81), threshold=[0.87])
+    关闭目标 = JTemplateMatch(template=['live/bounty_target_close.png'], roi=(1170, 95, 74, 75), threshold=[0.82])
+    式神碎片地点 = replace(BountyLocationsUI.式神碎片, roi=_LOCATION_TAGS)
+    秘闻地点 = replace(BountyLocationsUI.秘闻挑战地点, roi=_LOCATION_TAGS)
+
+
+LOCATORS.update(BountyTargetUI.locators())
+
+def is_location(tick):
+    return bool(tick.match(BountyTargetUI.悬赏目标) or tick.match(BountyLocationsUI.发现地点))

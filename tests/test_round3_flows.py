@@ -1,64 +1,38 @@
 from dataclasses import replace
 import pytest
-from maaplus import App, TaskStatus
+from maaplus import App, TaskFailedError, TaskStatus
 from yys.navigation import create_navigator
-from yys.settings import Settings, DailySettings
+from yys.settings import Settings
 from yys.tasks import register_tasks
-from yys.handlers.daily import DailyQueue
 from yys.persistence import Journal
 from yys.handlers.common import Status
+from yys.ui.screens.mail.chat_ornament_reward import CLOSE_ENTRY as CHAT_ORNAMENT_CLOSE
 from .fakes import Frame, FakeDevice, evidence
 
 
-@pytest.mark.parametrize('case', ['ready', 'exp-marker-missing', 'late', 'empty', 'ignored', 'briefly-hidden'])
-def test_flower_only_claims_once_and_waits_for_the_claim_to_clear(fake_clock, case):
-    settings = Settings()
-    settings = replace(settings, flower=replace(settings.flower, wait_timeout_ms=2000))
-    home = evidence(('庭院灯笼', '加成'))
-    heading = evidence(('flower', '花合战问号'))
-    page = heading | evidence(('flower', '花合战经验图色'))
-    claim = (heading if case == 'exp-marker-missing' else page) | evidence(('flower', '全部领取'))
-    first = {'late': 'loading', 'empty': 'finished'}.get(case, 'claim')
-    after_claim = {'ignored': None, 'briefly-hidden': 'hidden'}.get(case, 'reward')
-    device = FakeDevice([
-        Frame('heading', heading, first),
-        Frame('loading', page, after_captures=(2, 'claim')),
-        Frame('claim', claim, after_claim),
-        Frame('hidden', page, after_captures=(1, 'still-claimable')),
-        Frame('still-claimable', claim),
-        Frame('reward', evidence(('reward_dialog', '一键每日_获得奖励')), 'finished'),
-        Frame('finished', page, 'home'),
-        Frame('home', home),
-    ], 'heading', fake_clock)
-
-    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handle, handler = register_tasks(app, settings)['flower']
-        handle.submit()
-        if case in ('ignored', 'briefly-hidden'):
-            with pytest.raises(RuntimeError, match='Reward did not return to a recognized page'):
-                app.run(interval=0, raise_on_failure=True)
-        else:
-            app.run(interval=0, raise_on_failure=True)
-            assert handler.result.reason == ('nothing claimable' if case == 'empty' else 'free tasks claimed')
-
-    actions = [name for name, _ in device.actions]
-    if case == 'empty':
-        assert actions == ['heading', 'finished']
-        assert sorted(device.acted)[1] - sorted(device.acted)[0] >= 4
-    elif case in ('ignored', 'briefly-hidden'):
-        assert actions == ['heading', 'claim']
-    else:
-        assert actions == ['heading', 'claim', 'reward', 'finished']
-        assert sorted(device.acted)[1] - sorted(device.acted)[0] == (3 if case == 'late' else 1)
+def mail_reward_evidence(reward):
+    markers = evidence(reward)
+    if reward == CHAT_ORNAMENT_CLOSE:
+        markers.update(evidence(('chat_ornament_reward', '关闭')))
+    return markers
 
 
-def test_mail_claim_only_then_graph_return(fake_clock):
+@pytest.mark.parametrize('loading_toolbar', [False, True])
+@pytest.mark.parametrize('reward', [('领取邮箱', '获得奖励'), CHAT_ORNAMENT_CLOSE])
+def test_mail_claim_only_then_graph_return(fake_clock, loading_toolbar, reward):
     settings = Settings()
     home = evidence(('庭院灯笼', '加成'), ('领取邮箱', '邮箱入口图片'))
-    frames = [Frame('home', home, 'mail'),
-              Frame('mail', evidence(('领取邮箱', '一键领取')), 'confirm'),
-              Frame('confirm', evidence(('领取邮箱', '全部领取确定')), 'reward'),
-              Frame('reward', evidence(('领取邮箱', '获得奖励')), 'read'),
+    toolbar = evidence(('mail', '一键已读'), ('mail', '删除已读'), ('mail', '红叉'))
+    first = 'loading' if loading_toolbar else 'mail'
+    mailbox = toolbar | evidence(('mail', '一键领取'), ('mail', '列表信封'))
+    chat_ornament = reward == CHAT_ORNAMENT_CLOSE
+    frames = [Frame('home', home, first),
+              Frame('loading', toolbar, 'home', after_captures=(1, 'mail')),
+              Frame('mail', mailbox, 'confirm'),
+              Frame('confirm', evidence(('领取邮箱', '全部领取确定')), 'reward_title' if chat_ornament else 'reward'),
+              Frame('reward_title', evidence(CHAT_ORNAMENT_CLOSE), after_captures=(2, 'reward_close')),
+              Frame('reward_close', evidence(('chat_ornament_reward', '关闭')), after_captures=(2, 'reward')),
+              Frame('reward', mail_reward_evidence(reward), 'read'),
               Frame('read', evidence(('领取邮箱', '删除已读'), ('领取邮箱', '红叉')), 'done'),
               Frame('done', home)]
     device = FakeDevice(frames, 'home', fake_clock)
@@ -70,19 +44,22 @@ def test_mail_claim_only_then_graph_return(fake_clock):
         app.run(interval=0, raise_on_failure=True)
         assert handle.status is TaskStatus.DONE
         assert handler.result.status is Status.COMPLETED
-        assert handler.result.details['claimed']
+        assert handler.result.details == {'claimed': True, 'receipt': 'chat_ornament_reward' if chat_ornament else 'reward'}
     assert [name for name, _ in device.actions] == ['home', 'mail', 'confirm', 'reward', 'read']
+    if chat_ornament:
+        assert dict(device.actions)['reward'] == (1195, 30, 57, 53)
 
 
-def test_mail_reward_popup_that_appears_late_is_dismissed_before_finishing(fake_clock):
+@pytest.mark.parametrize('reward', [('领取邮箱', '获得奖励'), CHAT_ORNAMENT_CLOSE])
+def test_mail_reward_popup_that_appears_late_is_dismissed_before_finishing(fake_clock, reward):
     # Live 2026-11-15: 一键已读 was visible before the reward popup, the mailbox was closed and the
     # popup stayed over the courtyard, so the next task (每日一签) timed out.
     settings = Settings()
     home = evidence(('庭院灯笼', '加成'), ('领取邮箱', '邮箱入口图片'))
     frames = [Frame('mail', evidence(('领取邮箱', '一键领取')), 'confirm'),
               Frame('confirm', evidence(('领取邮箱', '全部领取确定')), 'read'),
-              Frame('read', evidence(('领取邮箱', '一键已读'), ('领取邮箱', '红叉')), 'covered'),
-              Frame('covered', evidence(('庭院灯笼', '加成'), ('领取邮箱', '获得奖励')), 'done'),
+              Frame('read', evidence(('mail', '一键已读'), ('mail', '删除已读'), ('mail', '列表信封'), ('mail', '红叉')), 'covered'),
+              Frame('covered', evidence(('庭院灯笼', '加成')) | mail_reward_evidence(reward), 'done'),
               Frame('done', home)]
     device = FakeDevice(frames, 'mail', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
@@ -94,24 +71,33 @@ def test_mail_reward_popup_that_appears_late_is_dismissed_before_finishing(fake_
     assert device.current == 'done' if hasattr(device, 'current') else True
 
 
-def test_mail_handler_uses_fresh_phase_state_on_resubmission(fake_clock):
+@pytest.mark.parametrize('loaded_list', [False, True])
+def test_mail_handler_uses_fresh_phase_state_on_resubmission(fake_clock, loaded_list):
     settings = Settings()
+    inbox = evidence(('mail', '红叉'))
+    if loaded_list:
+        inbox.update(evidence(('mail', '一键已读'), ('mail', '删除已读'), ('mail', '列表信封')))
+    else:
+        inbox.update(evidence(('mail', '无邮件')))
     frames = [Frame('mail', evidence(('领取邮箱', '一键领取')), 'confirm'),
               Frame('confirm', evidence(('领取邮箱', '全部领取确定')), 'empty'),
-              Frame('empty', evidence(('领取邮箱', '无邮件'), ('领取邮箱', '红叉')), 'home'),
+              Frame('empty', inbox, 'home'),
               Frame('home', evidence(('庭院灯笼', '加成'), ('领取邮箱', '邮箱入口图片')), 'empty')]
     device = FakeDevice(frames, 'mail', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
         handle, handler = register_tasks(app, settings)['mail']
         handle.submit()
         app.run(interval=0, raise_on_failure=True)
-        assert handler.result.details == {'claimed': True}
+        assert handler.result.details == {'claimed': True, 'receipt': 'mailbox'}
 
         handle.submit()
         app.run(interval=0, raise_on_failure=True)
         assert handle.status is TaskStatus.DONE
         assert handler.result.details == {'claimed': False}
     assert [name for name, _ in device.actions] == ['mail', 'confirm', 'empty', 'home', 'empty']
+    _, confirmed_at, left_after_claim, opened_again, left_empty = sorted(device.acted)
+    assert left_after_claim - confirmed_at == 2
+    assert left_empty - opened_again == (1 if loaded_list else 2)
 
 
 @pytest.mark.parametrize(
@@ -122,6 +108,7 @@ def test_mail_handler_uses_fresh_phase_state_on_resubmission(fake_clock):
         ('confirm', 'WAIT_REWARD', None, ['mail', 'confirm']),
         ('still_claimable', 'WAIT_REWARD', None, ['mail', 'confirm']),
         ('transient_miss', 'WAIT_REWARD', None, ['mail', 'confirm']),
+        ('partial_toolbar', 'WAIT_REWARD', None, ['mail', 'confirm']),
     ],
 )
 def test_mail_stops_when_screen_does_not_confirm_the_input(fake_clock, stalled_on, phase, claimed, actions):
@@ -129,15 +116,17 @@ def test_mail_stops_when_screen_does_not_confirm_the_input(fake_clock, stalled_o
     settings = replace(settings, mail=replace(settings.mail, wait_timeout_ms=2_000))
     claim = evidence(('领取邮箱', '一键领取'))
     confirm = evidence(('领取邮箱', '全部领取确定'))
-    inbox = evidence(('领取邮箱', '一键已读'), ('领取邮箱', '红叉'))
+    toolbar = evidence(('mail', '一键已读'), ('mail', '红叉'))
+    inbox = toolbar | evidence(('mail', '删除已读'), ('mail', '列表信封'))
     home = evidence(('庭院灯笼', '加成'))
-    confirm_target = {'still_claimable': 'still_claimable', 'transient_miss': 'transient_miss'}.get(stalled_on)
+    confirm_target = stalled_on if stalled_on in ('still_claimable', 'transient_miss', 'partial_toolbar') else None
     frames = [
         Frame('mail', claim | (confirm if stalled_on == 'already_open' else {}),
               None if stalled_on == 'mail' else 'confirm'),
         Frame('confirm', confirm | inbox, confirm_target),
         Frame('still_claimable', inbox | claim, 'home'),
         Frame('transient_miss', inbox, 'home', after_captures=(1, 'still_claimable')),
+        Frame('partial_toolbar', toolbar, 'home'),
         Frame('home', home),
     ]
     device = FakeDevice(frames, 'mail', fake_clock)
@@ -155,104 +144,19 @@ def test_mail_stops_when_screen_does_not_confirm_the_input(fake_clock, stalled_o
     assert [name for name, _ in device.actions] == actions
 
 
-def test_daily_runs_ordinary_tasks_once_and_resumes_after_interruption(fake_clock, tmp_path):
+def test_mail_times_out_from_the_claim_click_when_confirmation_never_opens(fake_clock):
     settings = Settings()
-    device = FakeDevice([Frame('mail', evidence(('领取邮箱', '无邮件'), ('领取邮箱', '红叉')), 'done'),
-                         Frame('done', evidence(('庭院灯笼', '加成')))], 'mail', fake_clock)
-    config = DailySettings(order=('mail',), signin=False, agency=False, digui=False)
-    journal = Journal('daily', tmp_path)
+    settings = replace(settings, mail=replace(settings.mail, confirm_wait_seconds=5))
+    claim = evidence(('mail', '一键领取'))
+    device = FakeDevice([Frame('claimable', claim)], 'claimable', fake_clock)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        tasks = register_tasks(app, settings)
-        state = DailyQueue(config, journal).run(app, tasks, interval=0, day='2026-11-12')
-        assert state['results']['mail']['status'] == 'completed'
-        actions = device.actions.copy()
-        DailyQueue(config, journal).run(app, tasks, interval=0, day='2026-11-12')
-        assert device.actions == actions
-
-
-def test_free_row_waits_for_daily_tab_after_connection_overlay(fake_clock):
-    from maaplus import DONE, script
-    from yys.handlers.courtyard_bonus import CourtyardBonusHandler
-
-    settings = Settings()
-    navigator = create_navigator(settings)
-    handler = CourtyardBonusHandler(settings.courtyard_bonus, navigator)
-    frames = [Frame('special', evidence(('agency', '日常未点击')), 'connecting'),
-              Frame('connecting', after_captures=(12, 'daily')),
-              Frame('daily', evidence(('agency', '日常已点击')))]
-    device = FakeDevice(frames, 'special', fake_clock)
-
-    @script
-    def open_daily(s):
-        yield from handler.wait_for_daily_tab(s)
-        assert s.tick.image['frame'] == 'daily'
-        return DONE
-
-    with App.from_runtime(device, navigator=navigator) as app:
-        app.task('庭院加成页签', open_daily).submit()
-        app.run(interval=0, raise_on_failure=True)
-    assert [name for name, _ in device.actions] == ['special']
-
-
-@pytest.mark.parametrize('samples,frames_after_swipe', [
-    ((30, 60, 61), 2),
-    ((30, 30, 30, 60, 61), 4),
-    ((30, 60, 30, 62, 51, 45), 5),
-])
-def test_free_row_scroll_checks_movement_and_stability(fake_clock, monkeypatch, samples, frames_after_swipe):
-    import numpy as np
-    from maaplus import script
-    from yys.handlers import claims
-    from yys.handlers.courtyard_bonus import CourtyardBonusHandler
-
-    class IntervalDevice(FakeDevice):
-        def screenshot(self):
-            started = self.clock[0]
-            image = super().screenshot()
-            self.clock[0] = started + 0.3
-            return image
-
-    def titles(tick):
-        index = min(tick.image['capture'] - 1, len(samples) - 1)
-        return np.full((1, 1), samples[index], dtype=np.int16)
-
-    monkeypatch.setattr(claims, 'row_titles', titles)
-    handler = CourtyardBonusHandler(Settings().courtyard_bonus, None)
-    device = IntervalDevice([Frame('daily', evidence(('agency', '日常已点击')))], 'daily', fake_clock)
-
-    @script
-    def scroll(session):
-        yield from handler.scroll_rows(session)
-
-    with App.from_runtime(device) as app:
-        app.task('滚动庭院事务', scroll).submit()
-        app.run(interval=0, raise_on_failure=True)
-
+        handle, handler = register_tasks(app, settings)['mail']
+        handle.submit()
+        app.run(interval=0, raise_on_failure=False)
+        assert handle.status is TaskStatus.FAILED
+        assert handler.result.reason == '点击一键领取后 5 秒内未确认领取对话框'
     assert len(device.actions) == 1
-    assert device.captures - min(device.acted) == frames_after_swipe
-
-
-def test_free_row_scrolls_only_between_the_ten_scanned_pages(fake_clock, monkeypatch):
-    from maaplus import script
-    from yys.handlers import claims
-    from yys.handlers.courtyard_bonus import CourtyardBonusHandler
-    from yys.ui.screens.daily.agency import AgencyUI
-
-    handler = CourtyardBonusHandler(Settings().courtyard_bonus, None)
-    monkeypatch.setattr(claims, 'navigate', lambda *args: iter(()))
-    device = FakeDevice([Frame('daily', evidence(('agency', '日常已点击')))], 'daily', fake_clock)
-
-    @script
-    def scan(session):
-        result = yield from handler.select_row(session, None)
-        assert result.status is Status.SKIPPED
-
-    with App.from_runtime(device) as app:
-        app.task('检查庭院事务', scan).submit()
-        app.run(interval=0, raise_on_failure=True)
-
-    assert len(device.actions) == 9
-    assert sum(marker == id(AgencyUI.agency_rows) for _, marker in device.matches) == 10
+    assert (device.captures - min(device.acted)) * .5 == pytest.approx(5.5)
 
 
 def test_weekly_shop_scrolls_to_category_before_purchasing(fake_clock, tmp_path):
@@ -293,21 +197,21 @@ def test_weekly_shop_scrolls_to_category_before_purchasing(fake_clock, tmp_path)
     assert list(Journal('shop', tmp_path).read().values()) == ['purchased']
 
 
-def test_agency_bulk_completion_is_never_clicked_even_with_legacy_complete_marker(fake_clock):
+def test_agency_times_out_without_receipt_after_one_submission(fake_clock):
     settings = Settings()
-    frames = [Frame('agency', evidence(('庭院事务', '日常已点击'), ('庭院事务', '庭院事务完成'),
-                                      ('庭院事务', '一键完成'), ('庭院事务', '返回')), 'home'),
-              Frame('home', evidence(('庭院灯笼', '加成')))]
+    settings = replace(settings, agency=replace(settings.agency, wait_timeout_ms=2_000))
+    ready = evidence(('庭院事务', '日常已点击'), ('庭院事务', '庭院事务完成'),
+                     ('庭院事务', '一键完成'), ('庭院事务', '返回'))
+    frames = [Frame('agency', ready, 'waiting'), Frame('waiting', ready)]
     device = FakeDevice(frames, 'agency', fake_clock)
     from yys.ui import locator
     device.frames['agency'].hits[id(locator('庭院事务', '一键完成'))] = (1100, 600, 80, 80)
     with App.from_runtime(device, navigator=create_navigator(settings)) as app:
-        handle, handler = register_tasks(app, settings)['agency']
+        handle, _ = register_tasks(app, settings)['agency']
         handle.submit()
-        app.run(interval=0, raise_on_failure=True)
-        assert handler.result.status is Status.SKIPPED
-        assert 'one_click = false' in handler.result.reason
-    assert device.actions == [('agency', (10, 20, 30, 40))]
+        with pytest.raises(TaskFailedError, match='庭院事务处理后未确认领取结果'):
+            app.run(interval=0, raise_on_failure=True)
+    assert device.actions == [('agency', (1100, 600, 80, 80))]
 
 
 def test_agency_resumes_existing_reward_without_bulk_action(fake_clock):

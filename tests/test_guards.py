@@ -23,11 +23,23 @@ def test_invitation_policy(policy, jade, action):
     assert device.actions[0][1] == GROUPS['悬赏协作'].CLICK_AREAS[action]
 
 
-def test_settlement_guard_title_does_not_override_invitation_policy():
+def test_fatal_guard_leaves_bounty_invitation_to_its_policy():
     tick,device=make_tick(('结算','guards/悬赏封印'),('悬赏协作','悬赏封印'),('悬赏协作','悬赏封印接受'))
     assert fatal_guard(tick) is GuardResult.IGNORE
     assert invitation_guard(tick,'accept') is GuardResult.HANDLED
     assert len(device.actions)==1
+
+
+def test_battle_effect_matching_legacy_bounty_checkmark_does_not_abort():
+    hits = evidence(('结算', 'guards/悬赏封印'), ('准备', '检测在战斗场景'))
+    device = FakeDevice([Frame('battle', hits)], 'battle')
+    handled = []
+    with App.from_runtime(device) as app:
+        register_guards(app, Settings())
+        app.task('寮突', lambda tick: handled.append(tick) or DONE, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert len(handled) == 1
+    assert not device.actions
 
 
 def test_kicked_default_aborts_without_input():
@@ -169,7 +181,7 @@ def test_popup_guard_ignores_lone_bu_zai_ti_xing_icon():
             return SimpleNamespace(box=(520, 335, 35, 31), click=lambda: clicks.append(marker) or True,
                                    __bool__=lambda: True)
         return SimpleNamespace(match=match, click_area=lambda area: True, click=lambda point: True,
-                               context=SimpleNamespace(task_name='每日一签'))
+                               context=SimpleNamespace(task_name='一键完成庭院事务'))
 
     assert popup_guard(tick_with(('单人挑战', '不再提醒1'))) is GuardResult.IGNORE
     assert clicks == []
