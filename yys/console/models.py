@@ -6,6 +6,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+from time import sleep
 from typing import Any, TypedDict
 import uuid
 
@@ -72,6 +73,15 @@ def write_json(path: Path, payload: Any, *, compact: bool = False) -> None:
                else json.dumps(payload, ensure_ascii=False, indent=2))
     try:
         tmp_path.write_text(encoded + '\n', encoding='utf-8')
+        # An open file handle can briefly prevent an atomic replace on Windows.
+        for delay in (0.01, 0.05, 0.10):
+            try:
+                os.replace(tmp_path, path)
+                return
+            except PermissionError as error:
+                if getattr(error, 'winerror', None) not in (5, 32):
+                    raise
+                sleep(delay)
         os.replace(tmp_path, path)
     except OSError:
         try:

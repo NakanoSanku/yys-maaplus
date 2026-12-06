@@ -446,11 +446,13 @@ FIXTURES += ('tests/fixtures/live/bounty/expected.json', 'tests/fixtures/live/hy
 
 
 class CourtyardEntryUI(UI):
+    庭院事务清单 = JTemplateMatch(template=['live/courtyard_agency_list.png'], roi=(94, 264, 1141, 321),
+                            threshold=[.89])
     町中招牌 = JTemplateMatch(template=['live/courtyard_town_sign.png'], roi=(400, 180, 655, 270), threshold=[0.88])
     版本活动入口 = JOCR(roi=(1174, 172, 59, 28), expected=['^活动$'], threshold=0.5, only_rec=True)
-    # The ring is animated, and the glyph changes to a check mark when a bounty is ready.
+    # The badge shifts within the upper-left courtyard and changes to a check mark when ready.
     悬赏封印入口 = JTemplateMatch(template=['live/bounty_seal_center.png', 'live/bounty_claim_badge.png'],
-                                roi=(229, 87, 112, 84), threshold=[0.94, 0.94])
+                                roi=(145, 86, 201, 110), threshold=[0.88, 0.88])
 
 
 LOCATORS.update(CourtyardEntryUI.locators())

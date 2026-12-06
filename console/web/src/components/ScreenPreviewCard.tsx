@@ -2,11 +2,13 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { AspectRatio } from '@astryxdesign/core/AspectRatio';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Switch } from '@astryxdesign/core/Switch';
+import { Text } from '@astryxdesign/core/Text';
 import { RefreshCw } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import type { Device } from '../api/types';
 import { useScreenshotFrames } from '../hooks/useScreenshotFrames';
 import { formatShortTime } from '../utils/labels';
+import { InlineError, PanelHeader } from './Panel';
 
 export interface ScreenPreviewCardProps {
   device: Device;
@@ -77,28 +79,26 @@ export function ScreenPreviewCard({
 
   return (
     <section className="yys-card yys-screen-card" data-testid="screenshot-card" aria-label="游戏画面">
-      <div className="yys-card-header yys-compact-header">
-        <div className="yys-screen-heading">
-          <h2>游戏画面</h2>
-          {available && (frames.retainedFrame?.subtitle ?? subtitle) && (
-            <span className="yys-muted">最后截图 <span className="yys-mono">{frames.retainedFrame?.subtitle ?? subtitle}</span></span>
-          )}
-        </div>
-        <div className="yys-inline-actions">
+      <PanelHeader
+        title="游戏画面"
+        meta={available && (frames.retainedFrame?.subtitle ?? subtitle) && (
+          <Text type="supporting" hasTabularNumbers>最后截图 {frames.retainedFrame?.subtitle ?? subtitle}</Text>
+        )}
+        actions={<>
           <Switch label="自动刷新" labelTooltip="每 5 秒刷新一次" size="sm" value={autoRefresh} onChange={setAutoRefresh} />
           <IconButton
             label={isCapturing ? '刷新中…' : '刷新画面'}
             tooltip="刷新画面"
             size="sm"
             variant="ghost"
-            icon={<RefreshCw size={14} />}
+            icon={<RefreshCw size={16} />}
             isDisabled={isCapturing}
             onClick={() => void refresh()}
           />
-        </div>
-      </div>
+        </>}
+      />
 
-      {errorText && <p className="yys-inline-error" role="alert">{errorText}</p>}
+      {errorText && <InlineError title={errorText} />}
 
       <div className="yys-screen-media" style={{ '--yys-screen-ratio': ratio } as CSSProperties}>
         <AspectRatio ratio={ratio} className="yys-screen-frame">

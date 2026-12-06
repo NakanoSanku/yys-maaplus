@@ -193,6 +193,23 @@ describe('RunControls', () => {
   });
 });
 
+it('shows the current six-paths phase and latest step in the running status', () => {
+  const active = { ...queueItem('running'), task: 'liudao', task_name: '六道椒图' };
+  const selected = device('running', active);
+  const props = { device: selected, queue: [active], tasks: [], busy: false, canAdmin: true,
+    onOpenLogs: vi.fn(), onOpenFailureImage: vi.fn() };
+  const snapshot = { ...selected.worker, current_phase: 'LIUDAO_SELECT_ISLAND', current_step: '选择神秘之屿（柔风抱暖 3 级）' };
+  const { rerender } = render(<StatusBar {...props} snapshot={snapshot} />, { wrapper: Providers });
+  expect(screen.getByText('选择岛屿')).toBeInTheDocument();
+  expect(screen.getByText(snapshot.current_step)).toBeInTheDocument();
+  rerender(<StatusBar {...props} snapshot={{
+    ...snapshot, current_phase: 'LIUDAO_REST_ISLAND', current_step: '已购买柔风抱暖，升至 4 级',
+  }} />);
+  expect(screen.getByText('查看宁息之屿商店')).toBeInTheDocument();
+  expect(screen.getByText('已购买柔风抱暖，升至 4 级')).toBeInTheDocument();
+  expect(screen.queryByText(snapshot.current_step)).not.toBeInTheDocument();
+});
+
 it('updates elapsed time and ETA while running and hides ETA during both pause states', () => {
   vi.useFakeTimers();
   try {
@@ -273,7 +290,7 @@ describe('LogPanel', () => {
     expect(screen.getByRole('link', { name: '下载日志' })).toHaveAttribute('href', '/mock-logs');
     fireEvent.change(screen.getByRole('textbox', { name: '搜索日志' }), { target: { value: 'fixture-frame' } });
     expect(screen.queryByText('日志正文 1')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /08:00:00\.218 DEBUG recognition.*日志正文 2/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /08:00:00\.218 调试 recognition.*日志正文 2/ })).toBeInTheDocument();
   });
 
   it('reports log row expansion and opens the failure screenshot with desktop controls', async () => {
@@ -410,12 +427,12 @@ describe('SchedulesView', () => {
     expect(modalLayout).toHaveAttribute('data-height', 'fill');
     const form = within(dialog);
     expect(form.queryByRole('switch', { name: /到点时/ })).not.toBeInTheDocument();
-    const taskCutIn = form.getByRole('checkbox', { name: '到点时允许插队（轮次间隙执行，结束后恢复）' });
+    const taskCutIn = form.getByRole('checkbox', { name: '到点时允许插队' });
     expect(taskCutIn).not.toBeChecked();
 
     await user.click(form.getByRole('button', { name: /要运行的任务/ }));
     await user.click(await screen.findByRole('option', { name: '方案 · 每日一轮' }));
-    const presetCutIn = form.getByRole('checkbox', { name: '到点时排到队首（当前任务结束后优先运行）' });
+    const presetCutIn = form.getByRole('checkbox', { name: '到点时排到队首' });
     expect(presetCutIn).not.toBeChecked();
 
     await user.click(presetCutIn);
@@ -430,6 +447,76 @@ describe('SchedulesView', () => {
     }));
     expect(onRuleCreated).toHaveBeenCalledTimes(1);
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { key: 'foster', name: '寄养' }, { key: 'barrier_card', name: '放置结界卡' },
+  ])('defaults $name to cut-in and lets the user opt out', async ({ key, name }) => {
+    const user = userEvent.setup();
+    vi.mocked(consoleApi.upsertSchedule).mockClear();
+    render(
+      <SchedulesView
+        devices={[device()]}
+        selectedDeviceId="device-a"
+        tasks={[...scheduleTasks, { ...scheduleTasks[0], key, name }]}
+        presets={[]}
+        schedules={{ rules: [], missed: [] }}
+        isPhone={false}
+        onRuleCreated={vi.fn()}
+        onRuleEnabled={vi.fn()}
+        onRefresh={vi.fn(async () => {})}
+        onNotify={vi.fn()}
+      />,
+      { wrapper: Providers },
+    );
+
+    await user.click(screen.getByRole('button', { name: '新建定时' }));
+    const form = within(await screen.findByRole('dialog', { name: '新建定时' }));
+    await user.click(form.getByRole('button', { name: /要运行的任务/ }));
+    await user.click(await screen.findByRole('option', { name }));
+    const cutIn = form.getByRole('checkbox', { name: /到点时允许插队/ });
+    expect(cutIn).toBeChecked();
+    await user.click(cutIn);
+    await user.click(form.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({ target_key: key, cut_in: false }));
+  });
+
+  it.each([
+    { key: 'barrier_card', name: '放置结界卡', label: '到点时允许插队' },
+    { key: 'yinjie', name: '阴界之门', label: '到点时允许插队' },
+  ])('can save the $name cut-in setting without changing the scheduled time', async ({ key, name, label }) => {
+    const user = userEvent.setup();
+    vi.mocked(consoleApi.upsertSchedule).mockClear();
+    const runAt = '2026-12-02T12:11:33+08:00';
+    const schedule = makeScheduleRule({
+      name: `单次 ${name}`, target_key: key, kind: 'once', run_at: runAt, next_run_at: runAt, cut_in: false,
+    });
+    const task = { ...scheduleTasks[0], key, name };
+    render(
+      <SchedulesView
+        devices={[device()]}
+        selectedDeviceId="device-a"
+        tasks={[task]}
+        presets={[]}
+        schedules={{ rules: [schedule], missed: [] }}
+        isPhone={false}
+        onRuleCreated={vi.fn()}
+        onRuleEnabled={vi.fn()}
+        onRefresh={vi.fn(async () => {})}
+        onNotify={vi.fn()}
+      />,
+      { wrapper: Providers },
+    );
+
+    await user.click(screen.getByRole('button', { name: `编辑 ${schedule.name}` }));
+    const form = within(await screen.findByRole('dialog', { name: '编辑定时' }));
+    const cutIn = form.getByRole('checkbox', { name: label });
+    expect(cutIn).not.toBeChecked();
+    await user.click(cutIn);
+    await user.click(form.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      id: schedule.id, target_key: key, cut_in: true, run_at: runAt,
+    }));
   });
 
   it('renders single-column agenda instead of 7-column grid on phone screens', () => {

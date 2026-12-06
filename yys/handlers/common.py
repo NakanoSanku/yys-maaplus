@@ -2,7 +2,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, asdict
 from enum import Enum, auto
 from maaplus import CONTINUE, DONE, NavigationState, script
-from ..steps import now
+from ..navigation import navigation_overlay_suffix
+from ..steps import clear_navigation_overlays, now
 from ..ui import click, locator
 from ..logic import explain
 
@@ -127,13 +128,12 @@ def navigate(s, navigator, target, timeout=30_000):
     while True:
         # A reward popup left over a page hides the entries the navigator needs (live 2026-11-15:
         # the mail reward stayed over the courtyard and the next task timed out).
-        if click(s.tick, *REWARD_OVERLAY):
-            yield CONTINUE
-            continue
-        if navigator.ensure(target, s.tick) is NavigationState.READY:
+        tick = s.tick
+        cleared_overlay = clear_navigation_overlays(tick) or click(tick, *REWARD_OVERLAY)
+        if not cleared_overlay and navigator.ensure(target, tick) is NavigationState.READY:
             return
-        if now(s.tick) - started > timeout:
-            raise TimeoutError(f'Navigation to {target.name} timed out')
+        if now(tick) - started > timeout:
+            raise TimeoutError(f'Navigation to {target.name} timed out{navigation_overlay_suffix(tick)}')
         yield CONTINUE
 
 

@@ -169,11 +169,14 @@ def test_finished_task_without_push_writes_the_queue_once_and_replays_history(tm
 
     checkpoint = json.loads(svc._queues_path.read_text(encoding='utf-8'))
     assert checkpoint['completions'][saved['id']]['history_pending']
+    checkpoint['completions'][saved['id']]['codex_pending'] = True
+    write_json(svc._queues_path, checkpoint)
     writes.clear()
     reopened = service_at(tmp_path)
     try:
         assert load_queue_history(tmp_path) == [saved]
         assert reopened.get_queue('d1')[0]['status'] == 'done'
+        assert not reopened._completions
         assert writes == []
     finally:
         reopened.close()
@@ -316,7 +319,7 @@ def test_legacy_queue_and_verbose_history_resolve_skips_from_handler_results(tmp
     from yys.console.models import QueueItem
     reason = 'no illustration reward overlay'
     skipped = {'status': 'skipped', 'reason': reason}
-    old = {'id': 'automatic', 'task': 'illustration', 'status': 'done', 'result': skipped}
+    old = {'id': 'automatic', 'task': 'illustration', 'status': 'done', 'result': skipped, 'codex': {'status': 'queued'}}
     manual = {**old, 'id': 'manual', 'status': 'skipped', 'error': 'skipped by user'}
     plan = {**old, 'id': 'plan', 'task': 'daily', 'result': {'results': {'illustration': skipped}}}
     assert [QueueItem.from_dict(raw).status for raw in (old, manual, plan)] == ['skipped', 'skipped', 'done']

@@ -48,6 +48,11 @@ class BarrierUI(BarrierUI):
     # The lower-left skin control shifts with the barrier view. Keep both observed positions in range.
     结界换肤 = JTemplateMatch(template=['阴阳寮/寄养/结界换肤.png'], roi=(82, 407, 215, 180), threshold=[0.6])
     结界卡入口 = JTemplateMatch(template=['live/own_barrier_cards_entry.png'], roi=(838, 280, 126, 126), threshold=[0.9])
+    # The gold highlight cycles. Both templates mask the card type in the centre.
+    结界卡奖励 = JTemplateMatch(
+        template=['live/own_barrier_card_reward_ring.png', 'live/own_barrier_card_reward_ring_alternate.png'],
+        roi=(846, 107, 148, 147), threshold=[0.87, 0.83], green_mask=True,
+    )
 
 
 LOCATORS = BarrierUI.locators()

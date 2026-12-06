@@ -7,11 +7,12 @@ from maaplus import CONTINUE, DONE
 from ..dungeon_choices import SIX_PATHS_DEFAULT_LOW_RATING_LIMIT
 from ..logic import explain
 from ..navigation import Scene, navigate_six_paths, other_six_paths_lobby
-from ..steps import InputGate, now, region_box, withdraw_stable, Withdrawal
+from ..steps import InputGate, now, region_box, resumed, round_boundary, withdraw_stable, Withdrawal
 from ..ui import any_hit, click, locator
 from ..ui.screens.liudao.liudao_abandon_confirm import LiudaoAbandonConfirmUI
 from ..ui.screens.liudao.liudao_map import LiudaoMapUI
 from ..ui.screens.liudao.liudao_mystic import LiudaoMysticUI
+from .six_paths_souls import equip_six_paths_souls
 
 
 # ── 判断规则 ────────────────────────────────────────────────────
@@ -125,10 +126,13 @@ def finish_rating(run, rating_ji, tick=None):
     run.low_streak = rating.low_streak
     run.stop_pending |= rating.stop
     run.completed += int(rating.counted)
-    if not rating.counted and tick is not None:
-        explain(tick, f'第 {run.settlements} 轮未获「极」评分，连续 {rating.low_streak} 轮',
-                level='WARNING', low_streak=rating.low_streak, settlements=run.settlements)
+    if tick is not None:
+        run.since = now(tick)
+        if not rating.counted:
+            explain(tick, f'第 {run.settlements} 轮未获「极」评分，连续 {rating.low_streak} 轮',
+                    level='WARNING', low_streak=rating.low_streak, settlements=run.settlements)
     run.reset_round()
+    run.boundary_pending = True
 
 
 def chest(tick, run, settings, hit, press, *, eligible=True):
@@ -155,6 +159,13 @@ class Mystic(Enum):
     COPY = auto()
     CONFIRM = auto()
     CLOSE = auto()
+
+
+class ShopPurchase(Enum):
+    AVAILABLE = auto()
+    WAIT_DIALOG = auto()
+    WAIT_RESULT = auto()
+    FINISHED = auto()
 
 
 @dataclass
@@ -186,6 +197,8 @@ class Round:
     resume_next: float = 0
     island_next: float = 0
     island_exit_pending: bool = False
+    shop_purchase: ShopPurchase = ShopPurchase.AVAILABLE
+    shop_deadline: float = 0
     small_battle_reclick_at: float = 0
     prep_next: float = 0
     level_verified: bool = False  # level re-read from 备战 before giving up on the boss
@@ -212,6 +225,13 @@ class Run:
     gate: InputGate = field(default_factory=InputGate)
     phase: str = 'RECOGNIZE_PAGE'
     low_rating_limit: int = SIX_PATHS_DEFAULT_LOW_RATING_LIMIT
+    souls_ready: bool = False
+    soul_script: object = None
+    since: float = 0
+    yielded: bool = False
+    boundary_pending: bool = False
+    returning_to_lobby: bool = False
+    suspended_seconds_at_boundary: float = 0
 
     @property
     def low_rating_reason(self):
@@ -220,6 +240,36 @@ class Run:
     def reset_round(self):
         self.round = Round()
         self.gate.reset()
+
+    def resume(self, tick):
+        if self.yielded and self.suspended_seconds_at_boundary != tick.context.excluded_seconds:
+            # A cut-in can equip a different set of souls before the next trial.
+            self.souls_ready = False
+        resumed(self, tick)
+
+
+def between_rounds(tick, run, spec, navigator, *, continue_key):
+    """Hold the next trial until the settled lobby is visible, then yield once."""
+    if not (run.boundary_pending or run.returning_to_lobby):
+        return None
+    if tick.match(LiudaoMapUI.场景加载):
+        return CONTINUE
+    at_lobby = (navigator.detect(tick) is spec.scene if navigator is not None
+                else tick.match(locator(spec.group, '攻略')))
+    if not at_lobby:
+        if run.returning_to_lobby:
+            run.phase = 'ENTRY'
+            navigate_six_paths(tick, navigator, spec.scene)
+        return CONTINUE
+    if run.returning_to_lobby:
+        run.returning_to_lobby = False
+        return None
+    if tick.match(locator(spec.group, continue_key)):
+        return CONTINUE  # The lobby can also hold a paid trial after a temporary exit.
+    run.boundary_pending = False
+    run.returning_to_lobby = navigator is not None and spec.preemptible
+    run.suspended_seconds_at_boundary = tick.context.excluded_seconds
+    return round_boundary(run, spec)
 
 
 # ── 各画面处理 ──────────────────────────────────────────────────
@@ -238,7 +288,10 @@ MYSTIC_CLOSE = (1024, 450, 1185, 588)
 SHOP_OFFSET = (-51, -35, -54, 59)              # 商店柔风 hit -> its buy button
 LEVEL_KEYS = ('一级柔风', '二级柔风', '三级柔风', '四级柔风', '伍级柔风')
 PICK_CONFIRM_MS = 2500
-ISLAND_RECLICK_MS = 2000
+ISLAND_RECLICK_MS = 1200
+ISLAND_POLL_MS = 50
+SHOP_DIALOG_MS = 3500
+SHOP_RESULT_MS = 8000
 SMALL_BATTLE_RECLICK_MS = 1000
 BOSS_RECLICK_MS = 3000
 BOSS_ENTRY_MAX_CLICKS = 3
@@ -345,6 +398,8 @@ def settlement(tick, run):
     if step(tick, success=('六道通关结算',), failure=(), intermediate=()) is not Outcome.SUCCESS:
         return False
     finish_rating(run, r.rating_ji, tick)
+    if r.rating_ji:
+        explain(tick, f'第 {run.settlements} 轮获得「极」评分')
     return True
 
 
@@ -378,12 +433,15 @@ def reward(tick, run):
     if action is RewardAction.REFRESH and press(tick, '刷新', post_delay=TRANSITION_CLICK_POST_MS):
         r.refreshes += 1
         r.coins -= REFRESH_COST
+        explain(tick, f'刷新技能奖励（{r.refreshes}/{MAX_REFRESHES}）')
         return True
     if action is RewardAction.PICK and area(tick, REWARD_SLOTS[slot], post_delay=TRANSITION_CLICK_POST_MS):
         r.pick_pending = (slot, now(tick))
+        explain(tick, '已选择柔风抱暖')
         return True
     if action is RewardAction.FALLBACK and area(tick, REWARD_FALLBACK, post_delay=TRANSITION_CLICK_POST_MS):
         r.refreshes = 0   # an elite clear can offer a second, independent reward page
+        explain(tick, '已选择万相之赐')
         return True
     return False
 
@@ -471,6 +529,10 @@ def midway(tick, run):
     return False
 
 
+def island_hit(tick, name):
+    return (hit(tick, f'{name}_图色') if name != '混沌' else None) or hit(tick, name)
+
+
 def select_island(tick, run):
     """Auto.js 岛屿选择 with the level-dependent priority."""
     r = run.round
@@ -483,19 +545,23 @@ def select_island(tick, run):
     confirm_reward_pick(r)
     if now(tick) < r.island_next:
         return False
-    for name in island_priority(r.level):
-        target = (hit(tick, f'{name}_图色') if name != '混沌' else None) or hit(tick, name)
-        if not target:
-            continue
-        if not target.click():
-            return False
-        r.island_next = now(tick) + ISLAND_RECLICK_MS
-        r.elite = False
-        r.normal_chosen = False
-        r.small_battle_reclick_at = 0
-        r.mystic = Mystic.START
-        return True
-    return False
+    for selected in island_priority(r.level):
+        target = island_hit(tick, selected)
+        if target:
+            break
+    else:
+        return False
+    if not target.click(pre_delay=0, post_delay=TRANSITION_CLICK_POST_MS):
+        return False
+    island = selected if selected == '星之屿' else f'{selected}之屿'
+    explain(tick, f'选择{island}（柔风抱暖 {r.level} 级）', island=selected, skill_level=r.level)
+    r.island_next = now(tick) + ISLAND_RECLICK_MS
+    r.shop_purchase = ShopPurchase.AVAILABLE
+    r.elite = False
+    r.normal_chosen = False
+    r.small_battle_reclick_at = 0
+    r.mystic = Mystic.START
+    return True
 
 
 def lock(tick, run, kind, unlocked, locked):
@@ -553,18 +619,51 @@ def chaos_island(tick, run):
 def rest_island(tick, run):
     """Auto.js 宁息之屿函数: buy 柔风抱暖 for 300 coins when affordable, then leave."""
     r = run.round
-    if not hit(tick, '宁息之屿'):
+    shop = hit(tick, '宁息之屿')
+    dialog = hit(tick, '是否购买')
+    if not shop and not (dialog and r.shop_purchase in (ShopPurchase.WAIT_DIALOG, ShopPurchase.WAIT_RESULT)):
         return False
-    if hit(tick, '是否购买'):
-        if press(tick, '确定'):
-            r.coins -= SHOP_PRICE
-            r.level += 1
+    if r.shop_purchase is ShopPurchase.WAIT_RESULT:
+        if dialog or hit(tick, '确定') or not hit(tick, '离开'):
+            if now(tick) >= r.shop_deadline:
+                raise TimeoutError('六道椒图：宁息之屿的购买确认页未完成，停止等待')
+            return False
+        r.coins -= SHOP_PRICE
+        r.level = min(len(LEVEL_KEYS), r.level + 1)
+        r.shop_purchase = ShopPurchase.FINISHED
+        explain(tick, f'已购买柔风抱暖，升至 {r.level} 级', skill_level=r.level, coins=r.coins)
+        return leave_island(tick, r, '离开')
+    if r.shop_purchase is ShopPurchase.FINISHED:
+        return leave_island(tick, r, '离开') if not dialog else False
+    can_buy = r.coins >= SHOP_PRICE and r.level < len(LEVEL_KEYS)
+    if dialog:
+        if not can_buy:
+            if not press(tick, '取消', post_delay=TRANSITION_CLICK_POST_MS):
+                return False
+            r.shop_purchase = ShopPurchase.FINISHED
+            return True
+        if not press(tick, '确定', post_delay=TRANSITION_CLICK_POST_MS):
+            return False
+        r.shop_purchase = ShopPurchase.WAIT_RESULT
+        r.shop_deadline = now(tick) + SHOP_RESULT_MS
         return True
-    item = hit(tick, '商店柔风') if r.coins >= SHOP_PRICE else None
+    if r.shop_purchase is ShopPurchase.WAIT_DIALOG:
+        if now(tick) < r.shop_deadline:
+            return False
+        r.shop_purchase = ShopPurchase.FINISHED
+        explain(tick, '宁息之屿未出现购买确认，离开商店', level='WARNING')
+        return leave_island(tick, r, '离开')
+    item = hit(tick, '商店柔风') if can_buy else None
     if item and item.box:
         x, y, width, height = item.box
         left, top, right, bottom = SHOP_OFFSET
-        return bool(tick.click_area((x + left, y + top, width + right - left, height + bottom - top)))
+        if tick.click_area((x + left, y + top, width + right - left, height + bottom - top),
+                           post_delay=TRANSITION_CLICK_POST_MS):
+            r.shop_purchase = ShopPurchase.WAIT_DIALOG
+            r.shop_deadline = now(tick) + SHOP_DIALOG_MS
+            explain(tick, f'宁息之屿购买柔风抱暖，等待确认（{SHOP_PRICE} 金币）')
+            return True
+        return False
     return press(tick, '取消') or leave_island(tick, r, '离开')
 
 
@@ -589,7 +688,7 @@ def mystic_island(tick, run):
     return False
 
 
-def abandon_low_level_trial(tick, run):
+def abandon_trial(tick, run):
     """The two abandon popups can hide the boss page markers."""
     r = run.round
     last_button = r.boss_abandon_button
@@ -643,6 +742,8 @@ def boss(tick, run):
         r.boss_entering = True
         r.boss_reclick_at = now(tick) + BOSS_RECLICK_MS
         r.boss_entry_clicks += 1
+        if r.boss_entry_clicks == 1:
+            explain(tick, f'第 {run.settlements + 1} 轮挑战首领（柔风抱暖 {r.level} 级）')
         return True
     if r.level < BOSS_LEVEL and not r.level_verified:
         # Live 2026-11-14: the counted level said < 4 while the real 柔风 was Lv.5 (upgrades
@@ -653,18 +754,7 @@ def boss(tick, run):
             r.skill_checked = False
             r.resumed = True
             return press(tick, '备战按钮')
-    if r.level < BOSS_LEVEL:
-        return abandon_low_level_trial(tick, run)
-
-    # The boss timed out twice.
-    if hit(tick, '确定'):
-        press(tick, '确定')
-        r.abandoned = True
-        r.boss_started = None
-        run.give_ups += 1
-        record_low(run)
-        return True
-    return press(tick, '放弃试炼') or press(tick, '退出')
+    return abandon_trial(tick, run)
 
 
 def leave(tick):
@@ -699,12 +789,19 @@ class LiudaoHandler:
     def completed(self):
         return self.last_run.completed if self.last_run else 0
 
+    @property
+    def current_phase(self):
+        return f'LIUDAO_{self.last_run.phase}' if self.last_run else None
+
     def __call__(self, tick):
         if 'liudao' not in tick.state:
-            tick.state['liudao'] = Run(low_rating_limit=self.settings.low_rating_limit)
-            tick.state['liudao_active'] = now(tick)
+            tick.state['liudao'] = Run(low_rating_limit=self.settings.low_rating_limit, since=now(tick))
         run = tick.state['liudao']
         self.last_run = run
+        run.resume(tick)
+        handoff = between_rounds(tick, run, self.spec, self.navigator, continue_key='椒图继续')
+        if handoff is not None:
+            return self.progress(tick, False, expedite=True) if handoff is CONTINUE else handoff
         if tick.match(LiudaoMapUI.场景加载):
             return self.progress(tick, False, expedite=True)
         if run.finishing:
@@ -717,8 +814,10 @@ class LiudaoHandler:
             return self.progress(tick, left, expedite=True)
         if run.completed >= self.settings.times:
             return self.finish(run, 'requested 极 clears reached')
-        if run.stop_pending and run.round.opened is False and hit(tick, '攻略'):
+        if run.stop_pending and not run.round.low_recorded:
             return self.finish(run, run.low_rating_reason)
+        if not run.stop_pending and equip_six_paths_souls(tick, run, self.settings, self.navigator, GROUP):
+            return self._on_page(tick, run, 'PRESET_SOULS', True, expedite=True)
         if self.navigator and other_six_paths_lobby(tick, Scene.LIUDAO):
             run.phase = 'ENTRY'
             navigate_six_paths(tick, self.navigator, Scene.LIUDAO)
@@ -727,15 +826,24 @@ class LiudaoHandler:
 
     def _advance(self, tick, run):
         r = run.round
+        if (r.shop_purchase in (ShopPurchase.WAIT_DIALOG, ShopPurchase.WAIT_RESULT)
+                and any_hit(tick, GROUP, ('是否购买', '宁息之屿'))):
+            return self._on_page(tick, run, 'REST_ISLAND', rest_island(tick, run), expedite=True)
         if overlays(tick, run, self.settings):
-            return self._on_page(tick, run, 'OVERLAY', True)
+            return self._on_page(tick, run, 'OVERLAY', True, expedite=True)
         if settlement(tick, run):
-            if run.completed >= self.settings.times:
-                self.finish(run, 'requested 极 clears reached')
             return self._on_page(tick, run, 'SETTLEMENT', True, expedite=True)
-        if r.boss_abandon_button is not None:
+        abandoning_boss = r.boss_abandon_button is not None or r.boss_attempts >= MAX_BOSS_ATTEMPTS
+        if abandoning_boss or r.low_recorded:
+            # Some trial exits return straight to the lobby without a rating screen.
+            if hit(tick, '攻略') and any_hit(tick, GROUP, ('椒图开启', '椒图开启一')):
+                if not r.low_recorded:
+                    run.give_ups += 1
+                finish_rating(run, False, tick)
+                return self._on_page(tick, run, 'SETTLEMENT', True, expedite=True)
+        if abandoning_boss:
             previous_button = r.boss_abandon_button
-            abandon_low_level_trial(tick, run)
+            abandon_trial(tick, run)
             # Retrying the same input does not extend the stuck-page watchdog.
             return self._on_page(tick, run, 'BOSS_ABANDON', r.boss_abandon_button != previous_button, expedite=True)
         if hit(tick, '万相之赐'):
@@ -784,6 +892,8 @@ class LiudaoHandler:
                     r.island_next = 0  # This is no longer the map whose click is pending.
                     confirm_reward_pick(r)
                 acted = step(tick, run)
+                if phase == 'SELECT_ISLAND':
+                    tick.expedite_next_tick(ISLAND_POLL_MS)
                 return self._on_page(tick, run, phase, acted or r.level != level, expedite=acted)
 
         if self.navigator is None and entry(tick):
@@ -792,7 +902,7 @@ class LiudaoHandler:
             return self._on_page(tick, run, 'OPENING', True, expedite=True)
         if navigate_six_paths(tick, self.navigator, Scene.LIUDAO):
             run.phase = 'ENTRY'
-        return self.progress(tick, False, expedite=run.phase == 'OPENING')
+        return self.progress(tick, False, expedite=run.phase in {'OPENING', 'OVERLAY', 'REWARD', 'SELECT_ISLAND'})
 
     def _on_page(self, tick, run, phase, acted, *, expedite=False):
         changed = run.phase != phase
@@ -806,8 +916,8 @@ class LiudaoHandler:
                 or (r.pick_pending and current - r.pick_pending[1] < PICK_CONFIRM_MS)):
             tick.expedite_next_tick(TRANSITION_POLL_MS)
         if acted:
-            tick.state['liudao_active'] = current
-        elif current - tick.state['liudao_active'] > self.settings.stuck_timeout_ms:
+            self.last_run.since = current
+        elif current - self.last_run.since > self.settings.stuck_timeout_ms:
             raise TimeoutError('六道椒图：长时间没有可识别的界面或可执行的动作，停止待人工检查')
         return CONTINUE
 

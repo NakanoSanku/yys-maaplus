@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from maaplus import DONE, GuardResult, script
 from .logic import explain
-from .steps import now
+from .steps import clear_navigation_overlays, now
 from .ui import any_hit, click, GROUPS, locator
 from .ui.screens.battle.battle_reminder_dialog import qiling_stock_warning
 from .ui.screens.daily.illustration_download_dialog import IllustrationDownloadDialogUI
@@ -79,6 +79,8 @@ def invitation_guard(tick, policy):
 
 
 def popup_guard(tick):
+    if clear_navigation_overlays(tick):
+        return GuardResult.HANDLED
     if (_popup_present(tick, 'soul_choice_dialog', '单人挑战_自选御魂')
             and click(tick, 'soul_choice_dialog', '单人挑战_自选御魂')):
         return GuardResult.HANDLED

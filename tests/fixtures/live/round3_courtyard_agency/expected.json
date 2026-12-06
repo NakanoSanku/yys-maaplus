@@ -1,8 +1,23 @@
 {
+  "courtyard-entry-missing.png": {
+    "scene": "COURTYARD",
+    "review": "2026-12-05 19:54 导航超时 frame-4（31cc0ce56107415d8b5da350877b1cd5）。庭院有跑马灯和红点；小纸人头顶的事务清单未显示。",
+    "locators": {
+      "庭院灯笼/加成": {"hit": true, "box": [370, 56, 16, 16]},
+      "courtyard/庭院事务清单": {"hit": false},
+      "庭院事务/庭院事务": {"hit": false}
+    }
+  },
   "20261112T163033_105752.png": {
     "scene": "COURTYARD_AGENCY",
     "review": "Agency bulk reward summary AFTER SAFETY INCIDENT; not evidence of safe reward-only operation. Buff items are rewards, not activation. Jade/stamina rewards visible.",
     "locators": {
+      "signin/签文累计奖励": {
+        "hit": false
+      },
+      "signin/签文关闭红叉": {
+        "hit": false
+      },
       "庭院事务/领取成功界面": {
         "hit": true
       },

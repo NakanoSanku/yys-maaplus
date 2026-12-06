@@ -967,7 +967,7 @@ describe('One-Click Refactored UI', () => {
     await waitFor(() => {
       expect(apiMocks.applyPreset).toHaveBeenCalledWith('dev-1', 'custom-night');
     });
-    expect(await modalScope.findByText('已添 1 次')).toBeInTheDocument();
+    expect(await modalScope.findByText('已添加 1 次')).toBeInTheDocument();
     expect(modalScope.getByText('本次已添加 2 项任务')).toBeInTheDocument();
     expect(apiMocks.controlDevice).not.toHaveBeenCalled();
     await user.click(modalScope.getByRole('button', { name: '完成' }));
@@ -1110,7 +1110,7 @@ describe('One-Click Refactored UI', () => {
     expect(picker.queryByText(/没有找到匹配/)).not.toBeInTheDocument();
     expect(picker.getByText('导入 2 项步骤 · 庭院与商店')).toBeInTheDocument();
     await user.click(picker.getByRole('button', { name: '添加 基础日常包' }));
-    expect(picker.getByText('已添 1 次')).toBeInTheDocument();
+    expect(picker.getByText('已添加 1 次')).toBeInTheDocument();
     expect(picker.getByText('本次已添加 2 项任务')).toBeInTheDocument();
 
     // Clearing search reveals incremented per-task counts for every imported step.
@@ -1368,6 +1368,92 @@ describe('One-Click Refactored UI', () => {
 
     expect(apiMocks.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
       id: rule.id, target_key: 'weekly_shop', options: { selected_products: ['友情页/奉为达摩'] },
+    }));
+  });
+
+  it('can edit the Yin Gate team preset from the schedule using the device roster', async () => {
+    const user = userEvent.setup();
+    const rule = makeRule({ name: '阴界之门', target_key: 'yinjie', options: { team_preset: '1-1' } });
+    const snap = makeSnapshot([makeDevice()]);
+    snap.tasks = [...snap.tasks, { ...SAMPLE_TASKS[0], key: 'yinjie', name: '阴界之门', supports_team_preset: true }];
+    snap.schedules.rules = [rule];
+    apiMocks.getRosterPresets.mockResolvedValue({
+      updated_at: '2026-11-24T12:00:00+08:00', groups: [{ name: '日常', teams: ['阴界队'] }],
+    });
+    apiMocks.upsertSchedule.mockImplementation(async (payload: Partial<ScheduleRule>) => {
+      const saved = { ...rule, ...payload };
+      snap.schedules.rules = [saved];
+      return saved;
+    });
+    await renderSnapshot(snap);
+
+    await user.click(screen.getByRole('button', { name: '定时' }));
+    await user.click(await screen.findByRole('button', { name: `编辑 ${rule.name}` }));
+    const dialog = await screen.findByRole('dialog', { name: '编辑定时' });
+    const form = within(dialog);
+    const preset = form.getByRole('button', { name: /^队伍预设/ });
+    expect(preset).toHaveTextContent('1-1');
+    await form.findByText(/1 支预设/);
+    await user.click(preset);
+    await user.click(await screen.findByRole('option', { name: '日常 / 阴界队' }));
+    await user.click(form.getByRole('button', { name: '保存' }));
+
+    expect(apiMocks.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      id: rule.id, target_key: 'yinjie', options: { team_preset: '日常/阴界队' },
+    }));
+    await waitFor(() => expect(dialog).not.toHaveAttribute('open'));
+    await user.click(await screen.findByRole('button', { name: /编辑.*阴界之门/ }));
+    expect(within(await screen.findByRole('dialog', { name: '编辑定时' }))
+      .getByRole('button', { name: /^队伍预设/ })).toHaveTextContent('日常 / 阴界队');
+  });
+
+  it('saves both Six Paths soul presets from the schedule form', async () => {
+    const user = userEvent.setup();
+    const rule = makeRule({ name: '六道椒图', target_key: 'liudao', options: {} });
+    const snap = makeSnapshot([makeDevice()]);
+    snap.tasks = [...snap.tasks, { ...SAMPLE_TASKS[0], key: 'liudao', name: '六道椒图', supports_team_preset: true, team_preset_count: 2 }];
+    snap.schedules.rules = [rule];
+    apiMocks.upsertSchedule.mockResolvedValue(rule);
+    await renderSnapshot(snap);
+
+    await user.click(screen.getByRole('button', { name: '定时' }));
+    await user.click(await screen.findByRole('button', { name: `编辑 ${rule.name}` }));
+    const form = within(await screen.findByRole('dialog', { name: '编辑定时' }));
+    await user.click(form.getByRole('combobox', { name: '御魂方案' }));
+    await user.click(await screen.findByRole('option', { name: '应用两套御魂方案' }));
+    for (const [label, slot] of [['第一套御魂方案', '7-1'], ['第二套御魂方案', '7-2']]) {
+      await user.click(form.getByRole('button', { name: new RegExp(`^${label}`) }));
+      const options = within(await screen.findByRole('listbox', { name: label }));
+      await user.click(options.getByRole('option', { name: new RegExp(`^${slot} ·`) }));
+    }
+    await user.click(form.getByRole('button', { name: '保存' }));
+    expect(apiMocks.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      id: rule.id, target_key: 'liudao', options: { team_preset: ['7-1', '7-2'] },
+    }));
+  });
+
+  it('can edit the saved card priority of a countdown schedule', async () => {
+    const user = userEvent.setup();
+    const runAt = '2026-12-02T12:11:33+08:00';
+    const rule = makeRule({ name: '放置结界卡', target_key: 'barrier_card', kind: 'once', run_at: runAt,
+      options: { card_types: ['斗鱼', '太鼓'] }, cut_in: true });
+    const snap = makeSnapshot([makeDevice()]);
+    snap.tasks = [...snap.tasks, {
+      ...SAMPLE_TASKS[0], key: 'barrier_card', name: '放置结界卡', card_types: ['太鼓', '斗鱼', '太阴符咒'],
+    }];
+    snap.schedules.rules = [rule];
+    apiMocks.upsertSchedule.mockResolvedValue(rule);
+    await renderSnapshot(snap);
+
+    await user.click(screen.getByRole('button', { name: '定时' }));
+    await user.click(await screen.findByRole('button', { name: `编辑 ${rule.name}` }));
+    const form = within(await screen.findByRole('dialog', { name: '编辑定时' }));
+    expect(form.getByRole('checkbox', { name: '使用设备默认优先级' })).not.toBeChecked();
+    await user.click(form.getByRole('button', { name: '上移 太鼓' }));
+    await user.click(form.getByRole('button', { name: '保存' }));
+
+    expect(apiMocks.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      id: rule.id, run_at: runAt, cut_in: true, options: { card_types: ['太鼓', '斗鱼'] },
     }));
   });
 
@@ -1680,7 +1766,7 @@ describe('One-Click Refactored UI', () => {
     const dir = within(settings.getByRole('region', { name: '已同步队伍目录' }));
     expect(dir.getByText('魂土队')).toBeInTheDocument();
     expect(dir.getByText('爬塔队')).toBeInTheDocument();
-    await user.click(dir.getByRole('button', { name: '收起' }));
+    await user.click(settings.getByRole('button', { name: '收起队伍目录' }));
     expect(settings.queryByRole('region', { name: '已同步队伍目录' })).not.toBeInTheDocument();
 
     // Filter to configured-only tasks.

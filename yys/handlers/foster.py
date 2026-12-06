@@ -82,32 +82,30 @@ def delay_seconds(readings):
     return min(360, min(readings) + 1) * 60
 
 
+def read_foster_timer(tick):
+    if not tick.match(FosterCountdownUI.剩余时间):
+        raise ValueError('寄养倒计时已不可见')
+    text = remaining_text(tick)
+    minutes, seconds = _remaining_parts(text)
+    return text, minutes, seconds
+
+
 def confirm_countdown(s, initial):
-    heading = locator('foster_countdown', '剩余时间')
-
-    def read(tick):
-        if not tick.match(heading):
-            raise ValueError('寄养倒计时已不可见')
-        text = remaining_text(tick)
-        minutes, seconds = _remaining_parts(text)
-        return text, minutes, seconds
-
     ready_at = now(s.tick) + 600
     yield CONTINUE
     if now(s.tick) < ready_at:
         try:
-            text, minutes, seconds = read(s.tick)
+            text, minutes, seconds = read_foster_timer(s.tick)
         except ValueError:
             pass  # The countdown may still be redrawing.
         else:
             # A nonzero seconds field keeps the minute stable through the ordinary 600ms window.
             if minutes == initial and seconds:
-                return text, minutes
+                return text, minutes, seconds
         yield CONTINUE
         while now(s.tick) < ready_at:
             yield CONTINUE
-    text, minutes, _ = read(s.tick)
-    return text, minutes
+    return read_foster_timer(s.tick)
 
 
 TAB_TEXT = ('好友', '跨区好友')
@@ -289,20 +287,47 @@ class FosterHandler(Handler):
         return self.finish(reason='no active foster observed', reconciled_previous=run.reconciling)
 
     def read_countdown(self, s, run):
-        try:
-            first = remaining_text(s.tick)
-            initial = parse_remaining(first)
-            second, confirmed = yield from confirm_countdown(s, initial)
-            due = self.clock() + delay_seconds([initial, confirmed])
-        except ValueError as error:
-            raise RuntimeError('寄养倒计时读数未能核对') from error
-        texts = [first, second]
-        self.deadline.save(due, 'already fostering', readings=texts)
-        at = datetime.fromtimestamp(due).strftime('%m-%d %H:%M')
-        self.explain(s, f'已在寄养，到期 {at}', readings=texts, next_due=due, reconciled_previous=run.reconciling)
+        started = now(s.tick)
+        timeout = min(self.settings.wait_timeout_ms, 5_000)
+        last_error = None
+        while now(s.tick) - started <= timeout:
+            try:
+                first, initial, initial_seconds = read_foster_timer(s.tick)
+                second, confirmed, seconds = yield from confirm_countdown(s, initial)
+                if abs(initial - confirmed) > 1:
+                    raise ValueError('寄养倒计时分钟读数不一致')
+                delay = delay_seconds([initial, confirmed])
+                if initial_seconds is not None and seconds is not None:
+                    measured = confirmed * 60 + seconds
+                    if abs(initial * 60 + initial_seconds - measured) <= 3:
+                        delay = measured + 1  # Wait through the last displayed second.
+                    elif initial != confirmed:
+                        raise ValueError('寄养倒计时跨分钟读数不一致')
+            except ValueError as error:
+                last_error = error
+                yield CONTINUE
+            else:
+                break
+        else:
+            raise RuntimeError('寄养倒计时读数未能核对') from last_error
+
+        due = self.clock() + delay
+        readings = [first, second]
+        at = datetime.fromtimestamp(due).strftime('%m-%d %H:%M:%S')
+        if run.chosen is not None:
+            candidate = run.chosen.__dict__
+            self.deadline.save(due, 'placement confirmed', readings=readings, candidate=candidate)
+            result = self.finish(reason='placement confirmed', candidate=candidate, next_due=due, readings=readings,
+                                 search_scope=self.settings.search_scope, **run.scan_counts())
+            message = f'寄养成功，到期 {at}'
+        else:
+            self.deadline.save(due, 'already fostering', readings=readings)
+            result = self.finish(reason='existing foster countdown read', next_due=due, readings=readings,
+                                 reconciled_previous=run.reconciling)
+            message = f'已在寄养，到期 {at}'
+        self.explain(s, message, readings=readings, next_due=due, reconciled_previous=run.reconciling)
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        return self.finish(reason='existing foster countdown read', next_due=due, readings=texts,
-                           reconciled_previous=run.reconciling)
+        return result
 
     def select_card(self, s, run):
         strategy = FOSTER_STRATEGIES[self.settings.strategy]
@@ -342,16 +367,18 @@ class FosterHandler(Handler):
         return self.settlement
 
     def settlement(self, s, run):
-        chosen = run.chosen
         yield from s.wait_any(locator('foster_wait_confirm', '候补确定'), locator('foster_success', '寄养成功_友'))
         if s.tick.match(locator('foster_wait_confirm', '候补确定')):
             yield from press(s, 'foster_wait_confirm', '候补确定')
         yield from s.wait(locator('foster_success', '寄养成功_友'))
-        due = self.clock() + 6 * 3600
-        self.deadline.save(due, 'placement confirmed', candidate=chosen.__dict__)
-        yield from navigate(s, self.navigator, Scene.COURTYARD)
-        return self.finish(reason='placement confirmed', next_due=due, candidate=chosen.__dict__,
-                           search_scope=self.settings.search_scope, **run.scan_counts())
+        # Keep the intent until the actual timer is read, so a retry only checks the slot.
+        self.deadline.save(0, PLACEMENT_PENDING, candidate=run.chosen.__dict__)
+        yield from navigate(s, self.navigator, Scene.FOSTER, self.settings.wait_timeout_ms)
+        if not s.tick.click_area(FOSTER_ENTRY_AREA):
+            raise RuntimeError('寄养成功后未能打开倒计时')
+        yield CONTINUE
+        yield from s.wait(FosterCountdownUI.剩余时间, timeout=self.settings.wait_timeout_ms)
+        return self.read_countdown
 
     def open_confirmation(self, s):
         # Live 2026-11-14: the friend foster page slides in (结界好友位 at x=1143, later 974);

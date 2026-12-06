@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@astryxdesign/core/Button';
-import { Spinner } from '@astryxdesign/core/Spinner';
+import { Card } from '@astryxdesign/core/Card';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { VStack } from '@astryxdesign/core/Stack';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ChevronDown, ChevronRight, MonitorSmartphone, PlugZap, RefreshCw } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import type { Device, DiscoveredAliasGroup } from '../api/types';
 import { formatActionableError } from '../utils/labels';
+import { InlineError, LoadingState, PanelHeader } from './Panel';
 
 export interface DeviceConnectCardProps {
   devices: Device[];
@@ -109,122 +114,80 @@ export function DeviceConnectCard({
 
   if (!canAdmin) {
     return (
-      <div className="yys-connect-card" data-testid="device-connect-card">
-        <div className="yys-connect-hero">
-          <div className="yys-connect-icon"><MonitorSmartphone size={28} /></div>
-          <h2>还没有连接模拟器</h2>
-          <p className="yys-muted">请在电脑端打开控制台并连接模拟器，手机端会自动同步。</p>
-        </div>
-      </div>
+      <Card padding={4} width="100%" data-testid="device-connect-card">
+        <EmptyState title="还没有连接模拟器" icon={<MonitorSmartphone size={20} />}
+          description="请在电脑端打开控制台并连接模拟器，手机端会自动同步。" isCompact />
+      </Card>
     );
   }
 
   return (
-    <div className={`yys-connect-card${compact ? ' is-compact' : ''}`} data-testid="device-connect-card">
-      {!compact && (
-        <div className="yys-connect-hero">
-          <div className="yys-connect-icon"><MonitorSmartphone size={28} /></div>
-          <h2>连接你的模拟器</h2>
-          <p className="yys-muted">打开 MuMu / 雷电模拟器并进入游戏，点一下即可开始自动挂机</p>
-        </div>
-      )}
-
-      <div className="yys-connect-toolbar">
-        <span className="yys-connect-label">
-          {scanning ? '正在搜索本机模拟器…' : groups.length > 0 ? `发现 ${groups.length} 台可用模拟器` : '自动检测本机模拟器'}
-        </span>
-        <Button
-          label={scanning ? '搜索中…' : '重新搜索'}
-          size="sm"
-          variant="secondary"
-          icon={<RefreshCw size={14} />}
-          isDisabled={scanning || Boolean(connectingKey)}
-          onClick={() => void scan()}
+    <Card padding={4} width="100%" variant={compact ? 'muted' : 'default'} data-testid="device-connect-card">
+      <VStack gap={3}>
+        <PanelHeader
+          title={compact ? '搜索模拟器' : '连接模拟器'}
+          level={compact ? 3 : 2}
+          icon={<MonitorSmartphone />}
+          description={groups.length > 0 ? `发现 ${groups.length} 台模拟器`
+            : !compact && !scanned && !scanning ? '打开 MuMu 或雷电模拟器并进入游戏。' : undefined}
+          actions={<Button label="重新搜索" size="sm" variant="secondary"
+            icon={<RefreshCw size={16} />} isLoading={scanning} isDisabled={Boolean(connectingKey)}
+            onClick={() => void scan()} />}
         />
-      </div>
 
-      {scanError && <p className="yys-inline-error" role="alert">{scanError}</p>}
-
-      {scanning && groups.length === 0 ? (
-        <div className="yys-connect-loading" role="status">
-          <Spinner size="sm" />
-          <span>正在自动检测模拟器端口…</span>
-        </div>
-      ) : groups.length > 0 ? (
-        <div className="yys-connect-list">
-          {groups.map((grp, idx) => {
-            const addr = grp.selected_address || grp.addresses[0] || '';
-            const name = suggestName(grp, idx);
-            const alreadyAdded = devices.some(
-              (d) => (grp.identity && d.identity === grp.identity) || grp.addresses.includes(d.serial),
-            );
-            const key = grp.identity || addr;
-            return (
-              <div key={key} className="yys-discovered-row">
-                <div className="yys-discovered-info">
-                  <strong>{name}</strong>
-                  <span className="yys-muted yys-mono">{addr}</span>
-                </div>
-                <Button
-                  label={alreadyAdded ? '已连接' : connectingKey === key ? '连接中…' : '一键连接'}
-                  variant={alreadyAdded ? 'secondary' : 'primary'}
-                  size="sm"
-                  icon={!alreadyAdded ? <PlugZap size={15} /> : undefined}
-                  isDisabled={alreadyAdded || !addr || Boolean(connectingKey)}
-                  onClick={() =>
-                    void connect(key, {
-                      name,
-                      serial: addr,
-                      adb_path: grp.adb_path,
-                      identity: grp.identity,
-                    })
-                  }
+        {scanError ? <InlineError title={scanError} /> : scanning && groups.length === 0 ? (
+          <LoadingState>正在搜索本机模拟器…</LoadingState>
+        ) : groups.length > 0 ? (
+          <List edge="flush" hasDividers aria-label="检测到的模拟器">
+            {groups.map((grp, idx) => {
+              const addr = grp.selected_address || grp.addresses[0] || '';
+              const name = suggestName(grp, idx);
+              const alreadyAdded = devices.some(
+                (d) => (grp.identity && d.identity === grp.identity) || grp.addresses.includes(d.serial),
+              );
+              const key = grp.identity || addr;
+              return (
+                <ListItem key={key} label={name} description={addr} align="center"
+                  endContent={<Button
+                    label={alreadyAdded ? '已连接' : '一键连接'}
+                    variant="secondary"
+                    size="sm"
+                    icon={!alreadyAdded ? <PlugZap size={16} /> : undefined}
+                    isLoading={connectingKey === key}
+                    isDisabled={alreadyAdded || !addr || Boolean(connectingKey)}
+                    onClick={() => void connect(key, { name, serial: addr, adb_path: grp.adb_path, identity: grp.identity })}
+                  />}
                 />
-              </div>
-            );
-          })}
-        </div>
-      ) : scanned ? (
-        <div className="yys-connect-empty">
-          未检测到在线模拟器。请确认模拟器已启动并开启 ADB 调试，然后点「重新搜索」。
-        </div>
-      ) : null}
+              );
+            })}
+          </List>
+        ) : scanned ? (
+          <EmptyState title="未检测到在线模拟器" icon={<MonitorSmartphone size={20} />}
+            description="请启动模拟器并开启 ADB 调试，再重新搜索。" isCompact />
+        ) : null}
 
-      <div className="yys-manual-wrap">
-        <button
-          type="button"
-          className="yys-text-toggle"
-          aria-expanded={manualOpen}
-          onClick={() => setManualOpen((v) => !v)}
-        >
-          {manualOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-          <span>没搜到？手动输入端口地址</span>
-        </button>
-        {manualOpen && (
-          <form className="yys-manual-form" onSubmit={handleManualSubmit}>
-            <TextInput
-              label="连接地址"
-              placeholder="如 127.0.0.1:16384"
-              value={manualSerial}
-              isDisabled={Boolean(connectingKey)}
-              onChange={setManualSerial}
-            />
-            <TextInput
-              label="名称（可选）"
-              placeholder="如 大号 MuMu"
-              value={manualName}
-              isDisabled={Boolean(connectingKey)}
-              onChange={setManualName}
-            />
-            <Button
-              type="submit"
-              label={connectingKey === 'manual' ? '连接中…' : '连接'}
-              variant="primary"
-              isDisabled={!manualSerial.trim() || Boolean(connectingKey)}
-            />
-          </form>
-        )}
-      </div>
-    </div>
+        <div className="yys-manual-wrap">
+          <Button label="手动输入端口地址" size="sm" variant="ghost" aria-expanded={manualOpen}
+            icon={manualOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            onClick={() => setManualOpen((v) => !v)} />
+          {manualOpen && (
+            <form onSubmit={handleManualSubmit}>
+              <FormLayout>
+                <div className="yys-form-columns">
+                  <TextInput label="连接地址" placeholder="如 127.0.0.1:16384" width="100%"
+                    value={manualSerial} isDisabled={Boolean(connectingKey)} onChange={setManualSerial} />
+                  <TextInput label="名称（选填）" placeholder="如 大号 MuMu" width="100%"
+                    value={manualName} isDisabled={Boolean(connectingKey)} onChange={setManualName} />
+                </div>
+                <div className="yys-footer-actions">
+                  <Button type="submit" label="连接" variant="primary" isLoading={connectingKey === 'manual'}
+                    isDisabled={!manualSerial.trim() || Boolean(connectingKey)} />
+                </div>
+              </FormLayout>
+            </form>
+          )}
+        </div>
+      </VStack>
+    </Card>
   );
 }

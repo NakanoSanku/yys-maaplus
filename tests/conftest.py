@@ -3,7 +3,7 @@ import sys
 import os
 import pytest
 
-sys.dont_write_bytecode = True  # editable MaaPlus is read-only
+sys.dont_write_bytecode = True
 
 
 def pytest_collection_modifyitems(items):

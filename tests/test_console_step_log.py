@@ -106,6 +106,22 @@ def test_receipt_resets_wait_clock_but_repeated_message_does_not():
     assert entries[-1]['fields']['waited_s'] == 11
 
 
+def test_latest_step_is_scoped_to_the_running_task(tmp_path):
+    entries = []
+    trace = TaskTraceSession(tmp_path, emit=lambda **entry: entries.append(entry), task_name='六道椒图')
+    assert trace.latest_step('六道椒图') is None
+    trace.write('logic.step', task='六道椒图', message='选择神秘之屿')
+    assert trace.latest_step('六道椒图') == '选择神秘之屿'
+    trace.write('logic.step', task='六道椒图', message='已购买柔风抱暖')
+    assert trace.latest_step('六道椒图') == '已购买柔风抱暖'
+    assert trace.latest_step('探索') is None
+    trace.write('task.done', task='六道椒图')
+    assert trace.latest_step('六道椒图') is None
+    assert [entry['message'] for entry in entries if entry['event'] == 'logic.step'] == [
+        '选择神秘之屿', '已购买柔风抱暖',
+    ]
+
+
 def test_battle_wait_requires_a_confirmed_combat_screen():
     phase = ('task.phase', {'task': '探索', 'phase': 'BATTLE'})
     marker = ('recognition', {'name': 'BattleUI.自动战斗_战斗界面鬼火8', 'hit': True})

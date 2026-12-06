@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { ChevronDown, ChevronLeft, ChevronRight, Images } from 'lucide-react';
+import { Selector } from '@astryxdesign/core/Selector';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import type { FailureImage } from '../api/types';
 
@@ -59,29 +60,23 @@ export function FailureScreenshotDialog({ source, closeLabel = '关闭截图', i
     if (target) setSelectedIndex(target.index);
   };
   const picker = selected && options && options.length > 1 && (
-    <div className="failure-frame-picker">
-      {!paginate && <Images size={18} aria-hidden="true" />}
-      <span className="failure-frame-picker-label" aria-hidden="true">
-        {selected.labels[0]}
-        {selected.labels.length > 1 && <span className="failure-frame-picker-context">
-          {selected.labels.slice(1).join(' · ')}
-        </span>}
-      </span>
-      <ChevronDown size={16} aria-hidden="true" />
-      <select aria-label="选择故障画面" value={index} onChange={(event) => setSelectedIndex(Number(event.target.value))}>
-        {options.map((option) => <option key={option.index} value={option.index}>{option.labels.join(' · ')}</option>)}
-      </select>
-    </div>
+    <Selector label="选择故障画面" isLabelHidden size="sm" variant="secondary"
+      width="min(100%, 18rem)" presentation={isPhone ? 'bottom-sheet' : 'popover'}
+      value={String(selected.index)} options={options.map((option) => ({
+        value: String(option.index), label: option.labels.join(' · '),
+      }))}
+      onChange={(value) => setSelectedIndex(Number(value))}
+    />
   );
   const framePicker = paginate && picker && options ? (
     <div className="failure-frame-navigation">
       {picker}
-      <span className="failure-frame-position console-muted" role="status" aria-atomic="true"
+      <span className="yys-muted yys-tabular" role="status" aria-atomic="true"
         aria-label={`第 ${position + 1} 张，共 ${options.length} 张`}>{position + 1} / {options.length}</span>
-      <IconButton label="上一张故障截图" tooltip="上一张故障截图" icon={<ChevronLeft size={20} />} variant="secondary"
-        className="failure-frame-previous" isDisabled={position === 0} onClick={() => changeFrame('previous')} />
-      <IconButton label="下一张故障截图" tooltip="下一张故障截图" icon={<ChevronRight size={20} />} variant="secondary"
-        className="failure-frame-next" isDisabled={position === options.length - 1} onClick={() => changeFrame('next')} />
+      <IconButton label="上一张故障截图" tooltip="上一张故障截图" icon={<ChevronLeft size={16} />} size="sm" variant="secondary"
+        isDisabled={position === 0} onClick={() => changeFrame('previous')} />
+      <IconButton label="下一张故障截图" tooltip="下一张故障截图" icon={<ChevronRight size={16} />} size="sm" variant="secondary"
+        isDisabled={position === options.length - 1} onClick={() => changeFrame('next')} />
     </div>
   ) : picker;
   return (
@@ -102,7 +97,7 @@ export function FailureScreenshotButton({ source, closeLabel, isDisabled, isPhon
   const [open, setOpen] = useState(false);
   const [lastFrames, setLastFrames] = useState(() => new Map<string, number>());
   return <>
-    <Button label="查看故障截图" variant="secondary" size="md" className="touch-target-btn"
+    <Button label="查看故障截图" variant="secondary"
       aria-haspopup="dialog" isDisabled={isDisabled} onClick={() => setOpen(true)} />
     {open && <FailureScreenshotDialog key={source.url} source={source} closeLabel={closeLabel} isPhone={isPhone}
       initialIndex={lastFrames.get(source.url)} onClose={(index) => {

@@ -2,11 +2,16 @@
 from yys.ui.screens.courtyard.skin_promotion import SkinPromotionUI
 from yys.ui.screens.spirit.spirit_challenge import SPIRIT_CHALLENGE_BUTTONS, SpiritChallengeUI
 from enum import Enum
-from maaplus import GraphNavigator, NavigationState, Tick
+from maaplus import App, GraphNavigator, NavigationError, NavigationState, Tick, routed, timing
 from .logic import scene_observed
+from .steps import clear_navigation_overlays
 from .task_runtime import TaskRuntime
 from .ui import any_hit, click, click_any, locator
+from .ui.screens.common.chat_panel import chat_panel_visible
+from .ui.screens.common.reward_dialog import agency_reward_visible
 from .ui.screens.courtyard.skin_promotion import close_skin_promotion
+from .ui.screens.daily.blessing_dialog import blessing_dialog_visible
+from .ui.screens.daily.signin import signin_card_visible
 from .ui.screens.dungeons.dojo_overview import is_overview as dojo_overview
 from .ui.screens.liudao.liudao_entry import ObservedLiudaoEntryUI
 from .ui.screens.liudao.six_paths_picker import SixPathsPickerUI
@@ -20,6 +25,9 @@ from .ui.screens.spirit.spirit_selection import SPIRIT_BOSS_PANELS
 class Scene(Enum):
     COURTYARD = '庭院'
     EXPLORE = '探索主界面'
+    VEHICLE_EXPLORE = '胧车探索'
+    VEHICLE_LIBRARY = '载具库'
+    VEHICLE_WORKSHOP = '呱太工坊'
     SOUL_SELECTION = '御魂选择界面'
     SOUGENBI = '业原火挑战'
     SPIRIT_SELECTION = '御灵选择界面'
@@ -72,6 +80,7 @@ class Scene(Enum):
     SHARE = '绘卷分享'
     FRIENDS = '好友'
     JIWEN = '吉闻'
+    JIWEN_BLESSING_DIALOG = '吉闻赠言弹窗'
     FLOWER = '花合战'
     SIGNIN = '每日一签'
     PRESET = '预设阵容'
@@ -144,6 +153,53 @@ def navigate_six_paths(tick, navigator, target):
             and navigator.ensure(target, tick) is NavigationState.WAITING)
 
 
+def navigation_overlays(tick):
+    """Name possible route blockers on the current screenshot."""
+    if chat_panel_visible(tick):
+        yield '聊天面板'
+    if signin_card_visible(tick):
+        yield '签文弹窗'
+    if blessing_dialog_visible(tick):
+        yield Scene.JIWEN_BLESSING_DIALOG.value
+    if agency_reward_visible(tick):
+        yield '庭院事务领取成功回执'
+    for group, key in (('一键每日', '获得奖励'), ('监听游戏异常', '正在连接'), ('监听游戏异常', '过场插画')):
+        if tick.match(locator(group, key)):
+            yield key
+
+
+def navigation_overlay_suffix(tick):
+    overlays = '、'.join(f'「{name}」' for name in navigation_overlays(tick))
+    return f'（疑似有{overlays}遮挡）' if overlays else ''
+
+
+class NavigationApp(App[Scene]):
+    """Keep MaaPlus routing limits and add current-frame evidence to route failures."""
+
+    def task(self, name, handler=None, *, context=None, navigation_max_steps=100,
+             navigation_timeout=30_000, yield_on_wait=False, **options):
+        if handler is None or context is None:
+            return super().task(name, handler, context=context, navigation_max_steps=navigation_max_steps,
+                                navigation_timeout=navigation_timeout, yield_on_wait=yield_on_wait, **options)
+
+        if self.navigator is None:
+            raise ValueError('context requires App(navigator=...)')
+        timeout = (None if navigation_timeout is None else
+                   timing.milliseconds(navigation_timeout, name='navigation_timeout', positive=True))
+        route = routed(handler, target=context, navigator=self.navigator,
+                       max_steps=navigation_max_steps, timeout=timeout, yield_on_wait=yield_on_wait)
+
+        def with_overlay_evidence(tick):
+            try:
+                return route(tick)
+            except NavigationError as error:
+                if suffix := navigation_overlay_suffix(tick):
+                    raise NavigationError(f'{error}{suffix}') from error
+                raise
+
+        return super().task(name, with_overlay_evidence, **options)
+
+
 class SceneNavigator(GraphNavigator[Scene]):
     _last_scan: tuple[Tick, Scene | None, tuple | None] | None = None
     _pixel_only_scenes = False
@@ -206,9 +262,15 @@ class SceneNavigator(GraphNavigator[Scene]):
         return scene
 
     def ensure(self, target, tick):
+        if target not in self._scenes:
+            return super().ensure(target, tick)
+        # The global popup guard shares this cleanup. Direct navigation also waits
+        # for a fresh screenshot before looking behind an overlay.
+        if clear_navigation_overlays(tick):
+            return NavigationState.WAITING
         # Entering a friend's barrier requires a selected card. An empty tab
         # still shows the entry control, so that branch cannot be a shortcut home.
-        if (target in self._scenes and Scene.FOSTER in self._scenes
+        if (Scene.FOSTER in self._scenes
                 and target not in (Scene.FOSTER_LIST, Scene.FOSTER_FRIEND, Scene.FRIEND_BARRIER)
                 and self.detect(tick) is Scene.FOSTER_LIST):
             return super().ensure(Scene.FOSTER, tick)
@@ -258,8 +320,10 @@ def spirit_challenge_page(tick):
 
 
 def create_navigator(settings):
-    navigator = SceneNavigator()
-    from .routes import register_scenes, register_links
+    from .routes import StableLink, close_agency_reward, register_scenes, register_links
+    # The receipt may hide all the agency markers. Its own title and footer can
+    # still confirm it, so dismiss it before trying to identify the underlying page.
+    navigator = SceneNavigator(on_unknown=close_agency_reward)
     register_scenes(navigator, settings)
     from .routes import register_dungeon_scenes as dungeon_scenes, register_dungeon_links as dungeon_links
     navigator.scene(Scene.SKIN_PROMOTION, SkinPromotionUI.skin_promotion)
@@ -291,11 +355,14 @@ def create_navigator(settings):
     navigator.scene(Scene.SOUL_SELECTION, lambda tick: bool(
         tick.match(SoulSelectionUI.御魂页标题) or tick.match(legacy_soul_picker)
     ))
+    navigator.scene(Scene.VEHICLE_WORKSHOP, locator('vehicle_workshop', '标题'))
+    navigator.scene(Scene.VEHICLE_LIBRARY, locator('vehicle_library', '标题'))
+    navigator.scene(Scene.VEHICLE_EXPLORE, locator('vehicle_explore', '标题'))
+    navigator.scene(Scene.DOJO_OVERVIEW, dojo_overview)
     navigator.scene(Scene.EXPLORE, locator('加成管理', '探索主界面加成'))
     navigator.scene(Scene.COURTYARD, locator('庭院灯笼', '加成'))
     navigator.scene(Scene.SOLO, lambda tick: any_hit(tick, '单人挑战', SOLO_CHALLENGES))
     navigator.scene(Scene.CHAT_ORNAMENT_REWARD, chat_ornament_visible)
-    navigator.scene(Scene.DOJO_OVERVIEW, dojo_overview)
     navigator.link(Scene.SKIN_PROMOTION, Scene.COURTYARD, close_skin_promotion)
 
     def link(source, target, group, key):
@@ -303,6 +370,10 @@ def create_navigator(settings):
 
     link(Scene.CHAT_ORNAMENT_REWARD, Scene.COURTYARD, *CHAT_ORNAMENT_CLOSE)
     navigator.link(Scene.COURTYARD, Scene.EXPLORE, lambda tick: click_any(tick, '庭院灯笼', LANTERNS))
+    for source, target in ((Scene.VEHICLE_WORKSHOP, Scene.VEHICLE_LIBRARY),
+                           (Scene.VEHICLE_LIBRARY, Scene.VEHICLE_EXPLORE),
+                           (Scene.VEHICLE_EXPLORE, Scene.EXPLORE)):
+        navigator.link(source, target, StableLink('explore', ('explore_back',), scope=source))
     link(Scene.EXPLORE, Scene.COURTYARD, '进入突破界面', '返回庭院')
     link(Scene.EXPLORE, Scene.PERSONAL_BREAKTHROUGH, '进入突破界面', '结界突破')
     link(Scene.PERSONAL_BREAKTHROUGH, Scene.GUILD_BREAKTHROUGH, '进入突破界面', '寮突')

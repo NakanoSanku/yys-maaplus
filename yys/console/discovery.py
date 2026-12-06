@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Callable, Iterable
 from ..bootstrap import resolve_device_identity
 from .models import DeviceConfig, DiscoveredAliasGroup
 from .paths import validate_adb_path
+
+
+_ADB_RECONNECT_LOCK = Lock()
 
 
 # ── 设备发现 ────────────────────────────────────────────────────
@@ -21,22 +26,24 @@ class RawAdbCandidate:
     model: str = ''
 
 
-def parse_adb_devices_output(output: str, *, adb_path: str = 'adb') -> list[RawAdbCandidate]:
-    """Parse stdout from `adb devices -l` into connected device candidates."""
-    candidates: list[RawAdbCandidate] = []
+def _adb_rows(output: str) -> Iterable[list[str]]:
     for raw_line in str(output or '').splitlines():
         line = raw_line.strip()
         if not line or line.startswith('List of devices') or line.startswith('*'):
             continue
         parts = line.split()
-        if len(parts) < 2:
-            continue
-        address = parts[0].strip()
-        state = parts[1].strip().lower()
-        if state != 'device' or not address:
+        if len(parts) >= 2:
+            yield parts
+
+
+def parse_adb_devices_output(output: str, *, adb_path: str = 'adb') -> list[RawAdbCandidate]:
+    """Parse stdout from `adb devices -l` into connected device candidates."""
+    candidates: list[RawAdbCandidate] = []
+    for address, state, *details in _adb_rows(output):
+        if state.lower() != 'device':
             continue
         model = ''
-        for token in parts[2:]:
+        for token in details:
             if token.startswith('model:'):
                 model = token.split(':', 1)[1].strip()
                 break
@@ -57,12 +64,83 @@ def _default_toolkit_find() -> Iterable[object]:
     return Toolkit.find_adb_devices()
 
 
+def _find_mumu_manager() -> Path | None:
+    try:
+        import winreg
+    except ImportError:
+        return None
+
+    key = r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MuMuPlayer'
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, access=winreg.KEY_READ | view) as installed:
+                location, _ = winreg.QueryValueEx(installed, 'InstallLocation')
+        except OSError:
+            continue
+        if not isinstance(location, str) or not (root := Path(location.strip().strip('"'))).is_absolute():
+            continue
+        for directory in ('nx_main', 'shell', ''):
+            manager = root / directory / 'MuMuManager.exe'
+            if manager.is_file():
+                return manager
+    return None
+
+
+def _command_output(run, command: list[str], *, timeout: int) -> str:
+    try:
+        proc = run(command, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                   timeout=timeout, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return (getattr(proc, 'stdout', '') or '') if getattr(proc, 'returncode', 0) == 0 else ''
+
+
+def _running_mumu_players() -> list[dict]:
+    manager = _find_mumu_manager()
+    if manager is None:
+        return []
+    output = _command_output(subprocess.run, [str(manager), 'info', '-v', 'all'], timeout=5)
+    try:
+        players = json.loads(output.lstrip('\ufeff'))
+    except ValueError:
+        return []
+    if not isinstance(players, dict):
+        return []
+    return [player for player in players.values()
+            if isinstance(player, dict) and player.get('is_android_started') is True]
+
+
+def _find_mumu_adb_addresses() -> set[str]:
+    addresses = set()
+    for player in _running_mumu_players():
+        port = player.get('adb_port')
+        if player.get('adb_host_ip') == '127.0.0.1' and type(port) is int and 1 <= port <= 65535:
+            addresses.add(f'127.0.0.1:{port}')
+    return addresses
+
+
+def _scan_adb(run, adb_path: str, mumu_addresses: Iterable[str]) -> list[RawAdbCandidate]:
+    list_command = [adb_path, 'devices', '-l']
+    with _ADB_RECONNECT_LOCK:
+        output = _command_output(run, list_command, timeout=8)
+        states = {address: state.lower() for address, state, *_ in _adb_rows(output)}
+        missing = [address for address in sorted(set(mumu_addresses)) if states.get(address) in (None, 'offline')]
+        for address in missing:
+            if states.get(address) == 'offline':
+                _command_output(run, [adb_path, 'disconnect', address], timeout=3)
+            _command_output(run, [adb_path, 'connect', address], timeout=3)
+        if missing and (refreshed := _command_output(run, list_command, timeout=8)):
+            output = refreshed
+    return parse_adb_devices_output(output, adb_path=adb_path)
+
+
 def discover_devices(
     *,
     adb_path: str = 'adb',
     toolkit_finder: Callable[[], Iterable[object]] | None = None,
     runner: Callable[..., object] | None = None,
     include_toolkit: bool | None = None,
+    mumu_finder: Callable[[], Iterable[str]] | None = None,
 ) -> list[DiscoveredAliasGroup]:
     """Discover connected emulators and group address aliases pointing to the same instance."""
     resolved_adb = shutil.which(adb_path) or adb_path
@@ -83,27 +161,16 @@ def discover_devices(
             model = str(getattr(entry, 'name', '') or '')
             raw_items.setdefault(addr, RawAdbCandidate(address=addr, adb_path=cand_adb, model=model))
 
-    exec_run = runner or subprocess.run
-    try:
-        proc = exec_run(
-            [resolved_adb, 'devices', '-l'],
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-            errors='replace',
-            timeout=8,
-        )
-        if getattr(proc, 'returncode', 0) == 0:
-            for item in parse_adb_devices_output(getattr(proc, 'stdout', ''), adb_path=resolved_adb):
-                existing = raw_items.get(item.address)
-                if existing is None:
-                    raw_items[item.address] = item
-                elif not existing.model and item.model:
-                    raw_items[item.address] = RawAdbCandidate(
-                        address=existing.address, adb_path=existing.adb_path, model=item.model,
-                    )
-    except (OSError, subprocess.SubprocessError):
-        pass
+    if mumu_finder is None and runner is None:
+        mumu_finder = _find_mumu_adb_addresses
+    for item in _scan_adb(runner or subprocess.run, resolved_adb, mumu_finder() if mumu_finder else ()):
+        existing = raw_items.get(item.address)
+        if existing is None:
+            raw_items[item.address] = item
+        elif not existing.model and item.model:
+            raw_items[item.address] = RawAdbCandidate(
+                address=existing.address, adb_path=existing.adb_path, model=item.model,
+            )
 
     grouped: dict[str, list[RawAdbCandidate]] = {}
     for item in raw_items.values():

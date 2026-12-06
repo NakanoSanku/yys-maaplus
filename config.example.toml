@@ -203,6 +203,9 @@ preset_enabled = false
 preset = "1-1" # 组号-队号，或「分组名/队伍名」
 
 [liudao]
+# 启用后依次应用两套预设御魂，使用游戏中已选的六道阵容。
+# preset_enabled = true
+# preset = ["6-1", "6-2"]
 times = 520 # 六道之门·月之海（旧 六道椒图）：获得「极」评分的局数；启动前配好椒图队伍和御魂
 low_rating_limit = 3 # 连续多少局未达「极」后停止，可填 1～10
 boss_timeout = true # 同旧版「六道椒图启用首领战斗超时」：首领战超时退出重打，最多 2 次后放弃试炼
@@ -211,7 +214,9 @@ double_chest = true # 正常通关时使用双倍宝箱（旧版行为）；放�
 stuck_timeout_ms = 300000 # 连续这么久没有可识别界面或动作就停止，等待人工检查
 
 # Round 5：取消注释后按需修改。实测范围见 docs/LIVE_TEST.md。
-# [liudao_jue] # 六道觉 / 孔雀国；启动前配好觉的队伍和御魂
+# [liudao_jue] # 六道觉 / 孔雀国，支持同样的双御魂方案
+# preset_enabled = true
+# preset = ["6-3", "6-4"]
 # times = 520 # 获得「极」评分的局数
 # low_rating_limit = 3 # 连续多少局未达「极」后停止，可填 1～10
 # boss_timeout = true

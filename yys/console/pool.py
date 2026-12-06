@@ -84,6 +84,7 @@ class WorkerPool:
     def sync_devices(self, devices: list[DeviceConfig]) -> None:
         from .worker import DeviceWorker
 
+        retired = []
         with self._lock:
             target_ids = {device.id for device in devices}
             for device in devices:
@@ -108,7 +109,9 @@ class WorkerPool:
                 if obsolete not in target_ids:
                     worker = self._workers[obsolete]
                     if worker.status_snapshot()['state'] == 'idle':
-                        del self._workers[obsolete]
+                        retired.append(self._workers.pop(obsolete))
+        for worker in retired:
+            worker.close()
 
     def get(self, device_id: str) -> Any:
         with self._lock:

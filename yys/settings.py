@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 import re
 from typing import ClassVar
+from unicodedata import normalize
 
 from .dungeon_choices import (
     AWAKENING_CURRENT_FLOOR, AWAKENING_KIRINS, AWAKENING_MAX_FLOOR, BOUNTY_MODES, BOUNTY_ROUTES,
@@ -39,7 +40,20 @@ def valid_preset_reference(value):
     return isinstance(value, str) and bool(re.fullmatch(r'[1-8]-[1-4]|[^/\s][^/\r\n]*/[^/\s][^\r\n]*', value))
 
 
+def validate_six_paths_presets(value):
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise ValueError('六道需要两套御魂方案，可使用编号或分组名/队伍名')
+    references = tuple(item.strip() if isinstance(item, str) else item for item in value)
+    if not all(valid_preset_reference(item) for item in references):
+        raise ValueError('六道需要两套御魂方案，可使用编号或分组名/队伍名')
+    keys = [tuple(map(preset_name, item.split('/', 1))) if '/' in item else item for item in references]
+    if keys[0] == keys[1]:
+        raise ValueError('六道的两套御魂方案必须引用不同的预设，同名时可按编号选择')
+    return references
+
+
 def preset_name(text):
+    text = normalize('NFKC', text)
     # OCR can put the row number in the same result as the name.
     if '【' in text and text.split('【', 1)[0].strip().isdigit():
         text = text[text.index('【'):]
@@ -475,9 +489,14 @@ class LiudaoSettings(BattleSettings):
     double_chest: bool = True         # normal clears use the 双倍宝箱 (legacy behaviour)
     stuck_timeout_ms: int = 300_000   # no recognisable screen/action for this long -> stop
     low_rating_limit: int = SIX_PATHS_DEFAULT_LOW_RATING_LIMIT
+    preset_enabled: bool = False
+    preset: tuple[str, str] = ('1-1', '1-2')
 
     def __post_init__(self):
         super().__post_init__()
+        if type(self.preset_enabled) is not bool:
+            raise ValueError('preset_enabled must be boolean')
+        object.__setattr__(self, 'preset', validate_six_paths_presets(self.preset))
         for name in ('boss_timeout_ms', 'stuck_timeout_ms'):
             if type(getattr(self, name)) is not int or getattr(self, name) < 1000:
                 raise ValueError(f'liudao.{name} must be >= 1000 ms')

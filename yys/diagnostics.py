@@ -18,21 +18,13 @@ from maa.toolkit import Toolkit
 from maaplus import DONE, GuardResult, Runtime, Tick
 
 from .bootstrap import ROOT, create_app, load_resource, resolution_guard
-from .navigation import Scene, create_navigator
+from .navigation import Scene, create_navigator, navigation_overlays
 from .settings import Settings
 from .ui import GROUPS, SCREENS, locator
 from .ui.live import LiveUI
 
 if TYPE_CHECKING:
     from .handlers.common import HandlerResult
-
-
-_SCREEN_OVERLAYS = (('庭院事务', '领取成功界面'), ('一键每日', '获得奖励'),
-                    ('监听游戏异常', '正在连接'), ('监听游戏异常', '过场插画'))
-
-
-def _overlay_on_screen(tick):
-    return any(tick.match(locator(group, key)) for group, key in _SCREEN_OVERLAYS)
 
 
 class ImageController(CustomController):
@@ -106,7 +98,7 @@ def check_manual_resume(capture, *, resource_loader=load_resource) -> ManualResu
             if image is None:
                 return ManualResumeCheck('画面比例无法识别，请将游戏切回横屏再核对')
             tick = Tick(runtime, image)
-            if _overlay_on_screen(tick):
+            if any(navigation_overlays(tick)):
                 return ManualResumeCheck('游戏仍显示回执或加载画面，请等页面恢复后再核对')
             scene = navigator.detect(tick)
             if scene in (Scene.MAIL, Scene.CHAT_ORNAMENT_REWARD) and (reason := mailbox_handoff_reason(tick)):
@@ -254,7 +246,7 @@ def navigation_step(app, target):
     def overlay_guard(tick):
         # Round 3: the agency summary and connecting overlay left background
         # scene markers visible. Diagnostic navigation must not act behind them.
-        if _overlay_on_screen(tick):
+        if any(navigation_overlays(tick)):
             raise RuntimeError('Diagnostic navigation blocked by overlay; no graph input')
         return GuardResult.IGNORE
 

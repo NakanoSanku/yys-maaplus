@@ -1,13 +1,15 @@
 from tests.safe_config import SAFE_CONFIG
 from dataclasses import replace
+from datetime import datetime, timedelta
 from itertools import product
 import json
 import pytest
-from maaplus import App, ExecutionContext, TaskStatus, Tick
+from maaplus import App, DONE, ExecutionContext, TaskStatus, Tick
 from yys.handlers.raid import Action, Phase, RaidRun
 from yys.handlers.raid import Cell
 from yys.handlers.raid import Strategy
-from yys.handlers.guild import guild
+from yys.decisions import GUILD_TZ
+from yys.handlers.guild import GUILD_ALREADY_BEATEN, GuildHandler, guild
 from yys.handlers.personal import PersonalHandler, personal
 from yys.navigation import create_navigator
 from yys.settings import Settings, load
@@ -15,8 +17,8 @@ from yys.steps import Outcome, Withdrawal
 from yys.persistence import RefreshCooldown
 from yys.tasks import register_tasks, find_task
 from yys.ui import locator
-from yys.ui.screens.raid.guild_board import GuildStampUI
-from yys.ui.screens.raid.personal_board import PersonalCells
+from yys.ui.screens.raid.guild_board import GuildStampUI, RECOVERY_DISMISS, RECOVERY_POPUP
+from yys.ui.screens.raid.personal_board import PersonalBoardReadUI, PersonalCells
 from yys.ui.screens.raid.raid_target_dialog import GUILD_ATTACK_BUTTONS, PERSONAL_ATTACK_BUTTONS, guild_team_label
 from .fakes import FakeDevice, Frame, evidence, guild_card_row
 
@@ -94,7 +96,6 @@ def test_personal_ignored_reselections_stop_without_submitting_an_attack(fake_cl
 
 
 def raid_with_preset(key):
-    from yys.handlers.guild import GuildHandler
     from yys.handlers.personal import PersonalHandler
     spec = find_task(key)
     config = replace(getattr(Settings(), key), strategy='off', preset_enabled=True, preset='日常/个突')
@@ -240,6 +241,9 @@ def test_raid_starts_no_preset_on_ineligible_screen(key, screen, fake_clock):
     run = RaidRun(completed=handler.settings.times if screen == 'goal_reached' else 0)
     context.state['battle'] = run
     handler(Tick(device, device.screenshot(), context))
+    if key == 'guild' and screen == 'no_quota':
+        for _ in range(10):
+            handler(Tick(device, device.screenshot(), context))
     terminal = screen in ('no_quota', 'unselected', 'goal_reached')
     assert run.phase is (Phase.FINISHED if terminal else Phase.BOARD)
     assert not device.actions and 'preset_application' not in context.state
@@ -249,6 +253,71 @@ def test_raid_starts_no_preset_on_ineligible_screen(key, screen, fake_clock):
     if key == 'personal' and screen == 'no_quota':
         checked = {marker for _, marker in device.matches}
         assert id(locator('personal_board', 'cell_defeated_0')) not in checked
+
+
+@pytest.mark.parametrize('key', ['guild', 'personal'])
+@pytest.mark.parametrize(('phase', 'target_popup'), [
+    (Phase.BOARD, False), (Phase.BOARD, True), (Phase.PRESET, False), (Phase.SELECT, True),
+])
+def test_breakthrough_zero_quota_stops_before_preset_or_attack(fake_clock, key, phase, target_popup):
+    handler, board = raid_with_preset(key)
+    current = datetime(2026, 12, 5, 15, 39, tzinfo=GUILD_TZ)
+    if key == 'guild':
+        handler.clock = lambda: current
+        board[id(locator('guild_board', '击败次数'))] = {'text': '0/6'}
+        board.update(evidence(RECOVERY_POPUP))
+        board[id(locator('guild_board', '下一次数恢复'))] = {'text': '下一次数恢复00:04:56'}
+    else:
+        board[id(PersonalBoardReadUI.突破券数量)] = {'text': '0/30'}
+    if target_popup:
+        board.update(raid_popup(key))
+    device = FakeDevice([Frame('board', board)], 'board', fake_clock)
+    context = ExecutionContext(key, started_monotonic=fake_clock[0])
+    run = context.state['battle'] = RaidRun(phase=phase, target=0, suspended_seconds_at_preset=0.0)
+
+    result = handler(Tick(device, device.screenshot(), context))
+    if key == 'guild':
+        assert not device.actions
+        result = handler(Tick(device, device.screenshot(), context))
+        assert device.actions == [('board', RECOVERY_DISMISS)]
+        assert handler.result.details['next_due'] == (current + timedelta(seconds=297)).timestamp()
+        assert '15:43:57' in handler.result.reason
+    else:
+        assert not device.actions and '突破券' in handler.result.reason
+    assert result is DONE and handler.result.status.value == 'skipped'
+    assert '次数不足' in handler.result.reason and 'preset_application' not in context.state
+    assert (run.attacks, run.completed) == (0, 0)
+
+
+@pytest.mark.parametrize('arrival', ['tooltip', 'missed-click', 'panel-never-opens'])
+def test_raid_preset_retry_is_limited_and_checks_for_the_tooltip(fake_clock, arrival):
+    handler, board = raid_with_preset('guild')
+    clear = 'opened' if arrival != 'panel-never-opens' else None
+    frames = [
+        Frame('board', board, 'covered' if arrival == 'tooltip' else 'ignored'),
+        Frame('covered', board | evidence(RECOVERY_POPUP), 'ignored'),
+        Frame('ignored', board, clear),
+        Frame('opened', evidence(('preset', '预设滑块'), ('preset', '突破预设滑块'))),
+    ]
+    device = FakeDevice(frames, 'board', fake_clock)
+    context = ExecutionContext('寮突', started_monotonic=fake_clock[0])
+
+    def advance():
+        for _ in range(30):
+            handler(Tick(device, device.screenshot(), context))
+            if device.current == 'opened':
+                break
+
+    if arrival == 'panel-never-opens':
+        with pytest.raises(TimeoutError, match='点击后未打开队伍预设面板'):
+            advance()
+    else:
+        advance()
+        assert device.current == 'opened'
+    expected = [('board', (1208, 537, 38, 37))]
+    if arrival == 'tooltip':
+        expected.append(('covered', RECOVERY_DISMISS))
+    assert device.actions == [*expected, ('ignored', (1208, 537, 38, 37))]
 
 
 @pytest.mark.parametrize('key', ['personal', 'guild'])
@@ -376,17 +445,105 @@ def test_strategy_boundaries_all_ninth_positions_and_counters():
 def test_every_guild_viewport_combination():
     for cells in product(Cell, repeat=8):
         decision = guild(cells)
-        if Cell.UNKNOWN in cells:
+        if Cell.AVAILABLE in cells:
+            assert decision.action is Action.ATTACK and decision.target == cells.index(Cell.AVAILABLE)
+        elif Cell.UNKNOWN in cells:
             assert decision.action is Action.WAIT
-            continue
-        remaining = [i for i, cell in enumerate(cells) if cell is not Cell.FAILED]
-        if not remaining:
-            assert decision.action is Action.SCROLL
         else:
-            index = remaining[0]
-            assert decision.action is (Action.STOP if cells[index] is Cell.DEFEATED else Action.ATTACK)
+            assert decision.action is Action.SCROLL
         assert guild(cells, attempts=False).action is Action.STOP
         assert guild(cells, selected=False).action is Action.STOP
+
+
+def test_guild_skips_unselected_board_and_defers_until_noon(fake_clock):
+    current = datetime(2026, 12, 4, 21, 32, tzinfo=GUILD_TZ)
+    spec = find_task('guild')
+    handler = GuildHandler(spec, Settings().guild, clock=lambda: current)
+    hits = evidence((spec.group, spec.challenges[0]), ('guild_select', '选择阴阳寮')) | guild_card_row()
+    device = FakeDevice([Frame('board', hits)], 'board', fake_clock)
+    context = ExecutionContext('寮突')
+    run = handler._new_run(Tick(device, device.screenshot(), context))
+    context.state['battle'] = run
+    handler(Tick(device, device.screenshot(), context))
+    assert not device.actions and run.phase is Phase.FINISHED
+    assert handler.result.status.value == 'skipped'
+    assert handler.result.details['guild_renewal'] == 'no_targets'
+    assert handler.result.details['next_due'] == datetime(2026, 12, 5, 12, tzinfo=GUILD_TZ).timestamp()
+
+
+def test_guild_keeps_attacking_open_cards_under_breached_stamp(fake_clock):
+    # Live 2026-12-05 21:46: 「已攻破」 at 90.62% progress with undefeated cards still on the board.
+    handler, board = raid_with_preset('guild')
+    handler.settings = replace(handler.settings, times=1, attack_limit=1, preset_enabled=False)
+    handler.clock = lambda: datetime(2026, 12, 4, 21, 32, tzinfo=GUILD_TZ)
+    handler.automatic = True
+    breached = board | evidence(('guild_board', '已攻破'))
+    device = FakeDevice([Frame('board', breached)], 'board', fake_clock)
+    context = ExecutionContext('寮突')
+    run = context.state['battle'] = RaidRun(completed=54, attacks=54)
+    handler(Tick(device, device.screenshot(), context))
+    assert device.actions and run.phase is Phase.SELECT
+    assert handler.result is None or handler.result.reason != GUILD_ALREADY_BEATEN
+
+
+def test_guild_finishes_breached_board_only_after_exhausted_scan(fake_clock, monkeypatch):
+    current = datetime(2026, 12, 4, 21, 32, tzinfo=GUILD_TZ)
+    spec = find_task('guild')
+    handler = GuildHandler(spec, replace(Settings().guild, max_scrolls=1), clock=lambda: current)
+    monkeypatch.setattr(handler, '_read_board', lambda tick: ((Cell.DEFEATED, Cell.DEFEATED),
+                                                             ((0, 0, 1, 1), (0, 0, 1, 1))))
+    hits = evidence((spec.group, spec.challenges[0]), ('guild_board', '已攻破'))
+    device = FakeDevice([Frame('board', hits)], 'board', fake_clock)
+    handler.automatic = True  # scheduled evening run: no win limit
+    context = ExecutionContext('寮突')
+    run = handler._new_run(Tick(device, device.screenshot(), context))
+    run.completed = run.attacks = 54
+    context.state['battle'] = run
+    handler(Tick(device, device.screenshot(), context))
+    assert run.phase is not Phase.FINISHED and run.scrolls == 1
+    handler(Tick(device, device.screenshot(), context))
+    assert run.phase is Phase.FINISHED
+    assert handler.result.status.value == 'completed'
+    assert handler.result.reason == GUILD_ALREADY_BEATEN
+    assert handler.result.details['guild_renewal'] == 'no_targets'
+    assert handler.result.details['next_due'] == datetime(2026, 12, 5, 12, tzinfo=GUILD_TZ).timestamp()
+    assert (run.completed, run.attacks) == (54, 54)
+
+
+@pytest.mark.parametrize('hour,minute,seconds_to_retry', [(15, 0, 271), (20, 58, 120), (21, 1, 271)])
+def test_guild_rearms_from_two_in_game_recovery_readings(fake_clock, hour, minute, seconds_to_retry):
+    current = datetime(2026, 12, 4, hour, minute, tzinfo=GUILD_TZ)
+    spec = find_task('guild')
+    handler = GuildHandler(spec, Settings().guild, clock=lambda: current)
+    no_quota = evidence((spec.group, spec.challenges[0]), ('guild_board', '击败无次数'), ('guild_board', '击败次数说明'))
+    reading = id(locator('guild_board', '下一次数恢复'))
+    frames = [Frame('board', no_quota, 'first'),
+              Frame('first', no_quota | {reading: {'text': '下一次数恢复00:04:31'}}, after_captures=(1, 'second')),
+              Frame('second', no_quota | {reading: {'text': '下一次数恢复00:04:30'}})]
+    device = FakeDevice(frames, 'board', fake_clock)
+    with App.from_runtime(device) as app:
+        app.task('寮突', handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert device.actions == [('board', (339, 565, 26, 26))]
+    assert handler.result.details == {'guild_renewal': 'cooldown',
+                                      'next_due': (current + timedelta(seconds=seconds_to_retry)).timestamp(),
+                                      'readings': ['下一次数恢复00:04:31', '下一次数恢复00:04:30']}
+
+
+@pytest.mark.parametrize('automatic,hour,selects', [(True, 20, False), (True, 21, True), (False, 21, False)])
+def test_guild_evening_removes_limits_only_for_automatic_runs(fake_clock, automatic, hour, selects):
+    handler, board = raid_with_preset('guild')
+    handler.settings = replace(handler.settings, times=1, attack_limit=1, preset_enabled=False)
+    handler.clock = lambda: datetime(2026, 12, 4, hour, tzinfo=GUILD_TZ)
+    handler.automatic = automatic
+    device = FakeDevice([Frame('board', board)], 'board', fake_clock)
+    context = ExecutionContext('寮突')
+    run = context.state['battle'] = RaidRun(completed=1, attacks=1)
+    handler(Tick(device, device.screenshot(), context))
+    assert bool(device.actions) is selects
+    assert run.progress_target == (None if selects else 1)
+    if automatic and hour == 20:
+        assert handler.result.details['next_due'] == datetime(2026, 12, 4, 21, tzinfo=GUILD_TZ).timestamp()
 
 
 def test_cooldown_survives_new_process_and_invalid_state_fails_closed(tmp_path):
@@ -582,7 +739,8 @@ def test_personal_retries_from_defeat_and_counts_only_new_entries(fake_clock, mo
         assert ('still-defeated', (1028, 361, 240, 301)) in device.actions
     assert handler.last_run.attacks == handler.last_run.deliberate == (1 if arrival == 'no-tickets' else 2)
     assert handler.completed == 0
-    assert handler.last_run.reason == ('no tickets' if arrival == 'no-tickets' else '已达到进攻上限')
+    reason = '个人突破次数不足，突破券已用完，补充后可再次挑战' if arrival == 'no-tickets' else '已达到进攻上限'
+    assert handler.last_run.reason == reason
 
 
 @pytest.mark.parametrize(('strategy', 'before', 'defeated'), [(Strategy.KEEP, 3, 8), (Strategy.DROP, 8, 0)])

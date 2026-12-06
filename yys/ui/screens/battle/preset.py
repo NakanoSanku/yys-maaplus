@@ -169,6 +169,7 @@ class RosterPresetUI(UI):
     式神录标题 = JTemplateMatch(template=['live/roster_title.png'], roi=(91, 3, 125, 49), threshold=[0.9])
     式神录预设 = JOCR(roi=(326, 73, 98, 50), expected=['^预设$'])
     式神录队伍预设 = JOCR(roi=(721, 81, 138, 43), expected=['^队伍预设$'])
+    式神录装备御魂成功 = JOCR(roi=(480, 210, 320, 57), expected=['^(?:装备御魂成功|全队正在使用预设御魂)$'])
     式神录返回 = JTemplateMatch(template=['阵容预设/式神录返回.png'], roi=(7, 0, 72, 65), threshold=[0.9])
     式神录预设组名 = JOCR(roi=(1085, 76, 155, 545), expected=['.+'])
     式神录预设队名 = JOCR(roi=(578, 142, 270, 480), expected=['.+'])

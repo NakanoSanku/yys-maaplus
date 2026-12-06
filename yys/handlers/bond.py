@@ -1,25 +1,48 @@
 """羁绊与吉闻祝福。"""
+import re
+from unicodedata import category, normalize
+
 from maaplus import CONTINUE
 
 from ..navigation import Scene
-from ..routes import area
-from ..steps import now, Outcome, step
-from ..ui import click, locator
-from ..ui.screens.daily.jiwen import jiwen_page
+from ..steps import ANDROID_BACK, controller_job, now, ocr_rows, Outcome, step, wait_for
+from ..ui import click
+from ..ui.screens.daily.blessing_dialog import (
+    BlessingDialogUI, GREETING_AREA, PLACEHOLDER_TEXT, SKIP_TEXT, blessing_dialog_visible,
+    focused_blessing_dialog,
+)
+from ..ui.screens.daily.jiwen import JiwenUI, jiwen_page
 from .common import Handler, Status, navigate
 
 
-def input_text(tick, text):
-    """Type into the focused field through the device controller (MaaFramework post_input_text)."""
-    controller = getattr(getattr(tick, 'runtime', None), 'controller', None)
-    if controller is None or not hasattr(controller, 'post_input_text'):
+GREETING_NOT_APPLIED = f'祝福赠言仍显示「{PLACEHOLDER_TEXT}」，输入未生效'
+GREETING_STILL_EMPTY = '上移后的赠言框仍为空，输入未生效'
+
+
+def greeting_key(text):
+    normalized = ''.join(normalize('NFKC', text).split())
+    # OCR can omit punctuation between words or at line breaks.
+    return ''.join(char for char in normalized if char.isalnum() or category(char).startswith('S')) or normalized
+
+
+def greeting_saved(tick, expected):
+    if focused_blessing_dialog(tick):
+        content = BlessingDialogUI.上移赠言内容
+    elif tick.match(BlessingDialogUI.标题) and not tick.match(BlessingDialogUI.赠言占位):
+        content = BlessingDialogUI.赠言内容
+    else:
         return False
-    job = controller.post_input_text(text).wait()
-    return bool(getattr(job, 'succeeded', True))
+    rows = sorted(ocr_rows(tick.match(content)), key=lambda row: (row[1][1], row[1][0]))
+    visible = greeting_key(''.join(text for text, _ in rows))
+    return bool(visible and visible != PLACEHOLDER_TEXT and visible == greeting_key(expected))
+
+
+def greeting_editor(tick):
+    return focused_blessing_dialog(tick) or bool(tick.match(BlessingDialogUI.编辑确认))
 
 
 class BondHandler(Handler):
-    """好友 → 吉闻 → 一键祝福 → 填写 → 保存 → 提交。"""
+    """好友 → 吉闻 → 一键祝福 → 填写并核对赠言 → 提交。"""
 
     def start(self, s, run):
         if click(s.tick, 'bond_dialog', '羁绊提升'):
@@ -28,43 +51,117 @@ class BondHandler(Handler):
         return self.open_blessing
 
     def open_blessing(self, s, run):
-        if not (yield from self.wait_key(s, '一键祝福', 3_000)):
-            yield from self.leave(s)
-            return self.finish(Status.SKIPPED, '没有可祝福的好友')
-        click(s.tick, 'jiwen', '一键祝福')
+        if not (yield from self.wait_visible(s, lambda tick: tick.match(JiwenUI.一键祝福), 3_000)):
+            result = self.feedback(s.tick)
+            if result is None:
+                if jiwen_page(s.tick) and not s.tick.match(JiwenUI.当前屏祝福按钮):
+                    result = self.finish(Status.SKIPPED, '吉闻页未显示可祝福的好友')
+                else:
+                    result = self.finish(Status.FAILED, '未识别到吉闻页的「一键祝福」入口')
+            return (yield from self.leave(s, result))
+        if not s.tick.match(JiwenUI.一键祝福).click():
+            return (yield from self.leave(s, self.finish(Status.FAILED, '点击「一键祝福」失败')))
         yield CONTINUE
-        if not (yield from self.wait_key(s, '祝福按钮', 10_000)):
-            yield from self.leave(s)
-            return self.finish(Status.SKIPPED, '祝福框未出现')
+        if not (yield from self.wait_visible(s, blessing_dialog_visible, 6_000)):
+            result = self.feedback(s.tick) or self.finish(Status.FAILED, '点击「一键祝福」后未打开赠言弹窗')
+            return (yield from self.leave(s, result))
         return self.edit_blessing
 
     def edit_blessing(self, s, run):
         text = self.settings.blessing_text.strip()
-        area(s.tick, '一键每日', '吉闻祝福输入框区域')
-        yield CONTINUE
-        yield from s.sleep(800)
-        if not input_text(s.tick, text):
-            yield from self.leave(s)
-            return self.finish(Status.FAILED, '祝福语输入失败')
-        yield from s.sleep(1000)
-        area(s.tick, '一键每日', '吉闻祝福编辑保存区域')
-        yield CONTINUE
-        yield from s.sleep(1000)
+        if greeting_saved(s.tick, text):
+            return self.submit_blessing
+
+        # MaaTouch writes to the Android clipboard and issues Paste. A successful
+        # controller job does not tell us whether the focused editor accepted it.
+        try:
+            reason = yield from self.write_greeting(s, text)
+            if reason in (GREETING_NOT_APPLIED, GREETING_STILL_EMPTY):
+                self.explain(s, '赠言框仍为空，确认焦点后重试输入一次')
+                reason = yield from self.write_greeting(s, text)
+        except RuntimeError as error:
+            reason = f'编辑祝福赠言失败（{error}）'
+            yield CONTINUE
+        if reason:
+            return (yield from self.leave(s, self.finish(Status.FAILED, reason), dismiss_editor=True))
+        self.explain(s, '已在祝福弹窗核对赠言内容')
         return self.submit_blessing
 
-    def submit_blessing(self, s, run):
-        if not (yield from self.wait_key(s, '祝福按钮', 8_000)):
-            yield from self.leave(s)
-            return self.finish(Status.SKIPPED, '未能提交祝福')
-        click(s.tick, 'blessing_dialog', '祝福按钮')
+    def write_greeting(self, s, text):
+        if not focused_blessing_dialog(s.tick):
+            if not s.tick.match(BlessingDialogUI.标题) or not s.tick.click_area(GREETING_AREA, post_delay=400):
+                return '未能聚焦祝福赠言输入框'
+            yield CONTINUE
+            editor = yield from wait_for(s, greeting_editor, 2_500)
+            if not editor and not s.tick.match(BlessingDialogUI.标题):
+                return '点开赠言输入框后未识别到聚焦态或编辑器'
+        if focused_blessing_dialog(s.tick) and s.tick.match(BlessingDialogUI.上移赠言深色像素):
+            return '' if greeting_saved(s.tick, text) else '聚焦后的赠言框已含有文字，未能核对配置赠言'
+
+        posted = controller_job(s.tick, 'post_input_text', text)
         yield CONTINUE
-        return self.settlement
+        if not posted:
+            return '设备未能输入祝福赠言，当前输入方式可能不支持该文字'
+
+        if (yield from self.save_greeting(s, text)):
+            return ''
+        if focused_blessing_dialog(s.tick):
+            if not s.tick.match(BlessingDialogUI.上移赠言深色像素):
+                return GREETING_STILL_EMPTY
+            return '上移后的赠言框未显示与配置相符的赠言'
+        if s.tick.match(BlessingDialogUI.编辑确认) or not blessing_dialog_visible(s.tick):
+            return '未能确认赠言编辑已保存并返回祝福弹窗'
+        if s.tick.match(BlessingDialogUI.赠言占位):
+            return GREETING_NOT_APPLIED
+        return '祝福弹窗未显示与配置相符的赠言'
+
+    def save_greeting(self, s, text):
+        started = now(s.tick)
+        saves = 0
+        next_save = started
+        while now(s.tick) - started <= 4_500:
+            confirm = not focused_blessing_dialog(s.tick) and s.tick.match(BlessingDialogUI.编辑确认)
+            if not confirm and greeting_saved(s.tick, text):
+                return True
+            # On some editors the first confirmation dismisses the IME and the
+            # following screen has the editor's own confirmation.
+            if confirm and saves < 2 and now(s.tick) >= next_save:
+                if not confirm.click(post_delay=600):
+                    return False
+                saves += 1
+                next_save = now(s.tick) + 800
+            yield CONTINUE
+        return False
+
+    def submit_blessing(self, s, run):
+        focused = focused_blessing_dialog(s.tick)
+        if ((not focused and s.tick.match(BlessingDialogUI.编辑确认))
+                or not greeting_saved(s.tick, self.settings.blessing_text)):
+            result = self.finish(Status.FAILED, '提交前未确认祝福赠言已保存')
+            return (yield from self.leave(s, result, dismiss_editor=True))
+        try:
+            button = BlessingDialogUI.上移祝福按钮 if focused else BlessingDialogUI.祝福按钮
+            submitted = s.tick.match(button).click()
+        except RuntimeError:
+            submitted = False
+        yield CONTINUE
+        if submitted:
+            return self.settlement
+        result = self.finish(Status.FAILED, '未能确认「祝福」按钮点击成功')
+        return (yield from self.leave(s, result))
 
     def settlement(self, s, run):
-        rewarded = yield from self.wait_reward(s)
-        self.explain(s, '已识别祝福奖励' if rewarded else '祝福已提交，未观察到奖励', rewarded=rewarded)
-        yield from self.leave(s)
-        return self.finish(reason='吉闻祝福已提交', rewarded=rewarded)
+        try:
+            result = yield from self.wait_reward(s)
+        except RuntimeError as error:
+            result = self.finish(Status.FAILED, f'处理吉闻祝福回执失败（{error}）')
+            yield CONTINUE
+        return (yield from self.leave(s, result))
+
+    def feedback(self, tick):
+        text = tick.match(BlessingDialogUI.提交提示).text
+        if text and greeting_key(text) != greeting_key(self.settings.blessing_text):
+            return self.finish(Status.SKIPPED if re.search(SKIP_TEXT, text) else Status.FAILED, text)
 
     def popups(self, s):
         for key in ('羁绊提升', '获得奖励', '截图分享'):
@@ -72,14 +169,12 @@ class BondHandler(Handler):
                 return key
         return None
 
-    def wait_key(self, s, key, timeout):
+    def wait_visible(self, s, visible, timeout):
         started = now(s.tick)
         while now(s.tick) - started <= timeout:
-            if s.tick.match(locator('一键每日', key)):
+            if visible(s.tick):
                 return True
-            if self.popups(s):
-                yield CONTINUE
-                continue
+            self.popups(s)
             yield CONTINUE
         return False
 
@@ -87,20 +182,54 @@ class BondHandler(Handler):
         started = now(s.tick)
         rewarded = False
         returned = False
-        dialog = locator('blessing_dialog', '祝福按钮')
+        dialog_since = None
         while now(s.tick) - started <= 12_000:
+            if result := self.feedback(s.tick):
+                return result
             outcome = step(s.tick, success=('通用达摩奖励',), failure=(), intermediate=())
             popup = self.popups(s) if outcome is Outcome.NONE else None
             if outcome is not Outcome.NONE or popup:
                 rewarded = rewarded or outcome is Outcome.SUCCESS or popup == '获得奖励'
                 returned = False
+                dialog_since = None
+            elif blessing_dialog_visible(s.tick):
+                if dialog_since is None:
+                    dialog_since = now(s.tick)
+                if not rewarded and now(s.tick) - dialog_since >= 6_000:
+                    return self.rejected_submission(s.tick)
+                returned = False
             else:
-                visible = jiwen_page(s.tick) and not s.tick.match(dialog)
+                dialog_since = None
+                visible = jiwen_page(s.tick)
                 if visible and returned and (rewarded or now(s.tick) - started >= 2_000):
-                    return rewarded
+                    return self.finish(reason='吉闻祝福已提交', rewarded=rewarded)
                 returned = visible
             yield CONTINUE
-        raise TimeoutError('提交祝福后未确认返回吉闻页')
+        if rewarded:
+            return self.finish(reason='已收到吉闻祝福奖励', rewarded=True)
+        if blessing_dialog_visible(s.tick):
+            return self.rejected_submission(s.tick)
+        return self.finish(Status.FAILED, '点击祝福后未见奖励回执或吉闻页，提交结果未知')
 
-    def leave(self, s):
-        yield from navigate(s, self.navigator, Scene.COURTYARD)
+    def rejected_submission(self, tick):
+        if tick.match(BlessingDialogUI.赠言占位):
+            return self.finish(Status.FAILED, '点击祝福后仍显示赠言占位文字，游戏未确认提交')
+        if focused_blessing_dialog(tick) and not tick.match(BlessingDialogUI.上移赠言深色像素):
+            return self.finish(Status.FAILED, '点击祝福后赠言框仍为空，游戏未确认提交')
+        return self.finish(Status.FAILED, '点击祝福后赠言弹窗仍在，游戏未反馈提交结果')
+
+    def leave(self, s, result, *, dismiss_editor=False):
+        if dismiss_editor and not blessing_dialog_visible(s.tick) and s.tick.match(BlessingDialogUI.编辑确认):
+            sent = controller_job(s.tick, 'post_click_key', ANDROID_BACK)
+            message = '识别到独立编辑器，尝试一次安卓返回键'
+            self.explain(s, message if sent else f'{message}（输入失败）', cleanup=True)
+            yield CONTINUE
+        try:
+            # The same graph edge closes abandoned dialogs for other tasks.
+            yield from navigate(s, self.navigator, Scene.COURTYARD, timeout=self.settings.wait_timeout_ms)
+        except (RuntimeError, TimeoutError) as error:
+            self.explain(s, f'吉闻清理未能返回庭院（{error}）', cleanup=True)
+            result.reason += '，清理未能返回庭院'
+        else:
+            self.explain(s, '吉闻清理已确认返回庭院', cleanup=True)
+        return result

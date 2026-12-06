@@ -91,6 +91,7 @@ def test_republished_capture_buffer_keeps_earlier_failure_evidence(tmp_path):
 
 @pytest.mark.native
 def test_native_screenshot_is_safe_to_retain_without_a_second_copy(tmp_path):
+    from maa.tasker import Tasker
     from yys.diagnostics import ImageController
     from yys.task_runtime import TaskRuntime
 
@@ -101,7 +102,7 @@ def test_native_screenshot_is_safe_to_retain_without_a_second_copy(tmp_path):
     controller = CaptureController()
     assert controller.post_connection().wait().succeeded
     debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='native-capture'))
-    runtime = TaskRuntime(tasker=None, controller=controller, resource=None, trace=None, debug=debug)
+    runtime = TaskRuntime(tasker=Tasker(), controller=controller, resource=None, trace=None, debug=debug)
 
     image = runtime.screenshot()
     assert image.flags.owndata and not image.flags.writeable
@@ -226,7 +227,8 @@ def offline_captures(tmp_path, monkeypatch):
     frames = []
     job = SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=True, get=lambda: frames.pop(0)))
     controller = SimpleNamespace(post_screencap=lambda: job)
-    tasker = SimpleNamespace(bind=lambda *args: True, add_sink=lambda sink: 1, remove_sink=lambda sink_id: None)
+    tasker = SimpleNamespace(bind=lambda *args: True, clear_cache=lambda: True,
+                             add_sink=lambda sink: 1, remove_sink=lambda sink_id: None)
     monkeypatch.setattr(bootstrap, 'connect_device', lambda *a, **kw: (controller, 'fake', 'adb'))
     monkeypatch.setattr(bootstrap, 'resolve_package', lambda settings, *args: settings)
     monkeypatch.setattr(bootstrap, 'Toolkit', SimpleNamespace(init_option=lambda *args: None))
@@ -259,6 +261,44 @@ def test_bootstrap_observes_the_real_slotted_runtime_via_the_resolution_guard(tm
     with Image.open(end) as saved:
         assert json.loads(saved.info['maaplus'])['task'] == '测试截图'
         assert np.array_equal(np.asarray(saved)[..., ::-1], frame)
+
+
+@pytest.mark.parametrize('policy', ['on_failure', 'hits', 'all'])
+def test_bootstrap_skip_report_links_only_the_final_frame(tmp_path, offline_captures, policy):
+    from maaplus import CONTINUE, DONE
+    from yys import bootstrap
+    from yys.console.history import list_failure_images
+    from yys.settings import Settings
+
+    first, last = (np.full((720, 1280, 3), value, dtype=np.uint8) for value in (29, 37))
+    offline_captures.extend((first, last))
+    task = '阴界之门'
+    reason = '阴阳寮左上未找到可进入的阴界之门'
+    events = []
+    with TaskTraceSession(tmp_path / '.maaplus/runs', emit=lambda **entry: events.append(entry)) as trace:
+        app, _, _ = bootstrap._build_app(Settings(), trace=trace, debug_images=policy)
+
+        def step(tick):
+            if tick.image is first:
+                return CONTINUE
+            trace.write('task.outcome', task=task, status='skipped', reason=reason)
+            return DONE
+
+        with app:
+            app.task(task, step).submit()
+            app.run(interval=0, raise_on_failure=True)
+
+    skipped, = [event for event in events if event['event'] == 'task.skipped']
+    report = Path(skipped['fields']['report_path'])
+    manifest = json.loads(report.with_suffix('.json').read_text(encoding='utf-8'))
+    assert (manifest['status'], manifest['reason']) == ('skipped', reason)
+    frame, = list_failure_images(tmp_path, trace.run_id, report.parent.name)
+    assert frame.roles == ('last-frame',)
+    assert manifest['debug_paths'] == [str(frame.path)]
+    assert f'[最后一帧截图](<images/{frame.path.name}>)' in report.read_text(encoding='utf-8')
+    assert list(trace.directory.rglob('*.png')) == [frame.path]
+    with Image.open(frame.path) as saved:
+        assert np.array_equal(np.asarray(saved)[..., ::-1], last)
 
 
 def test_compact_runtime_reuses_capture_digest_and_records_recognitions(tmp_path, monkeypatch):

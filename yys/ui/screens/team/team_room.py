@@ -129,6 +129,8 @@ from dataclasses import replace
 
 
 class TeamRoomLiveUI(UI):
+    协战队伍 = JOCR(roi=(90, 16, 142, 45), only_rec=True, expected=['^协战队伍$'], threshold=0.55)
+    阴界目标 = JOCR(roi=(902, 642, 184, 38), only_rec=True, expected=[r'^目标\s*阴界之门$'], threshold=0.55)
     仅邀请 = JTemplateMatch(template=['live/team_room_invite_only.png'], roi=(412, 632, 239, 58), threshold=[0.88])
     御魂目标 = JTemplateMatch(template=['live/team_room_soul.png'], roi=(846, 631, 134, 56), threshold=[0.88])
     拾层 = JTemplateMatch(template=['live/team_room_floor_10.png'], roi=(955, 631, 91, 56), threshold=[0.9])

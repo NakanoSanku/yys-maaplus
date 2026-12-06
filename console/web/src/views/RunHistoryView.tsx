@@ -1,23 +1,21 @@
 import { useMemo, useRef, useState } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
-import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { Heading } from '@astryxdesign/core/Heading';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Pagination } from '@astryxdesign/core/Pagination';
 import { Selector } from '@astryxdesign/core/Selector';
-import { Spinner } from '@astryxdesign/core/Spinner';
 import { HStack, VStack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ChevronRight, History, RefreshCw, Search } from 'lucide-react';
 import type { Device, QueueItem, TaskCatalogEntry } from '../api/types';
 import { FailureScreenshotButton, failureScreenshotSource } from '../components/FailureScreenshotButton';
+import { InlineError, LoadingState, PanelHeader } from '../components/Panel';
 import { describeChallengeOptions, describeConfirmedChallenge, describeRunOptions } from '../components/TaskChallengeFields';
 import { formatTaskError, QUEUE_STATUS_META, taskProgressUnit } from '../utils/labels';
 
@@ -121,7 +119,7 @@ function RunDetail({ item, device, task, isPhone, onClose, onOpenLogs }: {
           <LayoutFooter padding={4}>
             <HStack gap={2} justify="end" wrap="wrap">
               {shot && <FailureScreenshotButton source={shot} closeLabel="返回执行详情" isPhone={isPhone} />}
-              <Button label="查看日志" className="touch-target-btn" onClick={() => onOpenLogs(runId, item.task_name || undefined)} />
+              <Button label="查看日志" variant="primary" onClick={() => onOpenLogs(runId, item.task_name || undefined)} />
             </HStack>
           </LayoutFooter>
         ) : undefined}
@@ -164,22 +162,18 @@ export default function RunHistoryView({ device, tasks, items, status, isPhone, 
   const currentPage = Math.min(page, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)));
   const from = (currentPage - 1) * PAGE_SIZE;
   const selected = items?.find((item) => item.id === openId);
-  const padding = isPhone ? 3 : 4;
-
   return (
-    <div ref={panel} className="yys-run-history">
+    <div ref={panel} className="yys-content-column">
       <Card padding={0}>
         <Layout
           height="auto"
           defaultHasDividers
           header={
-            <LayoutHeader padding={padding}>
+            <LayoutHeader padding={4}>
               <VStack gap={2}>
-                <HStack justify="between" align="center" gap={2}>
-                  <Heading level={2} accessibilityLevel={1}>执行记录</Heading>
-                  {device && <IconButton label="刷新执行记录" tooltip="刷新执行记录" variant="ghost" size="sm"
-                    icon={<RefreshCw size={16} />} isDisabled={status === 'loading'} onClick={onRefresh} />}
-                </HStack>
+                <PanelHeader title="执行记录" level={1}
+                  actions={device && <IconButton label="刷新执行记录" tooltip="刷新执行记录" variant="ghost" size="sm"
+                    icon={<RefreshCw size={16} />} isDisabled={status === 'loading'} onClick={onRefresh} />} />
                 {Boolean(items?.length) && <div className="yys-run-history-filters">
                   <TextInput label="搜索执行记录" isLabelHidden width="100%" placeholder="搜索任务或编号"
                     startIcon={<Search size={16} aria-hidden="true" />} value={query} hasClear
@@ -192,16 +186,14 @@ export default function RunHistoryView({ device, tasks, items, status, isPhone, 
             </LayoutHeader>
           }
           content={
-            <LayoutContent padding={padding} isScrollable={false}>
-              {status === 'error' && <Banner status="error" title="读取执行记录失败"
-                endContent={<Button label="重试" size="sm" onClick={onRefresh} />} />}
+            <LayoutContent padding={4} isScrollable={false}>
+              {status === 'error' && <InlineError title="读取执行记录失败"
+                endContent={<Button label="重试" size="sm" variant="secondary" onClick={onRefresh} />} />}
               {!device ? (
                 <EmptyState icon={<History size={22} aria-hidden="true" />} title="暂无模拟器"
                   description="添加模拟器后可查看它的执行记录。" isCompact />
               ) : !items ? (
-                status === 'loading' && <div className="yys-center-status" role="status">
-                  <Spinner size="sm" aria-label="正在读取执行记录" /><span>正在读取执行记录…</span>
-                </div>
+                status === 'loading' && <LoadingState>正在读取执行记录…</LoadingState>
               ) : items.length === 0 ? (
                 <EmptyState icon={<History size={22} aria-hidden="true" />} title="暂无执行记录"
                   description="该模拟器的任务结束后，结果会显示在这里。" isCompact />
@@ -209,7 +201,7 @@ export default function RunHistoryView({ device, tasks, items, status, isPhone, 
                 <EmptyState icon={<Search size={22} aria-hidden="true" />} title="没有匹配的记录"
                   description="试试其他关键词或执行结果。" isCompact />
               ) : (
-                <List hasDividers density="balanced" edge="outset" aria-label="任务执行记录">
+                <List hasDividers density="balanced" edge="flush" aria-label="任务执行记录">
                   {filtered.slice(from, from + PAGE_SIZE).map((item) => {
                     const state = QUEUE_STATUS_META[item.status];
                     const name = item.task_name || taskByKey.get(item.task)?.name || item.task;
@@ -233,7 +225,7 @@ export default function RunHistoryView({ device, tasks, items, status, isPhone, 
             </LayoutContent>
           }
           footer={filtered.length > 0 && (
-            <LayoutFooter padding={padding}>
+            <LayoutFooter padding={4}>
               <HStack gap={2} justify="between" align="center" wrap="wrap">
                 <Text type="supporting">共 {filtered.length} 条</Text>
                 {filtered.length > PAGE_SIZE && <Pagination label="执行记录分页" variant={isPhone ? 'compact' : 'count'}

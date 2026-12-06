@@ -4,26 +4,14 @@ on:
     branches: [main]
   pull_request:
 
-# pyproject.toml depends on MaaPlus as the sibling folder ../MaaPlus, so both
-# repositories are checked out side by side. Set MAAPLUS_REF to the full SHA
-# of a compatible MaaPlus commit published upstream.
 jobs:
   backend:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: yys-maaplus
-      - uses: actions/checkout@v4
-        with:
-          repository: NakanoSanku/MaaPlus
-          ref: ${{ vars.MAAPLUS_REF || 'main' }}
-          path: MaaPlus
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --extra console
-        working-directory: yys-maaplus
       - run: uv run --locked --no-sync pytest -q
-        working-directory: yys-maaplus
 
   frontend:
     runs-on: ubuntu-latest

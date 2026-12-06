@@ -8,6 +8,7 @@ from pathlib import Path
 from dataclasses import replace
 from functools import partial
 import logging
+import math
 import random
 import threading
 from typing import Any, Callable
@@ -20,7 +21,8 @@ from ..paths import within_project
 from ..persistence import Journal, ROSTER_CATALOG_JOURNAL, device_state_root
 from ..settings import BARRIER_CARD_TYPES, Settings
 from ..tasks import (
-    ACTIVITY_KEYS, ALL_TASKS, INTERNAL_TASK_KEYS, NON_BATTLE_ONCE_KEYS, REMAINING_QUEUE_KEYS, TASK_CHALLENGE_OPTIONS,
+    ACTIVITY_KEYS, ALL_TASKS, DEFAULT_CUT_IN_KEYS, DUAL_TEAM_PRESET_KEYS, INTERNAL_TASK_KEYS, NON_BATTLE_ONCE_KEYS, REMAINING_QUEUE_KEYS,
+    TASK_CHALLENGE_OPTIONS,
     TASK_DEVICE_OPTIONS, TEAM_PRESET_KEYS, find_task, strip_retired_options, task_option_keys, validate_task_options,
     validate_task_times,
 )
@@ -139,6 +141,7 @@ class ConsoleService:
         self._history_errors: set[str] = set()
         self._completion_dirty = False
         self._completion_save_failed = False
+        self._renewal_save_failed = False
         self._clock = clock or (lambda: datetime.now().astimezone())
         self._rng = random.Random()
 
@@ -520,7 +523,9 @@ class ConsoleService:
                     self._save_devices_locked()
                 except OSError:
                     logger.warning('无法保存队列循环开关', exc_info=True)
-            if device and item.status in ('done', 'failed'):
+            verified_guild_stop = item.task == 'guild' and self._countdown_due(item.to_dict()) is not None
+            if device and (item.status in ('done', 'failed')
+                           or (verified_guild_stop and device.last_error_task == item.task_name)):
                 run_id = item.run_id if item.status == 'failed' and item.error else ''
                 recent_error = (item.error, run_id, item.task_name if run_id else '')
                 if recent_error != (device.last_error, device.last_error_run_id, device.last_error_task):
@@ -571,6 +576,27 @@ class ConsoleService:
         self.log_store.append(entry['device_id'], level='WARNING', logger_name='yys.notifications',
                               task=entry['task_name'], event='push.failed', message=f'消息推送失败 · {reason}')
 
+    @staticmethod
+    def _countdown_due(entry: dict[str, Any]) -> float | None:
+        if (entry['task'] not in ('foster', 'barrier_card', 'guild') or entry['status'] not in ('done', 'skipped')
+                or entry['error']):
+            return None
+        details = (entry['result'] or {}).get('details') or {}
+        due = details.get('next_due')
+        if type(due) not in (int, float) or not math.isfinite(due) or due <= 0:
+            return None
+        if entry['task'] == 'guild':
+            renewal = details.get('guild_renewal')
+            if renewal in ('no_targets', 'cooldown_unread', 'evening', 'scan_limit'):
+                return due
+            if renewal != 'cooldown':
+                return None
+        readings = details.get('readings')
+        if (isinstance(readings, list) and len(readings) == 2
+                and all(isinstance(reading, str) and reading.strip() for reading in readings)):
+            return due
+        return None
+
     def _record_completion_locked(self, device_id: str, item: QueueItem, *, notify: bool = True) -> str:
         device = self._devices.get(device_id)
         key = f'{item.id}-{item.attempt_id or "interrupted"}'
@@ -585,17 +611,40 @@ class ConsoleService:
         self._completions[key] = {
             'entry': entry, 'history_pending': True, 'destination': destination, 'sending': False,
         }
+        if notify and device and not device.safe_mode and self._countdown_due(entry) is not None:
+            self._completions[key]['renewal_pending'] = True
         return key
 
     def _drain_completions(self) -> None:
+        schedules_changed = False
         with self._lock:
             if self._closed:
                 return
+            renewal_failed = False
             for key, completion in list(self._completions.items()):
+                if completion.get('renewal_pending') and not renewal_failed:
+                    entry = completion['entry']
+                    device = self._devices.get(entry['device_id'])
+                    due = self._countdown_due(entry)
+                    try:
+                        if device and device.enabled and not device.safe_mode and due is not None:
+                            schedules_changed |= self.scheduler.reschedule_from_countdown(
+                                device.id, QueueItem.from_dict(entry), due,
+                            )
+                    except OSError:
+                        if not self._renewal_save_failed:
+                            logger.warning('倒计时计划暂时无法保存，稍后重试', exc_info=True)
+                        self._renewal_save_failed = renewal_failed = True
+                    else:
+                        self._renewal_save_failed = False
+                        completion.pop('renewal_pending')
+                        self._completion_dirty = True
                 self._save_completion_history_locked(key, completion)
                 if (completion['destination'] and not completion['sending'] and key not in self._queued_notices):
                     self._queue_push_locked(key, completion)
             self._save_completion_progress_locked()
+        if schedules_changed:
+            self.broadcaster.publish({'type': 'schedules_updated', 'schedules': self.scheduler.list_state()})
 
     def _save_completion_history_locked(self, key: str, completion: dict[str, Any]) -> None:
         if completion['history_pending']:
@@ -612,7 +661,7 @@ class ConsoleService:
                 self._history_errors.discard(key)
                 # The saved completion can replay this history entry by ID until the next queue write.
                 completion['history_pending'] = False
-        if not completion['history_pending'] and not completion['destination']:
+        if not completion['history_pending'] and not completion['destination'] and not completion.get('renewal_pending'):
             del self._completions[key]
 
     def _queue_push_locked(self, key: str, completion: dict[str, Any]) -> None:
@@ -715,6 +764,7 @@ class ConsoleService:
                 **({'device_options': deepcopy(TASK_DEVICE_OPTIONS[spec.key])}
                    if spec.key in TASK_DEVICE_OPTIONS else {}),
                 **({'supports_team_preset': True} if spec.key in TEAM_PRESET_KEYS else {}),
+                **({'team_preset_count': 2} if spec.key in DUAL_TEAM_PRESET_KEYS else {}),
                 **({'supports_queue_remaining': True} if spec.key in REMAINING_QUEUE_KEYS else {}),
                 **({'internal': True} if spec.key in INTERNAL_TASK_KEYS else {}),
                 **get_task_info(spec.key),
@@ -966,6 +1016,9 @@ class ConsoleService:
                                      for queue in self._queues.values() for item in queue):
                 return []
             queue = self._queues.setdefault(device_id, [])
+            if (occurrence_id and not runs and len(items) == 1 and items[0].task == 'guild'
+                    and any(item.task == 'guild' and item.status not in TERMINAL_QUEUE_STATUSES for item in queue)):
+                return []
             position = len(queue)
             if front:
                 position = next((i for i, old in enumerate(queue) if old.status == 'pending'), len(queue))
@@ -986,7 +1039,9 @@ class ConsoleService:
         run = self._plan_runs.get(item.group_id) if item.group_id else None
         if run is None:
             return None
-        plans.note_finished(run, item, now=self._clock())
+        now = self._clock()
+        guild_due = self._countdown_due(item.to_dict()) if item.task == 'guild' else None
+        plans.note_finished(run, item, now=now, guild_due=guild_due)
         queue = self._queues.get(device_id, [])
         if any(q.group_id == item.group_id and q.status not in TERMINAL_QUEUE_STATUSES for q in queue):
             return None
@@ -1000,7 +1055,7 @@ class ConsoleService:
             del self._plan_runs[item.group_id]
             return ('INFO', name, f'「{name}」{rounds} 轮全部完成') if rounds > 1 else None
         run['round'] = done_round + 1
-        entries = plans.round_entries(run, now=self._clock(), rng=self._rng)
+        entries = plans.round_entries(run, now=now, rng=self._rng)
         new_items = [self._make_item(find_task(e['task']), e.get('times'), e.get('options'),
                                      run.get('schedule_id', ''), '', group=(item.group_id, run), plan_index=e['plan_index'])
                      for e in entries]
@@ -1041,6 +1096,8 @@ class ConsoleService:
         if item.status == 'failed':
             return ('stop', f'「{item.task_name}」执行失败，已关闭队列循环')
         if item.status not in ('done', 'skipped') or item.manual_input_required:
+            return None
+        if item.task == 'guild' and self._countdown_due(item.to_dict()) is not None:
             return None
         queue = self._queues.setdefault(device_id, [])
         stored = next((q for q in queue if q.id == item.id), item)  # keeps the live plan round count
@@ -1649,11 +1706,21 @@ class ConsoleService:
         with self._lock:
             if device_id in self._manual_holds:
                 return None
-            for index, item in enumerate(self._queues.get(device_id, [])):
+            queue = self._queues.get(device_id, [])
+            for index, item in enumerate(queue):
                 if item.id == expected['id'] and item.status == 'pending':
                     if (item.task, item.times, item.options) != (expected['task'], expected['times'], expected['options']):
                         return None
-                    return self._claim_item_locked(device_id, index, run_id=run_id)
+                    for host_index, host in enumerate(queue):
+                        if host.run_id == run_id and host.status in ('running', 'paused'):
+                            # Publish both changes together so the device only has one running item.
+                            queue[host_index] = replace(host, status='paused')
+                            try:
+                                return self._claim_item_locked(device_id, index, run_id=run_id)
+                            except BaseException:
+                                queue[host_index] = host
+                                raise
+                    return None
         return None
 
     def list_schedules(self) -> dict[str, Any]:
@@ -1667,18 +1734,21 @@ class ConsoleService:
         validate_task_times('', payload.get('times'))
         rule_id = str(payload.get('id') or '').strip() or new_id('sched')
         rule = ScheduleRule.from_dict({**payload, 'id': rule_id, 'options': {}})
+        use_cut_in_default = 'cut_in' not in payload
         if rule.target_type == 'preset':
             validate_task_options('', payload.get('options'))
             with self._lock:
                 if rule.target_key not in self._presets:
                     raise ValueError(f'未知预设: {rule.target_key}')
-                return self.scheduler.upsert_rule(rule).to_dict()
+                return self.scheduler.upsert_rule(rule, default_cut_in=False if use_cut_in_default else None).to_dict()
         spec = find_task(rule.target_key)
         if spec.key in INTERNAL_TASK_KEYS:
             raise ValueError(f'「{spec.name}」请在设置中执行，不能设为定时计划')
         validate_task_times(spec.key, rule.times)
         rule.options = validate_task_options(spec.key, payload.get('options'))
-        saved = self.scheduler.upsert_rule(rule)
+        saved = self.scheduler.upsert_rule(
+            rule, default_cut_in=(spec.key in DEFAULT_CUT_IN_KEYS) if use_cut_in_default else None,
+        )
         return saved.to_dict()
 
     def set_schedule_enabled(self, rule_id: str, enabled: bool) -> dict[str, Any]:

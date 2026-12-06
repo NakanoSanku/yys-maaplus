@@ -152,7 +152,8 @@ def test_duel_match_wait_is_configurable_and_recorded():
 def test_schedule_form_cut_in_task_list_matches_the_back_end():
     import re
     from pathlib import Path
-    from yys.tasks import CUT_IN_KEYS
+    from yys.tasks import CUT_IN_KEYS, DEFAULT_CUT_IN_KEYS
     source = Path('console/web/src/views/SchedulesView.tsx').read_text(encoding='utf-8')
-    block = re.search(r'CUT_IN_TASK_KEYS = new Set\(\[(.*?)\]\)', source, re.S).group(1)
-    assert set(re.findall(r"'([a-z_]+)'", block)) == set(CUT_IN_KEYS)
+    for name, keys in [('CUT_IN_TASK_KEYS', CUT_IN_KEYS), ('DEFAULT_CUT_IN_TASK_KEYS', DEFAULT_CUT_IN_KEYS)]:
+        block = re.search(rf'\b{name} = new Set\(\[(.*?)\]\)', source, re.S).group(1)
+        assert set(re.findall(r"'([a-z_]+)'", block)) == keys

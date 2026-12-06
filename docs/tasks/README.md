@@ -32,7 +32,7 @@
 | 读取队伍预设（roster_catalog） | [roster_catalog.py](../../yys/handlers/roster_catalog.py) | 从式神录读取分组和队名，供控制台搜索选择。 |
 | 悬赏封印（bounty） | [handlers/bounty.py](../../yys/handlers/bounty.py) | 可选仅领取奖励，或领奖并挑战已接取的勾玉悬赏。 |
 | 地域鬼王（digui） | [handlers/digui.py](../../yys/handlers/digui.py) | 自动选榜或固定热门榜第 1–5 名，可指定普通等级、极境和出战预设。 |
-| 阴界之门（yinjie） | [handlers/yinjie.py](../../yys/handlers/yinjie.py) | 从寮内待办进入狩猎战，应用指定的队伍预设，点击一次挑战后结束。 |
+| 阴界之门（yinjie） | [handlers/yinjie.py](../../yys/handlers/yinjie.py) | 核对第 36 轮起点，应用指定队伍预设并单人挑战。结算并确认返回后交还画面。 |
 | 组队战斗（team） | [handlers/team.py](../../yys/handlers/team.py) | |
 | 秘闻副本、英杰经验本、英杰技能本 | [secret.py](../../yys/handlers/secret.py)、[hero_experience.py](../../yys/handlers/hero_experience.py)、[hero_skill.py](../../yys/handlers/hero_skill.py) | 共用副本生命周期，识别项见 `DUNGEON_REGISTRY`。[tasks.py](../../yys/tasks.py) |
 | 契灵（qiling） | [handlers/qiling.py](../../yys/handlers/qiling.py) | |

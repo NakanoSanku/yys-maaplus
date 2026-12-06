@@ -8,9 +8,10 @@ from ..persistence import RefreshCooldown
 from ..steps import InputGate, Outcome, Withdrawal, now, panel, record_defeat, round_boundary, settlement_blocked
 from ..ui import any_hit, click, locator
 from ..ui.screens.battle.battle_retry_dialog import RETRY_REMINDER_CHECKBOX
-from ..ui.screens.raid.personal_board import PERSONAL_AREAS, opponent_name_pixels, refresh_button
+from ..ui.screens.raid.personal_board import PERSONAL_AREAS, PersonalBoardReadUI, opponent_name_pixels, refresh_button
 from ..ui.screens.raid.raid_target_dialog import PERSONAL_ATTACK_BUTTONS
-from .raid import Action, Cell, Decision, Phase, RaidHandler, RaidRun, Strategy
+from .common import HandlerResult, Status
+from .raid import Action, Cell, Decision, Phase, RaidHandler, RaidRun, Strategy, read_raid_count
 
 # Auto.js 个突新.js levelPriority: (level, strategy) in priority order. A level
 # counts only when at least four board badges match it. 57/58 keep the current
@@ -104,10 +105,15 @@ class PersonalHandler(RaidHandler):
             tick.expedite_next_tick(POPUP_TICK_DELAY_MS)
         return result
 
-    def _read_board(self, tick):
-        if tick.match(locator('personal_no_ticket_dialog', '突破无票')):
-            return (), self.board_areas
-        return super()._read_board(tick)
+    def _check_quota(self, tick, run):
+        tickets = read_raid_count(tick, PersonalBoardReadUI.突破券数量)
+        if ((tickets is not None and tickets[0] == 0)
+                or tick.match(locator('personal_no_ticket_dialog', '突破无票'))):
+            reason = '个人突破次数不足，突破券已用完，补充后可再次挑战'
+            status = Status.COMPLETED if run.attacks or run.completed else Status.SKIPPED
+            run.result = HandlerResult(status, reason)
+            return self._finish(run, reason)
+        return None
 
     def _board(self, tick, run):
         result = super()._board(tick, run)
@@ -165,8 +171,6 @@ class PersonalHandler(RaidHandler):
         return result
 
     def _decide(self, tick, run, cells):
-        if tick.match(locator('personal_no_ticket_dialog', '突破无票')):
-            return Decision(Action.STOP, reason='no tickets')
         defeated = cells.count(Cell.DEFEATED)
         if run.previous_defeated >= 8 and defeated == 0:
             self._reset_board(run)

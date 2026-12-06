@@ -9,7 +9,7 @@ SCREEN_ID = 'signin'
 SCREEN_NAME = '每日一签页面'
 SCENARIO = 'daily'
 SCENARIO_NAME = '日常领取与社交'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/signin/expected.json',)
 
 
 class SigninUI(UI):
@@ -58,5 +58,16 @@ DATA = {}
 # Hand-reviewed screenshot/OCR definitions. Kept by the importer.
 class SigninUI(SigninUI):
     signin = JOCR(roi=(0, 0, 1280, 720), expected=['每日一签|签到'], threshold=0.9)
+    签文累计奖励 = JTemplateMatch(template=['live/signin_fortune_rewards.png'], roi=(426, 432, 218, 134),
+                            threshold=[0.86])
+    签文关闭红叉 = JTemplateMatch(template=['live/signin_fortune_close.png'], roi=(817, 59, 139, 113),
+                            threshold=[0.86])
 
 LOCATORS = SigninUI.locators()
+
+# 资源栏下方、签文卡片上方的空白。
+SIGNIN_BLANK_AREA = (625, 55, 30, 12)
+
+
+def signin_card_visible(tick):
+    return bool(tick.match(SigninUI.签文累计奖励))

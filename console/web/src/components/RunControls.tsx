@@ -6,6 +6,7 @@ export interface RunControlsProps {
   device: Device;
   queue: QueueItem[];
   busy: boolean;
+  isPhone?: boolean;
   onStart: () => void;
   onContinueManual: (runId: string) => void;
   onPause: () => void;
@@ -19,6 +20,7 @@ export function RunControls({
   device,
   queue,
   busy,
+  isPhone = false,
   onStart,
   onContinueManual,
   onPause,
@@ -35,19 +37,22 @@ export function RunControls({
   const canPause = state === 'running' || state === 'starting';
   const canResume = state === 'paused' || state === 'pausing';
   const disabledDeviceMessage = !device.enabled ? '模拟器已停用，请在设置中启用' : undefined;
-  const stop = <Button label="停止" variant="destructive" size="sm" icon={<Square size={13} />} isDisabled={busy} onClick={onStop} />;
+  const stop = <Button label="停止" variant="destructive" size="sm" icon={<Square size={16} />}
+    isIconOnly={isPhone} isDisabled={busy} onClick={onStop} />;
 
   return (
     <div className="yys-run-controls" data-testid="run-controls">
       {state === 'stopping' ? (
-        <Button label="停止中…" variant="secondary" size="sm" isDisabled />
+        <Button label="停止中…" variant="secondary" size="sm" icon={isPhone ? <Square size={16} /> : undefined}
+          isIconOnly={isPhone} isDisabled />
       ) : manualHold ? (
         <>
           <Button
             label="处理好了，继续"
-            variant="primary"
+            variant="secondary"
             size="sm"
-            icon={<Play size={14} />}
+            icon={<Play size={16} />}
+            isIconOnly={isPhone}
             isDisabled={busy || !isIdle || !device.enabled}
             tooltip={disabledDeviceMessage}
             onClick={() => onContinueManual(manualHold.run_id)}
@@ -57,23 +62,25 @@ export function RunControls({
       ) : canPause || canResume ? (
         <>
           {canResume ? (
-            <Button label="继续" variant="primary" size="sm" icon={<Play size={14} />} isDisabled={busy} onClick={onResume}>
+            <Button label="继续" variant="secondary" size="sm" icon={<Play size={16} />}
+              isIconOnly={isPhone} isDisabled={busy} onClick={onResume}>
               {state === 'pausing' ? '暂停中… · 继续' : '继续'}
             </Button>
           ) : (
             <Button label={state === 'starting' ? '启动中…' : '暂停'} variant="secondary" size="sm"
-              icon={<Pause size={14} />} isDisabled={busy || state === 'starting'} onClick={onPause} />
+              icon={<Pause size={16} />} isIconOnly={isPhone} isDisabled={busy || state === 'starting'} onClick={onPause} />
           )}
-          <Button label="跳过" variant="ghost" size="sm" icon={<SkipForward size={14} />}
+          <Button label="跳过" variant="ghost" size="sm" icon={<SkipForward size={16} />} isIconOnly={isPhone}
             isDisabled={busy || !hasCurrentItem || state === 'starting'} onClick={onSkip} />
           {stop}
         </>
       ) : hasPending ? (
         <Button
           label="开始运行"
-          variant="primary"
+          variant="secondary"
           size="sm"
-          icon={<Play size={14} />}
+          icon={<Play size={16} />}
+          isIconOnly={isPhone}
           isDisabled={busy || !device.enabled}
           tooltip={disabledDeviceMessage}
           onClick={onStart}

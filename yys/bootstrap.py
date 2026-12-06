@@ -19,13 +19,13 @@ from maa.define import MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
 from maa.resource import Resource
 from maa.tasker import Tasker
 from maa.toolkit import Toolkit
-from maaplus import App, ClickConfig, GuardResult, InteractionConfig, point, SwipeConfig, timing
+from maaplus import ClickConfig, GuardResult, InteractionConfig, point, SwipeConfig, timing
 from maaplus.dev import TraceSession
 from .guards import register_guards
 from .narration import TaskTraceSession
-from .navigation import create_navigator
+from .navigation import NavigationApp, create_navigator
 from .recognition import register
-from .task_runtime import TaskRuntime
+from .task_runtime import LiveRuntime, TaskRuntime
 
 
 # ── 拟人点击与滑动 ──────────────────────────────────────────────
@@ -127,6 +127,8 @@ def resolution_guard(tick, *, observe=None):
         observe(tick.image, tick.context.task_name)
     if tick.image.shape[:2] != (720, 1280):
         raise ValueError(f'资源需要 1280x720 横屏截图，当前 {tick.image.shape}')
+    if isinstance(trace := getattr(tick.runtime, 'trace', None), TaskTraceSession):
+        trace.observe_frame(tick.image, tick.context.task_name)
     return GuardResult.IGNORE
 
 
@@ -375,16 +377,15 @@ def _build_app(settings, *, serial=None, debug_images='on_failure', trace=None,
         tasker = Tasker()
         resource = (resource_loader or load_resource)()
         navigator, interaction = create_navigator(settings), create_interaction()
-        if isinstance(debug, FailureFrames) and isinstance(trace, TaskTraceSession) and not trace.verbose:
-            if not tasker.bind(resource, controller) or getattr(tasker, 'inited', True) is False:
-                raise RuntimeError('无法将资源和模拟器绑定到 MaaFramework')
-            runtime = TaskRuntime(tasker=tasker, controller=controller, resource=resource,
-                                  interaction=interaction, debug=debug, trace=trace)
+        if not tasker.bind(resource, controller) or getattr(tasker, 'inited', True) is False:
+            raise RuntimeError('无法将资源和模拟器绑定到 MaaFramework')
+        compact = isinstance(debug, FailureFrames) and isinstance(trace, TaskTraceSession) and not trace.verbose
+        runtime_type = TaskRuntime if compact else LiveRuntime
+        runtime = runtime_type(tasker=tasker, controller=controller, resource=resource,
+                               interaction=interaction, debug=debug, trace=trace)
+        if compact:
             observe = runtime.observe_frame
-            app = App.from_runtime(runtime, navigator=navigator, trace=trace)
-        else:
-            app = App.from_maa(tasker=tasker, controller=controller, resource=resource,
-                               navigator=navigator, interaction=interaction, trace=trace, debug=debug)
+        app = NavigationApp.from_runtime(runtime, navigator=navigator, trace=trace)
         check_resolution = partial(resolution_guard, observe=observe) if observe is not None else resolution_guard
         app.guard('截图尺寸', check_resolution, priority=2000, max_consecutive=1)
         register_guards(app, settings)

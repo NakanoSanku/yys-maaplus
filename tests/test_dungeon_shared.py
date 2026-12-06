@@ -357,6 +357,44 @@ def test_named_presets_allow_unique_annotations_and_preserve_composite_names(nam
     assert preset_label(tick, '结契预设队名', target) == (boxes[index] if index is not None else None)
 
 
+def test_named_preset_rereads_a_split_title_before_swiping(fake_clock):
+    from yys.steps import find_preset_label
+
+    panel = evidence(('preset', '预设滑块'), ('preset', '御魂快捷更换'))
+    group_key = id(locator('preset', '预设队名'))
+    panel[id(locator('preset', '御魂快捷更换'))] = (872, 293, 29, 29)
+    first = panel | {group_key: {'text': '【覚醒】Ss', 'box': (590, 291, 94, 23)}}
+    second = panel | {group_key: {'results': [
+        {'text': '【觉醒】', 'box': (590, 291, 68, 23)}, {'text': '５s', 'box': (669, 292, 19, 20)},
+    ]}}
+    device = FakeDevice([Frame('noisy', first, after_captures=(1, 'correct')), Frame('correct', second)],
+                        'noisy', fake_clock)
+
+    @script
+    def run(s):
+        assert (yield from find_preset_label(s, '预设队名', '觉醒5s', scrolls=4,
+                                             row_marker='御魂快捷更换')) == (590, 291, 98, 23)
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('预设', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert device.actions == []
+
+
+@pytest.mark.parametrize('teams, expected', [
+    (['【地鬼】1【悬赏】'], ('地鬼', '悬赏')),
+    (['【地鬼】1【悬赏】', '【地鬼】/【悬赏】'], None),
+    (['【地鬼】2【悬赏】'], None),
+])
+def test_compound_separator_fallback_needs_one_team_in_the_saved_group(teams, expected, monkeypatch):
+    from yys import steps
+
+    monkeypatch.setattr(steps, '_saved_preset_groups', lambda: [{'name': '日常', 'teams': teams}])
+    assert steps.catalog_compound_team('日常', '【地鬼】1【悬赏】') == expected
+    assert steps.catalog_compound_team('活动', '【地鬼】1【悬赏】') is None
+
+
 def test_numbered_secret_preset_disambiguates_same_named_rows_with_the_ready_badge():
     team = locator('preset', '备战预设队名')
     named_rows = ((270, 362, 103, 29), (269, 481, 106, 25))

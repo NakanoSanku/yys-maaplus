@@ -76,6 +76,7 @@ from dataclasses import replace
 
 class JiwenUI(JiwenUI):
     吉闻标题常用位置 = replace(JiwenUI.吉闻界面, roi=(509, 86, 28, 24))
+    吉闻标题 = JTemplateMatch(template=['live/jiwen_page_title.png'], roi=(556, 39, 221, 93), threshold=[.86])
     当前屏祝福按钮 = JOCR(roi=(888, 136, 147, 519), expected=[r'^祝福$'], threshold=.88)
 
 
@@ -83,4 +84,5 @@ LOCATORS = JiwenUI.locators()
 
 
 def jiwen_page(tick):
-    return bool(tick.match(JiwenUI.吉闻标题常用位置) or tick.match(JiwenUI.吉闻界面))
+    return bool(tick.match(JiwenUI.吉闻标题) or tick.match(JiwenUI.吉闻标题常用位置)
+                or tick.match(JiwenUI.吉闻界面))

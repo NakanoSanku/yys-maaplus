@@ -1,7 +1,8 @@
 """六道之门·月之海: pure route decisions and per-screen steps on scripted screenshots."""
+from dataclasses import replace
 from itertools import product
 import pytest
-from maaplus import DONE, ExecutionContext, Tick
+from maaplus import CONTINUE, DONE, YIELD, ExecutionContext, Tick
 from yys.handlers.liudao import (
     BossAction,
     RewardAction,
@@ -16,11 +17,80 @@ from yys.handlers.liudao import (
 )
 from yys.handlers import liudao as screens
 from yys.handlers.liudao import Run
+from yys.handlers.liudao_jue import JueHandler, JueRun
 from yys.navigation import create_navigator
 from yys.settings import Settings
-from yys.tasks import LIUDAO
+from yys.tasks import LIUDAO, find_task
 from yys.ui import locator
 from .fakes import FakeDevice, Frame, evidence
+
+
+@pytest.mark.parametrize('task', ('liudao', 'liudao_jue'))
+def test_six_paths_soul_pair_is_validated_and_reaches_device_defaults(task):
+    from yys.console.config_store import task_form_values
+    from yys.tasks import task_run_settings
+
+    original = Settings()
+    settings, _ = task_run_settings(original, task, 1, options={'team_preset': ['7-1', '7-2']})
+    config = getattr(settings, task)
+    assert config.preset_enabled and config.preset == ('7-1', '7-2')
+    assert task_form_values(task, config)['team_preset'] == ('7-1', '7-2')
+    disabled, _ = task_run_settings(settings, task, 1, options={'team_preset': False})
+    assert task_form_values(task, getattr(disabled, task))['team_preset'] is False
+    for invalid in ('7-1', ['7-1'], ['7-1', '7-1'], ['六道/椒图', '【六道】/【椒图】']):
+        with pytest.raises(ValueError, match='两套御魂方案'):
+            task_run_settings(original, task, 1, options={'team_preset': invalid})
+
+
+@pytest.mark.parametrize('task', ('liudao', 'liudao_jue'))
+@pytest.mark.parametrize('first_requires_confirmation', (False, True))
+def test_two_gear_receipts_return_to_existing_formation_without_deploying(
+        task, first_requires_confirmation, fake_clock, monkeypatch):
+    from dataclasses import replace
+    from yys.handlers import secret
+    from yys.handlers.six_paths_souls import equip_six_paths_souls
+    from yys.ui.screens.liudao_jue.jue_entry import ObservedJueEntryUI
+
+    first = (982, 150, 28, 28)
+    second = (982, 301, 28, 28)
+
+    def group(_, number):
+        yield from ()
+        assert number == 7
+        return '六道'
+
+    def team(_, number):
+        yield from ()
+        return '椒图', (first, second)[number - 1]
+
+    monkeypatch.setattr(secret, 'numbered_roster_group', group)
+    monkeypatch.setattr(secret, 'numbered_roster_team', team)
+    formation = {id(ObservedJueEntryUI.上阵提示): (516, 29, 293, 26)} | evidence(('liudao_prepare', '编队式神录'))
+    picker = evidence(('preset', '式神录队伍预设'), ('preset', '式神录返回'))
+    receipt = evidence(('preset', '式神录装备御魂成功'))
+    frames = [
+        Frame('formation', formation, 'roster'),
+        Frame('roster', evidence(('preset', '式神录预设')), 'first'),
+        Frame('first', picker, 'confirm' if first_requires_confirmation else 'first-receipt'),
+        Frame('confirm', evidence(('preset_confirm', '更换预设御魂'), ('preset_confirm', '更换确定')), 'first-receipt'),
+        Frame('first-receipt', picker | receipt, after_captures=(2, 'second')),
+        Frame('second', picker, 'second-receipt'),
+        Frame('second-receipt', picker | receipt, 'restored'),
+        Frame('restored', formation),
+    ]
+    device = FakeDevice(frames, 'formation', fake_clock)
+    ctx = ExecutionContext(task)
+    run = Run()
+    settings = replace(getattr(Settings(), task), preset_enabled=True, preset=('7-1', '7-2'))
+    group_name = '六道觉' if task == 'liudao_jue' else '六道椒图'
+    for _ in range(30):
+        handled = equip_six_paths_souls(Tick(device, device.screenshot(), ctx), run, settings, None, group_name)
+        if not handled:
+            break
+    assert run.souls_ready and device.current == 'restored'
+    confirm = [('confirm', (10, 20, 30, 40))] if first_requires_confirmation else []
+    assert device.actions == [('formation', (10, 20, 30, 40)), ('roster', (10, 20, 30, 40)),
+                              ('first', first), *confirm, ('second', second), ('second-receipt', (10, 20, 30, 40))]
 
 
 def view(slot=None, any_=False, refresh=True, reminder=False):
@@ -85,7 +155,8 @@ def run_with(**round_fields):
 
 def handler_on(fake_clock, frames, run):
     device, tick = tick_on(fake_clock, frames)
-    tick.state.update(liudao=run, liudao_active=screens.now(tick))
+    run.since = screens.now(tick)
+    tick.state['liudao'] = run
     return screens.LiudaoHandler(LIUDAO, Settings().liudao), device, tick
 
 
@@ -146,12 +217,97 @@ def test_boss_abandon_can_retry_confirmation_without_counting_it_twice(fake_cloc
     confirm = evidence(('liudao_abandon_confirm', '试炼确认标题'), ('六道椒图', '确定'))
     frames = [Frame('confirm', confirm)]
     device, tick = tick_on(fake_clock, frames)
-    assert screens.abandon_low_level_trial(tick, run)
-    assert not screens.abandon_low_level_trial(Tick(device, device.screenshot(), tick.context), run)
+    assert screens.abandon_trial(tick, run)
+    assert not screens.abandon_trial(Tick(device, device.screenshot(), tick.context), run)
     fake_clock[0] += 4
-    assert screens.abandon_low_level_trial(Tick(device, device.screenshot(), tick.context), run)
+    assert screens.abandon_trial(Tick(device, device.screenshot(), tick.context), run)
     assert run.round.abandoned and run.give_ups == 1 and run.low_streak == 1
     assert len(device.actions) == 2
+
+
+@pytest.mark.parametrize(('limit', 'last_button'), [(3, None), (1, '确定')])
+def test_boss_timeout_returning_directly_to_lobby_finishes_round(fake_clock, limit, last_button):
+    run = run_with(opened=not last_button, level=4, boss_attempts=screens.MAX_BOSS_ATTEMPTS,
+                   boss_abandon_button=last_button, abandoned=bool(last_button),
+                   low_recorded=bool(last_button))
+    run.low_rating_limit = limit
+    run.low_streak = run.give_ups = int(bool(last_button))
+    frames = [
+        Frame('lobby', evidence(('六道椒图', '攻略'), ('六道椒图', '椒图开启')), 'start'),
+        Frame('start'),
+    ]
+    handler, device, tick = handler_on(fake_clock, frames, run)
+    assert handler(tick) is CONTINUE
+    assert not device.actions
+    assert (run.settlements, run.give_ups, run.low_streak) == (1, 1, 1)
+    assert run.round.boss_attempts == 0 and not run.round.opened
+    assert handler(Tick(device, device.screenshot(), tick.context)) is YIELD
+    assert not device.actions
+    assert handler(Tick(device, device.screenshot(), tick.context)) is CONTINUE
+    if limit == 1:
+        assert run.finishing and not device.actions
+    else:
+        assert run.round.opened and [name for name, _ in device.actions] == ['lobby']
+
+
+@pytest.mark.parametrize('markers', [
+    (('battle', '准备_检测在战斗场景'),),
+    (('liudao_entry', '月之海标题'), ('六道椒图', '唤息'), ('六道椒图', '鏖战')),
+    (('liudao_map', '场景加载'), ('六道椒图', '唤息'), ('六道椒图', '鏖战之屿')),
+    (('六道椒图', '宁息之屿'), ('六道椒图', '是否购买'), ('六道椒图', '确定')),
+    (('六道椒图', '首领界面'), ('六道椒图', '首领挑战')),
+    (('六道椒图', '结算获得奖励'),),
+], ids=['battle', 'island-map', 'island-loading', 'shop-dialog', 'boss', 'settlement'])
+def test_moon_does_not_yield_during_a_round(fake_clock, markers):
+    run = run_with(opened=True, level=4, coins=300)
+    handler, _, tick = handler_on(fake_clock, [Frame('trial', evidence(*markers))], run)
+    handler.navigator = create_navigator(Settings())
+    assert handler(tick) is CONTINUE
+    assert not run.yielded and run.settlements == 0
+
+
+@pytest.mark.parametrize(('task', 'handler_type', 'run_type', 'title', 'start', 'continue_key'), [
+    ('liudao', screens.LiudaoHandler, Run, ('liudao_entry', '月之海标题'), '椒图开启', '椒图继续'),
+    ('liudao_jue', JueHandler, JueRun, ('jue_entry', '孔雀国标题'), '开启', '继续'),
+], ids=['moon', 'peacock'])
+def test_six_paths_resumes_its_clock_and_keeps_the_low_rating_stop(fake_clock, task, handler_type, run_type,
+                                                               title, start, continue_key):
+    settings = Settings()
+    spec = find_task(task)
+    config = replace(getattr(settings, task), times=3, stuck_timeout_ms=5000, low_rating_limit=2)
+    handler = handler_type(spec, config, create_navigator(settings))
+    lobby = evidence(title, ('liudao_entry', '六道玩法详情'), (spec.group, '攻略'))
+    foreign = evidence(('进入突破界面', '寮突一'), (spec.group, '攻略'), (spec.group, start))
+    exit_area = (80, 90, 25, 30)
+    foreign[id(locator('退出突破界面', '退出'))] = exit_area
+    frames = [Frame('loading', lobby | evidence(('liudao_map', '场景加载')), after_captures=(1, 'can-continue')),
+              Frame('can-continue', lobby | evidence((spec.group, continue_key)), after_captures=(1, 'lobby')),
+              Frame('lobby', lobby | evidence((spec.group, start))), Frame('guild', foreign, 'explore'),
+              Frame('explore', evidence(('加成管理', '探索主界面加成'), ('explore', '六道快捷入口')), 'hub'),
+              Frame('hub', evidence(('six_paths_selection', '六道标题'), ('six_paths_selection', spec.scene.value)), 'lobby')]
+    device, tick = tick_on(fake_clock, frames)
+    run = run_type(completed=1, settlements=2, low_streak=1, give_ups=1, souls_ready=True,
+                   low_rating_limit=config.low_rating_limit)
+    tick.state[task] = run
+    screens.finish_rating(run, False, tick)
+    assert handler(tick) is CONTINUE and not device.actions
+    assert handler(Tick(device, device.screenshot(), tick.context)) is CONTINUE and not device.actions
+    assert handler(Tick(device, device.screenshot(), tick.context)) is YIELD
+
+    device.current = 'guild'
+    fake_clock[0] += 10
+    tick.context.excluded_seconds += 1
+    resume_tick = Tick(device, device.screenshot(), tick.context)
+    assert handler(resume_tick) is CONTINUE
+    assert not run.yielded and run.since == screens.now(resume_tick) and not run.souls_ready
+    assert device.actions == [('guild', exit_area)]
+    for _ in range(8):
+        assert handler(Tick(device, device.screenshot(), tick.context)) is CONTINUE
+        if run.finishing:
+            break
+    assert run.stop_pending and run.finishing
+    assert (run.completed, run.settlements, run.low_streak, run.give_ups) == (1, 3, 2, 1)
+    assert [page for page, _ in device.actions] == ['guild', 'explore', 'hub']
 
 
 def test_boss_challenges_at_level_four_after_locking(fake_clock):
@@ -211,22 +367,79 @@ def test_rest_island_buys_only_with_300_coins(fake_clock):
     device, tick = tick_on(fake_clock, frames)
     assert screens.rest_island(tick, run)
     assert device.actions[0][1] == (10 - 51, 20 - 35, 30 - 3, 40 + 94)
-    confirm = [Frame('ask', evidence(('六道椒图', '宁息之屿'), ('六道椒图', '是否购买'), ('六道椒图', '确定')), 'x')]
-    device, tick = tick_on(fake_clock, confirm)
-    assert screens.rest_island(tick, run)
-    assert run.round.level == 2 and run.round.coins == 0
+
+
+def test_shop_waits_for_confirmation_and_leaves_even_if_item_is_still_visible(fake_clock):
+    run = run_with(opened=True, coins=700)
+    shop = evidence(('六道椒图', '宁息之屿'), ('六道椒图', '商店柔风'), ('六道椒图', '离开'))
+    dialog = evidence(('六道椒图', '是否购买'), ('六道椒图', '确定'))
+    frames = [
+        Frame('offer', shop, 'opening'),
+        Frame('opening', shop, after_captures=(2, 'confirm')),
+        Frame('confirm', dialog, 'purchasing'),
+        Frame('purchasing', shop | dialog, after_captures=(3, 'closing')),
+        Frame('closing', shop | evidence(('六道椒图', '确定')), after_captures=(1, 'purchased')),
+        Frame('purchased', shop, 'map'),
+        Frame('map', evidence(('六道椒图', '唤息'), ('六道椒图', '宁息')), 'another-shop'),
+        Frame('another-shop', shop, 'opening'),
+    ]
+    handler, device, first = handler_on(fake_clock, frames, run)
+    handler(first)
+    for _ in range(7):
+        handler(Tick(device, device.screenshot(), first.context))
+        assert (run.round.level, run.round.coins) == (1, 700)
+    handler(Tick(device, device.screenshot(), first.context))
+    assert (run.round.level, run.round.coins) == (2, 400)
+    assert [name for name, _ in device.actions] == ['offer', 'confirm', 'purchased']
+    for _ in range(2):
+        handler(Tick(device, device.screenshot(), first.context))
+    assert [name for name, _ in device.actions][-2:] == ['map', 'another-shop']
+    assert (run.round.level, run.round.coins) == (2, 400)
 
 
 def test_island_selection_follows_priority(fake_clock):
-    run = run_with(opened=True, level=1)
-    frames = [Frame('map', evidence(('六道椒图', '唤息'), ('六道椒图', '星之屿'), ('六道椒图', '鏖战')), 'x')]
+    star = (700, 280, 30, 30)
+    frames = [Frame('map', evidence(('六道椒图', '唤息'), ('六道椒图', '鏖战')) | {
+        id(locator('六道椒图', '星之屿')): star,
+    }, 'x')]
+    for level, expected in ((1, (10, 20, 30, 40)), (4, star)):
+        run = run_with(opened=True, level=level)
+        device, tick = tick_on(fake_clock, frames)
+        assert screens.select_island(tick, run)
+        assert device.actions == [('map', expected)]
+
+
+def test_island_selection_stops_recognizing_after_the_first_priority_match(fake_clock):
+    mystic = (620, 330, 25, 25)
+    battle = id(locator('六道椒图', '鏖战'))
+    frames = [Frame('map', evidence(('六道椒图', '唤息')) | {
+        id(locator('六道椒图', '神秘_图色')): mystic,
+        battle: (430, 475, 16, 18),
+    })]
     device, tick = tick_on(fake_clock, frames)
-    assert screens.select_island(tick, run)
-    # level < 4: 鏖战 before 星之屿; the fake box is shared, so check which locator was clicked.
-    run = run_with(opened=True, level=4)
-    device, tick = tick_on(fake_clock, frames)
-    assert screens.select_island(tick, run)
-    assert not run.round.normal_chosen and run.round.mystic.name == 'START'
+    assert screens.select_island(tick, run_with(opened=True))
+    assert device.actions == [('map', mystic)]
+    assert all(marker != battle for _, marker in device.matches)
+
+
+def test_island_map_polls_until_the_first_clickable_island_and_reports_steps(fake_clock):
+    from types import SimpleNamespace
+
+    run = run_with(opened=True)
+    map_hits = evidence(('六道椒图', '唤息'))
+    frames = [
+        Frame('labels-loading', map_hits, after_captures=(1, 'map')),
+        Frame('map', map_hits | evidence(('六道椒图', '混沌')), 'done'),
+    ]
+    handler, device, first = handler_on(fake_clock, frames, run)
+    log = []
+    device.trace = SimpleNamespace(write=lambda *args, **fields: log.append((args, fields)))
+    handler(first)
+    assert not device.actions and handler.current_phase == 'LIUDAO_SELECT_ISLAND'
+    assert first.context._next_tick_delay_ms == screens.ISLAND_POLL_MS
+    handler(Tick(device, device.screenshot(), first.context))
+    assert [name for name, _ in device.actions] == ['map']
+    assert log[0][0] == ('logic.step',) and log[0][1]['island'] == '混沌'
 
 
 def test_select_island_waits_for_level_check_after_resume(fake_clock):
@@ -248,6 +461,7 @@ def test_only_the_original_island_map_observes_the_reclick_delay(fake_clock):
     handler(first)
     original_deadline = run.round.island_next
     for _ in range(3):
+        fake_clock[0] -= .25  # Simulate a faster capture so the new map arrives inside the retry window.
         handler(Tick(device, device.screenshot(), first.context))
     assert screens.now(first) < original_deadline
     assert [page for page, _ in device.actions] == ['first-map', 'shop', 'next-map']

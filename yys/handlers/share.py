@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from maaplus import CONTINUE, NavigationState
 
-from ..navigation import Scene, detect_scene_among
+from ..navigation import Scene, detect_scene_among, navigation_overlay_suffix
 from ..steps import InputGate, now, transition
 from ..ui import click, locator
 from .common import Handler, HandlerResult, HandlerRun, Status, navigate
@@ -55,7 +55,8 @@ class ShareHandler(Handler):
                     yield CONTINUE
                     return self.wait_feedback
             yield CONTINUE
-        return self.conclude(run, 'entry_unconfirmed', Status.FAILED, '未确认首领绘卷微信入口', leave=False)
+        reason = '未确认首领绘卷微信入口' + navigation_overlay_suffix(s.tick)
+        return self.conclude(run, 'entry_unconfirmed', Status.FAILED, reason, leave=False)
 
     def wait_feedback(self, s, run):
         started = now(s.tick)

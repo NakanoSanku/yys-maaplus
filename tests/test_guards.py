@@ -180,10 +180,26 @@ def test_popup_guard_ignores_lone_bu_zai_ti_xing_icon():
                 return None
             return SimpleNamespace(box=(520, 335, 35, 31), click=lambda: clicks.append(marker) or True,
                                    __bool__=lambda: True)
-        return SimpleNamespace(match=match, click_area=lambda area: True, click=lambda point: True,
+        return SimpleNamespace(match=match, state={}, click_area=lambda area: True, click=lambda point: True,
                                context=SimpleNamespace(task_name='一键完成庭院事务'))
 
     assert popup_guard(tick_with(('单人挑战', '不再提醒1'))) is GuardResult.IGNORE
     assert clicks == []
     assert popup_guard(tick_with(('单人挑战', '不再提醒1'), ('单人挑战', '确定'))) is GuardResult.HANDLED
     assert len(clicks) == 1
+
+
+def test_popup_guard_closes_signin_before_other_rewards():
+    from yys.ui import locator
+
+    cross = (852, 89, 39, 40)
+    reward = evidence(('collection_reward', '藏品获得'))
+    signin = reward | evidence(('signin', '签文累计奖励'))
+    signin[id(locator('signin', '签文关闭红叉'))] = cross
+    device = FakeDevice([Frame('signin', signin, 'reward'), Frame('reward', reward)], 'signin')
+    context = ExecutionContext('每日一签')
+
+    assert popup_guard(Tick(device, device.screenshot(), context)) is GuardResult.HANDLED
+    assert device.actions == [('signin', cross)]
+    assert popup_guard(Tick(device, device.screenshot(), context)) is GuardResult.HANDLED
+    assert [name for name, _ in device.actions] == ['signin', 'reward']

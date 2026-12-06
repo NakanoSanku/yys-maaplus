@@ -20,8 +20,12 @@ class RaidTargetDialogUI(UI):
     阵容上锁 = JTemplateMatch(template=['突破/阵容上锁.png'], roi=(794, 562, 91, 74), threshold=[0.8])
     阵容解锁 = JTemplateMatch(template=['突破/阵容解锁.png'], roi=(794, 562, 91, 74), threshold=[0.8])
     式神录 = JCustomRecognition(roi=(1175, 578, 104, 122), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['公用/式神录.png'], 'thresholds': [0.9], 'tolerance': 8, 'samples': 1, 'ratio': 0.7})
-    寮突上锁 = JTemplateMatch(template=['突破/寮突/寮突上锁.png'], roi=(173, 586, 97, 63), threshold=[0.8])
-    寮突解锁 = JTemplateMatch(template=['突破/寮突/寮突解锁.png'], roi=(173, 586, 97, 63), threshold=[0.8])
+    # The left panel dims once the opponent guild is stamped 「已攻破」 (live 2026-12-05 21:57):
+    # the normal lock scored 0.65 there, so neither state matched and the board waited without input.
+    寮突上锁 = JTemplateMatch(template=['突破/寮突/寮突上锁.png', 'live/guild_lock_locked_dimmed.png'],
+                          roi=(173, 586, 97, 63), threshold=[0.8, 0.8])
+    寮突解锁 = JTemplateMatch(template=['突破/寮突/寮突解锁.png', 'live/guild_lock_unlocked_dimmed.png'],
+                          roi=(173, 586, 97, 63), threshold=[0.8, 0.8])
     进攻 = JTemplateMatch(template=['突破/进攻.png'], roi=(395, 115, 716, 597), threshold=[0.7])
     个突寮突预设 = JTemplateMatch(template=['阵容预设/个突寮突预设.png'], roi=(1161, 499, 112, 194), threshold=[0.8])
 

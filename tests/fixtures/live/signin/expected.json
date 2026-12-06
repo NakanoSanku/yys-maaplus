@@ -1,0 +1,24 @@
+{
+  "agency-receipt-with-fortune-card.png": {
+    "scene": null,
+    "review": "2026-12-05 18:00 庭院事务失败报告 frame-3。粉色关闭叉与右下角解签纸人属于前景签文，下层仍可读到领取成功和点击空白处关闭。",
+    "locators": {
+      "signin/签文累计奖励": {"hit": true, "box": [460, 474, 115, 51]},
+      "signin/签文关闭红叉": {"hit": true, "box": [852, 89, 39, 40]},
+      "reward_dialog/庭院事务领取成功标题": {"hit": true},
+      "reward_dialog/庭院事务领取关闭提示": {"hit": true}
+    },
+    "crop": [280, 16, 676, 700]
+  },
+  "mail-navigation-failure-frame-4.png": {
+    "scene": null,
+    "review": "2026-12-05 18:01 邮箱导航失败报告 frame-4。第 1236 签盖在庭院事务领取成功回执上。保留全屏以回放导航，并检验左上角的通用图标不足以识别道馆。",
+    "locators": {
+      "signin/签文累计奖励": {"hit": true, "box": [460, 474, 115, 51]},
+      "signin/签文关闭红叉": {"hit": true, "box": [852, 89, 39, 40]},
+      "reward_dialog/庭院事务领取成功标题": {"hit": true},
+      "reward_dialog/庭院事务领取关闭提示": {"hit": true},
+      "dojo_overview/返回": {"hit": false}
+    }
+  }
+}

@@ -43,6 +43,9 @@ class ShrineEntranceUI(UI):
                                   'thresholds': [0.9], 'tolerance': 14, 'samples': 25, 'ratio': 0.84},
     )
     道馆卡片 = JOCR(roi=(437, 159, 147, 69), expected=['^道馆$'], threshold=.76)
+    # Live 2026-12-06 12:09: the card art sparkles, so only 18/25 colour samples of
+    # 功勋商店卡片 agreed (needs 21) and SHRINE went undetected; the title text is steady.
+    功勋商店标题 = JOCR(roi=(668, 418, 170, 48), expected=['^功勋商店$'], threshold=.76)
 
 
 LOCATORS.update(ShrineEntranceUI.locators())

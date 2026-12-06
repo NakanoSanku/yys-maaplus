@@ -16,6 +16,21 @@ FRAME_LIMIT = 4
 FRAME_SAMPLE_STEP = 4096
 
 
+def snapshot_pixels(image):
+    # MaaFramework's owned, read-only captures can be retained directly.
+    if image.flags.owndata and not image.flags.writeable and image.flags.c_contiguous:
+        return image
+    pixels = image.copy(order='C')
+    pixels.setflags(write=False)
+    return pixels
+
+
+def write_raw_png(path, pixels, note):
+    metadata = PngImagePlugin.PngInfo()
+    metadata.add_itxt('maaplus', json.dumps(note, ensure_ascii=False))
+    Image.fromarray(pixels[..., ::-1]).save(path, pnginfo=metadata)
+
+
 @dataclass(eq=False)
 class _Frame:
     pixels: np.ndarray
@@ -51,12 +66,7 @@ class _TaskFrames:
                                      and np.array_equal(previous, image)):
                 self.source = ref(image)
                 return current
-        # MaaFramework's captures are owned and read-only. Snapshot other sources before hashing.
-        if image.flags.owndata and not image.flags.writeable and image.flags.c_contiguous:
-            pixels = image
-        else:
-            pixels = image.copy(order='C')
-            pixels.setflags(write=False)
+        pixels = snapshot_pixels(image)
         digest = sha256(pixels).hexdigest()
         key = (shape, dtype, digest)
         frame = self.recent.pop(key, None)
@@ -182,9 +192,7 @@ class FailureFrames(Debug):
                     'hit_box': frame.hit_box, 'raw': True}
             if frame is task.defeat:
                 note.update(defeat_marker=frame.defeat_marker, defeat_box=frame.defeat_box)
-            metadata = PngImagePlugin.PngInfo()
-            metadata.add_itxt('maaplus', json.dumps(note, ensure_ascii=False))
-            Image.fromarray(frame.pixels[..., ::-1]).save(path, pnginfo=metadata)
+            write_raw_png(path, frame.pixels, note)
             paths.append(path)
         return paths
 

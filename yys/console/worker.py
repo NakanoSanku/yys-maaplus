@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections import deque
 from contextlib import contextmanager, ExitStack
 from copy import copy
 from dataclasses import dataclass, field, replace
@@ -10,7 +11,7 @@ from datetime import datetime
 from functools import partial, wraps
 from pathlib import Path
 from typing import Any, Callable
-from maaplus import InstanceManager, TaskFailedError, TaskResult
+from maaplus import InstanceManager, TaskFailedError, TaskResult, TaskStatus
 from maaplus.scheduler import Scheduler
 from ..bootstrap import QueueConnectionCache, QueueResourceCache, _build_app, device_lease, resolve_device_identity
 from ..diagnostics import check_manual_resume, install_live_observer
@@ -87,13 +88,14 @@ def update_progress(item, handler):
 
 class ConsoleScheduler(Scheduler):
     @classmethod
-    def wrap(cls, scheduler, *, tick_scope, on_started, on_frame):
+    def wrap(cls, scheduler, *, tick_scope, on_started, on_frame, on_boundary):
         wrapped = cls.__new__(cls)
         for name in Scheduler.__slots__:
             setattr(wrapped, name, getattr(scheduler, name))
         wrapped._console_tick_scope = tick_scope
         wrapped._console_started = on_started
         wrapped._console_frame = on_frame
+        wrapped._console_boundary = on_boundary
         return wrapped
 
     def _tick(self, task, execution):
@@ -101,7 +103,7 @@ class ConsoleScheduler(Scheduler):
             if not allowed:
                 return TaskResult.CONTINUE
             try:
-                return super()._tick(task, execution)
+                result = super()._tick(task, execution)
             except Exception:
                 # Stopping the native runtime can interrupt a screenshot or matcher in flight.
                 # The worker owns the terminal status for stop and skip requests.
@@ -109,6 +111,9 @@ class ConsoleScheduler(Scheduler):
                     if not self._stop_requested:
                         raise
                 return TaskResult.CONTINUE
+        if result is TaskResult.YIELD:
+            self._console_boundary(task.name)
+        return result
 
     def _run_guards(self, task, tick, execution):
         self._console_frame(tick.image)
@@ -198,17 +203,20 @@ class DeviceWorker:
         self._state = 'idle'
         self._last_error = ''
         self._current_item: QueueItem | None = None
+        self._cut_in_item: QueueItem | None = None
         self._current_phase: str | None = None
         self._current_preset_step: str | None = None
+        self._current_step: str | None = None
         self._active_app: Any = None
         self._raw_screenshot_fn: Callable[[], Any] | None = None
         self._task_frame: tuple[Any, datetime] | None = None
         self._progress_reader: Any = None
-        # Cut-in runs (a due 寄养 inside the running task). Lock order: _interrupt_lock, then
+        # Cut-in runs inside the running task. Lock order: _interrupt_lock, then
         # the worker lock or the service lock, never the other way round.
         self._interrupt_lock = threading.RLock()
         self._injectable: dict[str, Any] | None = None
         self._interrupt: dict[str, Any] | None = None
+        self._waiting_interrupts: deque[tuple[str, Callable[[], bool]]] = deque()
         self._interrupt_names: set[str] = set()
         self._active_config: tuple[Any, str, Settings] | None = None
         self._in_tick = False
@@ -222,21 +230,28 @@ class DeviceWorker:
 
     def interrupt(self, key: str, claim: Callable[[str], QueueItem | None], *, times: int | None = None,
                   options: dict[str, Any] | None = None) -> bool:
-        """Run task `key` inside the task that is running now, instead of after the whole queue item.
+        """Keep the queue item pending until the running task yields a round boundary."""
+        with self._interrupt_lock, self._lock:
+            current = self._current_item
+            if (current is None or key not in CUT_IN_KEYS or current.task == key or self._device.safe_mode
+                    or self._stop_requested or self._skip_requested):
+                return False
+            retry = partial(self._submit_interrupt, key, claim, times=times, options=options)
+            self._waiting_interrupts.append((current.run_id, retry))
+            if current.task in ('liudao', 'liudao_jue'):
+                task_name = find_task(key).name
+                self._log_store.append(
+                    self._device.id, logger_name='yys.console', task=task_name, kind='step', event='task.cut_in.waiting',
+                    run_id=current.run_id, message=f'「{task_name}」已到点，将在「{current.task_name}」本轮结束后插队')
+            return True
 
-        The task is submitted to the live scheduler with its (higher) priority. The running task
-        hands the screen over at its next round boundary, keeps its counters, and is navigated
-        back and resumed when the cut-in task is done. Returns False when nothing suitable is
-        running; the caller then leaves the item in the queue.
-        """
+    def _submit_interrupt(self, key, claim, *, times, options):
         with self._interrupt_lock:
             with self._lock:
                 tasks, current, config = self._injectable, self._current_item, self._active_config
                 scheduler = self._active_app.scheduler if self._active_app is not None else None
-                if (tasks is None or current is None or config is None or key not in tasks
-                        or key not in CUT_IN_KEYS or current.task == key or self._device.safe_mode
-                        or scheduler is None
-                        or self._interrupt is not None or self._stop_requested or self._skip_requested):
+                if (current is None or self._stop_requested or self._skip_requested or self._pause_requested
+                        or config is None or scheduler is None or tasks is None or key not in tasks):
                     return False
                 handle, handler = tasks[key]
                 host_name, run_id = current.task_name, current.run_id
@@ -262,27 +277,37 @@ class DeviceWorker:
             item.run_parameters = record_task_parameters(key, task_settings)
             if task_settings is not previous_settings:
                 handler.settings = task_settings
+            if key == 'guild':
+                handler.automatic = bool(item.schedule_id)
             # Scheduler tasks are immutable and tracked by object: a copy with the cut-in priority
             # keeps the name (guards key on it) and the handler, and outranks the running task.
-            if handle.task.priority < INTERRUPT_PRIORITY:
-                handle = type(handle)(handle.scheduler, replace(handle.task, priority=INTERRUPT_PRIORITY))
+            task = handle.task
+            if task.priority < INTERRUPT_PRIORITY:
+                task = replace(task, priority=INTERRUPT_PRIORITY)
+            if task is not handle.task:
+                handle = type(handle)(handle.scheduler, task)
             entry = {'item': item, 'handle': handle, 'handler': handler, 'submitted': False}
             self._interrupt = entry
             self._interrupt_names.add(handle.task.name)
-        self._log_store.append(
-            self._device.id, logger_name='yys.console', task=item.task_name, kind='step', event='task.cut_in',
-            run_id=item.run_id,
-            message=f'「{item.task_name}」到点：等「{host_name}」这一轮结束后插队执行，完成后回到「{host_name}」继续')
+            with self._lock:
+                current.status = 'paused'
         try:
             handle.submit()
-            entry['submitted'] = True
+            with self._interrupt_lock, self._lock:
+                entry['submitted'] = True
+                self._cut_in_item = item
+                self._current_phase = self._current_preset_step = self._current_step = None
         except Exception as exc:  # the run ended in between: the item goes back to the queue
             self._log_store.append(self._device.id, level='WARNING', logger_name='yys.console',
                                    task=item.task_name, run_id=item.run_id,
                                    message=f'插队没有成功，改为排队执行: {exc}')
             self._settle_interrupt(final=True)
             return False
+        self._log_store.append(
+            self._device.id, logger_name='yys.console', task=item.task_name, kind='step', event='task.cut_in',
+            run_id=item.run_id, message=f'「{item.task_name}」到点，在「{host_name}」轮次间隙插队，完成后回到「{host_name}」继续')
         self._notify_item(self._device.id, item)
+        self._emit_state()
         return True
 
     def _rest(self, device_id: str, item: QueueItem, seconds: int) -> None:
@@ -298,9 +323,8 @@ class DeviceWorker:
                     raise SkipTaskInterrupt()
             time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
 
-    def _settle_interrupt(self, *, final: bool = False, observed_task: str = '') -> None:
+    def _settle_interrupt(self, *, final: bool = False) -> None:
         """Record the cut-in task's outcome once it ends; at the end of the run, requeue it if it never ran."""
-        from maaplus import TaskStatus
         with self._interrupt_lock:
             entry = self._interrupt
             if entry is None:
@@ -324,8 +348,13 @@ class DeviceWorker:
                     item.status = queue_outcome('done', item.result)
                 if item.status == 'failed':
                     item.report_path = handle.scheduler.trace.reports.paths.get(handle.task.name, '')
+                elif item.status == 'skipped':
+                    item.report_path = handle.scheduler.trace.reports.skipped_paths.get(handle.task.name, '')
                 item.finished_at = now_iso()
                 self._interrupt = None
+                with self._lock:
+                    self._cut_in_item = None
+                    self._current_phase = self._current_preset_step = self._current_step = None
                 self._notify_item(self._device.id, item, finished=True)
             elif final:
                 item.status, item.started_at, item.run_id = 'pending', '', ''
@@ -333,9 +362,28 @@ class DeviceWorker:
                 item.confirmed_challenge = None
                 item.run_parameters = None
                 self._interrupt = None
+                with self._lock:
+                    self._cut_in_item = None
                 self._notify_item(self._device.id, item)
-            elif observed_task == handle.task.name and update_progress(item, handler):
-                self._notify_item(self._device.id, item)
+
+    def _retry_waiting_interrupt(self, run_id: str) -> None:
+        with self._interrupt_lock:
+            with self._lock:
+                if self._pause_requested or self._stop_requested or self._skip_requested:
+                    return
+            while self._interrupt is None and self._injectable is not None and self._waiting_interrupts:
+                owner, retry = self._waiting_interrupts.popleft()
+                if owner != run_id:
+                    continue
+                try:
+                    if retry():
+                        return
+                except OSError:
+                    # Queue writes are rolled back. Retry from the next host tick
+                    # without turning a persistence failure into a host failure.
+                    if self._interrupt is None:
+                        self._waiting_interrupts.appendleft((owner, retry))
+                    return
 
     def update_device(self, device: DeviceConfig) -> None:
         with self._lock:
@@ -343,7 +391,8 @@ class DeviceWorker:
 
     def status_snapshot(self) -> dict[str, Any]:
         with self._lock:
-            current = self._current_item.to_dict() if self._current_item else None
+            active = self._cut_in_item or self._current_item
+            current = active.to_dict() if active else None
             screenshot = self._last_screenshot
             return {
                 'device_id': self._device.id,
@@ -352,6 +401,7 @@ class DeviceWorker:
                 'current_item': current,
                 'current_phase': self._current_phase if current else None,
                 'current_preset_step': self._current_preset_step if current else None,
+                'current_step': self._current_step if current else None,
                 'has_screenshot': screenshot is not None,
                 'last_screenshot_at': screenshot.captured_at if screenshot is not None else '',
                 'connection': 'connected' if self._active_app is not None else 'disconnected',
@@ -431,9 +481,10 @@ class DeviceWorker:
                 with self._lock:
                     if self._pause_requested and not self._stop_requested and not self._in_tick:
                         self._state = 'paused'
-                        if self._current_item is not None and self._current_item.status == 'running':
-                            self._current_item.status = 'paused'
-                            item_copy = self._current_item
+                        active = self._cut_in_item or self._current_item
+                        if active is not None and active.status == 'running':
+                            active.status = 'paused'
+                            item_copy = active
                 if item_copy is not None:
                     self._notify_item(self._device.id, item_copy)
                 self._emit_state()
@@ -448,9 +499,10 @@ class DeviceWorker:
             app = self._active_app
             self._state = 'running' if app is not None and app.running else 'starting'
             item_copy = None
-            if self._current_item is not None and self._current_item.status == 'paused':
-                self._current_item.status = 'running'
-                item_copy = self._current_item
+            active = self._cut_in_item or self._current_item
+            if active is not None and active.status == 'paused':
+                active.status = 'running'
+                item_copy = active
         if item_copy is not None:
             self._notify_item(self._device.id, item_copy)
         if app is not None:
@@ -630,8 +682,10 @@ class DeviceWorker:
                 with self._lock:
                     self._active_app = None
                     self._current_item = None
+                    self._cut_in_item = None
                     self._current_phase = None
                     self._current_preset_step = None
+                    self._current_step = None
                     self._raw_screenshot_fn = None
                     self._task_frame = None
                     self._progress_reader = None
@@ -697,31 +751,49 @@ class DeviceWorker:
                 while self._pause_requested and not (self._stop_requested or self._skip_requested):
                     self._condition.wait(timeout=0.05)
             with self._tick_lock, journal_scope(state_root):
+                self._settle_interrupt()
+                with self._interrupt_lock:
+                    entry = self._interrupt
+                    if entry is not None and entry['item'].task_name == task_name:
+                        active, reader = entry['item'], entry['handler']
+                    else:
+                        active, reader = item, self._progress_reader
                 with self._lock:
                     allowed = not (self._stop_requested or self._skip_requested)
                     self._in_tick = allowed
+                    resumed = allowed and active is item and item.status == 'paused' and not self._pause_requested
+                    if resumed:
+                        item.status = 'running'
+                if resumed:
+                    self._notify_item(self._device.id, item)
+                    self._emit_state()
                 try:
                     yield allowed
                 finally:
                     preset_step = trace.preset_step(task_name)
+                    step = trace.latest_step(task_name) if active.task == 'liudao' else None
                     with self._lock:
                         self._in_tick = False
-                        changed = update_progress(item, self._progress_reader)
-                        phase = getattr(self._progress_reader, 'current_phase', None)
+                        changed = update_progress(active, reader)
+                        phase = getattr(reader, 'current_phase', None)
                         phase_changed = phase != self._current_phase
                         self._current_phase = phase
                         preset_step_changed = preset_step != self._current_preset_step
                         self._current_preset_step = preset_step
+                        step_changed = step != self._current_step
+                        self._current_step = step
                         paused = self._pause_requested and not self._stop_requested
                         if paused:
                             self._state = 'paused'
-                            item.status = 'paused'
+                            active.status = 'paused'
                     if changed or paused:
-                        self._notify_item(self._device.id, item, progress_in_state=changed and not paused)
-                    if changed or paused or phase_changed or preset_step_changed:
+                        self._notify_item(self._device.id, active, progress_in_state=changed and not paused)
+                    if changed or paused or phase_changed or preset_step_changed or step_changed:
                         self._emit_state()
-                    if self._interrupt is not None:
-                        self._settle_interrupt(observed_task=task_name)
+
+        def on_boundary(task_name):
+            if task_name == item.task_name:
+                self._retry_waiting_interrupt(item.run_id)
 
         def on_frame(image):
             captured_at = now_dt()
@@ -731,7 +803,7 @@ class DeviceWorker:
                     self._task_frame = (image, captured_at)
 
         app.scheduler = ConsoleScheduler.wrap(
-            app.scheduler, tick_scope=tick_scope, on_started=started, on_frame=on_frame,
+            app.scheduler, tick_scope=tick_scope, on_started=started, on_frame=on_frame, on_boundary=on_boundary,
         )
         return app
 
@@ -759,6 +831,7 @@ class DeviceWorker:
             self._current_item = item
             self._current_phase = None
             self._current_preset_step = None
+            self._current_step = None
         self._notify_item(device.id, item)
 
         task_name = item.task_name or item.task
@@ -837,11 +910,13 @@ class DeviceWorker:
                         app.raise_for_failures()
 
                 handle, handler = tasks[spec.key]
+                if spec.key == 'guild':
+                    handler.automatic = bool(item.schedule_id and not item.group_id)
                 self._progress_reader = handler
                 handle.submit()
                 with self._interrupt_lock:
                     self._interrupt_names = set()
-                    self._injectable = tasks      # a due 寄养 may now cut in (see interrupt())
+                    self._injectable = tasks
                 run_managed(interval=effective_settings.device.interval_ms, raise_on_failure=False)
                 with self._interrupt_lock:
                     self._injectable = None
@@ -905,18 +980,24 @@ class DeviceWorker:
                         trace.write(f'task.{item.status}', task=task_name, completed=item.completed,
                                     target=item.progress_target, status=item.status, error=item.error,
                                     report_path=item.report_path, reason=reason)
+                        if item.status == 'skipped':
+                            with self._lock:
+                                item.report_path = trace.reports.skipped_paths.get(task_name, '')
                 except Exception:
                     pass
                 with self._interrupt_lock:
                     self._injectable = None
                     self._active_config = None
+                    self._waiting_interrupts.clear()
                     self._settle_interrupt(final=True)
                 with self._tick_lock:
                     with self._lock:
                         self._active_app = None
                         self._current_item = None
+                        self._cut_in_item = None
                         self._current_phase = None
                         self._current_preset_step = None
+                        self._current_step = None
                         self._raw_screenshot_fn = None
                         self._task_frame = None
                         self._progress_reader = None

@@ -1,7 +1,7 @@
 """Real App + graph + guards, scripted semantic frames, no device connections."""
 from dataclasses import replace
 import pytest
-from maaplus import App, TaskFailedError, TaskStatus
+from maaplus import App, DONE, TaskFailedError, TaskStatus
 from yys.settings import Settings
 from yys.navigation import create_navigator
 from yys.guards import register_guards
@@ -293,7 +293,8 @@ def test_secret_preset_verifies_each_unlocked_preparation(fake_clock, monkeypatc
     assert device.current == 'explore'
 
 
-def test_secret_switches_dungeons_and_reselects_the_fixed_floor_after_victory(fake_clock):
+@pytest.mark.parametrize('cut_in', [False, True])
+def test_secret_switches_dungeons_and_reselects_the_fixed_floor_after_victory(fake_clock, cut_in):
     defaults = Settings()
     name = '花赠我心人'
     settings = replace(defaults, secret=replace(defaults.secret, dungeon=name, floor=1))
@@ -314,7 +315,33 @@ def test_secret_switches_dungeons_and_reselects_the_fixed_floor_after_victory(fa
               Frame('reward-two', reward, 'return'), Frame('return', page, 'back-to-list'),
               Frame('back-to-list', selection, 'explore'), explore()]
 
-    device, handler = run_task('secret', frames, fake_clock, settings=settings, times=2)
+    if cut_in:
+        frames.append(Frame('from-guild', explore().hits | evidence(('秘闻副本', '秘闻副本入口')), 'list'))
+    settings = replace(settings, secret=replace(settings.secret, times=2, prepare_stable_ms=0))
+    device = FakeDevice(frames, 'wrong', fake_clock)
+    original_click = device.click_area
+    handoffs = []
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        register_guards(app, settings)
+        handle, handler = register_tasks(app, settings)['secret']
+
+        def guild(_tick):
+            handoffs.append((device.current, handler.last_run.completed))
+            device.current = 'from-guild'
+            device.frames['selected'].next_click = 'next-floor'
+            return DONE
+
+        interrupt = app.task('定时插队测试', guild, priority=50)
+
+        def click_area(box, **kwargs):
+            if cut_in and device.current == 'right':
+                interrupt.submit()
+            return original_click(box, **kwargs)
+
+        device.click_area = click_area
+        handle.submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert handoffs == ([('next-floor', 1)] if cut_in else [])
 
     assert handler.completed == handler.result.details['attacks'] == 2
     actions = dict(device.actions)

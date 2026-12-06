@@ -49,3 +49,12 @@ SETTLEMENTS = {}
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+
+class SixPathsRosterUI(UI):
+    选择试炼式神 = JTemplateMatch(template=['live/six_paths_choose_trial.png'], roi=(467, 14, 409, 53), threshold=[0.86])
+    编队式神录 = JTemplateMatch(template=['live/six_paths_formation_roster.png'], roi=(1129, 430, 112, 112), threshold=[0.86])
+    备战式神录 = JOCR(roi=(1126, 624, 119, 69), expected=['^式神录$'])
+
+
+LOCATORS.update(SixPathsRosterUI.locators())

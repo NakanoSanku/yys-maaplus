@@ -10,7 +10,6 @@ import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Field } from '@astryxdesign/core/Field';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
-import { Heading } from '@astryxdesign/core/Heading';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
@@ -34,16 +33,18 @@ import type {
   SchedulesState,
   TaskCatalogEntry,
 } from '../api/types';
-import { cardTypesFromOptions } from '../components/BarrierCardPriorityField';
+import { readBarrierCardPriority } from '../components/BarrierCardPriorityField';
+import { InlineError, LoadingState, PanelHeader } from '../components/Panel';
 import {
-  TaskChallengeFields,
   challengeValidationError,
   defaultMultiChoiceOptions,
-  describeChallengeOptions,
+  hasChallengeDefaults,
+  usesTaskTimes,
 } from '../components/TaskChallengeFields';
+import { TaskRunOptionsFields, readTaskRunOptions } from '../components/TaskRunOptionsFields';
 import { useDeviceTaskDefaultsState } from '../hooks/useDeviceTaskDefaults';
 import { AstryxZhCnProvider } from '../i18n/zhCn';
-import { formatActionableError, taskProgressUnit } from '../utils/labels';
+import { formatActionableError } from '../utils/labels';
 import { formatScheduleRuleName } from '../utils/queuePlans';
 
 // Tasks that can run in the middle of another task. Must match CUT_IN_KEYS in yys/tasks.py
@@ -51,8 +52,9 @@ import { formatScheduleRuleName } from '../utils/queuePlans';
 export const CUT_IN_TASK_KEYS = new Set([
   'sougenbi', 'spirit', 'awakening', 'personal', 'guild', 'exploration',
   'agency', 'mail', 'share', 'bond', 'shop', 'weekly_shop',
-  'foster', 'bounty',
+  'foster', 'barrier_card', 'bounty', 'yinjie',
 ]);
+const DEFAULT_CUT_IN_TASK_KEYS = new Set(['foster', 'barrier_card']);
 
 const WEEKDAY_NAMES = ['一', '二', '三', '四', '五', '六', '日'];
 const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
@@ -201,8 +203,9 @@ export function SchedulesView({
   const [runAt, setRunAt] = useState(defaultOnceDatetime);
   const [times, setTimes] = useState<string>('');
   const [cutIn, setCutIn] = useState(false);
-  // Task options brought into the form or edited there; only sent for that task.
-  const [carriedParams, setCarriedParams] = useState<{ key: string; times: number | null; options: Record<string, unknown> }>();
+  const [taskOptions, setTaskOptions] = useState<Record<string, unknown>>({});
+  const [cardPriority, setCardPriority] = useState(() => readBarrierCardPriority());
+  const [optionsEdited, setOptionsEdited] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [invalidTime, setInvalidTime] = useState(false);
@@ -215,10 +218,18 @@ export function SchedulesView({
   const weekdaysGroupId = useId();
   const weekdaysLabelId = useId();
 
+  const loadTaskOptions = (key: string, options?: Record<string, unknown>) => {
+    const task = taskByKey.get(key);
+    setTaskOptions(options ?? (task ? defaultMultiChoiceOptions(task) : {}));
+    setCardPriority(readBarrierCardPriority(options));
+    setOptionsEdited(false);
+  };
+
   const openCreate = () => {
+    const key = taskByKey.has('mail') ? 'mail' : (tasks[0]?.key ?? '');
     setEditingId('');
     setTargetType('task');
-    setTargetKey(taskByKey.has('mail') ? 'mail' : (tasks[0]?.key ?? ''));
+    setTargetKey(key);
     setDeviceId(activeDeviceId);
     setKind('daily');
     setTimeHhmm(DEFAULT_TIME);
@@ -226,8 +237,8 @@ export function SchedulesView({
     setIntervalMinutes(120);
     setRunAt(defaultOnceDatetime());
     setTimes('');
-    setCutIn(false);
-    setCarriedParams(undefined);
+    setCutIn(DEFAULT_CUT_IN_TASK_KEYS.has(key));
+    loadTaskOptions(key);
     setFormError('');
     setInvalidTime(false);
     setInvalidInterval(false);
@@ -244,9 +255,10 @@ export function SchedulesView({
     }
     openCreate();
     setTargetKey(prefill.taskKey);
+    setCutIn(DEFAULT_CUT_IN_TASK_KEYS.has(prefill.taskKey));
     setDeviceId(prefill.deviceId);
     setTimes(prefill.times != null ? String(prefill.times) : '');
-    setCarriedParams({ key: prefill.taskKey, times: prefill.times, options: prefill.options ?? {} });
+    loadTaskOptions(prefill.taskKey, prefill.options ?? {});
   };
 
   const openEdit = (rule: ScheduleRule) => {
@@ -261,9 +273,7 @@ export function SchedulesView({
     setRunAt(rule.run_at || defaultOnceDatetime());
     setTimes(rule.times != null ? String(rule.times) : '');
     setCutIn(Boolean(rule.cut_in));
-    setCarriedParams(rule.target_type === 'task'
-      ? { key: rule.target_key, times: rule.times, options: rule.options ?? {} }
-      : undefined);
+    loadTaskOptions(rule.target_type === 'task' ? rule.target_key : '', rule.options ?? {});
     setFormError('');
     setInvalidTime(false);
     setInvalidInterval(false);
@@ -303,25 +313,19 @@ export function SchedulesView({
     : '';
 
   const selectedTask = targetType === 'task' ? taskByKey.get(targetKey) : undefined;
-  const canCutIn = targetType === 'preset' || CUT_IN_TASK_KEYS.has(targetKey);
+  const canInterrupt = targetType === 'task' && CUT_IN_TASK_KEYS.has(targetKey);
+  const canCutIn = canInterrupt || targetType === 'preset';
   const selectedDeviceExists = deviceNameById.has(deviceId);
-  const carried = targetType === 'task' && carriedParams?.key === targetKey ? carriedParams : undefined;
-  const shopTask = selectedTask?.key === 'weekly_shop' ? selectedTask : undefined;
-  const taskOptions = carried?.options ?? (shopTask ? defaultMultiChoiceOptions(shopTask) : undefined);
-  const shopDefaultsState = useDeviceTaskDefaultsState(
-    modalOpen && shopTask && selectedDeviceExists && taskOptions?.selected_products === undefined ? deviceId : undefined,
+  const inheritsShopProducts = selectedTask?.key === 'weekly_shop' && taskOptions.selected_products === undefined;
+  const defaultsState = useDeviceTaskDefaultsState(
+    modalOpen && selectedDeviceExists && hasChallengeDefaults(selectedTask)
+      && (selectedTask?.key !== 'weekly_shop' || inheritsShopProducts) ? deviceId : undefined,
   );
-  const shopDefaults = shopDefaultsState.value?.weekly_shop;
-  const shopDefaultsUnavailable = shopDefaultsState.status === 'error' && !shopDefaults;
-  const optionsError = challengeValidationError(shopTask, taskOptions, true, shopDefaults);
-  const carriedSummary = describeChallengeOptions(selectedTask, carried?.options);
-  const cardTypes = cardTypesFromOptions(carried?.options);
-  if (cardTypes?.length) carriedSummary.push(cardTypes.join(' → '));
-  const carriedOptionCount = Object.keys(carried?.options ?? {}).length;
-  if (carriedOptionCount && !carriedSummary.length) carriedSummary.push(`${carriedOptionCount} 项任务选项`);
-  if (selectedTask?.takes_times && carried?.times != null && times === String(carried.times)) {
-    carriedSummary.unshift(`${carried.times} ${taskProgressUnit(targetKey)}`);
-  }
+  const taskDefaults = selectedTask ? defaultsState.value?.[selectedTask.key] : undefined;
+  const defaultsUnavailable = defaultsState.status === 'error' && !taskDefaults;
+  const loadingDefaults = defaultsState.status === 'loading' && !taskDefaults;
+  const takesTimes = usesTaskTimes(selectedTask, taskOptions, taskDefaults);
+  const optionsError = challengeValidationError(selectedTask, taskOptions, true, taskDefaults);
 
   const { date: onceDate, time: onceTime } = splitOnceDatetime(runAt);
 
@@ -345,7 +349,7 @@ export function SchedulesView({
       return;
     }
     let parsedTimes: number | null = null;
-    if (targetType === 'task' && selectedTask?.takes_times && times.trim()) {
+    if (takesTimes && times.trim()) {
       const n = Number(times.trim());
       if (!/^\d+$/.test(times.trim()) || !Number.isSafeInteger(n) || n < 1) {
         setFormError('次数须为正整数（留空按默认次数）');
@@ -362,6 +366,10 @@ export function SchedulesView({
       : kind === 'interval'
         ? `每${intervalMinutes}分 ${chosenTargetLabel}`
         : `单次 ${chosenTargetLabel}`;
+    // Editing only the timing should preserve older overrides, including those hidden by current defaults.
+    const options = selectedTask && optionsEdited
+      ? readTaskRunOptions(selectedTask, taskOptions, cardPriority, taskDefaults)
+      : taskOptions;
 
     setSaving(true);
     setFormError('');
@@ -374,13 +382,13 @@ export function SchedulesView({
         time_hhmm: timeHhmm ?? DEFAULT_TIME,
         weekdays: weekdays.length ? weekdays : EVERY_DAY,
         interval_minutes: intervalMinutes,
-        run_at: kind === 'once' ? `${onceDate}T${onceTime}` : '',
+        run_at: kind === 'once' ? runAt : '',
         target_type: targetType,
         target_key: targetKey,
-        times: targetType === 'task' ? (selectedTask?.takes_times ? parsedTimes : 1) : null,
+        times: targetType === 'task' ? (takesTimes ? parsedTimes : 1) : null,
         auto_start: editingRule?.auto_start ?? true,
         cut_in: canCutIn && cutIn,
-        ...(taskOptions && Object.keys(taskOptions).length ? { options: taskOptions } : {}),
+        ...(targetType === 'task' && Object.keys(options).length ? { options } : {}),
         enabled: editingRule?.enabled ?? true,
       });
       if (!editingId && saved.id) onRuleCreated(saved);
@@ -461,7 +469,7 @@ export function SchedulesView({
 
   return (
     <AstryxZhCnProvider>
-      <VStack gap={3} maxWidth={1040} data-testid="schedules-view">
+      <VStack gap={4} className="yys-content-column" data-testid="schedules-view">
       {schedules.missed.length > 0 && (
         <Banner
           status="warning"
@@ -488,9 +496,8 @@ export function SchedulesView({
             defaultHasDividers={showWeekBody}
             header={
               <LayoutHeader padding={4}>
-                <HStack justify="between" align="center" gap={2} wrap="wrap">
-                  <Heading level={2}>本周</Heading>
-                  {intervalRules.length > 0 && (
+                <PanelHeader title="本周"
+                  actions={intervalRules.length > 0 && (
                     <HStack gap={1.5} wrap="wrap" align="center">
                       {intervalRules.map((rule) => (
                         <Token
@@ -504,7 +511,7 @@ export function SchedulesView({
                       ))}
                     </HStack>
                   )}
-                </HStack>
+                />
               </LayoutHeader>
             }
             content={
@@ -597,10 +604,7 @@ export function SchedulesView({
           defaultHasDividers
           header={
             <LayoutHeader padding={4}>
-              <HStack justify="between" align="center" gap={2} wrap="wrap">
-                <Heading level={2}>定时开跑</Heading>
-                {schedules.rules.length > 0 && createButton}
-              </HStack>
+              <PanelHeader title="定时开跑" level={1} actions={schedules.rules.length > 0 && createButton} />
             </LayoutHeader>
           }
           content={
@@ -633,15 +637,24 @@ export function SchedulesView({
                               {targetLabel(rule)}
                             </Text>
                             {!rule.enabled && <Token size="sm" color="gray" label="已暂停" />}
-                            {rule.cut_in && <Token size="sm" color="blue" label="插队" />}
+                            {rule.cut_in && (
+                              <Token
+                                size="sm"
+                                color="blue"
+                                label={rule.target_type === 'task' && CUT_IN_TASK_KEYS.has(rule.target_key)
+                                  ? '插队'
+                                  : '队首优先'}
+                              />
+                            )}
                           </HStack>
                         }
-                        description={description}
+                        description={<Text type="supporting" textWrap="pretty">{description}</Text>}
                         endContent={
                           <HStack gap={1} align="center">
                             <Switch
                               label={`开关 ${ruleDisplayName(rule)}`}
                               isLabelHidden
+                              size="sm"
                               value={rule.enabled}
                               isDisabled={togglingId === rule.id}
                               onChange={(val) => void handleToggleRule(rule, val)}
@@ -682,7 +695,7 @@ export function SchedulesView({
         }}
         variant={isPhone ? 'fullscreen' : 'standard'}
         width={isPhone ? undefined : '480px'}
-        maxHeight={isPhone ? undefined : '86vh'}
+        maxHeight={isPhone ? undefined : '86dvh'}
         purpose="form"
         data-testid="schedule-modal"
       >
@@ -692,15 +705,12 @@ export function SchedulesView({
           header={
             <DialogHeader
               title={editingId ? '编辑定时' : '新建定时'}
-              onOpenChange={(open) => {
-                if (!open && !saving) setModalOpen(false);
-              }}
             />
           }
           content={
             <LayoutContent padding={4} isScrollable label="定时规则表单">
               <FormLayout key={modalSession} direction="vertical">
-                {(formError || optionsError) && <Banner status="error" role="alert" title={formError || optionsError} />}
+                {(formError || optionsError) && <InlineError title={formError || optionsError} />}
                 {modalOpen && !selectedDeviceExists && (
                   <Banner status="warning" title="原模拟器已不可用，请重新选择运行模拟器。" />
                 )}
@@ -720,11 +730,13 @@ export function SchedulesView({
                   onChange={(val) => {
                     if (val === `${targetType}:${targetKey}`) return;
                     const idx = val.indexOf(':');
-                    setTargetType(val.slice(0, idx) as 'task' | 'preset');
-                    setTargetKey(val.slice(idx + 1));
+                    const type = val.slice(0, idx) as 'task' | 'preset';
+                    const key = val.slice(idx + 1);
+                    setTargetType(type);
+                    setTargetKey(key);
                     setTimes('');
-                    setCutIn(false);
-                    setCarriedParams(undefined);
+                    setCutIn(type === 'task' && DEFAULT_CUT_IN_TASK_KEYS.has(key));
+                    loadTaskOptions(type === 'task' ? key : '');
                     setFormError('');
                   }}
                 />
@@ -744,55 +756,46 @@ export function SchedulesView({
                   />
                 )}
 
-                {targetType === 'task' && selectedTask?.takes_times && (
+                {takesTimes && (
                   <TextInput
-                    label={`${selectedTask.times_label || '运行次数'}（留空按默认）`}
+                    label={`${selectedTask?.times_label || '运行次数'}（留空按默认）`}
                     inputMode="numeric"
                     placeholder="默认"
-                    width="100%"
+                    width="min(100%, 12rem)"
                     value={times}
                     isDisabled={saving}
                     onChange={setTimes}
                   />
                 )}
 
-                {shopTask && (
-                  shopDefaultsState.status === 'loading' && !shopDefaults
-                    ? <Text type="supporting" role="status">正在读取设备商品清单…</Text>
-                    : <>
-                      {shopDefaultsUnavailable && (
-                        <Banner status="warning" title="设备商品清单暂不可用" description="可勾选商品为这条定时任务指定购买清单。" />
-                      )}
-                      <TaskChallengeFields
-                        task={shopTask}
-                        options={shopDefaultsUnavailable ? { selected_products: [] } : taskOptions}
-                        defaults={shopDefaults}
-                        onChange={(options) => setCarriedParams({ key: shopTask.key, times: null, options })}
-                        isPhone={isPhone}
-                        inFormLayout
-                        disabled={saving}
-                      />
-                    </>
+                {loadingDefaults && (
+                  <LoadingState>
+                    {inheritsShopProducts ? '正在读取设备商品清单…' : '正在读取设备默认参数…'}
+                  </LoadingState>
                 )}
-
-                {!shopTask && carriedSummary.length > 0 && (
-                  <Card variant="muted" padding={3}>
-                    <HStack justify="between" align="center" gap={2} wrap="wrap">
-                      <VStack gap={0.5}>
-                        <Text type="label" weight="semibold">带入的任务参数</Text>
-                        <Text type="supporting">{carriedSummary.join(' · ')}</Text>
-                      </VStack>
-                      {carriedOptionCount > 0 && carried && (
-                        <Button
-                          label="清除带入选项"
-                          variant="ghost"
-                          size="sm"
-                          isDisabled={saving}
-                          onClick={() => setCarriedParams({ ...carried, options: {} })}
-                        />
-                      )}
-                    </HStack>
-                  </Card>
+                {defaultsUnavailable && (
+                  <Banner status="warning" title={inheritsShopProducts ? '设备商品清单暂不可用' : '设备默认参数暂不可用'} />
+                )}
+                {selectedTask && !(inheritsShopProducts && loadingDefaults) && (
+                  <TaskRunOptionsFields
+                    key={selectedTask.key}
+                    task={selectedTask}
+                    deviceId={selectedDeviceExists ? deviceId : undefined}
+                    options={inheritsShopProducts && defaultsUnavailable ? { selected_products: [] } : taskOptions}
+                    defaults={taskDefaults}
+                    cardPriority={cardPriority}
+                    onOptionsChange={(options) => {
+                      setTaskOptions(options);
+                      setOptionsEdited(true);
+                    }}
+                    onCardPriorityChange={(priority) => {
+                      setCardPriority(priority);
+                      setOptionsEdited(true);
+                    }}
+                    isPhone={isPhone}
+                    inFormLayout
+                    disabled={saving}
+                  />
                 )}
 
                 <Field
@@ -832,7 +835,7 @@ export function SchedulesView({
                       hourFormat="24h"
                       placeholder="选择时间"
                       presentation={isPhone ? 'bottom-sheet' : undefined}
-                      width={isPhone ? '100%' : 160}
+                      width="min(100%, 12rem)"
                       value={timeHhmm}
                       isDisabled={saving}
                       onChange={setTimeHhmm}
@@ -889,7 +892,7 @@ export function SchedulesView({
                     label="每隔多少分钟运行一次"
                     min={1}
                     isIntegerOnly
-                    width={isPhone ? '100%' : 160}
+                    width="min(100%, 12rem)"
                     value={intervalMinutes}
                     isDisabled={saving}
                     onChange={(val) => setIntervalMinutes(Math.max(1, val))}
@@ -899,7 +902,7 @@ export function SchedulesView({
                 )}
 
                 {kind === 'once' && (
-                  <>
+                  <div className="yys-form-columns">
                     <DateInput
                       label="执行日期"
                       placeholder="选择日期"
@@ -916,21 +919,20 @@ export function SchedulesView({
                       hourFormat="24h"
                       placeholder="选择时间"
                       presentation={isPhone ? 'bottom-sheet' : undefined}
-                      width={isPhone ? '100%' : 160}
+                      width="100%"
                       value={onceTime}
                       isDisabled={saving}
                       onChange={(value) => setRunAt((prev) => joinOnceDatetime(splitOnceDatetime(prev).date, value))}
                       onEntryErrorChange={(error) => setInvalidOnceTime(Boolean(error))}
                       status={invalidOnceTime ? { type: 'error', message: '请输入有效的时间（例如 08:00）' } : undefined}
                     />
-                  </>
+                  </div>
                 )}
 
                 {canCutIn && (
                   <CheckboxInput
-                    label={targetType === 'preset'
-                      ? '到点时排到队首（当前任务结束后优先运行）'
-                      : '到点时允许插队（轮次间隙执行，结束后恢复）'}
+                    label={canInterrupt ? '到点时允许插队' : '到点时排到队首'}
+                    description={canInterrupt ? '在轮次间隙执行，完成后恢复原任务。' : '当前任务结束后优先运行。'}
                     value={cutIn}
                     isDisabled={saving}
                     onChange={setCutIn}
@@ -941,7 +943,7 @@ export function SchedulesView({
           }
           footer={
             <LayoutFooter padding={4}>
-              <HStack justify="end" gap={2} width="100%">
+              <div className="yys-footer-actions">
                 <Button label="取消" variant="ghost" isDisabled={saving} onClick={() => setModalOpen(false)} />
                 <Button
                   label="保存"
@@ -950,7 +952,7 @@ export function SchedulesView({
                   isLoading={saving}
                   onClick={() => void handleSaveRule()}
                 />
-              </HStack>
+              </div>
             </LayoutFooter>
           }
         />

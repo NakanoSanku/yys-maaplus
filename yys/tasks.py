@@ -21,7 +21,7 @@ from .settings import (
     GUILD_MAX_SCROLLS, MAIL_CONFIRM_WAIT_SECONDS, MAX_PAGE_TITLE_LENGTH, MAX_ROSTER_GROUP_LENGTH,
     PERSONAL_STRATEGIES, RAID_MAX_ATTACKS, ROSTER_READ_MODES, SHARE_FEEDBACK_WAIT_SECONDS,
     SOLO_START_WAIT_SECONDS, WEEKLY_SHOP_PAGES, WEEKLY_SHOP_SHELVES, valid_preset_reference, validate_page_title,
-    validate_roster_group,
+    validate_roster_group, validate_six_paths_presets,
 )
 from .shop_choices import (
     ALL_SHOP_PRODUCTS, WEEKLY_SHOP_PRODUCT_GROUPS, WEEKLY_SHOP_PRODUCT_LABELS, validate_shop_products,
@@ -79,11 +79,11 @@ ROUND2_REGISTRY = (
 # once due it takes the screen at the running task's next round boundary, then gives it back.
 INTERRUPT_PRIORITY = 50
 # Tasks that may run as a cut-in: they enter from anywhere through the navigation graph and end
-# on a page the graph can leave. Manual-entry tasks (单人副本, 六道) are not here; they wait their
-# turn at the front of the queue instead.
+# on a page the graph can leave. Other scheduled tasks keep their place at the front of the queue.
 CUT_IN_KEYS = frozenset({'sougenbi', 'spirit', 'awakening', 'personal', 'guild', 'exploration',
                          'agency', 'mail', 'share', 'bond', 'shop', 'weekly_shop',
-                         'foster', 'bounty'})
+                         'foster', 'barrier_card', 'bounty', 'yinjie'})
+DEFAULT_CUT_IN_KEYS = frozenset({'foster', 'barrier_card'})
 ROUND3_REGISTRY = tuple(
     BattleSpec(name, key, scene, group, (), (), (), (), (), preemptible=False,
                priority=INTERRUPT_PRIORITY if key == 'foster' else 10)
@@ -113,9 +113,9 @@ DUNGEON_REGISTRY = (
     BattleSpec('英杰技能本', 'hero_skill', Scene.HERO_SKILL, '英杰技能本', ('挑战',),
                ('秘境解锁', '梦墟解锁'), ('秘境上锁', '梦墟上锁'), ('梦虚秘境结算',)),
 )
-LIUDAO = BattleSpec('六道椒图', 'liudao', Scene.LIUDAO, '六道椒图', (), (), (), ('六道通关结算',), (), preemptible=False)
+LIUDAO = BattleSpec('六道椒图', 'liudao', Scene.LIUDAO, '六道椒图', (), (), (), ('六道通关结算',), ())
 ACTIVITY_REGISTRY = (
-    BattleSpec('六道觉', 'liudao_jue', Scene.LIUDAO_JUE, '六道觉', (), (), (), (), (), preemptible=False),
+    BattleSpec('六道觉', 'liudao_jue', Scene.LIUDAO_JUE, '六道觉', (), (), (), (), ()),
     BattleSpec('狭间暗域', 'dark_domain', Scene.DARK_REALM, '狭间暗域', (), (), (), (), (), preemptible=False),
     BattleSpec('探查', 'investigation', Scene.CONTRACT_SELECT, '探查', (), (), (), (), (), preemptible=False),
     BattleSpec('斗技', 'duel', Scene.DUEL, '斗技', (), (), (), (), (), preemptible=False),
@@ -133,11 +133,12 @@ BATTLE_OVERRIDE_KEYS = frozenset(
 # Device maintenance run from Settings, not a queue task: hidden from the add-task list and
 # schedules, and never looped.
 INTERNAL_TASK_KEYS = frozenset({'roster_catalog'})
+DUAL_TEAM_PRESET_KEYS = frozenset({'liudao', 'liudao_jue'})
 TEAM_PRESET_KEYS = frozenset({
     'solo', 'sougenbi', 'spirit', 'awakening', 'personal', 'guild', 'exploration', 'digui', 'secret', 'qiling',
     'hero_experience', 'hero_skill', 'investigation', 'monthly',
     'yinjie',
-})
+}) | DUAL_TEAM_PRESET_KEYS
 # These tasks treat times as a count of confirmed wins or completed chapters.
 REMAINING_QUEUE_KEYS = frozenset({
     'solo', 'sougenbi', 'spirit', 'awakening', 'exploration', 'secret', 'hero_experience', 'hero_skill', 'investigation',
@@ -516,7 +517,11 @@ def validate_task_options(task, options):
                     normalized[key] = list(card_settings.card_types)
                     continue
                 if key == 'team_preset':
-                    if value is not False and not valid_preset_reference(value):
+                    if value is False:
+                        continue
+                    if task in DUAL_TEAM_PRESET_KEYS:
+                        normalized[key] = list(validate_six_paths_presets(value))
+                    elif not valid_preset_reference(value):
                         raise ValueError('队伍预设请选择 1-1 至 8-4，或填写分组名/队伍名')
                     continue
                 if task == 'weekly_shop' and key in ('products', 'selected_products'):
@@ -724,8 +729,10 @@ def register_daily_tasks(app, settings):
         config = getattr(settings, spec.key)
         handler = handlers[spec.key](config, app.navigator)
         context = contexts.get(spec.key, spec.scene)
+        # 阴界之门 enforces its launch deadline in the handler, then owns the screen until it returns.
+        timeout = None if spec.key == 'yinjie' else config.timeout_ms
         handle = app.task(spec.name, traced_handler(handler), context=context, priority=spec.priority,
-                          timeout=config.timeout_ms, navigation_timeout=config.wait_timeout_ms,
+                           timeout=timeout, navigation_timeout=config.wait_timeout_ms,
                           navigation_max_steps=100, retries=0)
         result[spec.key] = (handle, handler)
     return result

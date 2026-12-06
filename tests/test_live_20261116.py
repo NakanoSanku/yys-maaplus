@@ -16,6 +16,12 @@ def _foster_frames(first_entry):
     confirm = evidence(('寄养', '结界卡确认'))
     confirm[id(OCR.cancel)] = (350, 500, 80, 30)
     confirm[id(locator('寄养', '结界卡确认'))] = (800, 500, 80, 30)
+    own_panel = evidence(('寄养', '寄养界面'), ('寄养', '已寄养'))
+    own_barrier = evidence(('寄养', '结界换肤'), ('寄养', '一键返回'))
+    guild = evidence(('寄养', '进入结界'), ('庭院事务', '阴阳寮返回'))
+    countdown = evidence(('寄养', '剩余时间')) | {
+        id(locator('foster_countdown', 'foster_time')): {'text': '剩余时间5小时32分48秒'},
+    }
     return [
         Frame('foster', evidence(('寄养', '寄养界面')), 'list'),
         Frame('list', evidence(('寄养', '进入结界2')), first_entry),
@@ -25,7 +31,15 @@ def _foster_frames(first_entry):
         Frame('panel', evidence(('寄养', '结界好友位')), 'confirm'),
         Frame('confirm', confirm, 'success'),
         Frame('success', evidence(('寄养', '寄养成功_友'), ('寄养', '寄养返回')), 'left'),
-        Frame('left', barrier, 'home'),
+        Frame('left', barrier, 'home_after_success'),
+        Frame('home_after_success', home | evidence(('寄养', '阴阳寮')), 'own_guild'),
+        Frame('own_guild', guild, 'own_barrier'),
+        Frame('own_barrier', own_barrier, 'own_panel'),
+        Frame('own_panel', own_panel, 'countdown'),
+        Frame('countdown', countdown, 'close_panel'),
+        Frame('close_panel', own_panel, 'close_barrier'),
+        Frame('close_barrier', own_barrier, 'close_guild'),
+        Frame('close_guild', guild, 'home'),
         Frame('home', home),
     ]
 
@@ -56,6 +70,7 @@ def test_foster_reopens_the_panel_from_the_friends_barrier_without_reentering(fa
         app.task('foster', handler).submit()
         app.run(interval=0, raise_on_failure=True)
         assert handler.result.status is Status.COMPLETED
+        assert handler.result.details['next_due'] == 1000 + 5 * 3600 + 32 * 60 + 49
     # One tap on 进入结界2: the panel is reopened from the barrier's 式神育成 board, never by
     # going back through the friend list (that would enter a barrier not checked again).
     assert [frame for frame, _ in device.actions].count('list') == 1

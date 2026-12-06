@@ -3,9 +3,11 @@ import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { LayoutFooter } from '@astryxdesign/core/Layout';
+import { VStack } from '@astryxdesign/core/Stack';
 import { Switch } from '@astryxdesign/core/Switch';
 import { RefreshCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { useScreenshotFrames } from '../hooks/useScreenshotFrames';
+import { InlineError, LoadingState } from './Panel';
 
 export interface ScreenshotFullscreenDialogProps {
   isOpen: boolean;
@@ -53,6 +55,7 @@ export function ScreenshotFullscreenDialog({
   const { retainedFrame, loadFailed, unavailable, imageUrls, markLoaded, markFailed, retry } =
     useScreenshotFrames({ url: imageUrl, subtitle, retainPrevious: Boolean(capture) });
   const refreshError = capture?.error || (loadFailed && retainedFrame ? '新画面加载失败，正在显示上一帧' : '');
+  const displayError = unavailable ? imageErrorMessage ?? '游戏画面加载失败' : refreshError;
   const originalSize = zoomed && !unavailable ? imageSize : null;
   const ZoomButton = capture && isPhone ? IconButton : Button;
   const frameSwipe = !originalSize ? onFrameSwipe : undefined;
@@ -100,7 +103,6 @@ export function ScreenshotFullscreenDialog({
           className="screenshot-fullscreen-header"
           title={title}
           subtitle={retainedFrame ? retainedFrame.subtitle : subtitle}
-          onOpenChange={onOpenChange}
           hasDivider
         />
         <div ref={stageRef} className={`screenshot-fullscreen-stage${originalSize ? ' is-zoomed' : ''}`}
@@ -110,10 +112,8 @@ export function ScreenshotFullscreenDialog({
           onPointerCancel={frameSwipe ? () => { swipeStart.current = null; } : undefined}
           role={originalSize ? 'region' : undefined} aria-label={originalSize ? '可滚动的原尺寸画面' : undefined}
           tabIndex={originalSize ? 0 : undefined}>
-          {(!imageUrl || unavailable) && (
-            <p className="screenshot-fullscreen-status" role="status">
-              {unavailable ? imageErrorMessage ?? '游戏画面加载失败' : '正在加载画面…'}
-            </p>
+          {!imageSize && !unavailable && (
+            <div className="screenshot-fullscreen-status"><LoadingState>正在加载画面…</LoadingState></div>
           )}
           {imageUrls.map((url) => {
             const isLatest = url === imageUrl;
@@ -121,7 +121,7 @@ export function ScreenshotFullscreenDialog({
             return <img key={url} src={url} alt={hidden ? '' : imageAlt} hidden={hidden}
               className="screenshot-fullscreen-img" style={originalSize ?? undefined}
               draggable={originalSize || frameSwipe ? false : undefined}
-              onError={isLatest && (capture || imageErrorMessage) ? markFailed : undefined}
+              onError={isLatest ? markFailed : undefined}
               onLoad={(event) => {
                 const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
                 if (!isLatest || !width || !height) return;
@@ -131,27 +131,30 @@ export function ScreenshotFullscreenDialog({
               }} />;
           })}
         </div>
-        <LayoutFooter className="screenshot-fullscreen-controls" padding={4} hasDivider>
-          {picker}
-          {refreshError && <p className="screenshot-error" role="alert">{refreshError}</p>}
-          {!retainedFrame && !unavailable && capture?.notice}
-          <div className="screenshot-fullscreen-footer">
-            {capture && <Switch label="每 5 秒刷新" size="sm" className="screenshot-auto-refresh"
-              value={capture.autoRefresh} onChange={capture.onAutoRefreshChange} />}
-            <ZoomButton label={originalSize ? '适应屏幕' : '原始尺寸'} tooltip={originalSize ? '适应屏幕' : '原始尺寸'} variant="secondary" size="md"
-              icon={originalSize ? <ZoomOut size={16} /> : <ZoomIn size={16} />}
-              isDisabled={!imageSize || unavailable} onClick={() => setZoomed((value) => !value)} />
-            {capture && (isPhone ? (
-              <IconButton label={refreshLabel} tooltip="刷新画面" variant="secondary" size="md"
-                icon={<RefreshCw size={16} />} isDisabled={capture.isCapturing} onClick={() => void refresh()} />
-            ) : (
-              <Button label={refreshLabel} variant="secondary" size="md"
-                icon={<RefreshCw size={16} />} isDisabled={capture.isCapturing} onClick={() => void refresh()} />
-            ))}
-            <Button label={closeLabel} variant="primary" size="md"
-              className={capture && isPhone ? 'screenshot-fullscreen-phone-action' : undefined}
-              onClick={onFooterClose ?? (() => onOpenChange(false))} />
-          </div>
+        <LayoutFooter padding={4} hasDivider>
+          <VStack gap={2}>
+            {displayError && <InlineError title={displayError} />}
+            {!retainedFrame && !unavailable && capture?.notice}
+            <div className="screenshot-fullscreen-footer">
+              {picker}
+              <div className="yys-footer-actions">
+                {capture && <Switch label="每 5 秒刷新" size="sm"
+                  value={capture.autoRefresh} onChange={capture.onAutoRefreshChange} />}
+                <ZoomButton label={originalSize ? '适应屏幕' : '原始尺寸'} tooltip={originalSize ? '适应屏幕' : '原始尺寸'} variant="secondary" size="md"
+                  icon={originalSize ? <ZoomOut size={16} /> : <ZoomIn size={16} />}
+                  isDisabled={!imageSize || unavailable} onClick={() => setZoomed((value) => !value)} />
+                {capture && (isPhone ? (
+                  <IconButton label={refreshLabel} tooltip="刷新画面" variant="secondary" size="md"
+                    icon={<RefreshCw size={16} />} isDisabled={capture.isCapturing} onClick={() => void refresh()} />
+                ) : (
+                  <Button label={refreshLabel} variant="secondary" size="md"
+                    icon={<RefreshCw size={16} />} isDisabled={capture.isCapturing} onClick={() => void refresh()} />
+                ))}
+                <Button label={closeLabel} variant="primary" size="md"
+                  onClick={onFooterClose ?? (() => onOpenChange(false))} />
+              </div>
+            </div>
+          </VStack>
         </LayoutFooter>
       </div>
     </Dialog>

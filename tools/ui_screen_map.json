@@ -131,6 +131,11 @@
       "title": "聊天挂件获得回执",
       "scenario": "mail"
     },
+    "chat_panel": {
+      "title": "聊天面板",
+      "scenario": "common",
+      "fixtures": ["tests/fixtures/live/yinjie_chat/expected.json"]
+    },
     "courtyard": {
       "title": "庭院",
       "fixtures": [
@@ -824,6 +829,9 @@
     },
     "signin": {
       "title": "每日一签页面",
+      "fixtures": [
+        "tests/fixtures/live/signin/expected.json"
+      ],
       "scenario": "daily"
     },
     "six_paths_picker": {
@@ -1006,6 +1014,18 @@
       "title": "超鬼王门票已满提示",
       "scenario": "activities"
     },
+    "vehicle_explore": {
+      "scenario": "courtyard",
+      "title": "胧车探索"
+    },
+    "vehicle_library": {
+      "scenario": "courtyard",
+      "title": "载具库"
+    },
+    "vehicle_workshop": {
+      "scenario": "courtyard",
+      "title": "呱太工坊"
+    },
     "victory_result": {
       "title": "通用胜利结算页",
       "scenario": "battle"
@@ -1024,6 +1044,10 @@
     },
     "yinjie_map": {
       "title": "狩猎战·阴界之门地图",
+      "scenario": "guild"
+    },
+    "yinjie_result": {
+      "title": "阴界之门结算",
       "scenario": "guild"
     },
     "yokai_seal": {

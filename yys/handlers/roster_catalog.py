@@ -81,11 +81,7 @@ def team_page(tick, *, require_top=False):
     for top in visible:
         pieces = sorted(((text, box) for text, box in labels
                          if top + 6 <= box[1] + box[3] / 2 <= top + 43), key=lambda label: label[1][0])
-        if not pieces:
-            return None
         name = ' '.join(text.strip() for text, _ in pieces)
-        if not preset_name(name):
-            return None
         image = tick.image
         ink = image[top + 9:top + 48, 576:876, 1] < 120 if isinstance(image, np.ndarray) else None
         rows.append(Row(name, (519, top, 32, 11), ink))
@@ -101,18 +97,45 @@ def same_rows(first, second):
     )
 
 
-def stable_view(s, read, agrees, timeout=5200):
-    previous = None
+def stable_view(s, read, timeout=5200):
+    samples = []
+    previous_bounds = None
+    confirmed = None
 
     def settled(tick):
-        nonlocal previous
+        nonlocal previous_bounds, confirmed
         current = read(tick)
-        ok = current is not None and previous is not None and agrees(previous, current)
-        previous = current
-        return ok
+        if current is None:
+            samples.clear()
+            return False
+        page = isinstance(current, TeamPage)
+        rows = current.rows if page else current
+        bounds = (current.at_top, current.at_end) if page else None
+        if samples and (bounds != previous_bounds or len(samples[0]) != len(rows) or any(
+            abs(old.box[1] - new.box[1]) > 3 for old, new in zip(samples[0], rows)
+        )):
+            samples.clear()
+        previous_bounds = bounds
+        samples.append(rows)
+        if len(samples) > 5:
+            samples.pop(0)
+        if len(samples) < 2:
+            return False
+        agreed = []
+        for row, observed in zip(rows, zip(*samples)):
+            choices = Counter(item.key for item in observed if item.key)
+            if not choices:
+                return False
+            key, votes = choices.most_common(1)[0]
+            if votes * 2 <= len(samples):
+                return False
+            latest = next(item for item in reversed(observed) if item.key == key)
+            agreed.append(replace(row, name=latest.name))
+        confirmed = replace(current, rows=tuple(agreed)) if page else tuple(agreed)
+        return True
 
     if (yield from wait_for(s, settled, timeout)):
-        return previous
+        return confirmed
 
 
 def keys(rows):
@@ -167,14 +190,10 @@ def scroll(s, points):
 
 
 def fixed_groups(s):
-    page = yield from stable_view(s, lambda tick: group_rows(tick) or None, same_rows)
+    page = yield from stable_view(s, lambda tick: group_rows(tick) or None)
     if page is None:
         raise TimeoutError('未确认预设分组的列表读数')
     return page
-
-
-def same_team_page(a, b):
-    return a.at_top == b.at_top and a.at_end == b.at_end and same_rows(a.rows, b.rows)
 
 
 def top_team_page(s):
@@ -189,7 +208,7 @@ def top_team_page(s):
                 if center[1] >= 156:
                     points = [center, (1043, 145)]
             yield from scroll(s, points)
-        page = yield from stable_view(s, lambda tick: team_page(tick, require_top=True), same_team_page, timeout=1800)
+        page = yield from stable_view(s, lambda tick: team_page(tick, require_top=True), timeout=1800)
         if page is not None:
             return page
     raise TimeoutError('未确认队伍列表顶部')
@@ -201,7 +220,7 @@ def read_team_rows(s, page, step):
         if page.at_end:
             break
         yield from scroll(s, step)
-        next_page = yield from stable_view(s, team_page, same_team_page)
+        next_page = yield from stable_view(s, team_page)
         if next_page is None:
             raise UnconfirmedTeamRange('未确认预设队伍的列表读数')
         recorded = merge_team_rows(recorded, page.rows, next_page.rows)
@@ -250,10 +269,16 @@ def selected_group(tick, target):
 
 
 def show_group(s, item):
-    candidates = [row for row in group_rows(s.tick) if row.key == item.key]
-    if len(candidates) != 1:
+    target = None
+
+    def locate(tick):
+        nonlocal target
+        matches = [row for row in group_rows(tick) if row.key == item.key]
+        target = matches[0] if len(matches) == 1 else None
+        return target
+
+    if not (yield from wait_for(s, locate, 1600)):
         raise RuntimeError(f'未定位到分组「{item.name}」')
-    target = candidates[0]
     if preset_row_marker(s.tick, '式神录选中小组边框', target.box):
         return
     if not s.tick.click_area(target.box):

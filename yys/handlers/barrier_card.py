@@ -2,8 +2,9 @@
 from dataclasses import dataclass, field, replace
 from operator import eq
 import re
+import time
 
-from maaplus import CONTINUE
+from maaplus import CONTINUE, point
 from .common import Handler, HandlerRun, Status, navigate
 from ..decisions import steady_box
 from ..navigation import Scene
@@ -105,6 +106,35 @@ def is_public(tick):
         seen(tick, CARDS, '公开选项') and seen(tick, CARDS, '公开已选'))
 
 
+def parse_card_countdown(text):
+    """Seconds until the card expires, rounded up for the timer's displayed precision."""
+    value = re.sub(r'\s+', '', text).replace('：', ':')
+    value = re.sub(r'^剩余时间:?', '', value)
+    match = re.fullmatch(r'(\d{1,2}):([0-5]\d):([0-5]\d)', value)
+    if match:
+        hours, minutes, seconds = map(int, match.groups())
+        remaining = hours * 3600 + minutes * 60 + seconds
+        return remaining + 1 if remaining else 0
+    match = re.fullmatch(r'(?:(\d{1,2})小时)?(\d{1,2})分(?:钟)?(?:(\d{1,2})秒)?', value)
+    if not match or (match[1] is None and match[3] is None):
+        return None
+    hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    if minutes >= 60 or seconds >= 60:
+        return None
+    remaining = hours * 3600 + minutes * 60 + seconds
+    if match[3] is None:
+        return remaining + 60
+    return remaining + 1 if remaining else 0
+
+
+def countdown_reading(hit):
+    readings = [(seconds, text) for text in (hit.texts or (hit.text or '',))
+                if (seconds := parse_card_countdown(text)) is not None]
+    if readings and all(seconds == readings[0][0] for seconds, _ in readings):
+        return readings[0]
+    return None
+
+
 def card_slot(tick):
     if not seen(tick, CARDS, '配置选中'):
         return None
@@ -114,11 +144,8 @@ def card_slot(tick):
         return 'preview'
     timer = tick.match(locator(CARDS, '运行中'))
     if timer:
-        for text in timer.texts or (timer.text or '',):
-            value = re.sub(r'\s+', '', text).replace('：', ':')
-            if re.fullmatch(r'(?:剩余时间:?)?(?:(?:0小时)?0分(?:钟)?0秒|0{1,2}:00:00)', value):
-                return 'expired'
-        return 'active'
+        reading = countdown_reading(timer)
+        return 'expired' if reading is not None and reading[0] == 0 else 'active'
     return None
 
 
@@ -134,14 +161,16 @@ def same_inventory_row(previous, current):
     return previous[0] == current[0] and steady_box(previous[1], current[1]) is not None
 
 
-def wait_stable(s, read, label, timeout=5_000, *, agrees=eq):
+def wait_stable(s, read, label, timeout=5_000, *, agrees=eq, bridge_misses=False):
+    """Wait for two agreeing reads; bridge_misses compares with the last hit across misses."""
     started = now(s.tick)
     previous = None
     while now(s.tick) - started <= timeout:
         value = read(s.tick)
         if value is not None and previous is not None and agrees(previous, value):
             return value
-        previous = value
+        if value is not None or not bridge_misses:
+            previous = value
         yield CONTINUE
     raise TimeoutError(f'未能稳定识别{label}')
 
@@ -155,9 +184,10 @@ class BarrierCardRun(HandlerRun):
 class BarrierCardHandler(Handler):
     run_type = BarrierCardRun
 
-    def __init__(self, settings, navigator, journal=None):
+    def __init__(self, settings, navigator, journal=None, clock=time.time):
         super().__init__(settings, navigator)
         self.journal = journal or Journal('barrier_card')
+        self.clock = clock
 
     def start(self, s, run):
         state = yield from wait_stable(s, card_slot, '结界卡状态')
@@ -165,18 +195,40 @@ class BarrierCardHandler(Handler):
         if state == 'active':
             if pending:
                 self.journal.write({'state': 'active'})
+            details = yield from self.read_countdown(s)
             yield from navigate(s, self.navigator, Scene.COURTYARD)
-            return self.finish(Status.SKIPPED, '已经有生效的结界卡')
-        if state == 'expired' and not pending:
-            yield from navigate(s, self.navigator, Scene.COURTYARD)
-            return self.finish(Status.SKIPPED, '上一张结界卡已经到期，奖励待领取')
+            return self.finish(Status.SKIPPED, '已经有生效的结界卡', **details)
         if pending:
             raise RuntimeError('上次结界卡激活结果待核对，请检查自己的结界卡')
+        if state == 'expired':
+            return self.claim_expired_reward
         if state == 'preview':
             yield from navigate(s, self.navigator, Scene.BARRIER)
             yield from navigate(s, self.navigator, Scene.BARRIER_CARDS)
             if (yield from wait_stable(s, card_slot, '空结界卡槽')) != 'empty':
                 raise RuntimeError('重新打开结界后卡槽仍未空出')
+        return self.choose_card
+
+    def claim_expired_reward(self, s, run):
+        yield from navigate(s, self.navigator, Scene.BARRIER)
+
+        def reward(tick):
+            if self.navigator.detect(tick) is not Scene.BARRIER or not seen(tick, 'barrier', '结界卡入口'):
+                return None
+            return tick.match(locator('barrier', '结界卡奖励')) or None
+
+        # The reward ring's gold highlight cycles, so live reads alternate hit/miss
+        # (2026-12-06 05:37: 0.47, 0.92, 0.89, 0.92); agree across the misses.
+        hit = yield from wait_stable(s, reward, '到期结界卡奖励入口', timeout=8_000, bridge_misses=True,
+                                     agrees=lambda previous, current: steady_box(boxes(previous), boxes(current)) is not None)
+        if not hit.click(resolver=point.center):
+            raise RuntimeError('未能点击到期结界卡奖励')
+        yield CONTINUE
+        yield from navigate(s, self.navigator, Scene.BARRIER_CARDS)
+        yield from wait_stable(s, lambda tick: True if card_slot(tick) == 'empty' else None,
+                               '领取后的空结界卡槽', timeout=8_000)
+        self.journal.write({'state': 'empty'})
+        self.explain(s, '已领取上一张结界卡奖励，卡槽已清空')
         return self.choose_card
 
     def choose_card(self, s, run):
@@ -304,6 +356,35 @@ class BarrierCardHandler(Handler):
 
         yield from wait_stable(s, confirmed, '结界卡激活回执', timeout=12_000)
         self.journal.write({'state': 'active'})
+        details = yield from self.read_countdown(s, max_seconds=run.card.hours * 3600)
         yield from navigate(s, self.navigator, Scene.COURTYARD)
         return self.finish(reason=f'已公开激活{run.card.describe()}', public=True, card_stock=run.card_stock,
-                           **run.card.details())
+                           **run.card.details(), **details)
+
+    def read_countdown(self, s, *, max_seconds=None):
+        def read(tick):
+            if not seen(tick, CARDS, '配置选中'):
+                return None
+            hit = tick.match(locator(CARDS, '运行中'))
+            reading = countdown_reading(hit) if hit else None
+            if reading is not None and reading[0] > 0 and (max_seconds is None or reading[0] <= max_seconds + 1):
+                return reading
+            return None
+
+        readings = []
+
+        def agrees(previous, current):
+            if abs(previous[0] - current[0]) > 3:
+                return False
+            readings.extend((previous[1], current[1]))
+            return True
+
+        try:
+            delay, _ = yield from wait_stable(s, read, '结界卡倒计时', agrees=agrees)
+        except TimeoutError:
+            self.explain(s, '结界卡已生效，剩余时间未能核对')
+            return {'countdown_unconfirmed': True}
+        details = {'next_due': self.clock() + delay, 'readings': readings}
+        self.journal.write({'state': 'active', **details})
+        self.explain(s, f'结界卡剩余时间 {readings[-1]}', **details)
+        return details

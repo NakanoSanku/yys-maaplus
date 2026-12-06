@@ -1,17 +1,22 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { Heading } from '@astryxdesign/core/Heading';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { Selector } from '@astryxdesign/core/Selector';
+import { VStack } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { Copy, Download } from 'lucide-react';
+import { Copy, Download, ScrollText } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import type { LogEntry } from '../api/types';
 import type { LogHistoryState } from '../hooks/useConsoleLogs';
 import { copyText } from '../utils/clipboard';
 import { FailureScreenshotDialog, failureScreenshotSource } from './FailureScreenshotButton';
 import { FeedbackButton } from './FeedbackButton';
+import { InlineError, LoadingState, PanelHeader } from './Panel';
 
 export interface LogFocus {
   task: string;
@@ -32,10 +37,13 @@ export interface LogPanelProps {
 const PROBLEM_LEVELS = new Set(['WARNING', 'ERROR', 'CRITICAL']);
 const MAX_VISIBLE_LOGS = 300;
 const FOLLOW_DISTANCE = 24;
+const LEVEL_LABELS: Record<string, string> = {
+  DEBUG: '调试', INFO: '信息', WARNING: '警告', ERROR: '错误', CRITICAL: '严重',
+};
 const LOG_LEVELS = [
   { value: 'all', label: '全部级别' },
   { value: 'problems', label: '警告及以上' },
-  ...['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'].map((level) => ({ value: level, label: level })),
+  ...Object.entries(LEVEL_LABELS).map(([value, label]) => ({ value, label })),
 ];
 
 function logTime(ts: string): string {
@@ -45,7 +53,7 @@ function logTime(ts: string): string {
 
 function matchesSearch(entry: LogEntry, needle: string): boolean {
   return [entry.message, entry.logger, entry.task, entry.event, entry.run_id ?? '', entry.device_id,
-    entry.kind, entry.level, entry.ts, JSON.stringify(entry.fields)].join(' ').toLowerCase().includes(needle);
+    entry.kind, entry.level, LEVEL_LABELS[entry.level], entry.ts, JSON.stringify(entry.fields)].join(' ').toLowerCase().includes(needle);
 }
 
 function LogDetailDialog({ entry, isPhone, onClose, onViewShot }: {
@@ -63,28 +71,30 @@ function LogDetailDialog({ entry, isPhone, onClose, onViewShot }: {
     <Dialog isOpen onOpenChange={onOpenChange} width="760px" variant={isPhone ? 'fullscreen' : 'standard'} aria-label="日志详情">
       <Layout
         header={<DialogHeader title="日志详情" onOpenChange={onOpenChange} hasDivider />}
-        content={<LayoutContent>
-          <div className="dialog-stack yys-log-detail-content">
-            <p>{entry.message}</p>
-            <div>
-              <h3>记录字段</h3>
+        content={<LayoutContent padding={4} label="日志详情">
+          <VStack gap={3}>
+            <Text display="block" textWrap="pretty">{entry.message}</Text>
+            <VStack gap={2}>
+              <Heading level={3}>记录字段</Heading>
               <pre className="yys-log-code">{JSON.stringify({ ...metadata, fields: context }, null, 2)}</pre>
-            </div>
-            {typeof traceback === 'string' && traceback && <div>
-              <h3>异常堆栈</h3>
+            </VStack>
+            {typeof traceback === 'string' && traceback && <VStack gap={2}>
+              <Heading level={3}>异常堆栈</Heading>
               <pre className="yys-log-code">{traceback}</pre>
-            </div>}
-          </div>
+            </VStack>}
+          </VStack>
         </LayoutContent>}
-        footer={<LayoutFooter>
-          {copyStatus && <span className="yys-muted" role="status">{copyStatus}</span>}
-          {onViewShot && <Button label="查看故障截图" size="sm" variant="secondary" onClick={onViewShot} />}
-          <Button label="复制记录" icon={<Copy size={14} />} size="sm" variant="secondary" onClick={(e) => {
-            void copyText(JSON.stringify(entry, null, 2), e.currentTarget).then(
-              () => setCopyStatus('已复制'),
-              () => setCopyStatus('复制失败，请选中文本复制'),
-            );
-          }} />
+        footer={<LayoutFooter padding={4} hasDivider>
+          <div className="yys-footer-actions">
+            {copyStatus && <span className="yys-muted" role="status">{copyStatus}</span>}
+            {onViewShot && <Button label="查看故障截图" size="sm" variant="secondary" onClick={onViewShot} />}
+            <Button label="复制记录" icon={<Copy size={16} />} size="sm" variant="secondary" onClick={(e) => {
+              void copyText(JSON.stringify(entry, null, 2), e.currentTarget).then(
+                () => setCopyStatus('已复制'),
+                () => setCopyStatus('复制失败，请选中文本复制'),
+              );
+            }} />
+          </div>
         </LayoutFooter>}
       />
     </Dialog>
@@ -155,20 +165,19 @@ export function LogPanel({
 
   return (
     <section className="yys-card yys-log-panel" ref={panelRef} data-testid="log-panel" aria-label="开发日志">
-      <div className="yys-card-header yys-compact-header">
-        <div className="yys-card-title-group">
-          <h2>{title}</h2>
-          <span className="yys-muted">{filtered.length > visibleRows.length ? `${visibleRows.length} / ` : ''}{filtered.length} 条</span>
-        </div>
-        <div className="yys-inline-actions">
+      <PanelHeader title={title}
+        meta={<Text type="supporting" hasTabularNumbers>
+          {filtered.length > visibleRows.length ? `${visibleRows.length} / ` : ''}{filtered.length} 条
+        </Text>}
+        actions={<>
           {runId && onShowAllRuns && (
             <Button label="查看全部" size="sm" variant="ghost" onClick={onShowAllRuns} />
           )}
           <IconButton label="下载日志" tooltip="下载筛选后的日志" size="sm" variant="ghost"
-            icon={<Download size={15} />} href={downloadUrl} isDisabled={filtered.length === 0} />
+            icon={<Download size={16} />} href={downloadUrl} isDisabled={filtered.length === 0} />
           <FeedbackButton key={deviceId} deviceId={deviceId} isPhone={isPhone} size="sm" />
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="yys-log-filters">
         <TextInput label="搜索日志" isLabelHidden size="sm" placeholder="搜索事件、任务或字段…"
@@ -178,12 +187,9 @@ export function LogPanel({
       </div>
 
       {history?.loaded === false && (
-        <div className="yys-inline-actions">
-          <span className="yys-muted" role="status">
-            {history.error ? `读取日志失败：${history.error}` : '正在读取历史日志…'}
-          </span>
-          {history.error && <Button label="重试" size="sm" variant="ghost" onClick={history.onRetry} />}
-        </div>
+        history.error ? <InlineError title="读取日志失败" description={history.error}
+          endContent={<Button label="重试" size="sm" variant="secondary" onClick={history.onRetry} />} />
+          : <LoadingState>正在读取历史日志…</LoadingState>
       )}
 
       <div
@@ -198,9 +204,8 @@ export function LogPanel({
         }}
       >
         {visibleRows.length === 0 ? (
-          <div className="yys-log-empty">
-            {scoped.length === 0 ? '暂无运行日志' : '没有匹配的日志'}
-          </div>
+          <EmptyState className="yys-log-empty" title={scoped.length === 0 ? '暂无运行日志' : '没有匹配的日志'}
+            icon={<ScrollText size={20} />} isCompact />
         ) : (
           visibleRows.map((entry) => (
             <button
@@ -213,7 +218,7 @@ export function LogPanel({
             >
               <span className="yys-log-meta">
                 <time className="yys-log-time" dateTime={entry.ts}>{logTime(entry.ts)}</time>
-                <span className={`yys-log-level level-${entry.level.toLowerCase()}`}>{entry.level}</span>
+                <span className={`yys-log-level level-${entry.level.toLowerCase()}`}>{LEVEL_LABELS[entry.level] ?? '其他'}</span>
                 <span className="yys-log-source">{entry.event || entry.logger}</span>
                 {entry.event && <span className="yys-log-source yys-muted">{entry.logger}</span>}
                 {entry.task && <span className="yys-log-task">{entry.task}</span>}

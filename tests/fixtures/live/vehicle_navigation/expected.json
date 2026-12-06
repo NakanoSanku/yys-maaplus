@@ -1,0 +1,74 @@
+{
+  "vehicle-library.png": {
+    "scene": null,
+    "crop": [
+      0,
+      0,
+      285,
+      76
+    ],
+    "locators": {
+      "vehicle_library/标题": {
+        "hit": true
+      },
+      "explore/explore_back": {
+        "hit": true,
+        "box": [
+          24,
+          18,
+          35,
+          38
+        ]
+      }
+    },
+    "review": "Dec 5 13:18, run 649574441bac4ad0a7722115bcdf3ec1, failure frame 1. The tutorial is over the vehicle library. The icon on the left of the title also matches the dojo return artwork."
+  },
+  "vehicle-workshop.png": {
+    "scene": null,
+    "crop": [
+      0,
+      0,
+      285,
+      76
+    ],
+    "locators": {
+      "vehicle_workshop/标题": {
+        "hit": true
+      },
+      "explore/explore_back": {
+        "hit": true,
+        "box": [
+          24,
+          18,
+          35,
+          38
+        ]
+      }
+    },
+    "review": "Dec 5 13:19, run 649574441bac4ad0a7722115bcdf3ec1, failure frame 4. Workshop title and its return arrow."
+  },
+  "vehicle-explore.png": {
+    "scene": null,
+    "crop": [
+      0,
+      0,
+      285,
+      76
+    ],
+    "locators": {
+      "vehicle_explore/标题": {
+        "hit": true
+      },
+      "explore/explore_back": {
+        "hit": true,
+        "box": [
+          24,
+          18,
+          35,
+          38
+        ]
+      }
+    },
+    "review": "Dec 5 vehicle navigation capture after returning from the vehicle library. The exploration title and return arrow are visible."
+  }
+}

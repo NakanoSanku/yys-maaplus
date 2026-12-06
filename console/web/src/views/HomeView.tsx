@@ -185,6 +185,7 @@ export function HomeView({
           tasks={tasks}
           busy={isBusy}
           canAdmin={canAdmin}
+          isPhone={isPhone}
           onOpenLogs={onOpenLogs}
           onOpenFailureImage={onOpenFailureImage}
           onRetryFailed={(itemId, runId) => void onRetryQueueItem(device.id, itemId, runId)}

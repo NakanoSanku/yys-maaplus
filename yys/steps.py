@@ -4,7 +4,9 @@ import random
 import re
 from dataclasses import dataclass, field, replace
 from enum import auto, Enum
+from functools import lru_cache, partial
 from time import monotonic
+from unicodedata import normalize
 import numpy as np
 from maaplus import CONTINUE, DONE, script
 from .decisions import mark_region, steady_box
@@ -14,6 +16,10 @@ from .settings import preset_name
 from .ui import any_hit, click, click_any, GROUPS, locator, namespace
 from .ui.screens.battle.battle import BloodUI
 from .ui.screens.battle.buff_panel import BuffRowsUI, CLOSE, ROWS
+from .ui.screens.common.chat_panel import ChatPanelUI, chat_panel_visible
+from .ui.screens.daily.blessing_dialog import BLANK_DISMISS_AREA, BlessingDialogUI, focused_blessing_dialog
+from .ui.screens.daily.signin import SIGNIN_BLANK_AREA, SigninUI, signin_card_visible
+from .ui.screens.raid.guild_board import RECOVERY_POPUP
 
 
 # ── 通用积木 ────────────────────────────────────────────────────
@@ -148,6 +154,78 @@ def wait_for(s, predicate, timeout=5000):
             return True
         yield CONTINUE
     return False
+
+
+def close_signin_card(tick):
+    """Dismiss the topmost sign-in card and recheck on the next screenshot."""
+    if not signin_card_visible(tick):
+        tick.state.pop('signin_close_attempts', None)
+        return False
+    attempts = tick.state.setdefault('signin_close_attempts', set())
+    cross = tick.match(SigninUI.签文关闭红叉)
+    if 'cross' not in attempts and cross:
+        target, area = 'cross', cross.box
+    elif 'blank' not in attempts:
+        target, area = 'blank', SIGNIN_BLANK_AREA
+    else:
+        raise TimeoutError('签文弹窗未能关闭')
+    if not tick.click_area(area, post_delay=900):
+        raise RuntimeError('签文弹窗关闭点击失败')
+    attempts.add(target)
+    return True
+
+
+def clear_navigation_overlays(tick):
+    """Pause navigation on an obscured frame, even when the chat arrow is missing."""
+    if close_signin_card(tick):
+        return True
+    if not chat_panel_visible(tick):
+        return False
+    if arrow := tick.match(ChatPanelUI.收起):
+        if not arrow.click(post_delay=700):
+            raise RuntimeError('聊天面板收起点击失败')
+        explain(tick, '点击聊天面板的收起箭头', cleanup=True)
+    return True
+
+
+ANDROID_BACK = 4
+
+
+def controller_job(tick, operation, *args):
+    method = getattr(getattr(tick.runtime, 'controller', None), operation, None)
+    if method is None:
+        return False
+    try:
+        return bool(method(*args).wait().succeeded)
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def close_blessing_dialog(tick):
+    if focused_blessing_dialog(tick):
+        attempts, retry_at = tick.state.get('blessing_focus_cleanup', (0, 0))
+        current = now(tick)
+        if current < retry_at:
+            return True
+        tick.state['blessing_focus_cleanup'] = attempts + 1, current + 900
+        if attempts == 1:
+            sent = controller_job(tick, 'post_click_key', ANDROID_BACK)
+            message = '赠言弹窗仍在顶部，尝试一次安卓返回键'
+            explain(tick, message if sent else f'{message}（输入失败）', cleanup=True)
+            return sent
+        # The marquee crosses the shifted pink X. The left gutter has no controls.
+        explain(tick, '赠言弹窗位于顶部，点击左侧空白退出编辑', cleanup=True)
+        return tick.click_area(BLANK_DISMISS_AREA, post_delay=900)
+
+    tick.state.pop('blessing_focus_cleanup', None)
+    if not tick.match(BlessingDialogUI.标题):
+        return False
+    close = tick.match(BlessingDialogUI.关闭)
+    if close:
+        explain(tick, '赠言弹窗位于中央，点击粉色叉关闭', cleanup=True)
+        return close.click(post_delay=700)
+    explain(tick, '中央赠言弹窗的粉色叉未识别到，点击左侧空白关闭', cleanup=True)
+    return tick.click_area(BLANK_DISMISS_AREA, post_delay=900)
 
 
 def only_selected(tick, markers, target):
@@ -466,21 +544,81 @@ def preset_area(s, area):
 
 
 _ANNOTATED_PRESET = re.compile(r'^\s*\d*\s*【([^】]+)】[^【/／]+$')
+_COMPOUND_PRESET = re.compile(r'^\s*\d*\s*【([^】]+)】\s*[/1iIlL|]?\s*【([^】]+)】\s*$')
 
 
-def preset_label(tick, key, name, *, row_marker=None):
-    hit = tick.match(locator('preset', key))
-    labels = list(zip(hit.texts, hit.boxes))
-    if not labels and hit.text and hit.box:
-        labels = [(hit.text, hit.box)]
+def _compound_team(text):
+    parts = _COMPOUND_PRESET.fullmatch(normalize('NFKC', text))
+    return tuple(preset_name(part) for part in parts.groups()) if parts else None
+
+
+def _preset_text_rows(labels):
+    # Some OCR frames split a long title into several blocks on the same line.
+    rows = []
+    for text, (x, y, width, height) in sorted(labels, key=lambda item: item[1][0]):
+        for index, (previous, (left, top, span, tall)) in enumerate(rows):
+            if abs(y + height / 2 - top - tall / 2) <= 9 and 0 <= x - left - span <= 28:
+                bottom = max(top + tall, y + height)
+                top = min(top, y)
+                rows[index] = (f'{previous} {text}', (left, top, x + width - left, bottom - top))
+                break
+        else:
+            rows.append((text, (x, y, width, height)))
+    return rows
+
+
+def _preset_matches(labels, name):
     matching = [box for text, box in labels if preset_name(text) == name]
     if not matching:
         # A single bracketed name can also carry a note such as a skill-lock setting.
         matching = [box for text, box in labels
                     if (label := _ANNOTATED_PRESET.fullmatch(text)) and preset_name(label[1]) == name]
-    if row_marker is not None and matching:
-        markers = boxes(tick.match(locator('preset', row_marker)))
-        matching = [box for box in matching if sum(abs(marker[1] - box[1]) <= 19 for marker in markers) == 1]
+    return matching
+
+
+@lru_cache(maxsize=256)
+def _preset_text_band(key, row_top, row_bottom):
+    marker = locator('preset', key)
+    x, y, width, height = marker.roi
+    top = max(y, row_top)
+    bottom = min(y + height, row_bottom)
+    if bottom - top >= 14:
+        return replace(marker, roi=(x, top, width, bottom - top), only_rec=True)
+
+
+def preset_label(tick, key, name, *, row_marker=None, hints=(), compound=None):
+    labels = _preset_text_rows(ocr_rows(tick.match(locator('preset', key))))
+    markers = boxes(tick.match(locator('preset', row_marker))) if row_marker else ()
+
+    def actionable(box):
+        return not row_marker or sum(abs(marker[1] - box[1]) <= 19 for marker in markers) == 1
+
+    matching = [box for box in _preset_matches(labels, name) if actionable(box)]
+    alternatives = {box for text, box in labels if compound and _compound_team(text) == compound}
+    if compound and len(set(matching) | alternatives) > 1:
+        return None
+    if not matching and isinstance(getattr(tick, 'image', None), np.ndarray):
+        # A text-only crop recognises the full name without the list's OCR detection step.
+        candidates = [box for _, box in labels if actionable(box)]
+        for hint in (*hints, *markers):
+            if actionable(hint) and not any(abs(box[1] - hint[1]) <= 19 for box in candidates):
+                candidates.append(hint)
+        reread = []
+        for box in candidates:
+            _, y, _, height = box
+            band = _preset_text_band(key, y - 8, y + max(height, 32) + 6)
+            if band is not None and (hit := tick.match(band)).text:
+                current = hit.box or box
+                if actionable(current):
+                    reread.append((hit.text, current))
+        matching = _preset_matches(reread, name)
+        if compound:
+            variants = [box for text, box in reread if _compound_team(text) == compound]
+            if len(set(matching + variants)) > 1:
+                return None
+            if alternatives:
+                original, = alternatives
+                matching = [box for box in matching or variants if abs(box[1] - original[1]) <= 19]
     return matching[0] if len(matching) == 1 else None
 
 
@@ -490,20 +628,40 @@ def preset_row_marker(tick, key, label):
     return matching[0] if len(matching) == 1 else None
 
 
-def selected_preset_label(tick, key, name, edge, panel_key, *, row_marker=None):
-    if not tick.match(locator('preset', panel_key)) or not tick.match(locator('preset', edge)):
+def selected_preset_label(tick, key, name, edge, panel_key, *, row_marker=None, compound=None):
+    if not tick.match(locator('preset', panel_key)):
         return None
-    label = preset_label(tick, key, name, row_marker=row_marker)
-    return label if label and preset_row_marker(tick, edge, label) else None
+    edges = boxes(tick.match(locator('preset', edge)))
+    if not edges:
+        return None
+    label = preset_label(tick, key, name, row_marker=row_marker, hints=edges, compound=compound)
+    return label if label and sum(abs(box[1] - label[1]) <= 19 for box in edges) == 1 else None
 
 
-def saved_preset_group_order():
+def _saved_preset_groups():
     try:
         groups = Journal(ROSTER_CATALOG_JOURNAL).read().get('groups', [])
     except (OSError, ValueError):
-        return ()  # This catalog only guides the search direction.
-    if not isinstance(groups, list):
         return ()
+    return groups if isinstance(groups, list) else ()
+
+
+def catalog_compound_team(group, team):
+    # A slash can read as 1 in another layout. Require a single catalog entry
+    # for both complete bracketed names before considering this OCR variant.
+    signature = _compound_team(team)
+    if not signature or not all(signature):
+        return None
+    matching = [item for item in _saved_preset_groups() if isinstance(item, dict)
+                and isinstance(item.get('name'), str) and preset_name(item['name']) == preset_name(group)]
+    if len(matching) != 1 or not isinstance(teams := matching[0].get('teams'), list):
+        return None
+    matches = [name for name in teams if isinstance(name, str) and _compound_team(name) == signature]
+    return signature if len(matches) == 1 else None
+
+
+def saved_preset_group_order():
+    groups = _saved_preset_groups()
     names = tuple(preset_name(group['name']) for group in groups
                   if isinstance(group, dict) and isinstance(group.get('name'), str))
     return names if len(set(names)) == len(groups) and all(names) else ()
@@ -525,15 +683,28 @@ def preset_group_scroll_direction(tick, key, target, group_order):
 
 
 def find_preset_label(s, key, name, *, scrolls, panel_key='预设滑块', row_marker=None, verify_team_top=False,
-                      group_order=()):
+                      group_order=(), compound=None):
     normalized = preset_name(name)
     marker = locator('preset', panel_key)
-    x, y, width, height = locator('preset', key).roi
+    text_marker = locator('preset', key)
+    x, y, width, height = text_marker.roi
     column = x + width // 2
     top, bottom = (column, y + 42), (column, y + height - 28)
 
     def visible_row():
-        return preset_label(s.tick, key, normalized, row_marker=row_marker)
+        return preset_label(s.tick, key, normalized, row_marker=row_marker, compound=compound)
+
+    def read_visible_row():
+        for attempt in range(3):
+            if not s.tick.match(marker):
+                raise RuntimeError('选择预设时面板已关闭')
+            if label := visible_row():
+                return label
+            if attempt == 2 or not (ocr_rows(s.tick.match(text_marker)) or (
+                row_marker and boxes(s.tick.match(locator('preset', row_marker)))
+            )):
+                return None
+            yield CONTINUE
 
     def row_pixels(tick):
         frame = tick.image
@@ -559,7 +730,7 @@ def find_preset_label(s, key, name, *, scrolls, panel_key='预设滑块', row_ma
     if group_order is None or group_order:
         if not s.tick.match(marker):
             raise RuntimeError('选择预设时面板已关闭')
-        if label := visible_row():
+        if label := (yield from read_visible_row()):
             return label
         order = saved_preset_group_order() if group_order is None else group_order
         toward_top = preset_group_scroll_direction(s.tick, key, normalized, order)
@@ -569,11 +740,9 @@ def find_preset_label(s, key, name, *, scrolls, panel_key='预设滑块', row_ma
 
     for toward_top, count in ((True, 4), (False, scrolls)):
         for _ in range(count):
-            panel_hit = s.tick.match(marker)
-            if not panel_hit:
-                raise RuntimeError('选择预设时面板已关闭')
-            if label := visible_row():
+            if label := (yield from read_visible_row()):
                 return label
+            panel_hit = s.tick.match(marker)
             before = row_pixels(s.tick)
             anchor = panel_hit.box
             if toward_top and verify_team_top and before and anchor and numbered_teams_at_top(s.tick, anchor):
@@ -589,7 +758,7 @@ def find_preset_label(s, key, name, *, scrolls, panel_key='预设滑块', row_ma
                     break
                 before = current
             yield from scroll(toward_top, before)
-    if s.tick.match(marker) and (label := visible_row()):
+    if label := (yield from read_visible_row()):
         return label
     raise RuntimeError(f'未找到预设「{name}」')
 
@@ -609,13 +778,13 @@ def select_preset_group(s, group, *, prefix='', panel_key='预设滑块', group_
     observe_preset(s.tick, f'已选中小组「{group}」')
 
 
-def select_preset_team(s, team, *, prefix='', panel_key='预设滑块', row_marker=None, team_label=None):
+def select_preset_team(s, team, *, prefix='', panel_key='预设滑块', row_marker=None, team_label=None, compound=None):
     team_marker = prefix + '选中队伍边框'
     team_key = prefix + '预设队名'
     if team_label is None:
         team_label = yield from find_preset_label(
             s, team_key, team, scrolls=10, panel_key=panel_key, row_marker=row_marker,
-            verify_team_top=panel_key == '预设滑块',
+            verify_team_top=panel_key == '预设滑块', compound=compound,
         )
     if not preset_row_marker(s.tick, team_marker, team_label):
         # Press the blank part of the name row, away from the buttons and portraits.
@@ -623,7 +792,8 @@ def select_preset_team(s, team, *, prefix='', panel_key='预设滑块', row_mark
 
         def confirmed(tick):
             nonlocal team_label
-            label = selected_preset_label(tick, team_key, normalized, team_marker, panel_key, row_marker=row_marker)
+            label = selected_preset_label(tick, team_key, normalized, team_marker, panel_key,
+                                          row_marker=row_marker, compound=compound)
             if label:
                 team_label = label
             return label
@@ -640,7 +810,8 @@ def choose_named_preset(s, value, *, prefix='', panel_key='预设滑块'):
     group, team = value.split('/', 1)
     yield from select_preset_group(s, group, prefix=prefix, panel_key=panel_key)
     soul_marker = prefix + '御魂快捷更换'
-    team_label = yield from select_preset_team(s, team, prefix=prefix, panel_key=panel_key, row_marker=soul_marker)
+    team_label = yield from select_preset_team(s, team, prefix=prefix, panel_key=panel_key, row_marker=soul_marker,
+                                              compound=catalog_compound_team(group, team))
     soul = preset_row_marker(s.tick, soul_marker, team_label)
     if soul is None:
         raise RuntimeError(f'未识别到「{team}」的御魂快捷更换按钮')
@@ -805,7 +976,7 @@ def choose_numbered_preset(s, value, *, verify_prefix=''):
     return soul
 
 
-def soul_state(tick):
+def soul_state(tick, *, panel_key='预设滑块'):
     if tick.match(locator('preset', '预设御魂未保存')):
         return 'missing'
     if tick.match(locator('preset_confirm', '契灵替换')):
@@ -814,29 +985,33 @@ def soul_state(tick):
         return 'confirm'
     if tick.match(locator('preset', '预设御魂已使用')):
         return 'applied'
+    if (panel_key == '式神录队伍预设' and tick.match(locator('preset', panel_key))
+            and tick.match(locator('preset', '式神录装备御魂成功'))):
+        return 'applied'
     return ''
 
 
-def after_soul_confirmation(tick, previous, panel_marker):
-    state = soul_state(tick)
+def after_soul_confirmation(tick, previous, panel_marker, read_state):
+    state = read_state(tick)
     if state != previous:
         return state or ('panel' if tick.match(panel_marker) else '')
 
 
 def apply_preset_souls(s, soul, value, *, panel_key='预设滑块'):
     marker = locator('preset', panel_key)
-    if soul_state(s.tick):
-        if not (yield from wait_for(s, lambda tick: not soul_state(tick), 3500)):
+    read_state = partial(soul_state, panel_key=panel_key)
+    if read_state(s.tick):
+        if not (yield from wait_for(s, lambda tick: not read_state(tick), 3500)):
             raise TimeoutError('上一条预设提示仍在屏幕上')
     state = ''
     for confirmations_left in range(3, -1, -1):
         if not state:
             yield from preset_area(s, soul)
-            if not (yield from wait_for(s, soul_state, 3000)):
+            if not (yield from wait_for(s, read_state, 3000)):
                 raise TimeoutError(f'「{value}」御魂更换未出现确认或成功提示')
-            state = soul_state(s.tick)
+            state = read_state(s.tick)
         if state == 'applied':
-            observe_preset(s.tick, '已识别全队使用预设的提示')
+            observe_preset(s.tick, '已识别御魂更换成功提示')
             return
         if state == 'missing':
             raise RuntimeError(f'「{value}」尚未保存全队式神的预设御魂')
@@ -850,14 +1025,15 @@ def apply_preset_souls(s, soul, value, *, panel_key='预设滑块'):
             explain(s.tick, f'确认替换预设契灵 · {value}')
         yield CONTINUE
         previous = state
-        if not (yield from wait_for(s, lambda tick: after_soul_confirmation(tick, previous, marker), 3500)):
+        transition = partial(after_soul_confirmation, previous=previous, panel_marker=marker, read_state=read_state)
+        if not (yield from wait_for(s, transition, 3500)):
             raise TimeoutError('御魂更换确认后未返回预设面板')
-        state = after_soul_confirmation(s.tick, previous, marker)
+        state = transition(s.tick)
         if state == 'panel':
             # The panel can reappear before a brief success toast. Ignore flashes of the old confirmation.
-            yield from wait_for(s, lambda tick: soul_state(tick) not in ('', previous), 1800)
-            state = soul_state(s.tick)
-    raise TimeoutError(f'「{value}」未确认全队使用预设御魂和阴阳术')
+            yield from wait_for(s, lambda tick: read_state(tick) not in ('', previous), 1800)
+            state = read_state(s.tick)
+    raise TimeoutError(f'「{value}」未确认预设御魂更换成功')
 
 
 def close_exploration_preset(s):
@@ -875,6 +1051,40 @@ def close_exploration_preset(s):
     raise TimeoutError('探索预设关闭后未确认回到章节地图')
 
 
+def open_raid_preset(s, panel_open):
+    entry = locator(*RAID_PRESET_ENTRY)
+    tooltip = locator(*RECOVERY_POPUP)
+
+    def entry_or_panel(tick):
+        return panel_open(tick) or tick.match(entry)
+
+    def tooltip_closed(tick):
+        return panel_open(tick) or (tick.match(entry) and not tick.match(tooltip))
+
+    for attempt in range(2):
+        if not (yield from wait_for(s, entry_or_panel)):
+            if not attempt:
+                raise TimeoutError(f'未识别到 {RAID_PRESET_ENTRY[0]}/{RAID_PRESET_ENTRY[1]}')
+            break
+        if panel_open(s.tick):
+            return
+        if click(s.tick, *RECOVERY_POPUP):
+            explain(s.tick, '关闭遮挡队伍预设入口的次数恢复提示')
+            yield CONTINUE
+            if not (yield from wait_for(s, tooltip_closed, 2500)):
+                raise TimeoutError('次数恢复提示未关闭，未点击队伍预设入口')
+            if panel_open(s.tick):
+                return
+        if attempt:
+            explain(s.tick, '点击后仍在突破棋盘，重试一次队伍预设入口')
+        click(s.tick, *RAID_PRESET_ENTRY)
+        yield CONTINUE
+        if (yield from wait_for(s, panel_open)):
+            return
+    if not panel_open(s.tick):
+        raise TimeoutError('点击后未打开队伍预设面板')
+
+
 def apply(s, value, *, entry=None):
     panel_key = YINJIE_PRESET_PANEL if entry == YINJIE_PRESET_ENTRY else '预设滑块'
     panel_marker = locator('preset', panel_key)
@@ -882,7 +1092,9 @@ def apply(s, value, *, entry=None):
     def panel_open(tick):
         return bool(tick.match(panel_marker))
 
-    if not panel_open(s.tick):
+    if entry == RAID_PRESET_ENTRY:
+        yield from open_raid_preset(s, panel_open)
+    elif not panel_open(s.tick):
         if entry is not None:
             if not (yield from wait_for(s, lambda tick: tick.match(locator(*entry)))):
                 raise TimeoutError(f'未识别到 {entry[0]}/{entry[1]}')

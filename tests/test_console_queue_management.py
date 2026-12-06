@@ -536,7 +536,8 @@ def test_worker_receives_saved_barrier_priorities_from_queue_plan_and_schedule(t
         preset = service.save_preset('自选卡种', [{'task': 'barrier_card', 'times': 1, 'options': initial}])
         service.apply_preset('d1', preset['id'])
         rule = service.upsert_schedule({'device_id': 'd1', 'target_type': 'task', 'target_key': 'barrier_card',
-                                        'options': {'card_types': ['特殊变异', '太阴符咒']}, 'auto_start': False})
+                                        'options': {'card_types': ['特殊变异', '太阴符咒']},
+                                        'auto_start': False, 'cut_in': False})
         service._handle_schedule_trigger(ScheduleRule.from_dict(rule), 'barrier-schedule-test')
         service.enqueue('d1', task='barrier_card', times=1)
         service.start_device('d1')
@@ -591,7 +592,8 @@ def test_worker_receives_foster_scan_options_from_queue_plan_and_schedule(tmp_pa
         ])
         service.apply_preset('d1', preset['id'])
         rule = service.upsert_schedule({'device_id': 'd1', 'target_type': 'task', 'target_key': 'foster',
-                                        'options': {'max_pages': 1, 'search_scope': 'cross_region'}, 'auto_start': False})
+                                        'options': {'max_pages': 1, 'search_scope': 'cross_region'},
+                                        'auto_start': False, 'cut_in': False})
         service._handle_schedule_trigger(ScheduleRule.from_dict(rule), 'foster-scan-test')
         service.enqueue('d1', task='foster')
         service.start_device('d1')

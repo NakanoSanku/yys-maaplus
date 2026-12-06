@@ -11,6 +11,10 @@ SCENARIO = 'raid'
 SCENARIO_NAME = '个人与寮突破'
 FIXTURES = ('tests/fixtures/live/guild/expected.json',)
 RAID_COUNT_PATTERN = r'([0-9]{1,3})\s*/\s*([0-9]{1,3})'
+RECOVERY_POPUP = (SCREEN_ID, '次数恢复提示')
+RECOVERY_INFO = (339, 565, 26, 26)
+# Empty panel margin outside the tooltip and all interactive controls.
+RECOVERY_DISMISS = (380, 454, 15, 15)
 
 
 class GuildBoardUI(UI):
@@ -99,7 +103,8 @@ LOCATORS.update({f'cell_{key}':value for key,value in GuildCells.locators().item
 # card corners are visible independently of the avatar or player's name.
 class GuildCardUI(UI):
     左列亮卡 = JTemplateMatch(template=['突破/寮突/亮卡左上角.png'], roi=(415, 131, 32, 519), threshold=[0.84])
-    右列亮卡 = JTemplateMatch(template=['突破/寮突/亮卡左上角.png'], roi=(752, 131, 32, 519), threshold=[0.84])
+    # After scrolling, right-column corners on the settled board can score near 0.82.
+    右列亮卡 = JTemplateMatch(template=['突破/寮突/亮卡左上角.png'], roi=(752, 131, 32, 519), threshold=[0.80])
     左列暗卡 = JTemplateMatch(template=['突破/寮突/暗卡左上角.png'], roi=(415, 131, 32, 519), threshold=[0.84])
     右列暗卡 = JTemplateMatch(template=['突破/寮突/暗卡左上角.png'], roi=(752, 131, 32, 519), threshold=[0.84])
 
@@ -108,10 +113,20 @@ LOCATORS.update(GuildCardUI.locators())
 
 
 class GuildBoardReadUI(UI):
+    # The left panel's 击败次数 shows remaining win quota / capacity (0/6 when empty).
+    # The separate 突破进度 bar represents defeated opponents.
     击败次数 = JOCR(roi=(267, 558, 60, 37), expected=[rf'^{RAID_COUNT_PATTERN}$'], threshold=0.75, only_rec=True)
+    已攻破 = JOCR(roi=(195, 166, 129, 82), expected=['^已攻破$'], threshold=0.55)
+    击败次数说明 = JOCR(roi=(153, 554, 124, 40), expected=[r'^击败次数\s*[:：]?$'], threshold=0.60, only_rec=True)
+    次数恢复提示 = JTemplateMatch(template=['live/guild_recovery_tooltip.png'], roi=(223, 486, 153, 33),
+                              threshold=[0.90])
+    下一次数恢复 = JOCR(roi=(226, 490, 234, 26), expected=[r'^下一次数恢复\s*\d{2}[:：]\d{2}[:：]\d{2}$'],
+                     threshold=0.60, only_rec=True)
 
 
 LOCATORS.update(GuildBoardReadUI.locators())
+CLICK_AREAS['击败次数说明'] = RECOVERY_INFO
+CLICK_AREAS['次数恢复提示'] = RECOVERY_DISMISS
 
 # BEGIN WORKBENCH CONFIGURATION
 WORKBENCH_CONFIG = {'寮突_已突破': {'click_area': None,

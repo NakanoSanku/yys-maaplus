@@ -5,18 +5,18 @@ queue as a group; when the round's last task ends, the next round is queued in i
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 import random
 from typing import Any
 
-from ..decisions import guild_day, rest_range, rest_rounds
+from ..decisions import GUILD_TZ, guild_day, rest_range, rest_rounds
 from ..tasks import find_task, task_option_keys
 
 # A plan keeps each task's supported choices and the plan's own rest marker.
 PLAN_OPTIONS = {'rest_s'}
 GUILD_ALREADY_BEATEN = 'guild target already defeated'
 BREAKING_STATUSES = ('failed', 'cancelled')
-TZ = timezone(timedelta(hours=8))
+TZ = GUILD_TZ
 
 
 def clean_options(task: str, options: Any) -> dict[str, Any]:
@@ -42,6 +42,7 @@ def new_run(*, name: str, items: list[dict[str, Any]], rounds: int, rest: bool, 
 def round_entries(run: dict[str, Any], *, now: datetime, rng: random.Random) -> list[dict[str, Any]]:
     """The tasks of the run's current round, as queue entries."""
     today = guild_day(now.astimezone(TZ)).isoformat()
+    guild_waiting = run.get('guild_day') == today or now.timestamp() < run.get('guild_retry_at', 0)
     entries = []
     for index, item in enumerate(run['items']):
         try:
@@ -49,7 +50,7 @@ def round_entries(run: dict[str, Any], *, now: datetime, rng: random.Random) -> 
         except ValueError:
             # An older saved plan can still contain a retired task.
             continue
-        if spec.key == 'guild' and run.get('guild_day') == today:
+        if spec.key == 'guild' and guild_waiting:
             continue
         entries.append(dict(item, task=spec.key, options=dict(item.get('options') or {}), plan_index=index))
     # The break comes after `rest_at` completed rounds, i.e. before round rest_at + 1.
@@ -59,9 +60,15 @@ def round_entries(run: dict[str, Any], *, now: datetime, rng: random.Random) -> 
     return entries
 
 
-def note_finished(run: dict[str, Any], item, *, now: datetime) -> None:
-    """Fold one finished task into the run: a failure ends the loop, a beaten guild is skipped today."""
+def note_finished(run: dict[str, Any], item, *, now: datetime, guild_due: float | None = None) -> None:
+    """Keep failures, the beaten guild day and the guild cooldown across plan rounds."""
     if item.status in BREAKING_STATUSES and not run.get('broken'):
         run['broken'] = f'「{item.task_name or item.task}」{"失败" if item.status == "failed" else "被停止"}'
-    if item.task == 'guild' and (item.result or {}).get('reason') == GUILD_ALREADY_BEATEN:
+    result = item.result or {}
+    renewal = (result.get('details') or {}).get('guild_renewal')
+    if item.task != 'guild':
+        return
+    if result.get('reason') == GUILD_ALREADY_BEATEN or renewal == 'no_targets':
         run['guild_day'] = guild_day(now.astimezone(TZ)).isoformat()
+    elif guild_due is not None and renewal in ('cooldown', 'cooldown_unread'):
+        run['guild_retry_at'] = guild_due

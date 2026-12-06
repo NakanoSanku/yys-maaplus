@@ -104,6 +104,30 @@
       66
     ]
   },
+  "roster-soul-equipped.png": {
+    "scene": "ROSTER_PRESETS",
+    "review": "六道椒图在式神录点击第一套预设的换装按钮后，直接弹出装备御魂成功。",
+    "crop": [480, 210, 320, 57],
+    "locators": {
+      "preset/式神录装备御魂成功": { "hit": true, "text": "装备御魂成功", "box": [556, 223, 166, 31] }
+    }
+  },
+  "roster-soul-before-click.png": {
+    "scene": "ROSTER_PRESETS",
+    "review": "同一个式神录队伍预设页，点击换装前没有成功回执。",
+    "crop": [480, 210, 320, 57],
+    "locators": {
+      "preset/式神录装备御魂成功": { "hit": false }
+    }
+  },
+  "roster-soul-already-equipped.png": {
+    "scene": "ROSTER_PRESETS",
+    "review": "同一套预设已经装备时，式神录提示全队正在使用预设御魂。",
+    "crop": [480, 210, 320, 57],
+    "locators": {
+      "preset/式神录装备御魂成功": { "hit": true, "text": "全队正在使用预设御魂", "box": [504, 223, 271, 30] }
+    }
+  },
   "spirit-probe-after-manual-1.png": {
     "scene": "PRESET",
     "review": "御灵换御魂与替换契灵的提示叠放，全队已使用预设的提示位于上方。",

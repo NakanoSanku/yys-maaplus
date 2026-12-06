@@ -5,6 +5,7 @@ from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from hashlib import sha256
 import logging
 import json
 from pathlib import Path
@@ -15,6 +16,7 @@ import time
 import traceback
 
 from maaplus.dev import JsonlTrace, TraceSession
+from .failure_images import snapshot_pixels, write_raw_png
 
 
 WAIT_NOTICE_S = 10
@@ -41,6 +43,7 @@ _RESULT_TEXT = {'no claimable mail': '邮箱没有可领取的邮件', 'claimed'
                 'no individually recognized free row': '没有识别到可领取的免费项目',
                 'individual free row reward observed': '已确认单项免费奖励',
                 'no guild attempts': '寮突次数已用完', 'no guild selected': '未选择对手寮',
+                'guild target already defeated': '对手寮已攻破',
                 'placement confirmed': '已确认寄养成功', 'existing foster countdown read': '已读取寄养倒计时',
                 'no active foster observed': '已核对可寄养空位',
                 'no usable friend barriers': '没有可寄养的好友结界',
@@ -136,6 +139,11 @@ class StepNarrator:
         with self._lock:
             if state := self._running.get(task):
                 return state.preset_step or None
+
+    def latest_step(self, task):
+        with self._lock:
+            if state := self._running.get(task):
+                return state.last_logic or None
 
     def feed(self, event, fields):
         handler = getattr(self, '_on_' + event.replace('.', '_'), None)
@@ -451,6 +459,7 @@ class StepNarrator:
 @dataclass
 class _TaskEvidence:
     recent: deque = field(default_factory=lambda: deque(maxlen=EVIDENCE_LIMIT))
+    cleanup_steps: deque = field(default_factory=lambda: deque(maxlen=EVIDENCE_LIMIT))
     last_input: tuple | None = None
     last_hit: tuple | None = None
     defeat: tuple | None = None
@@ -481,6 +490,7 @@ class TaskTraceSession(TraceSession):
         self._default_task = task_name
         self._verbose = verbose
         self._evidence = {}
+        self._latest_frames = {}
         self.reporting_task = None
         self._evidence_lock = threading.Lock()
         self._report_lock = threading.Lock()
@@ -493,27 +503,40 @@ class TaskTraceSession(TraceSession):
     def preset_step(self, task):
         return self._narrator.preset_step(task)
 
+    def latest_step(self, task):
+        return self._narrator.latest_step(task)
+
+    def observe_frame(self, image, task):
+        pixels = snapshot_pixels(image)
+        with self._evidence_lock:
+            self._latest_frames[task] = pixels
+
     def _record(self, *, event, task, level, message, fields):
-        if event == 'task.failed' and not fields.get('report_path'):
+        if event in ('task.failed', 'task.skipped') and not fields.get('report_path'):
             # A handler can return a business failure without a scheduler exception.
             try:
-                report = self.failure_report(task, RuntimeError(fields.get('reason') or message), attempts=1)
-                fields = {**fields, 'report_path': str(report)}
-                message += ' · 报告 ' + str(report)
+                reason = fields.get('reason') or message
+                report = (self._skip_report(task, reason) if event == 'task.skipped' else
+                          self.failure_report(task, RuntimeError(reason), attempts=1))
+                if report is not None:
+                    fields = {**fields, 'report_path': str(report)}
+                    message += ' · 报告 ' + str(report)
             except OSError:
-                logging.getLogger(__name__).warning('写入失败报告时遇到错误', exc_info=True)
+                logging.getLogger(__name__).warning('写入任务报告时遇到错误', exc_info=True)
         super().write(event, **fields, task=task, level=level, message=message, key_log=True)
         self._emit(event=event, task=task, level=level, message=message, fields=fields)
         if event in ('task.done', 'task.failed', 'task.skipped', 'task.cancelled', 'task.retry'):
             with self._evidence_lock:
                 self._evidence.pop(task, None)
+                self._latest_frames.pop(task, None)
             for debug in tuple(self._debugs):
                 if discard := getattr(debug, 'discard_task', None):
                     discard(task)
 
     def write(self, event, **fields):
         is_evidence = event in ('recognition', 'controller.action', 'battle.defeat')
-        if is_evidence and not fields.get('task') and self._narrator.current_task:
+        is_cleanup = event == 'logic.step' and fields.get('cleanup')
+        if (is_evidence or is_cleanup) and not fields.get('task') and self._narrator.current_task:
             fields['task'] = self._narrator.current_task
         if event == 'controller.action' and fields.get('action') in ('click', 'swipe'):
             for debug in tuple(self._debugs):
@@ -528,15 +551,42 @@ class TaskTraceSession(TraceSession):
             entry = {key: fields[key] for key in keys if key in fields}
             if fields.get('points'):
                 entry['points'] = [fields['points'][0], fields['points'][-1]]
+        if is_evidence or is_cleanup:
             owner = fields.get('task') or ''
             with self._evidence_lock:
                 evidence = self._evidence.get(owner)
                 if evidence is None:
                     evidence = self._evidence[owner] = _TaskEvidence()
-                evidence.append(event, entry)
+                if is_cleanup:
+                    evidence.cleanup_steps.append(fields['message'])
+                else:
+                    evidence.append(event, entry)
         self._narrator.feed(event, fields)
         if self._emit_event is not None:
             self._emit_event(event, fields, self._narrator.current_task or self._default_task)
+
+    def _report_path(self, task_name):
+        safe_name = re.sub(r'[^\w.-]+', '-', task_name).strip('.-') or 'task'
+        return self.failures_dir / f'{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{safe_name}' / 'summary.md'
+
+    def _skip_report(self, task_name, reason):
+        with self._evidence_lock:
+            pixels = self._latest_frames.get(task_name)
+        if pixels is None:
+            return None
+        report = self._report_path(task_name)
+        digest = sha256(pixels).hexdigest()
+        image = report.parent / 'images' / f'frame-1-last-frame-{digest}.png'
+        image.parent.mkdir(parents=True, exist_ok=True)
+        write_raw_png(image, pixels, {'run_id': self.run_id, 'task': task_name, 'last_frame': True,
+                                      'image_sha256': digest, 'raw': True})
+        payload = {'schema': 1, 'run_id': self.run_id, 'task': task_name, 'status': 'skipped',
+                   'reason': reason, 'trace_path': str(self.path), 'debug_paths': [str(image)]}
+        report.with_suffix('.json').write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8')
+        link = image.relative_to(report.parent).as_posix()
+        report.write_text(f'# {task_name}已跳过\n\n- 运行 `{self.run_id}`\n- 原因 {reason}\n'
+                          f'- [最后一帧截图](<{link}>)\n', encoding='utf-8')
+        return report
 
     def failure_report(self, task_name, error, *, attempts):
         with self._report_lock:
@@ -554,10 +604,9 @@ class TaskTraceSession(TraceSession):
             records = evidence.records() if evidence else []
         # A verbose run can be hundreds of MB and include other tasks' annotated images.
         # Build the report from the failed task's window without reopening the shared log.
-        safe_name = re.sub(r'[^\w.-]+', '-', task_name).strip('.-') or 'task'
-        directory = self.failures_dir / f'{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{safe_name}'
+        report = self._report_path(task_name)
+        directory = report.parent
         directory.mkdir(parents=True, exist_ok=True)
-        report = directory / 'summary.md'
         paths = [fields['debug_path'] for _, _, fields in records if fields.get('debug_path')]
         for debug in tuple(self._debugs):
             try:
@@ -575,6 +624,8 @@ class TaskTraceSession(TraceSession):
         kind = type(error).__name__
         payload = {'schema': 1, 'run_id': self.run_id, 'task': task_name, 'attempts': attempts,
                    'error': {'type': kind, 'message': str(error)}, 'trace_path': str(self.path), 'debug_paths': retained}
+        if evidence and evidence.cleanup_steps:
+            payload['cleanup_steps'] = list(evidence.cleanup_steps)
         report.with_suffix('.json').write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8')
         stack = ''.join(traceback.format_exception(type(error), error, error.__traceback__))
         (directory / 'traceback.txt').write_text(stack, encoding='utf-8')
@@ -597,5 +648,7 @@ class TaskTraceSession(TraceSession):
                         fields = {**fields, 'raw_path': raw_frames[digest]}
                     evidence.write(event, timestamp=datetime.fromtimestamp(when, timezone.utc).isoformat(), **fields)
             lines.append('- [故障前的识别与输入](evidence.jsonl)')
+        if cleanup_steps := payload.get('cleanup_steps'):
+            lines.extend(['', '## 清理步骤', '', *(f'- {message}' for message in cleanup_steps)])
         report.write_text('\n'.join(lines) + '\n', encoding='utf-8')
         return report

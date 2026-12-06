@@ -50,6 +50,9 @@ DATA = {}
 
 class GuildTodoUI(UI):
     阴界之门入口 = JTemplateMatch(template=['live/yinjie_guild_entry.png'], roi=(18, 153, 150, 318), threshold=[0.92])
+    # The activity list toggle is at the right edge of the expanded rows.
+    活动列表已展开 = JTemplateMatch(template=['live/guild_activities_expanded.png'], roi=(247, 143, 50, 48),
+                                 threshold=[0.88])
 
 
 LOCATORS.update(GuildTodoUI.locators())

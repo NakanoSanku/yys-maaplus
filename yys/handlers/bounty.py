@@ -3,10 +3,10 @@ from dataclasses import dataclass, field
 import re
 import numpy as np
 from yys.ui import GROUPS, click, locator
-from maaplus import CONTINUE
+from maaplus import CONTINUE, point
 from yys.decisions import steady_box
 from yys.dungeon_choices import BOUNTY_ROUTES
-from yys.handlers.common import center, press, Handler, HandlerRun, ScrollProgress, Status, navigate
+from yys.handlers.common import center, settle, Handler, HandlerRun, ScrollProgress, Status, navigate
 from yys.navigation import Scene, detect_scene_among
 from yys.steps import StableButton, auto_battle_step, now, ocr_rows, prepare_step
 from yys.steps import Outcome, step, wait_for
@@ -18,6 +18,9 @@ CARD_COLUMNS = (244, 512, 780, 1048)
 LOCATION_SWIPE = ((730, 505), (730, 250))
 LOCATION_SWIPE_RETRY = ((880, 513), (880, 270))
 RETURN_SCENES = (Scene.BOUNTY_FRAGMENT, Scene.SECRET, Scene.EXPLORE, Scene.COURTYARD)
+BOUNTY_PANEL = locator('bounty_list', '悬赏封印界面')
+CLAIM_BUTTON = locator('bounty_list', '悬赏领取')
+RECEIPT = ('reward_dialog', '悬赏封印_获得奖励')
 
 
 def location(forwards, fragments, secrets):
@@ -104,29 +107,28 @@ def owned_cards(tick):
 
 def wait_for_claim(s):
     """Confirm a button or a rendered viewport, with a fallback for late controls."""
-    claim = locator('bounty_list', '悬赏领取')
-    panel = locator('bounty_list', '悬赏封印界面')
-    receipt = locator('reward_dialog', '悬赏封印_获得奖励')
+    receipt = locator(*RECEIPT)
     deadline = now(s.tick) + 1500
     previous = ()
     previous_progress = None
-    while now(s.tick) < deadline:
-        hit = s.tick.match(claim)
-        ready = s.tick.match(panel) and not s.tick.match(receipt)
+    while True:
+        hit = s.tick.match(CLAIM_BUTTON)
+        ready = s.tick.match(BOUNTY_PANEL) and not s.tick.match(receipt)
+        expired = now(s.tick) >= deadline
         if ready and hit and hit.box:
             current = (hit.box,)
-            if steady_box(previous, current) is not None:
-                return True
+            if expired or steady_box(previous, current) is not None:
+                return hit
             previous = current
         else:
             previous = ()
+        if expired:
+            return None
         progress = unfinished_viewport(s.tick) if ready and not hit else None
         if progress is not None and progress == previous_progress:
-            return False
+            return None
         previous_progress = progress
         yield CONTINUE
-    # Keep the settled-page check for buttons that appear at the end of the animation.
-    return bool(s.tick.match(claim) and s.tick.match(panel) and not s.tick.match(receipt))
 
 
 def destination(tick, route='auto'):
@@ -287,7 +289,6 @@ class BountyRun(HandlerRun):
     progress_target = None  # settings.times limits attempts, not confirmed wins.
     viewport: int = 0
     skipped: set[tuple[int, int]] = field(default_factory=set)
-    panel_reopened: bool = False
     card: BountyCard | None = None
     kind: str = ''
     outcome: Outcome = Outcome.NONE
@@ -309,20 +310,24 @@ class BountyHandler(Handler):
     def start(self, s, run):
         mode = self.settings.mode
         attack_limit = run.attacks >= self.settings.times
-        if attack_limit and mode != 'fight_owned':
-            return self.cleanup
         run.set_phase(s, 'BOUNTY_DISCOVER')
         yield from navigate(s, self.navigator, Scene.BOUNTY)
-        if run.viewport == 1 and run.panel_reopened:
-            s.tick.swipe([(980, 280), (260, 280)], duration=900)
-            yield CONTINUE
-        run.panel_reopened = False
-        if (yield from wait_for_claim(s)):
+        if claim := (yield from wait_for_claim(s)):
             run.set_phase(s, 'BOUNTY_CLAIM')
-            yield from press(s, 'bounty_list', '悬赏领取')
-            yield from press(s, 'reward_dialog', '悬赏封印_获得奖励')
+            if not claim.click(resolver=point.center):
+                raise RuntimeError('点击悬赏领取按钮失败')
+            yield CONTINUE
+            timeout = self.settings.wait_timeout_ms
+            yield from s.wait(locator(*RECEIPT), timeout=timeout)
+
+            def claimed_button_gone(tick):
+                return (tick.match(BOUNTY_PANEL)
+                        and steady_box((claim.box,), match_boxes(tick.match(CLAIM_BUTTON))) is None)
+
+            yield from settle(s, RECEIPT[0], RECEIPT[1:], claimed_button_gone, timeout)
             run.claimed += 1
-            if self.settings.mode == 'claim_only':
+            self.explain(s, f'已领取第 {run.claimed} 项悬赏奖励', claimed=run.claimed)
+            if mode == 'claim_only':
                 run.completed = run.claimed
             return self.start
         if not attack_limit and mode != 'claim_only':
@@ -387,13 +392,11 @@ class BountyHandler(Handler):
     def return_from_battle(self, s, run):
         run.set_phase(s, 'BOUNTY_RETURN')
         yield from navigate(s, self.navigator, Scene.COURTYARD)
-        run.panel_reopened = True
         if run.outcome is Outcome.FAILURE:
             return self.finish(Status.FAILED, '悬赏挑战战败', attacks=run.attacks, victories=run.completed,
                                claimed=run.claimed)
         run.completed += 1
-        if self.settings.mode == 'fight_owned' and run.attacks >= self.settings.times:
-            run.viewport = 0
+        run.viewport = 0  # Reopening the list starts on its first cards.
         return self.start
 
     def cleanup(self, s, run):

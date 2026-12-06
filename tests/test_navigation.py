@@ -67,6 +67,81 @@ def test_returns_through_hub_for_another_task():
     ]
 
 
+def test_guild_breakthrough_returns_from_vehicle_workshop_before_entering_exploration():
+    back = (24, 18, 35, 38)
+    breakthrough = (270, 623, 63, 40)
+    guild_tab = (1209, 383, 42, 91)
+    explore = evidence(('加成管理', '探索主界面加成')) | {
+        id(locator('进入突破界面', '结界突破')): breakthrough,
+    }
+    vehicle = explore | {id(locator('explore', 'explore_back')): back}
+    personal = evidence(('personal_board', '达摩'), ('personal_board', '进入突破界面_个人突破')) | {
+        id(locator('进入突破界面', '寮突')): guild_tab,
+    }
+    device = FakeDevice([
+        Frame('workshop', vehicle | evidence(('vehicle_workshop', '标题')), 'library'),
+        Frame('library', vehicle | evidence(('vehicle_library', '标题')), 'vehicle_explore'),
+        Frame('vehicle_explore', vehicle | evidence(('vehicle_explore', '标题')), 'explore'),
+        Frame('explore', explore, 'personal'),
+        Frame('personal', personal, 'guild'),
+        Frame('guild', evidence(('personal_board', '进入突破界面_寮突一'))),
+    ], 'workshop')
+    nav = create_navigator(Settings())
+    context = ExecutionContext('寮突')
+
+    for _ in range(8):
+        assert nav.ensure(Scene.GUILD_BREAKTHROUGH, Tick(device, device.screenshot(), context)) is NavigationState.WAITING
+    assert nav.ensure(Scene.GUILD_BREAKTHROUGH, Tick(device, device.screenshot(), context)) is NavigationState.READY
+    assert device.actions == [
+        ('workshop', back), ('library', back), ('vehicle_explore', back),
+        ('explore', breakthrough), ('personal', guild_tab),
+    ]
+
+
+def test_guild_breakthrough_returns_from_a_confirmed_dojo_overview():
+    explore_marker = ('加成管理', '探索主界面加成')
+    device = FakeDevice([
+        Frame('dojo', evidence(('dojo_overview', '标题'), ('dojo_overview', '我的道馆'),
+                               ('dojo_overview', '返回'), explore_marker), 'shrine'),
+        Frame('shrine', evidence(('shrine', '功勋商店卡片'), ('每周商店', '一键返回')), 'guild_home'),
+        Frame('guild_home', evidence(('寄养', '进入结界'), ('庭院事务', '阴阳寮返回')), 'courtyard'),
+        Frame('courtyard', evidence(('庭院灯笼', '加成'), ('庭院灯笼', '庭院灯笼')), 'explore'),
+        Frame('explore', evidence(explore_marker, ('进入突破界面', '结界突破')), 'personal'),
+        Frame('personal', evidence(('personal_board', '达摩'), ('personal_board', '进入突破界面_个人突破'),
+                                   ('进入突破界面', '寮突')), 'guild_board'),
+        Frame('guild_board', evidence(('personal_board', '进入突破界面_寮突一'))),
+    ], 'dojo')
+    nav = create_navigator(Settings())
+    context = ExecutionContext('寮突')
+    assert nav.detect(Tick(device, device.screenshot(), context)) is Scene.DOJO_OVERVIEW
+    for _ in range(7):
+        assert nav.ensure(Scene.GUILD_BREAKTHROUGH, Tick(device, device.screenshot(), context)) is NavigationState.WAITING
+    assert nav.ensure(Scene.GUILD_BREAKTHROUGH, Tick(device, device.screenshot(), context)) is NavigationState.READY
+    assert device.actions[0] == ('dojo', (27, 15, 43, 41))
+    assert [scene for scene, _ in device.actions] == ['dojo', 'shrine', 'guild_home', 'courtyard', 'explore', 'personal']
+
+
+def test_mail_navigation_closes_an_agency_receipt_without_a_recognized_scene():
+    device = FakeDevice([
+        Frame('receipt', evidence(('reward_dialog', '庭院事务领取成功标题'),
+                                  ('reward_dialog', '庭院事务领取关闭提示')), 'agency'),
+        Frame('agency', evidence(('庭院事务', '日常已点击'), ('庭院事务', '返回')), 'courtyard'),
+        Frame('courtyard', evidence(('庭院灯笼', '加成'), ('领取邮箱', '邮箱入口图片')), 'mail'),
+        Frame('mail', evidence(('领取邮箱', '无邮件'))),
+    ], 'receipt')
+    nav = create_navigator(Settings())
+    context = ExecutionContext('一键领取邮箱奖励')
+
+    tick = Tick(device, device.screenshot(), context)
+    assert nav.detect(tick) is None
+    assert nav.ensure(Scene.MAIL, tick) is NavigationState.WAITING
+    for _ in range(2):
+        assert nav.ensure(Scene.MAIL, Tick(device, device.screenshot(), context)) is NavigationState.WAITING
+    assert nav.ensure(Scene.MAIL, Tick(device, device.screenshot(), context)) is NavigationState.READY
+    assert [scene for scene, _ in device.actions] == ['receipt', 'agency', 'courtyard']
+    assert device.actions[0][1] == (570, 678, 140, 28)
+
+
 def test_sougenbi_navigation_acknowledges_the_unlock_and_uses_the_confirmed_soul_tab():
     notice = evidence(('加成管理', '探索主界面加成'), ('业原火', '御魂入口'), ('soul_selection', '虚无大蛇开启'))
     tab = evidence(('单人挑战', SOLO_CHALLENGES[0]), ('soul_selection', '业原火页签'))
@@ -117,7 +192,8 @@ def test_foster_reaches_own_panel_with_a_friends_foster_card_present():
 
 def test_unknown_waits_and_manual_solo_has_no_invented_entry():
     nav = create_navigator(Settings())
-    device = FakeDevice([Frame('unknown'),Frame('home',evidence(('庭院灯笼','加成')))],'unknown')
+    device = FakeDevice([Frame('unknown', evidence(('explore', 'explore_back'))),
+                         Frame('home', evidence(('庭院灯笼', '加成')))], 'unknown')
     assert nav.ensure(Scene.SOLO,Tick(device,device.screenshot())) is NavigationState.WAITING
     device.current='home'
     assert nav.ensure(Scene.SOLO,Tick(device,device.screenshot())) is NavigationState.FAILED

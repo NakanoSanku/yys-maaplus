@@ -1,0 +1,26 @@
+{
+  "breached-dimmed-lock.png": {
+    "locators": {
+      "寮突/寮突上锁": {
+        "hit": true,
+        "box": [
+          196,
+          596,
+          39,
+          42
+        ]
+      },
+      "寮突/寮突解锁": {
+        "hit": false
+      }
+    },
+    "review": "2026-12-05 21:57 live: 「已攻破」 dims the left panel; lock must still read as locked.",
+    "crop": [
+      163,
+      576,
+      117,
+      83
+    ],
+    "scene": "GUILD_BREAKTHROUGH"
+  }
+}

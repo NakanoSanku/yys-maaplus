@@ -159,7 +159,18 @@ def _template_group_result(branch, count, x, y):
     return _TemplateGroupMatch(index, best, tuple(absolute(item['box']) for item in filtered) or (best,))
 
 
-class TaskRuntime(Runtime):
+class LiveRuntime(Runtime):
+    __slots__ = ()
+
+    def screenshot(self):
+        # The previous tick has consumed its native results. MaaFramework keeps
+        # their history until explicitly cleared, even with debug images disabled.
+        if not self.tasker.clear_cache():
+            raise RuntimeError('清理 MaaFramework 识别历史缓存失败')
+        return super().screenshot()
+
+
+class TaskRuntime(LiveRuntime):
     __slots__ = ('_recognizer', '_recognition_matches', '_observed_frame', '_template_checks')
 
     def __init__(self, *, tasker, controller, resource, debug, trace, interaction=None):

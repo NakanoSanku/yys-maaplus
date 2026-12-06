@@ -221,8 +221,10 @@ def test_jue_fake_app_round_from_opening_to_rating_and_explore(fake_clock, rated
                 Frame('chest', e('双倍宝箱使用', '双倍宝箱取消'), 'reward_end'),
                 Frame('reward_end', e('结算获得奖励'), 'rating'),
                 Frame('rating', rating, 'back'),
-                Frame('back', e('攻略', '左上角返回'), 'explore'),
-                Frame('explore', e('探索主界面加成', '六道之门入口'))]
+                Frame('back', e('攻略') | evidence(('jue_entry', '孔雀国标题'), ('liudao_entry', '六道玩法详情'),
+                                                  ('六道椒图', '左上角返回')), 'hub'),
+                Frame('hub', evidence(('six_paths_selection', '六道标题'), ('六道椒图', '左上角返回')), 'explore'),
+                Frame('explore', e('探索主界面加成', '六道之门入口') | evidence(('加成管理', '探索主界面加成')))]
     d, h = drive('liudao_jue', frames, fake_clock, low_rating_limit=1)
     assert h.completed == int(rated_ji) and h.last_run.settlements == 1
     assert h.last_run.stop_pending is (not rated_ji)

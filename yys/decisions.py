@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, time, timedelta, timezone
 from enum import Enum
 from itertools import combinations
 from math import floor
@@ -37,6 +37,17 @@ def choose_digui(indices, challenge_visible, selected, rejected, bounty_indices,
 
 def guild_day(current):
     return (current - timedelta(hours=6)).date()
+
+
+GUILD_TZ = timezone(timedelta(hours=8))
+
+
+def guild_evening(current):
+    return datetime.combine(guild_day(current), time(21), current.tzinfo)
+
+
+def next_guild_noon(current):
+    return datetime.combine(guild_day(current) + timedelta(days=1), time(12), current.tzinfo)
 
 
 def rest_rounds(first, second):

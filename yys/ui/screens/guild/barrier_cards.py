@@ -26,7 +26,8 @@ class BarrierCardsUI(UI):
     标题 = JTemplateMatch(template=['live/own_barrier_cards_title.png'], roi=(562, 32, 149, 65), threshold=[0.90])
     配置选中 = JTemplateMatch(template=['live/own_barrier_cards_config.png'], roi=(1195, 144, 74, 134), threshold=[0.94])
     关闭 = JTemplateMatch(template=['live/own_barrier_cards_close.png'], roi=(1135, 76, 82, 80), threshold=[0.9])
-    空卡槽 = JTemplateMatch(template=['live/own_barrier_tray_empty.png'], roi=(676, 249, 91, 135), threshold=[0.96])
+    空卡槽 = JTemplateMatch(template=['live/own_barrier_tray_empty.png', 'live/own_barrier_tray_empty_alternate.png'],
+                         roi=(676, 249, 91, 135), threshold=[0.96, 0.96])
     可激活 = JCustomRecognition(roi=(1006, 529, 183, 145), custom_recognition='LegacyColorTemplate',
                              custom_recognition_param={'templates': ['live/own_barrier_activate_enabled.png'],
                                                        'thresholds': [0.9], 'tolerance': 35, 'samples': 36, 'ratio': 0.8})

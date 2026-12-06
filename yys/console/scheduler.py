@@ -5,12 +5,14 @@ from dataclasses import replace
 from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
 import logging
+import math
 import threading
 from typing import Any, Callable
 
 from ..bootstrap import ROOT
+from ..tasks import DEFAULT_CUT_IN_KEYS
 from .logs import EventBroadcaster
-from .models import ScheduleRule, now_dt, read_json, write_json
+from .models import QueueItem, ScheduleRule, now_dt, read_json, write_json
 
 logger = logging.getLogger(__name__)
 UNDELIVERED_REASON = '计划已到点，但加入队列前控制台中断；没有自动补跑'
@@ -49,9 +51,30 @@ def _auto_schedule_prefix(rule: ScheduleRule) -> str:
     return '单次 '
 
 
+def _countdown_rule_id(device_id: str, task: str) -> str:
+    return f'renewal-{device_id}-{task}'
+
+
+def _is_countdown_rule(rule: ScheduleRule) -> bool:
+    return (rule.kind == 'once' and rule.target_type == 'task'
+            and rule.id == _countdown_rule_id(rule.device_id, rule.target_key))
+
+
 def same_instant(left: str, right: str) -> bool:
     a, b = parse_iso_dt(left), parse_iso_dt(right)
     return a is not None and b is not None and a.timestamp() == b.timestamp()
+
+
+def _same_schedule_timing(previous: ScheduleRule, updated: ScheduleRule) -> bool:
+    if (previous.enabled, previous.device_id, previous.target_type, previous.target_key, previous.kind) != (
+        updated.enabled, updated.device_id, updated.target_type, updated.target_key, updated.kind,
+    ):
+        return False
+    if updated.kind == 'daily':
+        return previous.time_hhmm == updated.time_hhmm and set(previous.weekdays) == set(updated.weekdays)
+    if updated.kind == 'interval':
+        return previous.interval_minutes == updated.interval_minutes
+    return previous.run_at == updated.run_at or same_instant(previous.run_at, updated.run_at)
 
 
 def _resolve_wall_time(local_date: Any, target_time: dt_time, tz: Any) -> datetime:
@@ -185,7 +208,7 @@ class ScheduleManager:
                         'reason': rule.missed_reason,
                     })
                     if rule.kind == 'once':
-                        rule.enabled = False
+                        rule.enabled = _is_countdown_rule(rule)
                         rule.next_run_at = ''
                     else:
                         nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
@@ -275,22 +298,40 @@ class ScheduleManager:
         if rule.enabled:
             now = self._now()
             nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
-            if rule.kind == 'once' and nxt is None:
+            if rule.kind == 'once' and nxt is None and not _is_countdown_rule(rule):
                 raise ValueError('单次计划时间必须晚于当前时间')
             rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
         else:
             rule.next_run_at = ''
 
-    def upsert_rule(self, rule: ScheduleRule) -> ScheduleRule:
+    def upsert_rule(self, rule: ScheduleRule, *, default_cut_in: bool | None = None) -> ScheduleRule:
         if rule.kind not in ('daily', 'interval', 'once') or rule.target_type not in ('task', 'preset'):
             raise ValueError('Invalid schedule kind or target type')
         if rule.interval_minutes < 1 or not rule.weekdays or any(day not in range(7) for day in rule.weekdays):
             raise ValueError('Invalid interval or weekday mask')
         _parse_hhmm(rule.time_hhmm)
-        self._set_next_rule_run(rule)
         with self._lock:
+            previous = self._rules.get(rule.id)
+            if default_cut_in is not None:
+                same_target = previous is not None and (previous.target_type, previous.target_key) == (
+                    rule.target_type, rule.target_key,
+                )
+                rule = replace(rule, cut_in=previous.cut_in if same_target else default_cut_in)
+            if previous is not None and _same_schedule_timing(previous, rule):
+                rule = replace(rule, next_run_at=previous.next_run_at, last_run_at=previous.last_run_at,
+                               missed_at=previous.missed_at, missed_reason=previous.missed_reason,
+                               last_error=previous.last_error)
+            else:
+                self._set_next_rule_run(rule)
             self._rules[rule.id] = rule
-            self._save_locked()
+            try:
+                self._save_locked()
+            except OSError:
+                if previous is None:
+                    del self._rules[rule.id]
+                else:
+                    self._rules[rule.id] = previous
+                raise
         return rule
 
     def replace_rule_options(self, rule_id: str, options: dict[str, Any]) -> None:
@@ -298,6 +339,71 @@ class ScheduleManager:
         with self._lock:
             self._rules[rule_id].options = dict(options)
             self._save_locked()
+
+    def reschedule_from_countdown(self, device_id: str, item: QueueItem, due: float) -> bool:
+        now = self._now()
+        if not 0 < due - now.timestamp() <= 100 * 3600:
+            return False
+        when = datetime.fromtimestamp(math.ceil(due), timezone.utc).astimezone(
+            now.tzinfo if self._custom_clock else None,
+        )
+        next_run = when.isoformat(timespec='seconds')
+        renewal_id = _countdown_rule_id(device_id, item.task)
+
+        def same_task(rule: ScheduleRule) -> bool:
+            return (rule.device_id == device_id and rule.target_type == 'task'
+                    and rule.target_key in (item.task, item.task_name))
+
+        with self._lock:
+            source = self._rules.get(item.schedule_id)
+            if item.schedule_id and source is None:
+                return False  # The plan was removed while its task ran.
+            previous = self._rules.get(renewal_id)
+            if source and same_task(source) and source.kind != 'once':
+                previous = source
+            elif previous is None:
+                previous = min((rule for rule in self._rules.values()
+                                if same_task(rule) and rule.enabled and rule.kind != 'once' and rule.next_run_at),
+                               key=lambda rule: parse_iso_dt(rule.next_run_at).timestamp(), default=None)
+            if previous is not None:
+                if not same_task(previous) or not previous.enabled:
+                    return False
+                details = (item.result or {}).get('details') or {}
+                if (item.task == 'guild' and previous.kind == 'interval'
+                        and details.get('guild_renewal') in ('cooldown', 'cooldown_unread')):
+                    scheduled = parse_iso_dt(previous.next_run_at, default_tz=now.tzinfo)
+                    # Recovery is the earliest valid time. Keep a later interval occurrence.
+                    if scheduled is not None and scheduled.timestamp() >= when.timestamp():
+                        return False
+                updated = replace(previous, next_run_at=next_run,
+                                  run_at=next_run if previous.kind == 'once' else previous.run_at)
+                if updated == previous:
+                    return False
+            else:
+                guild = item.task == 'guild'
+                if guild and any(same_task(rule) and not rule.enabled and rule.kind != 'once'
+                                 for rule in self._rules.values()):
+                    return False
+                name_suffix = '自动续排' if guild else '按倒计时'
+                updated = ScheduleRule(
+                    id=renewal_id, name=f'{item.task_name or item.task} · {name_suffix}', device_id=device_id,
+                    kind='once', run_at=next_run, next_run_at=next_run, target_key=item.task,
+                    times=item.times if guild else None,
+                    options={key: value for key, value in item.options.items() if key != 'rest_s'},
+                    auto_start=source.auto_start if source else True,
+                    cut_in=source.cut_in if source and same_task(source) else (
+                        item.task in DEFAULT_CUT_IN_KEYS or guild),
+                )
+            self._rules[updated.id] = updated
+            try:
+                self._save_locked()
+            except OSError:
+                if previous is None:
+                    del self._rules[updated.id]
+                else:
+                    self._rules[updated.id] = previous
+                raise
+        return True
 
     def sync_preset_rule_names(self, preset_id: str, new_name: str, *, old_name: str = '') -> bool:
         """Keep auto-generated names of schedule rules targeting `preset_id` synced with its name."""
@@ -368,7 +474,7 @@ class ScheduleManager:
                              'due_at': rule.next_run_at}
                     rule.last_run_at = now.isoformat(timespec='seconds')
                     if rule.kind == 'once':
-                        rule.enabled = False
+                        rule.enabled = _is_countdown_rule(rule)
                         rule.next_run_at = ''
                     else:
                         nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')

@@ -3,7 +3,11 @@ name = "yys-maaplus"
 version = "0.1.0"
 description = "阴阳师 MaaPlus 自动化：离线可验证的单人战斗链"
 requires-python = ">=3.10"
-dependencies = ["maaplus[dev]", "maafw>=5.16", "tomli>=2.5; python_version < '3.11'"]
+dependencies = [
+    "maaplus[dev] @ git+https://github.com/NakanoSanku/MaaPlus.git@0b4d6de2e99c21f11cb13d63f1320a349e2eb28e",
+    "maafw>=5.16",
+    "tomli>=2.5; python_version < '3.11'",
+]
 
 [project.optional-dependencies]
 console = ["fastapi>=0.141", "uvicorn[standard]>=0.53"]
@@ -11,15 +15,15 @@ console = ["fastapi>=0.141", "uvicorn[standard]>=0.53"]
 [project.scripts]
 yys = "yys.cli:main"
 
-[tool.uv.sources]
-maaplus = { path = "../MaaPlus", editable = true }
-
 [dependency-groups]
 dev = ["pytest>=9.2", "httpx>=0.28.1"]
 
 [build-system]
 requires = ["hatchling>=1.33"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["yys"]

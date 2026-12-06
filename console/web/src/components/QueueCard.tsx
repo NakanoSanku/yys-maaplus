@@ -7,6 +7,7 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { ArrowRight, BookmarkPlus, Clock, GripVertical, ListChecks, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { QueueItem, ScheduleRule, TaskCatalogEntry } from '../api/types';
 import { cardTypesFromOptions } from './BarrierCardPriorityField';
+import { PanelHeader } from './Panel';
 import { describeChallengeOptions, describeConfirmedChallenge, describeRunOptions, hasTaskCustomization } from './TaskChallengeFields';
 import { QUEUE_STATUS_META, taskProgressUnit } from '../utils/labels';
 
@@ -166,10 +167,10 @@ export function QueueCard({
 
   return (
     <section className="yys-card yys-queue-card" data-testid="queue-card" aria-label="任务队列">
-      <div className="yys-card-header yys-compact-header">
-        <h3>队列{activeItems.length > 0 ? ` (${activeItems.length})` : ''}</h3>
-
-        <div className="yys-inline-actions">
+      <PanelHeader
+        title="队列"
+        meta={activeItems.length > 0 && <Badge label={activeItems.length} variant="neutral" />}
+        actions={<>
           <Switch
             label="循环"
             labelTooltip="开启后，每个任务做完会重新排到队尾；定时加入的任务只跑一次。任务失败会自动关闭循环。"
@@ -188,12 +189,12 @@ export function QueueCard({
             label="添加任务"
             size="sm"
             variant="primary"
-            icon={<Plus size={14} />}
+            icon={<Plus size={16} />}
             data-testid="open-all-tasks"
             onClick={onAddTask}
           />
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="yys-queue-scroll">
         {activeItems.length === 0 ? (
@@ -310,10 +311,8 @@ export function QueueCard({
         <div className="yys-upcoming" data-testid="upcoming-schedules" aria-label="即将到点">
           <div className="yys-upcoming-head">
             <span>即将到点</span>
-            <button type="button" className="yys-link-btn" onClick={onOpenAllSchedules}>
-              全部计划
-              <ArrowRight size={12} aria-hidden="true" />
-            </button>
+            <Button label="全部计划" variant="ghost" size="sm" endContent={<ArrowRight size={16} />}
+              onClick={onOpenAllSchedules} />
           </div>
           {upcoming.map((entry) => (
             <button

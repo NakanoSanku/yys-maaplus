@@ -1052,8 +1052,12 @@ def test_cached_native_bundle_rebinds_after_closing_a_task_app(tmp_path, monkeyp
     from yys.narration import TaskTraceSession
     from yys.settings import Settings
 
+    class CaptureController(MemoryController):
+        def screencap(self):
+            return image
+
     def memory_connection(settings, *, serial=None):
-        controller = MemoryController()
+        controller = CaptureController()
         assert controller.post_connection().wait().succeeded
         return controller, 'offline', 'adb'
 
@@ -1061,9 +1065,8 @@ def test_cached_native_bundle_rebinds_after_closing_a_task_app(tmp_path, monkeyp
     monkeypatch.setattr(bootstrap, 'connect_device', memory_connection)
     monkeypatch.setattr(bootstrap, 'resolve_package', lambda settings, *_: settings)
     cache = bootstrap.QueueResourceCache()
-    loc = locator('准备', '准备')
-    template_path = loc.template[0] if hasattr(loc, 'template') else loc.custom_recognition_param['templates'][0]
-    with Image.open(RESOURCE / 'image' / template_path) as im:
+    loc = locator('六道椒图', '唤息')
+    with Image.open(RESOURCE / 'image' / loc.template[0]) as im:
         template = np.asarray(im.convert('RGB'))[..., ::-1]
     image = np.zeros((720, 1280, 3), dtype=np.uint8)
     y, x = loc.roi[1] + 2, loc.roi[0] + 2
@@ -1076,7 +1079,14 @@ def test_cached_native_bundle_rebinds_after_closing_a_task_app(tmp_path, monkeyp
             with app:
                 active = app.scheduler.runtime
                 runtimes.append(active)
-                assert Tick(active, image).match(loc).box[:2] == (x, y)
+                matched = Tick(active, active.screenshot()).match(loc)
+                assert matched.box[:2] == (x, y)
+                previous = matched.detail.reco_id
+                assert active.tasker.get_recognition_detail(previous) is not None
+                next_frame = active.screenshot()
+                assert active.tasker.get_recognition_detail(previous) is None
+                assert matched.box[:2] == (x, y)
+                assert Tick(active, next_frame).match(loc).box[:2] == (x, y)
     first, second = runtimes
     assert first.resource is second.resource is cache()
     assert first.tasker is not second.tasker

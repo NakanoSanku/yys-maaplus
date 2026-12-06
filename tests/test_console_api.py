@@ -304,11 +304,11 @@ def test_api_rest_websocket_history_and_static_spa(tmp_path):
 
 
 def test_built_frontend_served_by_fastapi(tmp_path):
-    built_dist = Path(__file__).resolve().parents[1] / 'console/web/dist'
-    assert (built_dist / 'index.html').is_file()
+    built_index = Path(__file__).resolve().parents[1] / 'console/web/dist/index.html'
+    assert built_index.is_file()
     svc = ConsoleService(workspace_dir=tmp_path, start_scheduler=False)
     app = create_app(service=svc, owns_service=True)
     with TestClient(app) as client:
         resp = client.get('/')
         assert resp.status_code == 200
-        assert 'YYS-MaaPlus Console' in resp.text
+        assert resp.content == built_index.read_bytes()

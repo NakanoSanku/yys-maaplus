@@ -1,6 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppShell } from '@astryxdesign/core/AppShell';
-import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { InternationalizationProvider } from '@astryxdesign/core/i18n';
@@ -9,7 +8,7 @@ import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Selector } from '@astryxdesign/core/Selector';
 import type { SelectorOptionType } from '@astryxdesign/core/Selector';
 import { SideNav, SideNavCollapseButton, SideNavItem } from '@astryxdesign/core/SideNav';
-import { Spinner } from '@astryxdesign/core/Spinner';
+import { Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Theme, type ThemeMode } from '@astryxdesign/core/theme';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
@@ -37,6 +36,7 @@ import {
   type FailureScreenshotSource,
 } from './components/FailureScreenshotButton';
 import type { LogFocus } from './components/LogPanel';
+import { InlineError, LoadingState } from './components/Panel';
 import { ResponsiveConfirm } from './components/ResponsiveConfirm';
 import { RunControls } from './components/RunControls';
 import { useBreakpoint } from './hooks/useBreakpoint';
@@ -455,7 +455,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                       <IconButton label="关闭" tooltip="关闭提示" variant="ghost" size="sm" icon={<X size={14} />} onClick={closeToast} />
                     </div>
                     {reason && <p>{reason}</p>}
-                    <div className="yys-inline-actions">
+                    <div className="yys-panel-actions">
                       {shot && (
                         <Button
                           label="看现场图"
@@ -855,16 +855,13 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
   if (!authChecked) {
     return (
-      <div className="yys-center-status" role="status">
-        <Spinner size="sm" />
-        <span>正在连接…</span>
-      </div>
+      <LoadingState>正在连接…</LoadingState>
     );
   }
 
   if (!isPaired) {
     return (
-      <Suspense fallback={<div className="yys-center-status" role="status">正在加载配对界面…</div>}>
+      <Suspense fallback={<LoadingState>正在加载配对界面…</LoadingState>}>
         <LazyPairingGate
           lanEnabled={authState ? authState.lan : true}
           error={pairError}
@@ -981,15 +978,11 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 isLabelHidden
                 size="sm"
                 variant="secondary"
-                width={isPhone ? 132 : 220}
+                width={isPhone ? (devices.length > 1 ? '28vw' : 'min(35vw, 8.75rem)') : '13.75rem'}
                 placement="below"
                 value={selectedDevice.id}
                 options={deviceOptions}
-                renderValue={(option) => (
-                  <span className="yys-device-value">
-                    <span className="yys-device-value-name">{option.label}</span>
-                  </span>
-                )}
+                renderValue={isPhone ? (option) => <Text type="inherit" maxLines={1}>{option.label}</Text> : undefined}
                 onChange={(value) => {
                   if (value === MANAGE_DEVICES_OPTION) navigate('settings');
                   else setSelectedDeviceId(value);
@@ -1014,6 +1007,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
               device={selectedDevice}
               queue={selectedQueue}
               busy={busyDevices.has(selectedDevice.id)}
+              isPhone={isPhone}
               onStart={() => void handleDeviceControl(selectedDevice.id, 'start')}
               onContinueManual={(runId) => void handleDeviceControl(selectedDevice.id, 'start', runId)}
               onPause={() => void handleDeviceControl(selectedDevice.id, 'pause')}
@@ -1026,7 +1020,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
           <IconButton
             label={themeMode === 'dark' ? '切换浅色外观' : '切换深色外观'}
             tooltip={themeMode === 'dark' ? '浅色外观' : '深色外观'}
-            icon={themeMode === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+            icon={themeMode === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             size="sm"
             variant="ghost"
             onClick={onToggleTheme}
@@ -1048,9 +1042,8 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
         >
           <div className={`yys-main${page === 'home' ? ' is-workspace' : page === 'plans' ? ' is-plans-workspace' : ''}`}>
             {loadError && (
-              <Banner
+              <InlineError
                 className="yys-snapshot-error"
-                status="error"
                 title="连接后台服务失败"
                 description={loadError}
                 endContent={
@@ -1060,10 +1053,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             )}
 
             {loading && devices.length === 0 ? (
-              <div className="yys-center-status" role="status">
-                <Spinner size="sm" />
-                <span>正在加载…</span>
-              </div>
+              <LoadingState>正在加载…</LoadingState>
             ) : page === 'home' ? (
               <HomeView
                 devices={devices}
@@ -1108,7 +1098,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 onNotify={notify}
               />
             ) : page === 'plans' ? (
-              <Suspense fallback={<div className="yys-center-status" role="status">正在加载任务方案…</div>}>
+              <Suspense fallback={<LoadingState>正在加载任务方案…</LoadingState>}>
                 <LazyTaskPlansView
                   device={selectedDevice}
                   queue={selectedQueue}
@@ -1127,7 +1117,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 />
               </Suspense>
             ) : page === 'schedules' ? (
-              <Suspense fallback={<div className="yys-center-status" role="status">正在加载定时…</div>}>
+              <Suspense fallback={<LoadingState>正在加载定时…</LoadingState>}>
                 <LazySchedulesView
                   devices={devices}
                   selectedDeviceId={selectedDevice?.id ?? ''}
@@ -1144,7 +1134,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 />
               </Suspense>
             ) : page === 'history' ? (
-              <Suspense fallback={<div className="yys-center-status" role="status">正在加载执行记录…</div>}>
+              <Suspense fallback={<LoadingState>正在加载执行记录…</LoadingState>}>
                 <LazyRunHistoryView
                   key={selectedDevice?.id}
                   device={selectedDevice}
@@ -1157,7 +1147,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 />
               </Suspense>
             ) : (
-              <Suspense fallback={<div className="yys-center-status" role="status">正在加载设置…</div>}>
+              <Suspense fallback={<LoadingState>正在加载设置…</LoadingState>}>
                 <LazySettingsView
                   devices={devices}
                   selectedDeviceId={selectedDevice?.id ?? ''}

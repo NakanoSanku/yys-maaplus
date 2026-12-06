@@ -49,6 +49,7 @@ export interface TaskCatalogEntry {
   verified?: boolean;
   card_types?: string[];
   supports_team_preset?: boolean;
+  team_preset_count?: 2;
   supports_queue_remaining?: boolean;
   /** Device maintenance run from Settings; not offered as a queue or schedule task. */
   internal?: boolean;
@@ -107,6 +108,7 @@ export interface WorkerSnapshot {
   current_item: QueueItem | null;
   current_phase?: string | null;
   current_preset_step?: string | null;
+  current_step?: string | null;
   has_screenshot: boolean;
   last_screenshot_at: string;
 }

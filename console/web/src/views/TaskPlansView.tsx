@@ -1,6 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
-import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
@@ -19,6 +18,7 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { InlineError, PanelHeader } from '../components/Panel';
 import {
   ArrowDown,
   ArrowLeft,
@@ -127,7 +127,6 @@ function stepSecondaryText(item: PresetItemSpec, task?: TaskCatalogEntry): strin
   const details = describeStepDetails(item, task);
   if (details.length > 0) return details.join(' · ');
   if (!task) return '任务已不可用（运行时将跳过）';
-  if (hasTaskCustomization(task)) return '按设备默认配置';
   return undefined;
 }
 
@@ -346,24 +345,8 @@ function PlanEditorPane({
           defaultHasDividers
           header={
             <LayoutHeader padding={4}>
-              <HStack justify="between" align="center" gap={3} wrap="wrap">
-                <VStack gap={0.5}>
-                  <Heading level={2}>{editorTitle}</Heading>
-                  {draft.sourceName && (
-                    <Text type="supporting">已从「{draft.sourceName}」带入 {draft.items.length} 项任务</Text>
-                  )}
-                </VStack>
-                {!isDesktop && (
-                  <Button
-                    label="返回"
-                    variant="ghost"
-                    size="sm"
-                    icon={<ArrowLeft size={15} />}
-                    isDisabled={saving}
-                    onClick={onRequestClose}
-                  />
-                )}
-              </HStack>
+              <PanelHeader title={editorTitle} level={1}
+                description={draft.sourceName && `已从「${draft.sourceName}」带入 ${draft.items.length} 项任务`} />
             </LayoutHeader>
           }
           content={
@@ -371,7 +354,7 @@ function PlanEditorPane({
               <VStack>
                 {error && (
                   <Section variant="transparent" padding={4} paddingBlockEnd={0}>
-                    <Banner status="error" title="无法保存方案" description={error} role="alert" />
+                    <InlineError title="无法保存方案" description={error} />
                   </Section>
                 )}
 
@@ -393,7 +376,7 @@ function PlanEditorPane({
                           value={rounds}
                           onChange={setRounds}
                           min={1}
-                          width="100%"
+                          width="min(100%, 12rem)"
                           isIntegerOnly
                           isDisabled={saving}
                         />
@@ -411,7 +394,7 @@ function PlanEditorPane({
                         status={descriptionTooLong ? { type: 'error', message: '方案说明最多 300 个字符' } : undefined}
                       />
 
-                      <div className="yys-plan-rest-row">
+                      <Card variant="muted" padding={3}>
                         <CheckboxInput
                           label="多轮之间随机休息"
                           description={
@@ -424,47 +407,40 @@ function PlanEditorPane({
                           isDisabled={saving || rounds <= 1}
                           disabledMessage="循环轮数不少于 2 轮时可开启"
                         />
-                      </div>
+                      </Card>
                     </FormLayout>
                   </VStack>
                 </Section>
 
                 <Section variant="transparent" padding={4} aria-labelledby="plan-steps-title">
                   <VStack gap={3}>
-                    <HStack justify="between" align="center" gap={2} wrap="wrap">
-                      <HStack gap={2} align="center" wrap="wrap">
-                        <Heading level={3} id="plan-steps-title">每轮任务</Heading>
-                        <Text type="supporting">
-                          {steps.length > 0
-                            ? `共 ${steps.length} 项${canReorder ? ' · 拖动或方向键调序' : ''}`
-                            : '至少添加 1 项'}
-                        </Text>
-                      </HStack>
-                      {steps.length > 0 && (
+                    <PanelHeader title="每轮任务" id="plan-steps-title"
+                      description={steps.length > 0 ? `共 ${steps.length} 项${canReorder && !isPhone ? ' · 拖动或用方向键调序' : ''}` : undefined}
+                      actions={steps.length > 0 && (
                         <Button
                           label="添加任务"
                           variant="secondary"
                           size="sm"
-                          icon={<Plus size={14} />}
+                          icon={<Plus size={16} />}
                           isDisabled={saving || !hasSelectableTasks}
                           onClick={() => setPickerOpen(true)}
                         />
                       )}
-                    </HStack>
+                    />
 
                     {steps.length === 0 ? (
                       <Card variant="muted" padding={4}>
                         <EmptyState
                           title="还没有添加任务"
-                          description="从任务库选择按顺序执行的任务，可重复添加并分别配置参数。"
+                          description="至少添加一项任务。"
                           icon={<ListChecks size={20} aria-hidden="true" />}
                           isCompact
                           actions={
                             <Button
                               label="添加任务"
-                              variant="primary"
+                              variant="secondary"
                               size="sm"
-                              icon={<Plus size={14} />}
+                              icon={<Plus size={16} />}
                               isDisabled={saving || !hasSelectableTasks}
                               onClick={() => setPickerOpen(true)}
                             />
@@ -489,6 +465,7 @@ function PlanEditorPane({
                           return (
                             <ListItem
                               key={step.id}
+                              align="center"
                               className={`yys-plan-step-row${dragId === step.id ? ' is-dragging' : ''}${dropClass}`}
                               data-testid={`plan-step-${step.id}`}
                               draggable={canReorder}
@@ -599,10 +576,10 @@ function PlanEditorPane({
             </LayoutContent>
           }
           footer={
-            <LayoutFooter padding={4} className={!isDesktop ? 'yys-plan-editor-footer' : undefined}>
+          <LayoutFooter padding={4} className={!isDesktop ? 'yys-sticky-footer' : undefined}>
               <HStack justify="between" align="center" gap={2} wrap="wrap">
                 <Text type="supporting">{footerHint}</Text>
-                <HStack gap={2} align="center" className="yys-plan-footer-actions">
+                <div className="yys-footer-actions">
                   <Button label="取消" variant="ghost" size="sm" isDisabled={saving} onClick={onRequestClose} />
                   <Button
                     label="保存方案"
@@ -612,7 +589,7 @@ function PlanEditorPane({
                     isLoading={saving}
                     isDisabled={!canSave}
                   />
-                </HStack>
+                </div>
               </HStack>
             </LayoutFooter>
           }
@@ -704,18 +681,13 @@ function PlanDetailPane({
               </HStack>
             )}
 
-            <HStack justify="between" align="start" gap={3} wrap="wrap">
-              <VStack gap={1} className="yys-plan-detail-title">
-                <Heading level={2}>{preset.name}</Heading>
-                {preset.description && <Text color="secondary">{preset.description}</Text>}
-              </VStack>
-
-              <HStack gap={1.5} align="center" wrap="wrap">
+            <PanelHeader title={preset.name} level={1} description={preset.description}
+              actions={<>
                 <Button
                   label="加入队列"
                   variant="primary"
                   size="sm"
-                  icon={<Plus size={14} />}
+                  icon={<Plus size={16} />}
                   isDisabled={!device || deviceBusy}
                   tooltip={!device ? '请先连接模拟器' : `加入到「${device.name}」的队列`}
                   onClick={onApply}
@@ -751,8 +723,8 @@ function PlanDetailPane({
                     },
                   ]}
                 />
-              </HStack>
-            </HStack>
+              </>}
+            />
 
             <HStack gap={1.5} wrap="wrap" align="center">
               <Token size="sm" icon={<ListOrdered size={12} />} label={`${preset.items.length} 项任务`} />
@@ -777,27 +749,18 @@ function PlanDetailPane({
       content={
         <LayoutContent padding={4} isScrollable={isDesktop} label="方案步骤">
           <VStack gap={3}>
-            <HStack justify="between" align="center" gap={2} wrap="wrap">
-              <Heading level={3}>每轮执行步骤</Heading>
-              <Text type="supporting">
-                {rounds > 1 ? '按顺序依次入队，每轮完成后自动进入下一轮' : '按顺序依次加入模拟器队列'}
-              </Text>
-            </HStack>
+            <PanelHeader title="每轮执行步骤"
+              description={rounds > 1 ? '每轮完成后自动进入下一轮。' : undefined} />
 
             <List listStyle="decimal" edge="flush" hasDividers aria-label="方案步骤" data-testid="plan-detail-steps">
               {preset.items.map((item, index) => {
                 const task = tasksByKey.get(item.task);
                 const details = describeStepDetails(item, task);
-                const secondary = details.length > 0
-                  ? details.join(' · ')
-                  : task && hasTaskCustomization(task)
-                    ? '按设备默认配置'
-                    : undefined;
                 return (
                   <ListItem
                     key={`${item.task}-${index}`}
                     label={task?.name ?? item.task}
-                    description={secondary}
+                    description={details.length > 0 ? details.join(' · ') : undefined}
                     endContent={
                       !task ? <Token size="sm" color="orange" label="任务已移除" /> : undefined
                     }
@@ -954,21 +917,17 @@ export default function TaskPlansView({
       height={isDesktop ? 'fill' : 'auto'}
       defaultHasDividers
       header={
-        <LayoutHeader padding={3}>
+        <LayoutHeader padding={4}>
           <VStack gap={2}>
-            <HStack justify="between" align="center" gap={2}>
-              <HStack gap={1.5} align="center">
-                <Heading level={3} accessibilityLevel={1}>任务方案</Heading>
-                <Badge label={presets.length} variant="neutral" />
-              </HStack>
-              <Button
+            <PanelHeader title="任务方案" level={1} meta={<Badge label={presets.length} variant="neutral" />}
+              actions={<Button
                 label="新建方案"
                 variant={isDesktop ? 'secondary' : 'primary'}
                 size="sm"
-                icon={<Plus size={14} />}
+                icon={<Plus size={16} />}
                 onClick={startNewPlan}
-              />
-            </HStack>
+              />}
+            />
 
             {presets.length >= 4 && (
               <TextInput
@@ -986,7 +945,7 @@ export default function TaskPlansView({
         </LayoutHeader>
       }
       content={
-        <LayoutContent padding={2} isScrollable={isDesktop} label="方案列表">
+        <LayoutContent padding={4} isScrollable={isDesktop} label="方案列表">
           {filteredPresets.length === 0 ? (
             <EmptyState
               title="没有匹配的方案"
@@ -995,7 +954,7 @@ export default function TaskPlansView({
               isCompact
             />
           ) : (
-            <List density="balanced" edge="padded" aria-label="已保存的任务方案" data-testid="task-plan-list">
+            <List density="balanced" edge="flush" aria-label="已保存的任务方案" data-testid="task-plan-list">
               {filteredPresets.map((preset) => {
                 const refs = rulesByPresetId.get(preset.id) ?? [];
                 const isSelected = isDesktop && !draftState && activePreset?.id === preset.id;
@@ -1031,7 +990,7 @@ export default function TaskPlansView({
       }
       footer={
         compactFooter ? (
-          <LayoutFooter padding={3}>
+        <LayoutFooter padding={4}>
             <Button
               label="从当前队列创建"
               variant="secondary"

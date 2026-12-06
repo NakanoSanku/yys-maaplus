@@ -8,13 +8,11 @@ import { CheckboxList, CheckboxListItem } from '@astryxdesign/core/CheckboxList'
 import { Code } from '@astryxdesign/core/Code';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
-import { Heading } from '@astryxdesign/core/Heading';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Layout, LayoutContent, LayoutFooter, LayoutHeader, LayoutPanel } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Section } from '@astryxdesign/core/Section';
 import { Selector } from '@astryxdesign/core/Selector';
-import { Spinner } from '@astryxdesign/core/Spinner';
 import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
@@ -50,8 +48,9 @@ import type {
 } from '../api/types';
 import { DeviceConnectCard } from '../components/DeviceConnectCard';
 import { FeedbackButton } from '../components/FeedbackButton';
+import { InlineError, LoadingState, PanelHeader } from '../components/Panel';
 import { ResponsiveConfirm } from '../components/ResponsiveConfirm';
-import { challengeValidationError, isPresetReference } from '../components/TaskChallengeFields';
+import { challengeValidationError, teamPresetError, type TeamPresetValue } from '../components/TaskChallengeFields';
 import { TaskDefaultsContext } from '../hooks/useDeviceTaskDefaults';
 import { AstryxZhCnProvider } from '../i18n/zhCn';
 import { copyText } from '../utils/clipboard';
@@ -95,20 +94,25 @@ export interface SettingsViewProps {
 function SettingsLoadNotice({ loading, error, onRetry }: { loading: string; error: string; onRetry: () => void }) {
   if (error) {
     return (
-      <Banner
-        status="error"
+      <InlineError
         title={error}
-        role="alert"
         endContent={<Button label="重试" variant="secondary" size="sm" onClick={onRetry} />}
       />
     );
   }
-  return (
-    <HStack gap={2} align="center" role="status">
-      <Spinner size="sm" />
-      <Text type="supporting">{loading}</Text>
-    </HStack>
-  );
+  return <LoadingState>{loading}</LoadingState>;
+}
+
+function describeSafetyWarnings(warnings: SafetyWarning[]) {
+  const labelsByReason = new Map<string, string[]>();
+  for (const { label, reason } of warnings) {
+    const labels = labelsByReason.get(reason) ?? [];
+    labels.push(label);
+    labelsByReason.set(reason, labels);
+  }
+  return Array.from(labelsByReason, ([reason, labels]) =>
+    [reason, ...labels.map((label) => `• ${label}`)].join('\n'),
+  ).join('\n\n');
 }
 
 interface DevicePreferencesProps extends Pick<SettingsViewProps, 'tasks' | 'canAdmin' | 'isPhone' | 'onNotify' | 'onRunRosterSync' | 'rosterSyncBusy'> {
@@ -193,9 +197,12 @@ function DevicePreferences({
   }, [battleForms, taskPatch, mergedSettings]);
 
   const presetEntries = Object.entries(presetDrafts);
-  const invalidPreset = presetEntries.find(([, value]) => value !== false && !isPresetReference(value));
+  const invalidPreset = presetEntries.map(([key, value]) => {
+    const task = tasks.find((task) => task.key === key);
+    return { name: task?.name ?? key, error: teamPresetError(value, task?.team_preset_count === 2) };
+  }).find(({ error }) => error);
   const rosterError = configView?.validation_error || (invalidPreset
-    ? `请为「${tasks.find((task) => task.key === invalidPreset[0])?.name ?? invalidPreset[0]}」选择预设编号，或填写有效的分组名/队伍名。`
+    ? `「${invalidPreset.name}」${invalidPreset.error}`
     : '');
   const prefsDirty = Object.keys(taskPatch).length > 0;
   const rosterDirty = presetEntries.length > 0;
@@ -239,10 +246,10 @@ function DevicePreferences({
       return next;
     });
   };
-  const setPreset = (key: string, value: string | false) => {
+  const setPreset = (key: string, value: TeamPresetValue) => {
     setPresetDrafts((prev) => {
       const next = { ...prev, [key]: value };
-      if (value === configuredTeamPreset(configView?.settings[key])) delete next[key];
+      if (JSON.stringify(value) === JSON.stringify(configuredTeamPreset(configView?.settings[key]))) delete next[key];
       return next;
     });
   };
@@ -261,7 +268,7 @@ function DevicePreferences({
       || (isRoster ? !deviceId || rosterError : battleError)) return;
     const patch = isRoster ? Object.fromEntries(presetEntries.map(([key, value]) => [key, value === false
       ? { preset_enabled: false }
-      : { preset_enabled: true, preset: value.trim() }])) : taskPatch;
+      : { preset_enabled: true, preset: Array.isArray(value) ? value.map((team) => team.trim()) : value.trim() }])) : taskPatch;
     setSavingConfig(true);
     try {
       const res = await consoleApi.saveConfig({ ...configTarget, patch, confirmed });
@@ -323,7 +330,7 @@ function DevicePreferences({
           disabled={!canAdmin || savingConfig || Boolean(configView?.validation_error)}
           canSync={Boolean(device?.enabled && !savingConfig)}
           rosterSyncBusy={rosterSyncBusy}
-          notice={loadNotice || (rosterError && device && <Banner status="error" role="alert" title={rosterError} />)}
+          notice={loadNotice || (rosterError && device && <InlineError title={rosterError} />)}
           actions={actions}
           dirtySummary={rosterDirtySummary}
           onChange={setPreset}
@@ -349,7 +356,7 @@ function DevicePreferences({
             />
           )}
           barrierCardTypes={barrierCardTypes}
-          notice={loadNotice || (preferenceError && <Banner status="error" role="alert" title={preferenceError} />)}
+          notice={loadNotice || (preferenceError && <InlineError title={preferenceError} />)}
           actions={actions}
           dirtySummary={prefsDirtySummary}
           isPhone={isPhone}
@@ -365,7 +372,7 @@ function DevicePreferences({
           if (!open) setConfirmation(null);
         }}
         title="确认自动操作开关"
-        description={safetyWarnings.map((warning) => `• ${warning.label}：${warning.reason}`).join('\n')}
+        description={describeSafetyWarnings(safetyWarnings)}
         cancelLabel="取消"
         actionLabel="确认保存"
         actionVariant="destructive"
@@ -643,22 +650,18 @@ export function SettingsView({
         defaultHasDividers
         header={
           <LayoutHeader padding={4}>
-            <HStack justify="between" align="center" gap={2} wrap="wrap">
-              <HStack gap={2} align="center" className="yys-settings-header-main">
-                <MonitorSmartphone size={18} aria-hidden="true" />
-                <Heading level={2}>模拟器</Heading>
-              </HStack>
-              {canAdmin && (
+            <PanelHeader title="模拟器" level={1} icon={<MonitorSmartphone />}
+              actions={canAdmin && (
                 <Button
                   label={addingDevice ? '收起' : '添加模拟器'}
                   size="sm"
-                  variant="secondary"
-                  icon={addingDevice ? undefined : <Plus size={14} />}
+                  variant={addingDevice ? 'secondary' : 'primary'}
+                  icon={addingDevice ? undefined : <Plus size={16} />}
                   aria-expanded={addingDevice}
                   onClick={() => setAddingDevice((v) => !v)}
                 />
               )}
-            </HStack>
+            />
           </LayoutHeader>
         }
         content={
@@ -734,7 +737,7 @@ export function SettingsView({
               </Section>
 
               {addingDevice && canAdmin && (
-                <Section variant="muted" padding={4} role="region" aria-label="添加模拟器">
+                <Section variant="transparent" padding={4} role="region" aria-label="添加模拟器">
                   <DeviceConnectCard
                     devices={devices}
                     canAdmin={canAdmin}
@@ -786,13 +789,8 @@ export function SettingsView({
           defaultHasDividers
           header={
             <LayoutHeader padding={4}>
-              <VStack gap={0.5} className="yys-settings-header-main">
-                <HStack gap={2} align="center">
-                  <Bell size={18} aria-hidden="true" />
-                  <Heading level={2} id={notifyHeadingId}>消息推送</Heading>
-                </HStack>
-                <Text type="supporting">任务完成或出错时，经 WxPusher / pushplus 推送到微信。</Text>
-              </VStack>
+              <PanelHeader title="消息推送" id={notifyHeadingId} level={1} icon={<Bell />}
+                description="任务完成或出错时推送到微信。" />
             </LayoutHeader>
           }
           content={
@@ -829,7 +827,7 @@ export function SettingsView({
                     {showNotifFields && (
                       <Section variant="transparent" padding={4}>
                         <FormLayout direction="vertical">
-                          <div className="yys-settings-field-grid">
+                          <div className="yys-form-columns">
                             <Selector
                               label="推送平台"
                               options={PUSH_PROVIDERS}
@@ -845,10 +843,10 @@ export function SettingsView({
                               }}
                             />
                             <TextInput
-                              label={notif.provider === 'wxpusher' ? 'AppToken' : 'Token'}
+                              label={notif.provider === 'wxpusher' ? '应用令牌' : '推送令牌'}
                               type="password"
                               width="100%"
-                              placeholder={notif.has_token ? '已保存（留空保持不变）' : '粘贴 Token'}
+                              placeholder={notif.has_token ? '已保存（留空沿用）' : '粘贴令牌'}
                               value={notifToken ?? ''}
                               isDisabled={Boolean(notifBusy)}
                               onChange={(val) => {
@@ -900,12 +898,12 @@ export function SettingsView({
           }
           footer={
             notif && showNotifFields ? (
-              <LayoutFooter padding={4} className="yys-settings-sticky-footer">
+              <LayoutFooter padding={4} className="yys-sticky-footer">
                 <HStack justify="between" align="center" gap={2} wrap="wrap">
                   <Text type="supporting">
                     {notifDirty ? '存在未保存的修改' : notif.has_token ? '配置已保存，可发送测试消息' : '填写令牌并保存后即可测试'}
                   </Text>
-                  <HStack gap={2} align="center" wrap="wrap" className="yys-plan-footer-actions">
+                  <div className="yys-footer-actions">
                     {notifDirty && (
                       <Button
                         label="取消修改"
@@ -932,7 +930,7 @@ export function SettingsView({
                       isLoading={notifBusy === 'save'}
                       isDisabled={Boolean(notifBusy) || !notifDirty}
                     />
-                  </HStack>
+                  </div>
                 </HStack>
               </LayoutFooter>
             ) : undefined
@@ -996,13 +994,9 @@ export function SettingsView({
         defaultHasDividers
         header={
           <LayoutHeader padding={4}>
-            <HStack justify="between" align="center" gap={2} wrap="wrap">
-              <HStack gap={2} align="center" wrap="wrap" className="yys-settings-header-main">
-                <Smartphone size={18} aria-hidden="true" />
-                <Heading level={2}>手机遥控</Heading>
-                {lanInfo?.lan && <Badge label={`已连 ${lanInfo.session_count} 台`} variant="success" />}
-              </HStack>
-              {lanInfo?.lan && (
+            <PanelHeader title="手机遥控" level={1} icon={<Smartphone />}
+              meta={lanInfo?.lan && <Badge label={`已连 ${lanInfo.session_count} 台`} variant="success" />}
+              actions={lanInfo?.lan && (
                 <Button
                   label="断开所有手机"
                   size="sm"
@@ -1012,7 +1006,7 @@ export function SettingsView({
                   onClick={() => void handleRevokeLan()}
                 />
               )}
-            </HStack>
+            />
           </LayoutHeader>
         }
         content={
@@ -1067,13 +1061,9 @@ export function SettingsView({
         defaultHasDividers
         header={
           <LayoutHeader padding={4}>
-            <HStack justify="between" align="center" gap={2} wrap="wrap">
-              <HStack gap={2} align="center" wrap="wrap" className="yys-settings-header-main">
-                <HardDrive size={18} aria-hidden="true" />
-                <Heading level={2}>存储与反馈</Heading>
-                {storage && <Token size="sm" label={`当前占用 ${formatBytes(totalCacheBytes)}`} />}
-              </HStack>
-              <HStack gap={2} align="center" wrap="wrap">
+            <PanelHeader title="存储与反馈" level={1} icon={<HardDrive />}
+              meta={storage && <Token size="sm" label={`当前占用 ${formatBytes(totalCacheBytes)}`} />}
+              actions={<>
                 {canAdmin && storage && (
                   <Button
                     label="一键清理缓存"
@@ -1084,8 +1074,8 @@ export function SettingsView({
                   />
                 )}
                 {activeDevice && <FeedbackButton deviceId={activeDevice.id} isPhone={isPhone} size="sm" />}
-              </HStack>
-            </HStack>
+              </>}
+            />
           </LayoutHeader>
         }
         content={
@@ -1120,7 +1110,7 @@ export function SettingsView({
 
   return (
     <AstryxZhCnProvider>
-      <div className="yys-settings-shell" data-testid="settings-view">
+      <div className="yys-content-column" data-testid="settings-view">
         {isPhone ? (
           <VStack gap={effectiveMobileView === 'detail' ? 2 : 3}>
             {effectiveMobileView === 'detail' && (
@@ -1132,7 +1122,7 @@ export function SettingsView({
                     label="返回设置"
                     variant="ghost"
                     size="sm"
-                    icon={<ArrowLeft size={15} />}
+                    icon={<ArrowLeft size={16} />}
                     onClick={() => setMobileView('nav')}
                   />
                 }
@@ -1152,12 +1142,12 @@ export function SettingsView({
                   defaultHasDividers
                   header={
                     <LayoutHeader padding={4}>
-                      <Heading level={2} accessibilityLevel={1}>设置</Heading>
+                      <PanelHeader title="设置" level={1} />
                     </LayoutHeader>
                   }
                   content={
-                    <LayoutContent padding={0} isScrollable={false} role="navigation" label="设置分组">
-                      <List density="spacious" hasDividers edge="bleed">
+                    <LayoutContent padding={4} isScrollable={false} role="navigation" label="设置分组">
+                      <List density="balanced" hasDividers edge="flush">
                         {groups.map((g) => (
                           <ListItem
                             key={g.key}
@@ -1188,7 +1178,7 @@ export function SettingsView({
               <LayoutPanel
                 role="navigation"
                 label="设置分组"
-                width={220}
+                width="clamp(10rem, 18vw, 13.75rem)"
                 padding={0}
                 isScrollable={false}
                 className="yys-settings-nav-panel"

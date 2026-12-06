@@ -2,7 +2,7 @@
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from maaplus import CONTINUE
+from maaplus import CONTINUE, YIELD
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 from PIL import Image
@@ -12,7 +12,8 @@ from ..logic import explain
 from ..navigation import Scene
 from ..routes import secret_story
 from ..steps import (
-    apply_preset_souls, boxes, find_preset_label, Marking, now, ocr_rows, Outcome, preset_area, preset_label, preset_name,
+    apply_preset_souls, boxes, catalog_compound_team, find_preset_label, Marking, now, ocr_rows, Outcome,
+    preset_area, preset_label, preset_name,
     preset_row_marker, require_transition, select_preset_group, select_preset_team, stable_row, step, switch_buffs,
     wait_for,
 )
@@ -443,15 +444,13 @@ def numbered_roster_team(s, number):
     return teams[0], soul
 
 
-def equip_roster_preset(s, value):
-    yield from press(s, 'secret_challenge', '秘闻式神录')
-    yield from press(s, 'preset', '式神录预设')
-    yield from s.wait(locator('preset', ROSTER))
+def equip_roster_team(s, value):
     team_number = None
     if '/' in value:
         group, team = value.split('/', 1)
         yield from select_preset_group(s, group, prefix='式神录', panel_key=ROSTER)
-        label = yield from find_preset_label(s, '式神录预设队名', team, scrolls=10, panel_key=ROSTER)
+        label = yield from find_preset_label(s, '式神录预设队名', team, scrolls=10, panel_key=ROSTER,
+                                             compound=catalog_compound_team(group, team))
         soul = roster_soul_button(s.tick, label)
         if soul is None:
             raise RuntimeError(f'式神录未识别到「{team}」同排的御魂更换按钮')
@@ -462,14 +461,23 @@ def equip_roster_preset(s, value):
     groups = roster_labels(s.tick, '式神录预设组名')
     order = tuple(sorted(groups, key=lambda name: row_center(groups[name])))
     yield from apply_preset_souls(s, soul, value, panel_key=ROSTER)
-    explain(s.tick, f'已确认秘闻预设御魂 · {value}', preset_group=group, preset_team=team)
-    yield from press(s, 'preset', '式神录返回')
-    yield from s.wait(locator('secret_challenge', '秘闻式神录'))
     return RosterPreset(value, group, team, team_number, order)
 
 
-def ready_team_label(s, team, badge):
-    label = yield from find_preset_label(s, '备战预设队名', team, scrolls=10, panel_key=READY, row_marker=badge)
+def equip_roster_preset(s, value):
+    yield from press(s, 'secret_challenge', '秘闻式神录')
+    yield from press(s, 'preset', '式神录预设')
+    yield from s.wait(locator('preset', ROSTER))
+    preset = yield from equip_roster_team(s, value)
+    explain(s.tick, f'已确认秘闻预设御魂 · {value}', preset_group=preset.group, preset_team=preset.team)
+    yield from press(s, 'preset', '式神录返回')
+    yield from s.wait(locator('secret_challenge', '秘闻式神录'))
+    return preset
+
+
+def ready_team_label(s, team, badge, *, compound=None):
+    label = yield from find_preset_label(s, '备战预设队名', team, scrolls=10, panel_key=READY,
+                                         row_marker=badge, compound=compound)
     # Leave room for the crossed swords and the portrait row below the name.
     if not badge or label[1] <= 530:
         return label
@@ -479,7 +487,7 @@ def ready_team_label(s, team, badge):
 
     def visible(tick):
         if tick.match(locator('preset', READY)):
-            row = preset_label(tick, '备战预设队名', preset_name(team), row_marker=badge)
+            row = preset_label(tick, '备战预设队名', preset_name(team), row_marker=badge, compound=compound)
             if row and row[1] <= 530:
                 return row
 
@@ -491,12 +499,14 @@ def ready_team_label(s, team, badge):
 
 def deploy_ready_preset(s, preset):
     group, team, badge = preset.group, preset.team, preset.ready_badge
+    compound = catalog_compound_team(group, team) if '/' in preset.reference else None
     slider = locator('preset', READY)
     yield from press(s, 'preset', '备战预设灯笼')
     yield from s.wait(slider)
     yield from select_preset_group(s, group, prefix='备战', panel_key=READY, group_order=preset.group_order)
-    label = yield from ready_team_label(s, team, badge)
-    label = yield from select_preset_team(s, team, prefix='备战', panel_key=READY, row_marker=badge, team_label=label)
+    label = yield from ready_team_label(s, team, badge, compound=compound)
+    label = yield from select_preset_team(s, team, prefix='备战', panel_key=READY, row_marker=badge,
+                                         team_label=label, compound=compound)
     deployed_marker = '备战预设已出战'
     already_deployed = bool(preset_row_marker(s.tick, deployed_marker, label))
     portraits = ()
@@ -508,7 +518,7 @@ def deploy_ready_preset(s, preset):
         yield from press(s, 'preset', '备战预设灯笼')
         yield from s.wait(slider)
         yield from select_preset_group(s, group, prefix='备战', panel_key=READY, group_order=preset.group_order)
-        label = yield from ready_team_label(s, team, badge)
+        label = yield from ready_team_label(s, team, badge, compound=compound)
         selected = preset_row_marker(s.tick, '备战选中队伍边框', label)
         marked = s.tick.match(locator('preset', deployed_marker))
         if not selected or (marked and not preset_row_marker(s.tick, deployed_marker, label)):
@@ -596,24 +606,25 @@ class SecretHandler(DungeonHandler):
 
     def start(self, s, run):
         config = self.settings
-        if config.dungeon == SECRET_CURRENT_RACE:
+        dungeon = run.dungeon_title or config.dungeon
+        if dungeon == SECRET_CURRENT_RACE:
             if not in_secret_race(s.tick):
                 yield from navigate(s, self.navigator, Scene.SECRET_SELECT, config.wait_timeout_ms)
                 yield from enter_race(s, config.wait_timeout_ms)
-        elif config.dungeon != SECRET_AUTO_DUNGEON:
-            if normal_title(s.tick) != config.dungeon or not self.challenge_page(s.tick):
+        elif dungeon != SECRET_AUTO_DUNGEON:
+            if normal_title(s.tick) != dungeon or not self.challenge_page(s.tick):
                 yield from navigate(s, self.navigator, Scene.SECRET_SELECT, config.wait_timeout_ms)
-                yield from enter_dungeon(s, config.dungeon, config.wait_timeout_ms)
+                yield from enter_dungeon(s, dungeon, config.wait_timeout_ms)
         elif config.floor and not self.challenge_page(s.tick):
             yield from navigate(s, self.navigator, Scene.SECRET, config.wait_timeout_ms)
-        if config.dungeon != SECRET_AUTO_DUNGEON or config.floor:
+        if dungeon != SECRET_AUTO_DUNGEON or config.floor:
             if not (yield from wait_for(s, lambda tick: self.challenge_page(tick)
                                         and (in_secret_race(tick) or normal_title(tick)), 4000)):
                 raise RuntimeError('未确认秘闻挑战页的副本名称或竞速标记')
             race = in_secret_race(s.tick)
             run.dungeon_title = SECRET_CURRENT_RACE if race else normal_title(s.tick)
-            if config.dungeon != SECRET_AUTO_DUNGEON:
-                self.verify_dungeon(s.tick, config.dungeon)
+            if dungeon != SECRET_AUTO_DUNGEON:
+                self.verify_dungeon(s.tick, dungeon)
             if config.floor:
                 if race:
                     yield from calibrate_race(s, config.wait_timeout_ms)
@@ -681,7 +692,18 @@ class SecretHandler(DungeonHandler):
             run.deployed = bool(any_hit(s.tick, spec.group, spec.locked))
             if not run.deployed:
                 run.applied_preset = None
-        return (yield from super().battle(s, run))
+        next_phase = yield from super().battle(s, run)
+        if (next_phase == self.battle and run.completed < config.times and spec.preemptible
+                and config.floor and run.dungeon_title is not None):
+            suspended = s.tick.context.excluded_seconds
+            yield YIELD
+            if s.tick.context.excluded_seconds != suspended:
+                run.next_challenge = None
+                run.deployed = False
+                run.applied_preset = None
+                run.roster_preset = None
+                return self.start
+        return next_phase
 
     def make_hook(self):
         return SecretHook(Marking(self.settings.mark, self.settings.mark_position), self.last_run)

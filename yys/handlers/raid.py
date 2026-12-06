@@ -4,6 +4,7 @@ from enum import Enum, auto
 from re import fullmatch
 from yys.ui.screens.raid.personal_board import PersonalCells
 from yys.ui.screens.raid.guild_board import GuildCardUI, GuildCells, GuildStampUI, RAID_COUNT_PATTERN  # noqa: F401 (GuildCells re-export)
+from yys.ui.screens.raid.guild_board import RECOVERY_POPUP
 from yys.steps import boxes
 from yys.steps import RAID_PRESET_ENTRY, StableButton, now, lock_team_step, optional_step, panel, resumed, round_boundary
 from yys.steps import Withdrawal, fight, withdraw
@@ -12,6 +13,7 @@ from yys.steps import Marking
 from maaplus import CONTINUE, DONE
 from yys.ui import any_hit, click, locator
 from yys.logic import explain
+from .common import HandlerResult
 
 
 class Cell(Enum):
@@ -192,6 +194,7 @@ class RaidRun:
     marking: Marking | None = None
     yielded: bool = False
     suspended_seconds_at_preset: float | None = None
+    result: HandlerResult | None = None
 
     def enter(self, phase, tick):
         self.phase = phase
@@ -210,6 +213,10 @@ class RaidHandler:
     @property
     def completed(self):
         return self.last_run.completed if self.last_run else 0
+
+    @property
+    def result(self):
+        return self.last_run.result if self.last_run else None
 
     @property
     def current_phase(self):
@@ -267,6 +274,11 @@ class RaidHandler:
         return RaidRun(since=now(tick))
 
     def _advance(self, tick, run):
+        if run.phase is Phase.SELECT:
+            if (result := self._check_quota(tick, run)) is not None:
+                return result
+            if self._dismiss_recovery_popup(tick, run):
+                return CONTINUE
         return {
             Phase.BOARD: self._board,
             Phase.PRESET: self._preset,
@@ -287,15 +299,37 @@ class RaidHandler:
     def _read_board(self, tick):
         return read_cells(tick), self.board_areas
 
-    def _board(self, tick, run):
-        if not self.spec.on_page(tick):
-            return CONTINUE
-        if tick.match(locator(self.spec.group, self.attack_key)) or panel(tick):
-            return CONTINUE
+    def _check_quota(self, tick, run):
+        return None
+
+    def _dismiss_recovery_popup(self, tick, run):
+        if not tick.match(locator(*RECOVERY_POPUP)):
+            tick.state.pop('raid_recovery_dismissed', None)
+            return False
+        run.reason = '次数恢复提示仍遮挡突破棋盘'
+        if not tick.state.get('raid_recovery_dismissed'):
+            click(tick, *RECOVERY_POPUP)
+            tick.state['raid_recovery_dismissed'] = True
+        return True
+
+    def _limit_reason(self, run):
         if run.completed >= self.settings.times:
-            return self._finish(run, 'requested victories reached')
+            return 'requested victories reached'
         if self.settings.attack_limit and run.attacks >= self.settings.attack_limit:
-            return self._finish(run, '已达到进攻上限')
+            return '已达到进攻上限'
+        return ''
+
+    def _board(self, tick, run):
+        if not self.spec.on_page(tick) or panel(tick):
+            return CONTINUE
+        if (result := self._check_quota(tick, run)) is not None:
+            return result
+        if tick.match(locator(self.spec.group, self.attack_key)):
+            return CONTINUE
+        if reason := self._limit_reason(run):
+            return self._finish(run, reason)
+        if self._dismiss_recovery_popup(tick, run):
+            return CONTINUE
         cells, areas = self._read_board(tick)
         decision = self._decide(tick, run, cells)
         if decision.action is Action.STOP:
@@ -303,6 +337,7 @@ class RaidHandler:
         if decision.action is Action.WAIT:
             if decision.reason == 'five-minute refresh cooldown':
                 return self._finish(run, decision.reason)
+            run.reason = decision.reason
             return CONTINUE
         if decision.action in (Action.REFRESH, Action.SCROLL):
             return self._handle_board_action(tick, run)
@@ -330,6 +365,9 @@ class RaidHandler:
         return CONTINUE
 
     def _preset(self, tick, run):
+        if not panel(tick) and self.spec.on_page(tick):
+            if (result := self._check_quota(tick, run)) is not None:
+                return result
         if optional_step(tick, self.settings, entry=self.preset_entry):
             run.suspended_seconds_at_preset = tick.context.excluded_seconds
             # Read the board again after the modal closes. The available target or quota may have changed.

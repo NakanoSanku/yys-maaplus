@@ -39,7 +39,7 @@ UI 按游戏画面分文件。WebUI 的队列与「即将到点」在 `console/w
 
 ## 安装
 
-需要 Python 3.10+、[uv](https://docs.astral.sh/uv/)、Node.js 24、[pnpm](https://pnpm.io/installation) 以及放在同级目录的 MaaPlus 工作树（`../MaaPlus`）。
+需要 Git、Python 3.10+、[uv](https://docs.astral.sh/uv/)、Node.js 24 和 [pnpm](https://pnpm.io/installation)。`uv sync` 会从 [MaaPlus 的 GitHub 仓库](https://github.com/NakanoSanku/MaaPlus) 安装锁定的提交。
 
 ```powershell
 uv sync --locked --extra console

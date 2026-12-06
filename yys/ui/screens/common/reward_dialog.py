@@ -208,3 +208,19 @@ SETTLEMENTS = {'settlements_jiangli': {'areas': [(946, 393, 210, 187)], 'method'
 DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
+
+class RewardDialogUI(RewardDialogUI):
+    庭院事务领取成功标题 = JOCR(roi=(291, 20, 207, 65), expected=['^领取成功$'], threshold=0.62)
+    庭院事务领取关闭提示 = JOCR(roi=(552, 671, 175, 44), expected=['^点击空白处关闭$'], threshold=0.63)
+
+
+LOCATORS = RewardDialogUI.locators()
+
+
+AGENCY_REWARD_CLOSE_AREAS = ((570, 678, 140, 28), (708, 55, 30, 12))
+
+
+def agency_reward_visible(tick):
+    return bool(tick.match(RewardDialogUI.领取成功界面) or (
+        tick.match(RewardDialogUI.庭院事务领取成功标题) and tick.match(RewardDialogUI.庭院事务领取关闭提示)
+    ))

@@ -3,19 +3,25 @@
 from .decisions import qiling_map, steady_box
 from .dungeon_choices import TEAM_SOUL_DUNGEONS
 from .handlers.shop import gift_offer, gift_shelf
+from .logic import explain
 from .navigation import Scene, SIX_PATHS_LOBBIES, six_paths_hub, six_paths_lobby
-from .steps import boxes, now, region_box
+from .steps import boxes, close_blessing_dialog, now, region_box
 from .ui import any_hit, click, click_any, GROUPS, locator
 from .ui.screens.activities.activity_overview import ActivityOverviewUI
 from .ui.screens.activities.monthly_genji import MonthlyGenjiUI
 from .ui.screens.activities.ultra_campaign import UltraCampaignUI
 from .ui.screens.battle.preset import RosterPresetUI
 from .ui.screens.bounty.bounty_locations import is_location as bounty_location
+from .ui.screens.common.reward_dialog import AGENCY_REWARD_CLOSE_AREAS, agency_reward_visible
+from .ui.screens.courtyard.courtyard import CourtyardEntryUI
 from .ui.screens.courtyard.martial_hall import MartialHallUI
 from .ui.screens.courtyard.town import TownUI
 from .ui.screens.courtyard.town_guide import TownGuideUI
 from .ui.screens.courtyard.town_mode import TownModeUI
+from .ui.screens.daily.blessing_dialog import blessing_dialog_visible
 from .ui.screens.daily.gallery import GalleryUI
+from .ui.screens.daily.jiwen import CLICK_AREAS as JIWEN_CLICK_AREAS, jiwen_page
+from .ui.screens.daily.signin import signin_card_visible
 from .ui.screens.duel.duel_match import is_lobby as duel_lobby
 from .ui.screens.duel.duel_ranking_prompt import DuelRankingPromptUI
 from .ui.screens.duel.duel_win_reward import win_reward_open as duel_reward_open
@@ -119,12 +125,13 @@ RECLICK_DELAY_MS = 4000
 
 
 class StableLink:
-    def __init__(self, group, keys):
+    def __init__(self, group, keys, *, scope=None):
         self.group = group
         self.keys = keys
+        self.state_key = ('route', group, keys, scope)
 
     def __call__(self, tick):
-        state = tick.state.setdefault(('route', self.group, self.keys), {})
+        state = tick.state.setdefault(self.state_key, {})
         if now(tick) - state.get('last', now(tick)) > STALE_OBSERVATION_MS:
             state.clear()
         state['last'] = now(tick)
@@ -327,13 +334,51 @@ def area(tick, group, key):
     return tick.click_area((left, top, right - left, bottom - top))
 
 
+AGENCY_ENTRY_RETRY_MS = 2500
+AGENCY_SEARCH_PANS = ((640, 925), (925, 355), (355, 640))
+
+
+def enter_courtyard_agency(tick):
+    state = tick.state.setdefault('courtyard_agency_entry', {'next': 0, 'pan': 0})
+    current = now(tick)
+    if current < state['next']:
+        return False
+    state['next'] = current + AGENCY_ENTRY_RETRY_MS
+    entry = tick.match(CourtyardEntryUI.庭院事务清单) or tick.match(locator('庭院事务', '庭院事务'))
+    if entry:
+        explain(tick, '点击小纸人头顶的庭院事务清单', box=entry.box)
+        return entry.click()
+
+    # Scan in both directions below the scene's controls when the little paper doll's badge is out of view.
+    start, end = AGENCY_SEARCH_PANS[state['pan']]
+    state['pan'] = (state['pan'] + 1) % len(AGENCY_SEARCH_PANS)
+    explain(tick, '庭院事务清单未显示，横移庭院查找入口', start_x=start, end_x=end)
+    return tick.swipe([(start, 550), (end, 550)], duration=550)
+
+
 def close_agency_reward(tick):
-    if tick.match(locator('reward_dialog', '领取成功界面')):
-        return tick.click_area((570, 678, 140, 28))
-    return False
+    if signin_card_visible(tick):
+        return False
+    if not agency_reward_visible(tick):
+        tick.state.pop('agency_reward_close', None)
+        return False
+    attempts, retry_at = tick.state.get('agency_reward_close', (0, 0))
+    if now(tick) < retry_at:
+        return True
+    if attempts >= 4:
+        raise TimeoutError('庭院事务领取成功弹窗未能关闭')
+    # 换空白位置重试，并给关闭动画和丢失的输入留出余量。
+    area = AGENCY_REWARD_CLOSE_AREAS[attempts % len(AGENCY_REWARD_CLOSE_AREAS)]
+    if not tick.click_area(area):
+        raise RuntimeError('庭院事务领取成功弹窗关闭点击失败')
+    tick.state['agency_reward_close'] = attempts + 1, now(tick) + 1000
+    return True
 
 
 def register_scenes(nav, settings):
+    # The 吉闻 title is still visible behind the greeting dialog.
+    nav.scene(Scene.JIWEN_BLESSING_DIALOG, blessing_dialog_visible)
+    nav.scene(Scene.JIWEN, jiwen_page)
     nav.scene(Scene.ROSTER_PRESETS, lambda tick: bool(
         tick.match(RosterPresetUI.式神录标题) and tick.match(RosterPresetUI.式神录队伍预设)))
     nav.scene(Scene.ROSTER, RosterPresetUI.式神录标题)
@@ -384,11 +429,10 @@ def register_scenes(nav, settings):
         # challenge button; live 2026-11-13 the button template missed while 秘闻解锁 hit.
         (Scene.SECRET, '秘闻副本', ('秘闻上锁', '秘闻解锁', '秘闻挑战')),
         (Scene.BOUNTY, '悬赏封印', ('悬赏封印界面',)),
-        (Scene.SHRINE, 'shrine', ('功勋商店卡片',)),
+        (Scene.SHRINE, 'shrine', ('功勋商店卡片', '功勋商店标题')),
         (Scene.GUILD_INFO, '每周商店', ('神社',)),
         (Scene.GUILD, '寄养', ('进入结界',)),
         (Scene.WEEKLY_SHOP, '每周商店', ('特殊', '勋章', '友情页')),
-        (Scene.JIWEN, '一键每日', ('吉闻界面',)),
         (Scene.FRIENDS, '一键每日', ('吉闻图色',)),
         (Scene.SHARE, 'share', ('绘卷微信按钮',)),
         (Scene.PAINTING, '一键每日', ('分享蓝票_绘卷分享',)),
@@ -516,6 +560,29 @@ def scroll_entry(tick, group, key):
     return area(tick, '一键每日', '打开卷轴区域')
 
 
+def enter_guild(tick):
+    # The courtyard can still be visible while the guild is loading. In the
+    # 2026-12-05 run, a second tap on the guild icon landed over the guild chat bar.
+    if now(tick) < tick.state.get('guild_entry_retry_at', 0):
+        return False
+    if not scroll_entry(tick, '寄养', '阴阳寮'):
+        return False
+    tick.state['guild_entry_retry_at'] = now(tick) + RECLICK_DELAY_MS
+    return True
+
+
+def close_jiwen(tick):
+    explain(tick, '在吉闻页点击返回好友列表', cleanup=True)
+    return tick.click_area(JIWEN_CLICK_AREAS['吉闻界面'])
+
+
+def close_friends(tick):
+    if click(tick, '一键每日', '吉闻图色_关闭'):
+        explain(tick, '在好友列表点击返回庭院', cleanup=True)
+        return True
+    return False
+
+
 def register_links(nav):
     def link(source, target, group, key):
         nav.link(source, target, lambda tick: click(tick, group, key))
@@ -559,7 +626,7 @@ def register_links(nav):
     nav.link(Scene.HYAKKI, Scene.TOWN, StableLink('hyakki_entry', ('百鬼入口关闭',)))
     link(Scene.COURTYARD, Scene.MAIL, '领取邮箱', '邮箱入口图片')
     link(Scene.MAIL, Scene.COURTYARD, '领取邮箱', '红叉')
-    link(Scene.COURTYARD, Scene.COURTYARD_AGENCY, '庭院事务', '庭院事务')
+    nav.link(Scene.COURTYARD, Scene.COURTYARD_AGENCY, enter_courtyard_agency)
     nav.link(Scene.COURTYARD_AGENCY, Scene.COURTYARD,
              lambda tick: close_agency_reward(tick) or click(tick, '庭院事务', '返回'))
     nav.link(Scene.COURTYARD, Scene.SHOP, lambda tick: scroll_entry(tick, '每周商店', '加号按钮_商店'))
@@ -572,7 +639,7 @@ def register_links(nav):
     nav.link(Scene.SHOP, Scene.COURTYARD, shop_return_home)
     nav.link(Scene.SHOP_DIALOG, Scene.WEEKLY_SHOP,
              lambda tick: area(tick, '每周商店', '购买弹窗关闭区域'))
-    nav.link(Scene.COURTYARD, Scene.GUILD, lambda tick: scroll_entry(tick, '寄养', '阴阳寮'))
+    nav.link(Scene.COURTYARD, Scene.GUILD, enter_guild)
     link(Scene.GUILD, Scene.COURTYARD, '庭院事务', '阴阳寮返回')
     link(Scene.GUILD, Scene.YINJIE_MAP, 'guild', '阴界之门入口')
     link(Scene.YINJIE_MAP, Scene.GUILD, 'yinjie_map', '返回')
@@ -595,7 +662,8 @@ def register_links(nav):
     link(Scene.FOSTER_FRIEND, Scene.FRIEND_BARRIER, '寄养', '寄养返回')
     link(Scene.GUILD, Scene.GUILD_INFO, '每周商店', '寮信息')
     link(Scene.GUILD_INFO, Scene.SHRINE, '每周商店', '神社')
-    link(Scene.SHRINE, Scene.MERIT_SHOP, 'shrine', '功勋商店卡片')
+    nav.link(Scene.SHRINE, Scene.MERIT_SHOP,
+             lambda tick: click_any(tick, 'shrine', ('功勋商店卡片', '功勋商店标题')))
     nav.link(Scene.SHRINE, Scene.DOJO_OVERVIEW, StableLink('shrine', ('道馆卡片',)))
     nav.link(Scene.DOJO_OVERVIEW, Scene.SHRINE, StableLink('dojo_overview', ('返回',)))
     nav.link(Scene.MERIT_SHOP_DIALOG, Scene.MERIT_SHOP, lambda tick: tick.click_area((237, 115, 20, 16)))
@@ -611,8 +679,9 @@ def register_links(nav):
     # Round 4 supplies the secret challenge -> selection -> Explore route.
     nav.link(Scene.COURTYARD, Scene.FRIENDS, lambda tick: scroll_entry(tick, '一键每日', '加号按钮_好友'))
     link(Scene.FRIENDS, Scene.JIWEN, '一键每日', '吉闻图色')
-    link(Scene.JIWEN, Scene.FRIENDS, '一键每日', '吉闻界面')
-    link(Scene.FRIENDS, Scene.COURTYARD, '一键每日', '吉闻图色_关闭')
+    nav.link(Scene.JIWEN_BLESSING_DIALOG, Scene.JIWEN, close_blessing_dialog)
+    nav.link(Scene.JIWEN, Scene.FRIENDS, close_jiwen)
+    nav.link(Scene.FRIENDS, Scene.COURTYARD, close_friends)
     nav.link(Scene.COURTYARD, Scene.FLOWER, lambda tick: scroll_entry(tick, '一键每日', '加号按钮_花合战'))
     nav.link(Scene.FLOWER, Scene.COURTYARD, lambda tick: area(tick, '一键每日', '花合战返回区域'))
     # The source locates 图鉴 from the opened scroll at this named click region.

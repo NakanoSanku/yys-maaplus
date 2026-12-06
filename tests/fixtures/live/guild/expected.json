@@ -4,7 +4,12 @@
     "locators": {
       "raid_target_dialog/个突寮突预设": {
         "hit": true,
-        "box": [1208, 537, 38, 37]
+        "box": [
+          1208,
+          537,
+          38,
+          37
+        ]
       },
       "进入突破界面/寮突一": {
         "hit": true,
@@ -299,5 +304,88 @@
         ]
       }
     }
+  },
+  "recovery-tooltip-open.png": {
+    "scene": null,
+    "crop": [
+      213,
+      481,
+      256,
+      117
+    ],
+    "locators": {
+      "guild_board/击败次数": {
+        "hit": true,
+        "text": "1/6"
+      },
+      "guild_board/击败无次数": {
+        "hit": false
+      },
+      "guild_board/次数恢复提示": {
+        "hit": true
+      }
+    },
+    "review": "Dec 5, 15:39, run 8af70d62f6334eec8d3ebe97e3a5160a, failure frame 1. Both frames show one remaining guild attempt. The preset tap closed the recovery tooltip."
+  },
+  "recovery-tooltip-dismissed.png": {
+    "scene": null,
+    "crop": [
+      213,
+      481,
+      256,
+      117
+    ],
+    "locators": {
+      "guild_board/击败次数": {
+        "hit": true,
+        "text": "1/6"
+      },
+      "guild_board/击败无次数": {
+        "hit": false
+      },
+      "guild_board/次数恢复提示": {
+        "hit": false
+      }
+    },
+    "review": "Dec 5, 15:39, run 8af70d62f6334eec8d3ebe97e3a5160a, failure frame 4. Both frames show one remaining guild attempt. The preset tap closed the recovery tooltip."
+  },
+  "before-scroll-failed-row.png": {
+    "scene": null,
+    "crop": [
+      414,
+      263,
+      679,
+      112
+    ],
+    "locators": {
+      "guild_board/左列亮卡": {
+        "hit": true
+      },
+      "guild_board/右列亮卡": {
+        "hit": true
+      },
+      "guild_board/寮突失败": {
+        "hit": true
+      }
+    },
+    "review": "Dec 5, 12:08, run 92709f705fea4dbfbab208871bcd1809, failure frame 2. The second complete row in the list shows two broken-arrow corners before the swipe."
+  },
+  "after-scroll-available-row.png": {
+    "scene": null,
+    "crop": [
+      414,
+      263,
+      679,
+      112
+    ],
+    "locators": {
+      "guild_board/左列亮卡": {
+        "hit": true
+      },
+      "guild_board/右列亮卡": {
+        "hit": true
+      }
+    },
+    "review": "Dec 5, 12:08, run 92709f705fea4dbfbab208871bcd1809, failure frame 4. The second complete row in the list shows two unmarked opponents after the swipe. The old right-column threshold missed this corner."
   }
 }
