@@ -552,7 +552,7 @@ def test_hero_skill_observes_legacy_selection_before_the_settle_deadline(fake_cl
 @pytest.mark.parametrize('case', ['already-deployed', 'newly-deployed', 'wrong-row'])
 @pytest.mark.parametrize('numbered', [False, True])
 def test_secret_preparation_verifies_the_deployed_row_before_releasing_the_drum(fake_clock, case, numbered):
-    from yys.handlers.secret import RosterPreset, deploy_ready_preset
+    from yys.handlers.roster_presets import RosterPreset, deploy_ready_preset
 
     lamp = evidence(('preset', '备战预设灯笼'))
     picker = evidence(('preset', '备战预设滑块'), ('preset', '备战预设出战'))
@@ -593,7 +593,7 @@ def test_secret_preparation_verifies_the_deployed_row_before_releasing_the_drum(
 
 
 def test_numbered_secret_preparation_exposes_a_clipped_fourth_row_before_checking_deployment(fake_clock):
-    from yys.handlers.secret import RosterPreset, deploy_ready_preset
+    from yys.handlers.roster_presets import RosterPreset, deploy_ready_preset
 
     lamp = evidence(('preset', '备战预设灯笼'))
     group = evidence(('preset', '备战预设滑块')) | {
@@ -626,15 +626,15 @@ def test_numbered_secret_preparation_exposes_a_clipped_fourth_row_before_checkin
 
 
 def test_secret_numbered_preset_rejects_an_aligned_group_list_when_every_swipe_is_ignored(fake_clock, monkeypatch):
-    from yys.handlers import secret
+    from yys.handlers import roster_presets
 
     rows = {str(index): (1120, 100 + index * 70, 99, 38) for index in range(8)}
-    monkeypatch.setattr(secret, 'roster_labels', lambda *_: rows)
+    monkeypatch.setattr(roster_presets, 'roster_labels', lambda *_: rows)
     device = FakeDevice([Frame('scrolled')], 'scrolled', fake_clock)
 
     @script
     def run(s):
-        yield from secret.numbered_roster_group(s, 8)
+        yield from roster_presets.numbered_roster_group(s, 8)
         return DONE
 
     with App.from_runtime(device) as app:

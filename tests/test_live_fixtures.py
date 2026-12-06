@@ -241,7 +241,7 @@ def test_digui_rank_emblem_confirms_each_hot_list_layout(runtime):
 
 
 def test_secret_matches_the_five_equipped_portraits_despite_different_order():
-    from yys.handlers.secret import gray_portrait, prepared_team_matcher
+    from yys.handlers.roster_presets import gray_portrait, prepared_team_matcher
 
     folder = Path('tests/fixtures/live/secret_preset')
     manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))

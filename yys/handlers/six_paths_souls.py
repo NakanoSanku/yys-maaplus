@@ -9,7 +9,7 @@ from ..ui import click, locator
 from ..ui.screens.liudao.liudao_prepare import SixPathsRosterUI
 from ..ui.screens.liudao_jue.jue_entry import ObservedJueEntryUI
 from .common import navigate, press
-from .secret import equip_roster_team, ROSTER
+from .roster_presets import equip_roster_team, ROSTER
 
 
 ROSTER_ROUTE_SCENES = frozenset({

@@ -14,7 +14,7 @@ from ..steps import boxes, ocr_rows, wait_for
 from ..presets import preset_row_marker
 from ..ui.screens.battle.preset import RosterPresetUI as Roster
 from .common import CountedHandler, Status, navigate
-from .secret import numbered_roster_group, short_roster_group_list
+from .roster_presets import numbered_roster_group, short_roster_group_list
 
 
 GROUP_SCROLL = [(1170, 571), (1170, 211)]

@@ -47,7 +47,7 @@ def test_six_paths_soul_pair_is_validated_and_reaches_device_defaults(task):
 def test_two_gear_receipts_return_to_existing_formation_without_deploying(
         task, first_requires_confirmation, fake_clock, monkeypatch):
     from dataclasses import replace
-    from yys.handlers import secret
+    from yys.handlers import roster_presets
     from yys.handlers.six_paths_souls import equip_six_paths_souls
     from yys.ui.screens.liudao_jue.jue_entry import ObservedJueEntryUI
 
@@ -63,8 +63,8 @@ def test_two_gear_receipts_return_to_existing_formation_without_deploying(
         yield from ()
         return '椒图', (first, second)[number - 1]
 
-    monkeypatch.setattr(secret, 'numbered_roster_group', group)
-    monkeypatch.setattr(secret, 'numbered_roster_team', team)
+    monkeypatch.setattr(roster_presets, 'numbered_roster_group', group)
+    monkeypatch.setattr(roster_presets, 'numbered_roster_team', team)
     formation = {id(ObservedJueEntryUI.上阵提示): (516, 29, 293, 26)} | evidence(('liudao_prepare', '编队式神录'))
     picker = evidence(('preset', '式神录队伍预设'), ('preset', '式神录返回'))
     receipt = evidence(('preset', '式神录装备御魂成功'))
