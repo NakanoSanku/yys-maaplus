@@ -11,16 +11,6 @@ from typing import Any, TypedDict
 import uuid
 
 
-WORKER_STATES = (
-    'idle',
-    'starting',
-    'running',
-    'pausing',
-    'paused',
-    'stopping',
-    'error',
-)
-
 QUEUE_STATUSES = (
     'pending',
     'running',
@@ -39,8 +29,6 @@ def queue_outcome(status: str, result: Any) -> str:
     if status == 'done' and isinstance(result, dict) and result.get('status') in ('skipped', 'not ported'):
         return 'skipped'
     return status
-
-SCHEDULE_KINDS = ('daily', 'interval', 'once')
 
 
 def now_dt() -> datetime:
@@ -67,12 +55,17 @@ def read_json(path: Path, default: Any) -> Any:
 
 
 def write_json(path: Path, payload: Any, *, compact: bool = False) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f'.{path.name}.{uuid.uuid4().hex[:8]}.tmp')
     encoded = (json.dumps(payload, ensure_ascii=False, separators=(',', ':')) if compact
                else json.dumps(payload, ensure_ascii=False, indent=2))
+    atomic_write_text(path, encoded + '\n')
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Replace path with text in one step; readers never see a partial file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f'.{path.name}.{uuid.uuid4().hex[:8]}.tmp')
     try:
-        tmp_path.write_text(encoded + '\n', encoding='utf-8')
+        tmp_path.write_text(text, encoding='utf-8')
         # An open file handle can briefly prevent an atomic replace on Windows.
         for delay in (0.01, 0.05, 0.10):
             try:

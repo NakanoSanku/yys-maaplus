@@ -114,15 +114,6 @@ class CountedHandler(Handler):
 REWARD_OVERLAY = ('领取邮箱', '获得奖励')
 
 
-def clear_rewards(s, grace=2_000):
-    """Dismiss reward popups, including one that appears late; returns after `grace` ms without one."""
-    started = now(s.tick)
-    while now(s.tick) - started <= grace:
-        if click(s.tick, *REWARD_OVERLAY):
-            started = now(s.tick)
-        yield CONTINUE
-
-
 def navigate(s, navigator, target, timeout=30_000):
     started = now(s.tick)
     while True:

@@ -145,14 +145,6 @@ def read_raid_count(tick, marker):
     return None
 
 
-@dataclass(frozen=True)
-class BoardObservation:
-    remaining: int
-    capacity: int
-    cells: tuple[Cell, ...]
-    areas: tuple[tuple[int, int, int, int], ...] = ()
-
-
 class Phase(Enum):
     BOARD = auto()
     PRESET = auto()

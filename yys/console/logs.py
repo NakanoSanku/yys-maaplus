@@ -8,7 +8,6 @@ from datetime import datetime
 import json
 import logging
 from pathlib import Path
-import queue
 import threading
 import time
 import traceback

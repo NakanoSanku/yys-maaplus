@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
-import os
 import sys
-import uuid
 from dataclasses import asdict, fields, is_dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
+from ..bootstrap import ROOT
 from ..diagnostics import validate_live_settings
-from ..settings import Settings
+from ..settings import Settings, load as load_settings, parse_toml
 from ..tasks import (
     BattleSpec, NON_BATTLE_ONCE_KEYS, TASK_CHALLENGE_OPTIONS, TEAM_PRESET_KEYS,
     task_run_settings, validate_task_run, validate_task_times,
 )
-from .models import TaskRunParameters
+from .models import TaskRunParameters, atomic_write_text
+from .safety import active_safety_warnings, approve_config
 
 
 TaskFormDefaults = dict[str, dict[str, str | int | bool | tuple[str, ...]]]
@@ -50,21 +56,6 @@ def prepare_task_settings(
 
 
 # ── 配置读写 ────────────────────────────────────────────────────
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
-
-from ..bootstrap import ROOT
-from ..settings import load as load_settings, parse_toml
-from .paths import config_path
-from .safety import active_safety_warnings, detect_safety_warnings, approve_config
-
-
-def resolve_config_path(config_file: str, base_dir: Path) -> Path:
-    return config_path(config_file, base_dir)
-
 
 def settings_to_dict(settings: Settings) -> dict[str, Any]:
     raw: dict[str, Any] = {}
@@ -136,11 +127,11 @@ def dump_toml(data: dict[str, Any]) -> str:
     return '\n'.join(lines).rstrip() + '\n'
 
 
-def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+def deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     merged = dict(base)
     for key, val in patch.items():
         if isinstance(val, dict) and isinstance(merged.get(key), dict):
-            merged[key] = _deep_merge(merged[key], val)
+            merged[key] = deep_merge(merged[key], val)
         else:
             merged[key] = val
     return merged
@@ -187,6 +178,11 @@ def record_task_parameters(task, config, times=None) -> TaskRunParameters | None
     return {'times': count, 'options': _convert_tuples(options)}
 
 
+def _example_path(fallback_dir: Path | None) -> Path:
+    example = (fallback_dir or ROOT) / 'config.example.toml'
+    return example if example.is_file() else ROOT / 'config.example.toml'
+
+
 def read_config_view(config_path: Path, *, fallback_dir: Path | None = None) -> dict[str, Any]:
     exists = config_path.is_file()
     raw_toml = ''
@@ -200,10 +196,7 @@ def read_config_view(config_path: Path, *, fallback_dir: Path | None = None) -> 
         except Exception as exc:
             validation_error = str(exc)
     else:
-        search_root = fallback_dir or ROOT
-        example_path = search_root / 'config.example.toml'
-        if not example_path.is_file():
-            example_path = ROOT / 'config.example.toml'
+        example_path = _example_path(fallback_dir)
         if example_path.is_file():
             raw_toml = example_path.read_text(encoding='utf-8')
             try:
@@ -223,19 +216,8 @@ def read_config_view(config_path: Path, *, fallback_dir: Path | None = None) -> 
     }
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f'.{path.name}.{uuid.uuid4().hex[:8]}.tmp')
-    tmp_path.write_text(text, encoding='utf-8')
-    os.replace(tmp_path, path)
-
-
-def _save_validated_toml(
-    config_path: Path,
-    raw_toml: str,
-    *,
-    confirmed: bool = False,
-) -> dict[str, Any]:
+def save_raw_toml(config_path: Path, raw_toml: str, *, confirmed: bool = False) -> dict[str, Any]:
+    """Validate, back up the previous file, and save; risky switches need confirmed=True."""
     raw_toml = raw_toml.removeprefix('\ufeff')
     new_settings = validate_toml_text(raw_toml, config_path)
     warnings = active_safety_warnings(new_settings)
@@ -250,9 +232,9 @@ def _save_validated_toml(
     backup_path_str = ''
     if config_path.is_file():
         backup_path = config_path.with_name(config_path.name + '.bak')
-        _atomic_write_text(backup_path, config_path.read_text(encoding='utf-8'))
+        atomic_write_text(backup_path, config_path.read_text(encoding='utf-8'))
         backup_path_str = str(backup_path)
-    _atomic_write_text(config_path, raw_toml)
+    atomic_write_text(config_path, raw_toml)
     if confirmed is True:
         approve_config(config_path, raw_toml)
     return {
@@ -266,28 +248,13 @@ def _save_validated_toml(
     }
 
 
-def save_raw_toml(config_path: Path, raw_toml: str, *, confirmed: bool = False) -> dict[str, Any]:
-    return _save_validated_toml(config_path, raw_toml, confirmed=confirmed)
+def render_form_patch(config_path: Path, patch: dict[str, Any], *, fallback_dir: Path | None = None) -> str:
+    """Apply a form patch to the current file, or to the example when the file is missing.
 
-
-def save_form_patch(
-    config_path: Path,
-    patch: dict[str, Any],
-    *,
-    confirmed: bool = False,
-    fallback_dir: Path | None = None,
-) -> dict[str, Any]:
+    An unparsable current file is an error: patching defaults over it would discard it.
+    """
     view = read_config_view(config_path, fallback_dir=fallback_dir)
-    base_raw = view['raw_toml']
-    parsed_table: dict[str, Any] = {}
-    if base_raw.strip():
-        try:
-            parsed_table = tomllib.loads(base_raw)
-        except Exception:
-            parsed_table = settings_to_dict(Settings())
-    merged_table = _deep_merge(parsed_table, patch)
-    rendered = dump_toml(merged_table)
-    return _save_validated_toml(config_path, rendered, confirmed=confirmed)
+    return dump_toml(deep_merge(tomllib.loads(view['raw_toml']), patch))
 
 
 def create_config_from_example(
@@ -296,54 +263,28 @@ def create_config_from_example(
     fallback_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Create target_path from config.example.toml via exclusive open; never overwrites."""
-    if target_path.exists() or target_path.is_symlink():
-        view = (
-            read_config_view(target_path, fallback_dir=fallback_dir)
-            if target_path.is_file() and not target_path.is_symlink()
-            else {'raw_toml': '', 'settings': settings_to_dict(Settings()), 'warnings': []}
-        )
+    def result(created: bool, fallback_text: str = '') -> dict[str, Any]:
+        readable = target_path.is_file() and not target_path.is_symlink()
+        view = read_config_view(target_path, fallback_dir=fallback_dir) if readable else {}
         return {
-            'created': False,
-            'already_exists': True,
+            'created': created,
+            'already_exists': not created,
             'path': str(target_path),
-            'raw_toml': view.get('raw_toml', ''),
-            'settings': view.get('settings', {}),
-            'warnings': view.get('warnings', []),
+            'raw_toml': view.get('raw_toml', fallback_text),
+            'settings': view.get('settings', settings_to_dict(Settings())),
+            'warnings': [],
         }
 
-    search_root = fallback_dir or ROOT
-    example_path = search_root / 'config.example.toml'
-    if not example_path.is_file():
-        example_path = ROOT / 'config.example.toml'
+    if target_path.exists() or target_path.is_symlink():
+        return result(False)
+    example_path = _example_path(fallback_dir)
     if not example_path.is_file():
         raise FileNotFoundError(f'Template config not found: {example_path}')
-
     example_text = example_path.read_text(encoding='utf-8')
     target_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with target_path.open('xb') as handle:
             handle.write(example_text.encode('utf-8'))
     except FileExistsError:
-        view = (
-            read_config_view(target_path, fallback_dir=fallback_dir)
-            if target_path.is_file() and not target_path.is_symlink()
-            else {'raw_toml': '', 'settings': settings_to_dict(Settings()), 'warnings': []}
-        )
-        return {
-            'created': False,
-            'already_exists': True,
-            'path': str(target_path),
-            'raw_toml': view.get('raw_toml', ''),
-            'settings': view.get('settings', {}),
-            'warnings': view.get('warnings', []),
-        }
-
-    view = read_config_view(target_path, fallback_dir=fallback_dir)
-    return {
-        'created': True,
-        'already_exists': False,
-        'path': str(target_path),
-        'raw_toml': view.get('raw_toml', example_text),
-        'settings': view.get('settings', {}),
-        'warnings': view.get('warnings', []),
-    }
+        return result(False)
+    return result(True, example_text)

@@ -18,9 +18,10 @@ from ..diagnostics import check_manual_resume, install_live_observer
 from ..narration import friendly_error
 from ..persistence import initialize_device_state, journal_scope
 from ..progress import task_counts
-from ..settings import load as load_settings, Settings
+from ..settings import Settings
 from ..tasks import CUT_IN_KEYS, find_task, INTERRUPT_PRIORITY, register_tasks, task_option_keys
-from .config_store import prepare_task_settings, record_task_parameters, resolve_config_path, validate_toml_text
+from .config_store import prepare_task_settings, record_task_parameters, validate_toml_text
+from .paths import config_path as resolve_config_path
 from .discovery import adb_idle_capture
 from .logs import (
     bind_device_thread,

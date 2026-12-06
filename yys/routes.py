@@ -297,7 +297,6 @@ def secret_entry(tick):
 
 
 def secret_story(tick):
-    from .ui import GROUPS
     if tick.match(locator('secret_story', '秘闻剧情界面')):
         return tick.click_area(region_box(GROUPS['秘闻副本'].DATA['秘闻剧情点击区域']))
 

@@ -12,12 +12,10 @@ import re
 from typing import Any
 import threading
 
-from ..bootstrap import ROOT
 from .logs import DEVELOPER_LOG_FILE, MAX_ARCHIVED_LOGS
 from .models import queue_outcome, read_json, write_json
 
 
-ALLOWED_ASSET_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp', '.txt', '.md', '.json'}
 _FAILURE_IMAGE_SUFFIXES = frozenset(('.png', '.jpg', '.jpeg', '.webp'))
 _FAILURE_IMAGE_ROLES = ('last-frame', 'last-input', 'defeat', 'last-hit')
 _HISTORY_LOCK = threading.Lock()
@@ -45,20 +43,20 @@ def _duration_seconds(started_at: str, finished_at: str) -> int | None:
     return max(1, round(delta))
 
 
-def _run_roots(workspace_dir: Path) -> list[Path]:
-    primary = (workspace_dir / '.maaplus/runs').resolve()
-    if not primary.is_relative_to(workspace_dir.resolve()):
+def _runs_root(workspace_dir: Path) -> Path:
+    root = (workspace_dir / '.maaplus/runs').resolve()
+    if not root.is_relative_to(workspace_dir.resolve()):
         raise ValueError('Run directory escapes project')
-    return [primary]
+    return root
 
 
 def resolve_run_directory(workspace_dir: Path, run_id: str) -> Path | None:
     if not re.fullmatch(r'[0-9a-fA-F]{8,64}', run_id or ''):
         return None
-    for root in _run_roots(workspace_dir):
-        candidate = (root / run_id).resolve()
-        if candidate.parent == root and candidate.name == run_id and candidate.is_dir():
-            return candidate
+    root = _runs_root(workspace_dir)
+    candidate = (root / run_id).resolve()
+    if candidate.parent == root and candidate.name == run_id and candidate.is_dir():
+        return candidate
     return None
 
 
@@ -351,7 +349,7 @@ def scan_run_history(workspace_dir: Path, *, limit: int | None = 100,
     seen_run_dirs: set[str] = set()
     queue_history = load_queue_history(workspace_dir)
     run_counts = Counter(item.get('run_id') for item in queue_history)
-    roots = _run_roots(workspace_dir)
+    runs_root = _runs_root(workspace_dir)
 
     for q_item in queue_history:
         report_path = str(q_item.get('report_path') or '')
@@ -360,17 +358,15 @@ def scan_run_history(workspace_dir: Path, *, limit: int | None = 100,
         report_dir = None
         queue_run_id = str(q_item.get('run_id') or '')
         if queue_run_id and Path(queue_run_id).name == queue_run_id:
-            for root in roots:
-                candidate = (root / queue_run_id).resolve()
-                if candidate.parent == root and candidate.is_dir():
-                    run_dir = candidate
-                    break
+            candidate = (runs_root / queue_run_id).resolve()
+            if candidate.parent == runs_root and candidate.is_dir():
+                run_dir = candidate
         if report_path:
             path = Path(report_path).resolve()
             if path.name == 'summary.md':
                 path = path.parent
             candidate = path.parent.parent if path.parent.name == 'failures' else path
-            if path.is_dir() and candidate.parent in roots and run_dir in (None, candidate):
+            if path.is_dir() and candidate.parent == runs_root and run_dir in (None, candidate):
                 run_dir = candidate
                 report_dir = path if path != run_dir else None
         if run_dir:
@@ -413,9 +409,7 @@ def scan_run_history(workspace_dir: Path, *, limit: int | None = 100,
             'failures': failure_reports,
         })
 
-    for runs_root in roots:
-        if not runs_root.is_dir():
-            continue
+    if runs_root.is_dir():
         for run_dir in sorted(runs_root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
             if not run_dir.is_dir() or not run_dir.resolve().is_relative_to(runs_root):
                 continue

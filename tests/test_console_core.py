@@ -203,7 +203,7 @@ def test_config_store_validates_backs_up_and_guards_risky_switches(tmp_path):
 
     # Risky toggle (auto_login false -> true) requires confirmation
     risky_patch = {'guards': {'auto_login': True}}
-    res_unconfirmed = config_store.save_form_patch(cfg, risky_patch, confirmed=False)
+    res_unconfirmed = config_store.save_raw_toml(cfg, config_store.render_form_patch(cfg, risky_patch), confirmed=False)
     assert res_unconfirmed['saved'] is False
     assert res_unconfirmed['requires_confirmation'] is True
     keys = {w['key'] for w in res_unconfirmed['warnings']}
@@ -211,7 +211,7 @@ def test_config_store_validates_backs_up_and_guards_risky_switches(tmp_path):
     assert 'auto_login = false' in cfg.read_text(encoding='utf-8')
 
     # Confirmed write saves .bak with previous content
-    res_confirmed = config_store.save_form_patch(cfg, risky_patch, confirmed=True)
+    res_confirmed = config_store.save_raw_toml(cfg, config_store.render_form_patch(cfg, risky_patch), confirmed=True)
     assert res_confirmed['saved'] is True
     assert Path(res_confirmed['backup_path']).read_text(encoding='utf-8') == first_toml
     assert 'auto_login = true' in cfg.read_text(encoding='utf-8')

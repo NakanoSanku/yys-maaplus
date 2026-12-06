@@ -9,7 +9,6 @@ import math
 import threading
 from typing import Any, Callable
 
-from ..bootstrap import ROOT
 from ..tasks import DEFAULT_CUT_IN_KEYS
 from .logs import EventBroadcaster
 from .models import QueueItem, ScheduleRule, now_dt, read_json, write_json

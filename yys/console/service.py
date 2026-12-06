@@ -14,7 +14,7 @@ import threading
 from typing import Any, Callable
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from ..bootstrap import ROOT, resolve_device_identity
+from ..bootstrap import resolve_device_identity
 from ..diagnostics import ManualResumeCheck
 from ..notifications import PushError, PushNotifications, TaskNotice, missing_barrier_card_types
 from ..paths import within_project
@@ -30,18 +30,14 @@ from .config_store import (
     TaskFormDefaults,
     create_config_from_example,
     read_config_view,
-    resolve_config_path,
-    save_form_patch,
+    render_form_patch,
     save_raw_toml,
     task_form_defaults,
     validate_toml_text,
-    dump_toml,
-    _deep_merge,
-    tomllib,
 )
 from .ui_config import load_ui_config, save_ui_config as persist_ui_config
 from .cleanup import CleanupManager
-from .paths import validate_adb_path, validate_device_id
+from .paths import config_path as resolve_config_path, validate_adb_path, validate_device_id
 from .worker import serialized_lifecycle, serialized_config
 from .task_info import get_task_info
 from .discovery import discover_devices
@@ -1772,7 +1768,7 @@ class ConsoleService:
 
     def get_config(self, *, device_id: str = '', config_file: str = '') -> dict[str, Any]:
         path = self._config_path_for(device_id=device_id, config_file=config_file)
-        return read_config_view(path, fallback_dir=self.workspace_dir or ROOT)
+        return read_config_view(path, fallback_dir=self.workspace_dir)
 
     @serialized_config
     def save_config(
@@ -1786,8 +1782,7 @@ class ConsoleService:
     ) -> dict[str, Any]:
         path = self._config_path_for(device_id=device_id, config_file=config_file)
         if raw_toml is None:
-            view = read_config_view(path, fallback_dir=self.workspace_dir)
-            raw_toml = dump_toml(_deep_merge(tomllib.loads(view['raw_toml']), patch or {}))
+            raw_toml = render_form_patch(path, patch or {}, fallback_dir=self.workspace_dir)
         settings = validate_toml_text(raw_toml, path)
         validate_adb_path(settings.device.adb_path, self.workspace_dir)
         result = save_raw_toml(path, raw_toml, confirmed=confirmed)
@@ -1799,7 +1794,7 @@ class ConsoleService:
     def create_config_from_example(self, *, config_file: str = 'config.toml') -> dict[str, Any]:
         target = config_file or 'config.toml'
         path = resolve_config_path(target, self.workspace_dir)
-        result = create_config_from_example(path, fallback_dir=self.workspace_dir or ROOT)
+        result = create_config_from_example(path, fallback_dir=self.workspace_dir)
         if result['created']:
             self.broadcaster.publish({'type': 'task_defaults_updated'})
         return result

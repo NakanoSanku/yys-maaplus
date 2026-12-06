@@ -8,7 +8,7 @@ from functools import lru_cache, partial
 from time import monotonic
 from unicodedata import normalize
 import numpy as np
-from maaplus import CONTINUE, DONE, script
+from maaplus import CONTINUE, DONE, YIELD, script
 from .decisions import mark_region, steady_box
 from .logic import explain, preset_observed
 from .persistence import Journal, ROSTER_CATALOG_JOURNAL
@@ -30,7 +30,6 @@ def round_boundary(run, spec):
     The run keeps its counters. `resumed` restarts its phase clock, because the time another
     task spent on screen is not time this phase was stuck.
     """
-    from maaplus import CONTINUE, YIELD
     if not spec.preemptible:
         return CONTINUE
     run.yielded = True

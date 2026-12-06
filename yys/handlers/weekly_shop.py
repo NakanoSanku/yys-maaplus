@@ -39,29 +39,6 @@ def text_boxes(hit):
     return ((hit.text, hit.box),) if hit.text and hit.box else ()
 
 
-def grocery_stock(labels, title):
-    titles = [box for text, box in labels if text == title]
-    if len(titles) != 1:
-        return 'unconfirmed', None, None
-    cx, cy = center(titles[0])
-    remaining = []
-    prices = []
-    for text, box in labels:
-        x, y = center(box)
-        if abs(x - cx) <= 30 and 125 <= cy - y <= 175:
-            if text == '售罄':
-                remaining.append(0)
-            elif match := re.fullmatch(r'剩余购买次数[:：]([0-9]+)', text):
-                remaining.append(int(match[1]))
-        if -10 <= x - cx <= 55 and 25 <= y - cy <= 55 and re.fullmatch(r'[0-9]+', text):
-            prices.append(int(text))
-    quantity = remaining[0] if len(remaining) == 1 else None
-    price = prices[0] if len(prices) == 1 else None
-    if quantity is None:
-        return 'unconfirmed', None, price
-    return 'sold_out' if quantity == 0 else 'available', quantity, price
-
-
 def shelf_limit(tick, product_box):
     x, y, width, height = product_box
     cx, cy = x + width / 2, y + height / 2

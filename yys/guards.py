@@ -87,7 +87,6 @@ def popup_guard(tick):
     if click(tick, 'collection_reward', '藏品获得'):
         return GuardResult.HANDLED
     if _popup_present(tick, 'soul_choice_dialog', 'guards_自选御魂'):
-        from .ui import GROUPS
         if not tick.click_area(GROUPS['单人挑战'].CLICK_AREAS['自选御魂']):
             raise RuntimeError('关闭自选御魂窗口失败')
         return GuardResult.HANDLED

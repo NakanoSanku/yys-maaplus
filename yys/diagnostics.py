@@ -8,7 +8,6 @@ from io import BytesIO
 import json
 from pathlib import Path
 import time
-from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image
@@ -22,9 +21,6 @@ from .navigation import Scene, create_navigator, navigation_overlays
 from .settings import Settings
 from .ui import GROUPS, SCREENS, locator
 from .ui.live import LiveUI
-
-if TYPE_CHECKING:
-    from .handlers.common import HandlerResult
 
 
 class ImageController(CustomController):
@@ -199,7 +195,6 @@ def validate_live_settings(settings, spec, times):
 
 def install_live_observer(app, spec):
     """Save each lifecycle phase before guards/actions, and fail closed on recovery/popups."""
-    from .ui import locator
     from .steps import expand
 
     previous = [None]

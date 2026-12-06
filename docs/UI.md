@@ -21,7 +21,7 @@
 | `yys/ui/screens/<场景>/<画面>.py`                  | 这个画面的模板、颜色、OCR、点击区域、格子坐标、截图参考 |
 | `yys/ui/screens/__init__.py`                | 画面目录 `SCREENS`，不定义识别规则                    |
 | `yys/ui/legacy.py`                          | 旧任务名到页面识别项的兼容索引，不创建识别对象          |
-| `yys/ui/live.py`、`ocr.py`、`round3.py` | 兼容旧导入的别名；识别定义已移入对应页面                |
+| `yys/ui/live.py`、`ocr.py` | 兼容旧导入的别名；识别定义已移入对应页面                |
 | `yys/handlers/raid.py`、`digui.py`              | 读取页面数据的辅助函数；格子识别本身在页面文件中        |
 | `yys/handlers/`                          | 点击顺序、重试、计数、状态切换等任务行为                |
 | `tools/ui_screen_map.json`                  | 旧 JSON 中每一项属于哪个页面的明确映射                  |
