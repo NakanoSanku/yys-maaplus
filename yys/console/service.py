@@ -1,6 +1,8 @@
 """Pure domain service coordinating devices, queues, presets, workers, schedules, and logs."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 
 from datetime import datetime
@@ -8,7 +10,6 @@ from pathlib import Path
 from dataclasses import replace
 from functools import partial
 import logging
-import math
 import random
 import threading
 from typing import Any, Callable
@@ -16,14 +17,12 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from ..bootstrap import resolve_device_identity
 from ..diagnostics import ManualResumeCheck
-from ..notifications import PushError, PushNotifications, TaskNotice, missing_barrier_card_types
+from ..notifications import PushError, PushNotifications
 from ..paths import within_project
 from ..persistence import Journal, ROSTER_CATALOG_JOURNAL, device_state_root
-from ..settings import BARRIER_CARD_TYPES, Settings
 from ..tasks import (
-    ACTIVITY_KEYS, ALL_TASKS, DEFAULT_CUT_IN_KEYS, DUAL_TEAM_PRESET_KEYS, INTERNAL_TASK_KEYS, NON_BATTLE_ONCE_KEYS, REMAINING_QUEUE_KEYS,
-    TASK_CHALLENGE_OPTIONS,
-    TASK_DEVICE_OPTIONS, TEAM_PRESET_KEYS, find_task, strip_retired_options, task_option_keys, validate_task_options,
+    DEFAULT_CUT_IN_KEYS, INTERNAL_TASK_KEYS, REMAINING_QUEUE_KEYS,
+    find_task, strip_retired_options, task_option_keys, validate_task_options,
     validate_task_times,
 )
 from .config_store import (
@@ -37,9 +36,10 @@ from .config_store import (
 )
 from .ui_config import load_ui_config, save_ui_config as persist_ui_config
 from .cleanup import CleanupManager
+from .completions import completion_notice, countdown_due, load_completion
 from .paths import config_path as resolve_config_path, validate_adb_path, validate_device_id
 from .worker import serialized_lifecycle, serialized_config
-from .task_info import get_task_info
+from .task_info import task_catalog
 from .discovery import discover_devices
 from .history import (
     append_queue_history, list_failure_images, load_archived_run_logs, load_queue_history, resolve_failure_image,
@@ -90,19 +90,16 @@ def _with_reason(hold: dict[str, Any], reason: str) -> dict[str, Any]:
     return updated
 
 
-def _load_completion(saved: Any) -> dict[str, Any] | None:
-    """A finished task's saved outbox record, with every field later code reads; None if unusable."""
-    try:
-        entry = saved['entry']
-        entry = {**QueueItem.from_dict(entry).to_dict(), 'device_id': '', 'device_name': '', **entry}
-    except (KeyError, TypeError, ValueError, AttributeError):
-        return None
-    return {**saved, 'entry': entry, 'history_pending': bool(saved.get('history_pending')),
-            'destination': str(saved.get('destination') or ''), 'sending': bool(saved.get('sending'))}
-
-
 class QueueEditConflict(ValueError):
     """The requested change refers to a queue state that has changed."""
+
+
+class _QueueEdit:
+    """Result of one `ConsoleService._queue_edit`: the saved queue, as dictionaries."""
+    __slots__ = ('snapshot',)
+
+    def __init__(self) -> None:
+        self.snapshot: list[dict[str, Any]] = []
 
 
 class ConsoleService:
@@ -266,7 +263,7 @@ class ConsoleService:
             progress = self._read_queue_progress(self._progress_generation)
             self._completions = {}
             for key, saved_completion in (raw.get('completions') or {}).items():
-                completion = _load_completion(saved_completion)
+                completion = load_completion(saved_completion)
                 if completion is None:
                     logger.error('忽略无法读取的任务完成记录 %s', key)
                     recovered = True
@@ -552,7 +549,7 @@ class ConsoleService:
                     self._save_devices_locked()
                 except OSError:
                     logger.warning('无法保存队列循环开关', exc_info=True)
-            verified_guild_stop = item.task == 'guild' and self._countdown_due(item.to_dict()) is not None
+            verified_guild_stop = item.task == 'guild' and countdown_due(item.to_dict()) is not None
             if device and (item.status in ('done', 'failed')
                            or (verified_guild_stop and device.last_error_task == item.task_name)):
                 run_id = item.run_id if item.status == 'failed' and item.error else ''
@@ -583,48 +580,9 @@ class ConsoleService:
         })
         self._drain_completions()
 
-    @staticmethod
-    def _completion_notice(entry: dict[str, Any]) -> TaskNotice | None:
-        result = entry['result'] or {}
-        details = result.get('details') or {}
-        missing_cards = ()
-        if entry['task'] == 'barrier_card' and entry['status'] == 'skipped' and not entry['error']:
-            missing_cards = missing_barrier_card_types(details)
-        if entry['status'] not in ('done', 'failed') and not missing_cards:
-            return None
-        goal_met = entry['status'] == 'done' and details.get('goal_met') is True
-        previewed = entry['status'] == 'done' and details.get('previewed') is True
-        return TaskNotice(task_name=entry['task_name'], status=entry['status'], finished_at=entry['finished_at'],
-                          task_key=entry['task'], previewed=previewed,
-                          completed=None if previewed else entry['completed'],
-                          target=None if goal_met or previewed else entry['progress_target'],
-                          device_name=entry['device_name'], run_id=entry['run_id'], missing_card_types=missing_cards,
-                          reason=result.get('reason', '') if goal_met or previewed else '')
-
     def _report_push_error(self, entry: dict[str, Any], reason: str) -> None:
         self.log_store.append(entry['device_id'], level='WARNING', logger_name='yys.notifications',
                               task=entry['task_name'], event='push.failed', message=f'消息推送失败 · {reason}')
-
-    @staticmethod
-    def _countdown_due(entry: dict[str, Any]) -> float | None:
-        if (entry['task'] not in ('foster', 'barrier_card', 'guild') or entry['status'] not in ('done', 'skipped')
-                or entry['error']):
-            return None
-        details = (entry['result'] or {}).get('details') or {}
-        due = details.get('next_due')
-        if type(due) not in (int, float) or not math.isfinite(due) or due <= 0:
-            return None
-        if entry['task'] == 'guild':
-            renewal = details.get('guild_renewal')
-            if renewal in ('no_targets', 'cooldown_unread', 'evening', 'scan_limit'):
-                return due
-            if renewal != 'cooldown':
-                return None
-        readings = details.get('readings')
-        if (isinstance(readings, list) and len(readings) == 2
-                and all(isinstance(reading, str) and reading.strip() for reading in readings)):
-            return due
-        return None
 
     def _record_completion_locked(self, device_id: str, item: QueueItem, *, notify: bool = True) -> str:
         device = self._devices.get(device_id)
@@ -632,7 +590,7 @@ class ConsoleService:
         entry = {**item.to_dict(), 'id': key, 'queue_item_id': item.id, 'device_id': device_id,
                  'device_name': device.name if device else device_id, 'finished_at': item.finished_at or now_iso()}
         destination = ''
-        if notify and (notice := self._completion_notice(entry)):
+        if notify and (notice := completion_notice(entry)):
             try:
                 destination = self.notifications.destination_for(notice)
             except PushError as error:
@@ -640,7 +598,7 @@ class ConsoleService:
         self._completions[key] = {
             'entry': entry, 'history_pending': True, 'destination': destination, 'sending': False,
         }
-        if notify and device and not device.safe_mode and self._countdown_due(entry) is not None:
+        if notify and device and not device.safe_mode and countdown_due(entry) is not None:
             self._completions[key]['renewal_pending'] = True
         return key
 
@@ -654,7 +612,7 @@ class ConsoleService:
                 if completion.get('renewal_pending') and not renewal_failed:
                     entry = completion['entry']
                     device = self._devices.get(entry['device_id'])
-                    due = self._countdown_due(entry)
+                    due = countdown_due(entry)
                     try:
                         if device and device.enabled and not device.safe_mode and due is not None:
                             schedules_changed |= self.scheduler.reschedule_from_countdown(
@@ -695,7 +653,7 @@ class ConsoleService:
 
     def _queue_push_locked(self, key: str, completion: dict[str, Any]) -> None:
         entry = completion['entry']
-        notice = self._completion_notice(entry)
+        notice = completion_notice(entry)
         if notice is None:
             self._settle_push(key, 'skipped')
             return
@@ -767,38 +725,7 @@ class ConsoleService:
     # --- Task Catalog ---
 
     def list_tasks(self) -> list[dict[str, Any]]:
-        defaults = Settings()
-        catalog: list[dict[str, Any]] = []
-        for spec in ALL_TASKS:
-            sec = getattr(defaults, spec.key, None)
-            takes_times = hasattr(sec, 'times')
-            if spec.key in NON_BATTLE_ONCE_KEYS:
-                category = 'routine'
-                takes_times = False
-            elif spec.key in ACTIVITY_KEYS:
-                category = 'activity'
-            else:
-                category = 'battle'
-            catalog.append({
-                'key': spec.key,
-                'name': spec.name,
-                'scene': spec.scene.value,
-                'start_hint': spec.scene.value,
-                'enabled_by_default': spec.enabled_by_default,
-                'takes_times': takes_times,
-                'category': category,
-                **({'card_types': list(BARRIER_CARD_TYPES)} if spec.key == 'barrier_card' else {}),
-                **({'challenge_options': deepcopy(TASK_CHALLENGE_OPTIONS[spec.key])}
-                   if spec.key in TASK_CHALLENGE_OPTIONS else {}),
-                **({'device_options': deepcopy(TASK_DEVICE_OPTIONS[spec.key])}
-                   if spec.key in TASK_DEVICE_OPTIONS else {}),
-                **({'supports_team_preset': True} if spec.key in TEAM_PRESET_KEYS else {}),
-                **({'team_preset_count': 2} if spec.key in DUAL_TEAM_PRESET_KEYS else {}),
-                **({'supports_queue_remaining': True} if spec.key in REMAINING_QUEUE_KEYS else {}),
-                **({'internal': True} if spec.key in INTERNAL_TASK_KEYS else {}),
-                **get_task_info(spec.key),
-            })
-        return catalog
+        return task_catalog()
 
     # --- Devices & Discovery ---
 
@@ -1079,7 +1006,7 @@ class ConsoleService:
         if run is None:
             return None
         now = self._clock()
-        guild_due = self._countdown_due(item.to_dict()) if item.task == 'guild' else None
+        guild_due = countdown_due(item.to_dict()) if item.task == 'guild' else None
         plans.note_finished(run, item, now=now, guild_due=guild_due)
         queue = self._queues.get(device_id, [])
         if any(q.group_id == item.group_id and q.status not in TERMINAL_QUEUE_STATUSES for q in queue):
@@ -1136,7 +1063,7 @@ class ConsoleService:
             return ('stop', f'「{item.task_name}」执行失败，已关闭队列循环')
         if item.status not in ('done', 'skipped') or item.manual_input_required:
             return None
-        if item.task == 'guild' and self._countdown_due(item.to_dict()) is not None:
+        if item.task == 'guild' and countdown_due(item.to_dict()) is not None:
             return None
         queue = self._queues.setdefault(device_id, [])
         stored = next((q for q in queue if q.id == item.id), item)  # keeps the live plan round count
@@ -1198,6 +1125,32 @@ class ConsoleService:
         target.plan_index = -1
         target.options.pop('rest_s', None)
 
+    @contextmanager
+    def _queue_edit(self, device_id: str) -> Iterator[_QueueEdit]:
+        """One user edit of a device queue and the plan runs: all of it is saved, or none.
+
+        The body changes `self._queues[device_id]` and `self._plan_runs` freely. On success the
+        queues are saved and published once and `edit.snapshot` holds the saved queue; on any
+        error both are restored to what they were.
+        """
+        with self._lock:
+            old_queue = deepcopy(self._queues.setdefault(device_id, []))
+            old_runs = deepcopy(self._plan_runs)
+            edit = _QueueEdit()
+            try:
+                yield edit
+                edit.snapshot = self._save_queues_locked()[device_id]
+            except BaseException:
+                self._queues[device_id], self._plan_runs = old_queue, old_runs
+                raise
+            self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': edit.snapshot})
+
+    def _queue_item_locked(self, device_id: str, item_id: str) -> QueueItem:
+        target = next((item for item in self._queues.get(device_id, ()) if item.id == item_id), None)
+        if target is None:
+            raise KeyError(f'Unknown queue item: {item_id}')
+        return target
+
     def update_queue_item(self, device_id: str, item_id: str, patch: dict[str, Any]) -> list[dict[str, Any]]:
         """Edit an unclaimed item and its future loop slot, without changing global settings."""
         self._ensure_device(device_id)
@@ -1208,10 +1161,7 @@ class ConsoleService:
         if 'expected_status' in patch and expected_status not in QUEUE_STATUSES:
             raise ValueError('无效的任务状态')
         with self._lock:
-            queue = self._queues.get(device_id, [])
-            target = next((q for q in queue if q.id == item_id), None)
-            if target is None:
-                raise KeyError(f'Unknown queue item: {item_id}')
+            target = self._queue_item_locked(device_id, item_id)
             if expected_status is not None and target.status != expected_status:
                 raise QueueEditConflict('任务状态已变化，请关闭窗口后重新打开任务。')
             if target.status in ('running', 'paused'):
@@ -1220,31 +1170,26 @@ class ConsoleService:
             times = patch.get('times', target.times)
             validate_task_times(spec.key, times)
             options = validate_task_options(spec.key, patch.get('options'))
-            old_queue, old_runs = deepcopy(queue), deepcopy(self._plan_runs)
-            if target.status in TERMINAL_QUEUE_STATUSES:
-                self._reset_queue_item(target)
-                queue.remove(target)
-                queue.append(target)
-            if spec.key != target.task:
-                target.options = {}  # do not carry another task's options/rest into it
-            if 'options' in patch:
-                for key in task_option_keys(spec.key):
-                    target.options.pop(key, None)
-                target.options.update(options)
-            target.task, target.task_name, target.times = spec.key, spec.name, times
-            run = self._plan_runs.get(target.group_id)
-            if run and 0 <= target.plan_index < len(run['items']):
-                run['items'][target.plan_index] = {
-                    'task': spec.key, 'times': times,
-                    'options': {k: v for k, v in target.options.items() if k != 'rest_s'},
-                }
-            try:
-                snapshot = self._save_queues_locked()[device_id]
-            except BaseException:
-                self._queues[device_id], self._plan_runs = old_queue, old_runs
-                raise
-            self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
-        return snapshot
+            with self._queue_edit(device_id) as edit:
+                queue = self._queues[device_id]
+                if target.status in TERMINAL_QUEUE_STATUSES:
+                    self._reset_queue_item(target)
+                    queue.remove(target)
+                    queue.append(target)
+                if spec.key != target.task:
+                    target.options = {}  # do not carry another task's options/rest into it
+                if 'options' in patch:
+                    for key in task_option_keys(spec.key):
+                        target.options.pop(key, None)
+                    target.options.update(options)
+                target.task, target.task_name, target.times = spec.key, spec.name, times
+                run = self._plan_runs.get(target.group_id)
+                if run and 0 <= target.plan_index < len(run['items']):
+                    run['items'][target.plan_index] = {
+                        'task': spec.key, 'times': times,
+                        'options': {k: v for k, v in target.options.items() if k != 'rest_s'},
+                    }
+        return edit.snapshot
 
     def repeat_queue(self, device_id: str, item_ids: list[str], *, rounds: int = 1) -> list[dict[str, Any]]:
         """Run the selected queue snapshot in order; zero rounds means until stopped."""
@@ -1263,92 +1208,70 @@ class ConsoleService:
             if any(i not in by_id for i in item_ids):
                 raise ValueError('队列已变化，请刷新后重新选择')
             selected = [by_id[i] for i in item_ids]
-            old_queue, old_runs = deepcopy(queue), deepcopy(self._plan_runs)
-            entries = [{'task': q.task, 'times': q.times,
-                        'options': {k: v for k, v in q.options.items() if k != 'rest_s'}} for q in selected]
-            preset = QueuePreset(id='', name='任务队列循环' if rounds != 1 else '重新运行队列', items=entries)
-            runs: dict[str, dict[str, Any]] = {}
-            items = self._open_run(runs, preset, device_id, rounds=max(1, rounds), schedule_id='', occurrence_id='')
-            for run in runs.values():
-                run['rounds'], run['compact'] = rounds, True
-            for q in items:
-                q.rounds = rounds
-            replaced_groups = {q.group_id for q in selected if q.group_id and q.status == 'pending'}
-            for group in replaced_groups:
-                self._plan_runs.pop(group, None)
-            for q in queue:
-                if q.group_id in replaced_groups:
-                    q.rounds = q.round
-            queue[:] = [q for q in queue if not (q.id in item_ids and q.status == 'pending')]
-            # Start this selection before other waiting items, retaining ended rows as history.
-            position = next((i for i, q in enumerate(queue) if q.status == 'pending'), len(queue))
-            queue[position:position] = items
-            self._plan_runs.update(runs)
-            try:
-                snapshot = self._save_queues_locked()[device_id]
-            except BaseException:
-                self._queues[device_id], self._plan_runs = old_queue, old_runs
-                raise
-            self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
-        return snapshot
+            with self._queue_edit(device_id) as edit:
+                queue = self._queues[device_id]
+                entries = [{'task': q.task, 'times': q.times,
+                            'options': {k: v for k, v in q.options.items() if k != 'rest_s'}} for q in selected]
+                preset = QueuePreset(id='', name='任务队列循环' if rounds != 1 else '重新运行队列', items=entries)
+                runs: dict[str, dict[str, Any]] = {}
+                items = self._open_run(runs, preset, device_id, rounds=max(1, rounds), schedule_id='', occurrence_id='')
+                for run in runs.values():
+                    run['rounds'], run['compact'] = rounds, True
+                for q in items:
+                    q.rounds = rounds
+                replaced_groups = {q.group_id for q in selected if q.group_id and q.status == 'pending'}
+                for group in replaced_groups:
+                    self._plan_runs.pop(group, None)
+                for q in queue:
+                    if q.group_id in replaced_groups:
+                        q.rounds = q.round
+                queue[:] = [q for q in queue if not (q.id in item_ids and q.status == 'pending')]
+                # Start this selection before other waiting items, retaining ended rows as history.
+                position = next((i for i, q in enumerate(queue) if q.status == 'pending'), len(queue))
+                queue[position:position] = items
+                self._plan_runs.update(runs)
+        return edit.snapshot
 
     def end_queue_loops(self, device_id: str) -> list[dict[str, Any]]:
         """Finish this round, without generating any further rounds."""
         self._ensure_device(device_id)
-        with self._lock:
-            queue = self._queues.get(device_id, [])
-            old_queue, old_runs = deepcopy(queue), deepcopy(self._plan_runs)
+        with self._queue_edit(device_id) as edit:
+            queue = self._queues[device_id]
             groups = {q.group_id for q in queue if q.status not in TERMINAL_QUEUE_STATUSES}
             for group in groups:
                 self._plan_runs.pop(group, None)
             for q in queue:
                 if q.group_id in groups and q.group_id:
                     q.rounds = q.round
-            try:
-                snapshot = self._save_queues_locked()[device_id]
-            except BaseException:
-                self._queues[device_id], self._plan_runs = old_queue, old_runs
-                raise
-            self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
-        return snapshot
+        return edit.snapshot
 
     def remove_queue_item(self, device_id: str, item_id: str) -> list[dict[str, Any]]:
         self._ensure_device(device_id)
         with self._lock:
-            queue = self._queues.get(device_id, [])
-            target = next((item for item in queue if item.id == item_id), None)
-            if target is None:
-                raise KeyError(f'Unknown queue item: {item_id}')
+            target = self._queue_item_locked(device_id, item_id)
             if target.status in ('running', 'paused'):
                 raise ValueError('运行中或已暂停的任务请先停止或跳过')
-            self._queues[device_id] = [item for item in queue if item.id != item_id]
-            if target.group_id and target.status not in TERMINAL_QUEUE_STATUSES:
-                self._plan_runs.pop(target.group_id, None)   # removing a waiting task ends the plan's loop
-            snapshot = self._save_queues_locked()[device_id]
-            self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
-        return snapshot
+            with self._queue_edit(device_id) as edit:
+                self._queues[device_id] = [item for item in self._queues[device_id] if item.id != item_id]
+                if target.group_id and target.status not in TERMINAL_QUEUE_STATUSES:
+                    self._plan_runs.pop(target.group_id, None)   # removing a waiting task ends the plan's loop
+        return edit.snapshot
 
     def reorder_queue(self, device_id: str, ordered_ids: list[str]) -> list[dict[str, Any]]:
         self._ensure_device(device_id)
-        with self._lock:
-            queue = self._queues.get(device_id, [])
+        with self._queue_edit(device_id) as edit:
+            queue = self._queues[device_id]
             by_id = {item.id: item for item in queue}
-            active = [item for item in queue if item.status in ('running', 'paused')]
-            active_ids = {item.id for item in active}
-            reordered: list[QueueItem] = list(active)
-            seen = set(active_ids)
+            reordered = [item for item in queue if item.status in ('running', 'paused')]
+            seen = {item.id for item in reordered}
             for item_id in ordered_ids:
                 item = by_id.get(item_id)
                 if item is not None and item.id not in seen:
                     reordered.append(item)
                     seen.add(item.id)
-            for item in queue:
-                if item.id not in seen:
-                    reordered.append(item)
+            reordered.extend(item for item in queue if item.id not in seen)
             self._queues[device_id] = reordered
-            snapshot = self._save_queues_locked()[device_id]
-            self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
-        return snapshot
+        return edit.snapshot
 
     def prioritize_queue_item(self, device_id: str, item_id: str) -> list[dict[str, Any]]:
         return self.move_queue_item(device_id, item_id, 1)
@@ -1356,33 +1279,26 @@ class ConsoleService:
     def move_queue_item(self, device_id: str, item_id: str, position: int) -> list[dict[str, Any]]:
         self._ensure_device(device_id)
         with self._lock:
-            queue = self._queues.get(device_id, [])
-            target = next((item for item in queue if item.id == item_id), None)
-            if target is None:
-                raise KeyError(f'Unknown queue item: {item_id}')
+            target = self._queue_item_locked(device_id, item_id)
             if target.status != 'pending':
                 raise ValueError('只有待执行任务可以调整位置')
+            queue = self._queues[device_id]
             pending = [item for item in queue if item.status == 'pending']
             if type(position) is not int or not 1 <= position <= len(pending):
                 raise ValueError(f'请输入 1 到 {len(pending)} 之间的待执行位置')
             if pending[position - 1] is target:
                 return [item.to_dict() for item in queue]
-            pending.remove(target)
-            pending.insert(position - 1, target)
-            waiting = iter(pending)
-            self._queues[device_id] = [next(waiting) if item.status == 'pending' else item for item in queue]
-            try:
-                snapshot = self._save_queues_locked()[device_id]
-            except Exception:
-                self._queues[device_id] = queue
-                raise
-            self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
-        return snapshot
+            with self._queue_edit(device_id) as edit:
+                pending.remove(target)
+                pending.insert(position - 1, target)
+                waiting = iter(pending)
+                self._queues[device_id] = [next(waiting) if item.status == 'pending' else item for item in queue]
+        return edit.snapshot
 
     def clear_queue(self, device_id: str, *, only_finished: bool = False) -> list[dict[str, Any]]:
         self._ensure_device(device_id)
-        with self._lock:
-            queue = self._queues.get(device_id, [])
+        with self._queue_edit(device_id) as edit:
+            queue = self._queues[device_id]
             if only_finished:
                 kept = [item for item in queue if item.status not in TERMINAL_QUEUE_STATUSES]
             else:
@@ -1392,30 +1308,20 @@ class ConsoleService:
                 if item.group_id and (not only_finished or (item.id not in kept_ids and item.status not in TERMINAL_QUEUE_STATUSES)):
                     self._plan_runs.pop(item.group_id, None)
             self._queues[device_id] = kept
-            snapshot = self._save_queues_locked()[device_id]
-            self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
-        return snapshot
+        return edit.snapshot
 
     def retry_queue_item(self, device_id: str, item_id: str) -> list[dict[str, Any]]:
         self._ensure_device(device_id)
         with self._lock:
-            queue = self._queues.get(device_id, [])
-            target = next((item for item in queue if item.id == item_id), None)
-            if target is None:
-                raise KeyError(f'Unknown queue item: {item_id}')
+            target = self._queue_item_locked(device_id, item_id)
             if target.status not in TERMINAL_QUEUE_STATUSES:
                 raise ValueError('只有已结束的任务可以重新运行')
-            old_queue = deepcopy(queue)
-            self._reset_queue_item(target)
-            queue.remove(target)
-            queue.append(target)
-            try:
-                snapshot = self._save_queues_locked()[device_id]
-            except BaseException:
-                self._queues[device_id] = old_queue
-                raise
-            self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
-        return snapshot
+            with self._queue_edit(device_id) as edit:
+                queue = self._queues[device_id]
+                self._reset_queue_item(target)
+                queue.remove(target)
+                queue.append(target)
+        return edit.snapshot
 
     def queue_remaining(self, device_id: str, item_id: str, result_id: str) -> dict[str, Any]:
         """Append the unfinished count from a specific result, once while its copy is in the queue."""
@@ -1628,23 +1534,11 @@ class ConsoleService:
             index = next((i for i, item in enumerate(queue) if item.status == 'pending'), None)
             if index is None:
                 return {'skipped': False, 'mode': 'empty'}
-            previous_items = list(queue)
-            group_id = queue[index].group_id
-            previous_run = deepcopy(self._plan_runs.get(group_id))
-            skipped = replace(queue[index], status='skipped', error='skipped by user', finished_at=now_iso())
-            queue[index] = skipped
-            try:
+            with self._queue_edit(device_id):
+                skipped = replace(queue[index], status='skipped', error='skipped by user', finished_at=now_iso())
+                queue[index] = skipped
                 # When this was the last open task of a plan round, the next round takes its place.
                 plan_note = self._advance_plan_locked(device_id, skipped)
-                snapshot = self._save_queues_locked()[device_id]
-            except BaseException:
-                self._queues[device_id] = previous_items
-                if previous_run is None:
-                    self._plan_runs.pop(group_id, None)
-                else:
-                    self._plan_runs[group_id] = previous_run
-                raise
-            self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
         if plan_note:
             self.log_store.append(device_id, level=plan_note[0], logger_name='yys.console', kind='step',
                                   event='plan.round', task=plan_note[1], message=plan_note[2])

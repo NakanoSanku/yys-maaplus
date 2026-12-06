@@ -1,10 +1,16 @@
 """Plain-language per-task metadata derived from handlers and docs/LIVE_TEST.md."""
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 from typing import Any
 
-from ..tasks import ALL_TASKS
+from ..settings import BARRIER_CARD_TYPES, Settings
+from ..tasks import (
+    ACTIVITY_KEYS, ALL_TASKS, DUAL_TEAM_PRESET_KEYS, INTERNAL_TASK_KEYS, NON_BATTLE_ONCE_KEYS, REMAINING_QUEUE_KEYS,
+    TASK_CHALLENGE_OPTIONS, TASK_DEVICE_OPTIONS, TEAM_PRESET_KEYS,
+)
 
 
 @dataclass(frozen=True)
@@ -293,3 +299,41 @@ def get_task_info(task_key: str) -> dict[str, Any]:
 
 def missing_task_info_keys() -> list[str]:
     return [spec.key for spec in ALL_TASKS if spec.key not in TASK_INFO]
+
+
+@lru_cache(maxsize=1)
+def _task_catalog() -> tuple[dict[str, Any], ...]:
+    defaults = Settings()
+    catalog: list[dict[str, Any]] = []
+    for spec in ALL_TASKS:
+        takes_times = hasattr(getattr(defaults, spec.key, None), 'times')
+        if spec.key in NON_BATTLE_ONCE_KEYS:
+            category = 'routine'
+            takes_times = False
+        elif spec.key in ACTIVITY_KEYS:
+            category = 'activity'
+        else:
+            category = 'battle'
+        catalog.append({
+            'key': spec.key,
+            'name': spec.name,
+            'scene': spec.scene.value,
+            'start_hint': spec.scene.value,
+            'enabled_by_default': spec.enabled_by_default,
+            'takes_times': takes_times,
+            'category': category,
+            **({'card_types': list(BARRIER_CARD_TYPES)} if spec.key == 'barrier_card' else {}),
+            **({'challenge_options': TASK_CHALLENGE_OPTIONS[spec.key]} if spec.key in TASK_CHALLENGE_OPTIONS else {}),
+            **({'device_options': TASK_DEVICE_OPTIONS[spec.key]} if spec.key in TASK_DEVICE_OPTIONS else {}),
+            **({'supports_team_preset': True} if spec.key in TEAM_PRESET_KEYS else {}),
+            **({'team_preset_count': 2} if spec.key in DUAL_TEAM_PRESET_KEYS else {}),
+            **({'supports_queue_remaining': True} if spec.key in REMAINING_QUEUE_KEYS else {}),
+            **({'internal': True} if spec.key in INTERNAL_TASK_KEYS else {}),
+            **get_task_info(spec.key),
+        })
+    return tuple(catalog)
+
+
+def task_catalog() -> list[dict[str, Any]]:
+    """Every task as the console lists it. The tasks are fixed for the process; callers get a copy."""
+    return deepcopy(list(_task_catalog()))
