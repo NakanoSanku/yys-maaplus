@@ -7,7 +7,8 @@ from maaplus import CONTINUE
 
 from ..decisions import GUILD_TZ, guild_evening, next_guild_noon
 from ..logic import explain
-from ..steps import InputGate, now, panel
+from ..steps import InputGate, now
+from ..presets import panel
 from ..ui import any_hit, locator, namespace
 from ..ui.screens.raid.guild_board import RECOVERY_DISMISS, RECOVERY_INFO, RECOVERY_POPUP
 from ..ui.screens.raid.raid_target_dialog import guild_solo_attack

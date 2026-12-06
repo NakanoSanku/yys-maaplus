@@ -357,7 +357,7 @@ Fixture 原 140 PNG / 172.49 MiB 降为 30 张实际断言的标注 PNG / 16.80 
 | `src/tasks/退出战斗界面.js` | not ported（通用旧入口未移植；个突故意失败 helper 仅 offline-only） |
 | `src/tasks/退出粉色叉界面.js` | not ported（不采用无上下文泛用关闭；已知弹窗有具名图导航） |
 | `src/tasks/重启游戏.js` | ported+offline-only: yys/guards.py（仅原生 controller，不移植 root/系统设置 UI） |
-| `src/tasks/预设阵容.js` | ported+offline-only: steps.py；动态锚点、预设御魂确认、出战；默认关闭 |
+| `src/tasks/预设阵容.js` | ported+offline-only: presets.py；动态锚点、预设御魂确认、出战；默认关闭 |
 | `src/tasks/领取邮箱.js` | ported+live-verified（无可领取时返回）；领取/确认/奖励分支 offline-only；删除/已读明确不移植 |
 | `src/config/LBS现世.json` | [battle](../yys/ui/screens/battle/battle.py)、[lbs_create](../yys/ui/screens/team/lbs_create.py)、[lbs_limit_dialog](../yys/ui/screens/team/lbs_limit_dialog.py)、[lbs_room](../yys/ui/screens/team/lbs_room.py)（按画面拆分；玩法范围不变） |
 | `src/config/一键每日.json` | [blessing_dialog](../yys/ui/screens/daily/blessing_dialog.py)、[bond_dialog](../yys/ui/screens/common/bond_dialog.py)、[boss_scroll](../yys/ui/screens/daily/boss_scroll.py)、[courtyard](../yys/ui/screens/courtyard/courtyard.py)、[explore](../yys/ui/screens/courtyard/explore.py)、[flower](../yys/ui/screens/daily/flower.py)、[friends](../yys/ui/screens/daily/friends.py)、[gallery](../yys/ui/screens/daily/gallery.py)、[illustration_download_dialog](../yys/ui/screens/daily/illustration_download_dialog.py)、[jiwen](../yys/ui/screens/daily/jiwen.py)、[reward_dialog](../yys/ui/screens/common/reward_dialog.py)、[share](../yys/ui/screens/daily/share.py)、[wechat_qr](../yys/ui/screens/daily/wechat_qr.py)（按画面拆分；玩法范围不变） |

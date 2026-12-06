@@ -10,20 +10,8 @@ from ..dungeon_choices import (
 )
 from ..logic import explain
 from ..navigation import Scene, detect_scene_among, scene_is
-from ..steps import (
-    boxes,
-    EXPLORATION_PRESET_ENTRY,
-    fight,
-    lock_team_step,
-    now,
-    optional_step,
-    Outcome,
-    panel,
-    resumed,
-    round_boundary,
-    StableButton,
-    step as settlement_step,
-)
+from ..steps import boxes, fight, lock_team_step, now, Outcome, resumed, round_boundary, StableButton, step as settlement_step
+from ..presets import EXPLORATION_PRESET_ENTRY, optional_step, panel
 from ..ui import any_hit, click, locator
 from ..ui.screens.exploration.explore_chapter import ExploreChapterUI
 

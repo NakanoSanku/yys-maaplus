@@ -4,7 +4,8 @@ from functools import lru_cache
 from maaplus import CONTINUE
 
 from ..logic import explain
-from ..steps import HERO_SKILL_PRESET_ENTRY, boxes, now, region_box, wait_for
+from ..steps import boxes, now, region_box, wait_for
+from ..presets import HERO_SKILL_PRESET_ENTRY
 from ..ui import any_hit, click, click_any, GROUPS, locator
 from ..ui.screens.hero.hero_skill_challenge import HeroSkillChallengeUI
 from ..ui.screens.hero.hero_skill_upgrade import HeroSkillUpgradeUI

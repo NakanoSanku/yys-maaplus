@@ -3,10 +3,8 @@ from dataclasses import dataclass, field
 
 from maaplus import CONTINUE, DONE
 
-from ..steps import (
-    InputGate, INVESTIGATION_PRESET_ENTRY, Marking, Outcome, Withdrawal, now, optional_step,
-    prepare, resumed, settlement, withdraw_stable,
-)
+from ..steps import InputGate, Marking, Outcome, Withdrawal, now, prepare, resumed, settlement, withdraw_stable
+from ..presets import INVESTIGATION_PRESET_ENTRY, optional_step
 from ..ui import locator
 from ..ui.titles import title_marker
 

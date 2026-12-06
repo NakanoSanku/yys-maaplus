@@ -3,7 +3,8 @@ from maaplus import CONTINUE, DONE, script
 
 from ..logic import explain
 from ..navigation import Scene
-from ..steps import soul_state, wait_for
+from ..steps import wait_for
+from ..presets import soul_state
 from ..ui import click, locator
 from ..ui.screens.liudao.liudao_prepare import SixPathsRosterUI
 from ..ui.screens.liudao_jue.jue_entry import ObservedJueEntryUI

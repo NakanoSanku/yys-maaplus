@@ -6,7 +6,8 @@ from maaplus import CONTINUE, DONE
 from ..dungeon_choices import SOUGENBI_FORMATIONS
 from ..logic import explain
 from ..navigation import Scene
-from ..steps import only_selected, panel, wait_for
+from ..steps import only_selected, wait_for
+from ..presets import panel
 from ..ui import any_hit, click, locator
 from ..ui.screens.soul.sougenbi_challenge import SougenbiChallengeUI
 from .battle import BattleHandler, BattleRun, Phase

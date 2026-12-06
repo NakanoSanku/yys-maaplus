@@ -234,7 +234,7 @@ def test_battle_rechecks_the_preset_before_challenging_after_a_cut_in(fake_clock
 def test_battle_preset_deadline_tracks_confirmed_progress(fake_clock):
     from maaplus import ExecutionContext, Tick
     from yys.handlers.battle import BattleHandler, BattleRun, Phase
-    from yys.steps import observe_preset
+    from yys.presets import observe_preset
     from yys.tasks import find_task
 
     handler = BattleHandler(find_task('solo'), Settings().solo)

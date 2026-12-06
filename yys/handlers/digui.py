@@ -5,7 +5,8 @@ from maaplus import CONTINUE
 from ..decisions import choose_digui, daily_target
 from ..dungeon_choices import DIGUI_MAX_LEVEL
 from ..navigation import Scene
-from ..steps import DIGUI_PRESET_ENTRY, apply, boxes, now, Outcome, panel, share, stable_row, wait_for
+from ..steps import boxes, now, Outcome, share, stable_row, wait_for
+from ..presets import DIGUI_PRESET_ENTRY, apply, panel
 from ..ui import any_hit, click, click_any, locator
 from ..ui.digui import CARDS, marker
 from ..ui.screens.digui.digui_challenge import DiguiChallengeUI

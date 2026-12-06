@@ -6,7 +6,8 @@ from yys.ui.screens.raid.personal_board import PersonalCells
 from yys.ui.screens.raid.guild_board import GuildCardUI, GuildCells, GuildStampUI, RAID_COUNT_PATTERN  # noqa: F401 (GuildCells re-export)
 from yys.ui.screens.raid.guild_board import RECOVERY_POPUP
 from yys.steps import boxes
-from yys.steps import RAID_PRESET_ENTRY, StableButton, now, lock_team_step, optional_step, panel, resumed, round_boundary
+from yys.steps import StableButton, now, lock_team_step, resumed, round_boundary
+from yys.presets import RAID_PRESET_ENTRY, optional_step, panel
 from yys.steps import Withdrawal, fight, withdraw
 from yys.steps import Outcome, step as settlement_step
 from yys.steps import Marking

@@ -159,7 +159,7 @@ def test_secret_race_uses_adjacent_rewards_to_verify_the_numbered_rows(runtime):
 
 def test_sougenbi_preset_selection_uses_the_named_rows(runtime):
     from maaplus import Tick
-    from yys.steps import preset_label, preset_row_marker
+    from yys.presets import preset_label, preset_row_marker
 
     folder = Path('tests/fixtures/live/sougenbi_preset')
     manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
@@ -264,7 +264,7 @@ def test_secret_matches_the_five_equipped_portraits_despite_different_order():
 
 def test_investigation_preset_binds_the_team_name_to_the_same_row_as_its_soul_button(runtime):
     from maaplus import Tick
-    from yys.steps import preset_label, preset_row_marker
+    from yys.presets import preset_label, preset_row_marker
 
     path = Path('tests/fixtures/live/investigation/investigation-team-picker-7.png')
     image = np.asarray(Image.open(path).convert('RGB'))[:, :, ::-1].copy()
@@ -296,7 +296,7 @@ def test_spirit_selected_three_on_all_captured_screens(runtime):
 
 def test_guild_preset_click_changes_the_highlight_to_the_requested_group(runtime):
     from maaplus import Tick
-    from yys.steps import preset_label, preset_row_marker
+    from yys.presets import preset_label, preset_row_marker
 
     folder = Path('tests/fixtures/live/raid_preset')
     manifest = json.loads((folder / 'expected.json').read_text(encoding='utf-8'))
@@ -369,7 +369,7 @@ def test_hyakki_reads_the_number_inside_the_live_slider(runtime):
 
 def test_exploration_preset_matches_names_and_gear_in_the_same_row(runtime):
     from maaplus import Tick
-    from yys.steps import preset_label, preset_row_marker
+    from yys.presets import preset_label, preset_row_marker
 
     path = Path('tests/fixtures/live/exploration_preset/explore-daily-team.png')
     manifest = json.loads((path.parent / 'expected.json').read_text(encoding='utf-8'))
@@ -398,7 +398,8 @@ def test_exploration_preset_matches_names_and_gear_in_the_same_row(runtime):
 def test_digui_resolves_full_team_name_and_distinguishes_popup_from_challenge(runtime):
     from maaplus import Tick
     from yys.handlers.digui import preset_challenge_page
-    from yys.steps import numbered_teams_at_top, preset_label, preset_name, preset_row_marker
+    from yys.settings import preset_name
+    from yys.presets import numbered_teams_at_top, preset_label, preset_row_marker
     from yys.ui import locator
     root = Path('tests/fixtures/live/digui_preset')
     records = json.loads((root / 'expected.json').read_text(encoding='utf-8'))

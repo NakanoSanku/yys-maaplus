@@ -6,19 +6,8 @@ from dataclasses import dataclass, field
 from enum import auto, Enum
 from maaplus import CONTINUE, DONE, script
 from ..logic import explain
-from ..steps import (
-    auto_battle_step,
-    lock_team_step,
-    make_buff_script,
-    now,
-    optional_step,
-    Outcome,
-    prepare_step,
-    resumed,
-    round_boundary,
-    StableButton,
-    step as settlement_step,
-)
+from ..steps import auto_battle_step, lock_team_step, make_buff_script, now, Outcome, prepare_step, resumed, round_boundary, StableButton, step as settlement_step
+from ..presets import optional_step
 from ..ui import click_any, locator
 
 

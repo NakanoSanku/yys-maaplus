@@ -5,19 +5,8 @@ from enum import auto, Enum
 from maaplus import CONTINUE, Tick
 from ..decisions import steady_box
 from ..navigation import Scene
-from ..steps import (
-    apply,
-    auto_battle_step,
-    lock_team_step,
-    now,
-    Outcome,
-    prepare_step,
-    share,
-    stable,
-    StableButton,
-    step,
-    switch_buffs,
-)
+from ..steps import auto_battle_step, lock_team_step, now, Outcome, prepare_step, share, stable, StableButton, step, switch_buffs
+from ..presets import apply
 from ..ui import any_hit, click, click_any, locator
 from .common import CountedHandler, HandlerRun, navigate, Status
 

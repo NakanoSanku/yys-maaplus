@@ -871,6 +871,10 @@ class Settings:
     dojo: DojoSettings = field(default_factory=DojoSettings)
     lbs: LBSSettings = field(default_factory=LBSSettings)
     monthly: MonthlySettings = field(default_factory=MonthlySettings)
+    # `section.key` names the profile file set itself. Deliberately not an init field:
+    # dataclasses.replace() clears it, so a value changed in code is never taken as the
+    # user's explicit choice (the --live-check gate relies on this). Code that changes an
+    # unrelated field and must keep the consent restores it, as task_run_settings does.
     explicit_keys: frozenset[str] = field(default_factory=frozenset, init=False, compare=False)
     shop: ShopSettings = field(default_factory=ShopSettings)
     weekly_shop: WeeklyShopSettings = field(default_factory=WeeklyShopSettings)

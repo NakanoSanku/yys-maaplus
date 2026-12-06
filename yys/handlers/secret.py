@@ -11,12 +11,9 @@ from ..dungeon_choices import SECRET_AUTO_DUNGEON, SECRET_CURRENT_RACE, SECRET_D
 from ..logic import explain
 from ..navigation import Scene
 from ..routes import secret_story
-from ..steps import (
-    apply_preset_souls, boxes, catalog_compound_team, find_preset_label, Marking, now, ocr_rows, Outcome,
-    preset_area, preset_label, preset_name,
-    preset_row_marker, require_transition, select_preset_group, select_preset_team, stable_row, step, switch_buffs,
-    wait_for,
-)
+from ..steps import boxes, Marking, now, ocr_rows, Outcome, require_transition, stable_row, step, switch_buffs, wait_for
+from ..settings import preset_name
+from ..presets import apply_preset_souls, catalog_compound_team, find_preset_label, preset_area, preset_label, preset_row_marker, select_preset_group, select_preset_team
 from ..ui import any_hit, click, locator
 from ..ui.screens.secret.secret_challenge import SecretChallengeUI
 from ..ui.screens.secret.secret_selection import SecretSelectionUI

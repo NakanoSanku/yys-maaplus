@@ -1365,7 +1365,7 @@ def test_qiling_bounded_search_with_no_game_response_submits_only_once(fake_cloc
 def test_qiling_uses_the_investigation_preset_for_search_and_its_own_for_contract(fake_clock, monkeypatch):
     from maaplus import CONTINUE
     from yys.handlers import qiling
-    from yys.steps import CONTRACT_PRESET_ENTRY, INVESTIGATION_PRESET_ENTRY
+    from yys.presets import CONTRACT_PRESET_ENTRY, INVESTIGATION_PRESET_ENTRY
 
     defaults = Settings()
     settings = replace(defaults,

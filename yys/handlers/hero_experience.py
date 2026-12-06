@@ -3,7 +3,8 @@ from maaplus import CONTINUE
 
 from ..dungeon_choices import HERO_EXPERIENCE_MODES
 from ..logic import explain
-from ..steps import HERO_EXPERIENCE_PRESET_ENTRY, wait_for
+from ..steps import wait_for
+from ..presets import HERO_EXPERIENCE_PRESET_ENTRY
 from ..ui import any_hit, click, locator
 from .dungeon import DungeonHandler, HeroHook, Hook, PRE_BATTLE
 

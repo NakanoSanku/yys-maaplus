@@ -5,7 +5,8 @@ from maaplus import CONTINUE, YIELD
 
 from ..logic import explain
 from ..persistence import RefreshCooldown
-from ..steps import InputGate, Outcome, Withdrawal, now, panel, record_defeat, round_boundary, settlement_blocked
+from ..steps import InputGate, Outcome, Withdrawal, now, record_defeat, round_boundary, settlement_blocked
+from ..presets import panel
 from ..ui import any_hit, click, locator
 from ..ui.screens.battle.battle_retry_dialog import RETRY_REMINDER_CHECKBOX
 from ..ui.screens.raid.personal_board import PERSONAL_AREAS, PersonalBoardReadUI, opponent_name_pixels, refresh_button

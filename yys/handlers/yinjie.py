@@ -2,10 +2,8 @@
 from maaplus import CONTINUE
 
 from ..navigation import Scene, navigation_overlay_suffix
-from ..steps import (
-    InputGate, Outcome, StableButton, YINJIE_PRESET_ENTRY, YINJIE_PRESET_PANEL,
-    apply, now, prepare_step, settlement, settlement_blocked, wait_for,
-)
+from ..steps import InputGate, Outcome, StableButton, now, prepare_step, settlement, settlement_blocked, wait_for
+from ..presets import YINJIE_PRESET_ENTRY, YINJIE_PRESET_PANEL, apply
 from ..ui import click, locator
 from ..ui.screens.guild.guild import GuildTodoUI
 from ..ui.screens.guild.yinjie_challenge import YinjieChallengeUI, challenge_open, confirmation_round, selected_round

@@ -28,14 +28,16 @@ def doctor():
             for path in paths:
                 if not (RESOURCE / 'image' / path).is_file():
                     problems.append(path)
-    report = json.loads((ROOT / 'docs/MIGRATION_REPORT.json').read_text(encoding='utf-8'))
     print('离线诊断（不查找设备，不调用 ADB）')
     for package in ('yys-maaplus', 'maaplus', 'maafw', 'numpy', 'pillow'):
         print(f'{package}: {importlib.metadata.version(package)}')
     print(f'UI screens={len(SCREENS)} locators={total} missing_images={len(problems)}')
     for path in sorted(set(problems)):
         print(f'缺少识别模板 {path}', file=sys.stderr)
-    print(f'legacy_skips={len(report["skipped"])}; 详见 docs/MIGRATION_REPORT.json')
+    report_path = ROOT / 'docs/MIGRATION_REPORT.json'
+    if report_path.is_file():  # only present in a source checkout, not in an installed wheel
+        report = json.loads(report_path.read_text(encoding='utf-8'))
+        print(f'legacy_skips={len(report["skipped"])}; 详见 docs/MIGRATION_REPORT.json')
     print('doctor 只检查安装与资源引用；有限实机验证记录见 docs/LIVE_TEST.md。')
     return 1 if problems else 0
 
