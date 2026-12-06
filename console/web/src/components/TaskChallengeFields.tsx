@@ -452,13 +452,6 @@ export function describeRunOptions(task: TaskCatalogEntry | undefined, item: Que
   return [...inherited, ...overrides];
 }
 
-export function InheritedTaskOptions({ values, unavailable = false }: { values: string[]; unavailable?: boolean }) {
-  if (values.length) return <span className="yys-muted task-defaults-summary">
-    <span className="queue-row-option-source">设备默认</span>{values.join(' · ')}
-  </span>;
-  return unavailable ? <span className="yys-muted task-defaults-summary">设备默认值暂不可用</span> : null;
-}
-
 export function TaskChallengeFields({
   task, options, defaults, onChange, isPhone, deviceId, disabled, allowDefault = true, inFormLayout = false,
 }: {

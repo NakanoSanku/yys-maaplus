@@ -13,6 +13,7 @@ __pycache__/
 config.toml
 dist/
 console/web/node_modules/
+console/web/tsconfig.tsbuildinfo
 
 .npm-cache/
 console/web/.npm-cache/

@@ -298,7 +298,9 @@ export function SchedulesView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intent]);
 
-  const week = useMemo(() => buildWeek(schedules.rules, new Date()), [schedules.rules]);
+  // Keyed by the calendar day, so a page left open past midnight moves to the new week.
+  const today = new Date().toDateString();
+  const week = useMemo(() => buildWeek(schedules.rules, new Date(today)), [schedules.rules, today]);
   const hasWeekEntries = week.some((day) => day.length > 0);
   const intervalRules = schedules.rules.filter((r) => r.kind === 'interval');
   const todayIndex = (new Date().getDay() + 6) % 7;

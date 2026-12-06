@@ -231,13 +231,10 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
           `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`,
         );
       }
-      if (pairToken?.trim() && typeof consoleApi.pair === 'function') {
+      if (pairToken?.trim()) {
         return await consoleApi.pair(pairToken.trim());
       }
-      if (typeof consoleApi.getAuthStatus === 'function') {
-        return await consoleApi.getAuthStatus();
-      }
-      return { lan: false, remote: false, paired: true, can_admin: true };
+      return await consoleApi.getAuthStatus();
     })();
     void authBootstrap.current
       .then((status) => {

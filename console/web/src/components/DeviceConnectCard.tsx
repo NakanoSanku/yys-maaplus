@@ -67,11 +67,10 @@ export function DeviceConnectCard({
   }, [autoScan, canAdmin, scanned, scanning, scan]);
 
   const ensureConfigReady = async () => {
-    if (typeof consoleApi.createConfigFromExample !== 'function') return;
     try {
       await consoleApi.createConfigFromExample('config.toml');
     } catch {
-      // Ignore if config.toml already exists or endpoint is unavailable in tests.
+      // The device can still be added; a missing profile is reported when a task starts.
     }
   };
 

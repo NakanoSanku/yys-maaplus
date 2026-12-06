@@ -4,7 +4,6 @@ import type {
   ConsoleSnapshot,
   ConsoleWsEvent,
   CreateConfigFromExampleResponse,
-  Device,
   DeviceConfig,
   DiscoveredAliasGroup,
   FeedbackBundle,
@@ -189,7 +188,7 @@ export const consoleApi = {
       { method: 'PATCH', body: JSON.stringify(patch) }),
 
   setQueueLoop: (deviceId: string, enabled: boolean) =>
-    requestJson<Device>(`/api/devices/${encodeURIComponent(deviceId)}/queue/loop`, {
+    requestJson<DeviceConfig>(`/api/devices/${encodeURIComponent(deviceId)}/queue/loop`, {
       method: 'POST',
       body: JSON.stringify({ enabled }),
     }),

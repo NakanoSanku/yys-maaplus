@@ -188,10 +188,6 @@ export function classifyTaskGroup(task: TaskCatalogEntry): TaskGroupKey {
   return 'other';
 }
 
-export function getTaskStartHint(task: Pick<TaskCatalogEntry, 'start_screen' | 'start_hint' | 'scene'>): string {
-  return task.start_screen || task.start_hint || task.scene;
-}
-
 export function isConfirmationError(message: string | undefined): boolean {
   if (!message) return false;
   return message.includes('confirmation required') || message.includes('明确确认并保存');

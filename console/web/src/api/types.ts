@@ -169,8 +169,6 @@ export type SavePresetRequest = Pick<QueuePreset, 'name' | 'items'> & Partial<Pi
 
 export type ScheduleKind = 'daily' | 'interval' | 'once';
 
-export type TaskScheduleSource = Pick<QueueItem, 'task' | 'task_name' | 'times' | 'options'> & { deviceId: string };
-
 export interface ScheduleRule {
   id: string;
   name: string;
@@ -227,17 +225,6 @@ export interface LogEntry {
   event: string;
   fields: Record<string, unknown>;
 }
-
-export interface FailureReport {
-  id: string;
-  report_dir: string;
-  summary: Record<string, unknown>;
-  summary_md: string;
-  traceback: string;
-  images: string[];
-}
-
-
 
 export interface SafetyWarning {
   key: string;
@@ -333,7 +320,6 @@ export type ConsoleWsEvent =
   | ({ type: 'snapshot' } & ConsoleSnapshot)
   | { type: 'log_backlog'; device_id: string; entries: LogEntry[]; replace?: boolean }
   | { type: 'log'; device_id: string; entry: LogEntry }
-  | { type: 'trace'; device_id: string; event: string; task: string; fields: Record<string, unknown> }
   | ({ type: 'device_state' } & WorkerSnapshot)
   | { type: 'manual_hold_updated'; device_id: string; manual_hold: ManualQueueHold | null }
   | { type: 'queue_updated'; device_id: string; items: QueueItem[] }
