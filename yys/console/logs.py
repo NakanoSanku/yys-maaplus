@@ -146,7 +146,7 @@ class EventBroadcaster:
             return any(not compact and device in (None, device_id) for _, device, compact in self._clients.values())
 
     @staticmethod
-    def _push_nonblocking(target: asyncio.Queue[dict[str, Any]], event: dict[str, Any]) -> None:
+    def push(target: asyncio.Queue[dict[str, Any]], event: dict[str, Any]) -> None:
         try:
             target.put_nowait(event)
         except asyncio.QueueFull:
@@ -187,10 +187,10 @@ class EventBroadcaster:
                 if compact and legacy_progress_only:
                     continue
                 if device is None or event.get('device_id') in (None, device):
-                    self._push_nonblocking(target, event)
+                    self.push(target, event)
         if overflowed:
             for target, _device, _compact in clients:
-                self._push_nonblocking(target, {'type': 'resync_required'})
+                self.push(target, {'type': 'resync_required'})
 
 
 class DeviceLogStore:

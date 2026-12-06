@@ -15,6 +15,7 @@ from .models import QueueItem, ScheduleRule, now_dt, read_json, write_json
 
 logger = logging.getLogger(__name__)
 UNDELIVERED_REASON = '计划已到点，但加入队列前控制台中断；没有自动补跑'
+MAX_MISSED_EVENTS = 200  # the notices are shown until the user clears them
 
 
 def parse_iso_dt(value: str, *, default_tz: Any = None) -> datetime | None:
@@ -161,6 +162,7 @@ class ScheduleManager:
         # Outbox: occurrences recorded as fired (same atomic write) but not yet handed to the queue.
         self._pending: list[dict[str, Any]] = []
         self._last_loop_error = ''
+        self._last_poll_error = ''
 
         self._lock = threading.Lock()
         self._rules: dict[str, ScheduleRule] = {}
@@ -177,6 +179,7 @@ class ScheduleManager:
         return current
 
     def _save_locked(self) -> None:
+        del self._missed_events[:-MAX_MISSED_EVENTS]
         payload = {
             'rules': [rule.to_dict() for rule in self._rules.values()],
             'missed': self._missed_events,
@@ -185,16 +188,20 @@ class ScheduleManager:
         write_json(self._path, payload)
 
     def _load_and_check_missed(self) -> None:
-        raw = read_json(self._path, {'rules': []})
+        raw = read_json(self._path, {'rules': []}, quarantine=True)
         # The built-in foster auto-renewal was removed; drop its leftover notices.
         self._missed_events = [entry for entry in raw.get('missed') or [] if entry.get('kind') != 'foster']
         now = self._now()
         now_utc = now.astimezone(timezone.utc)
         loaded_rules: dict[str, ScheduleRule] = {}
         for item in raw.get('rules') or []:
-            rule = ScheduleRule.from_dict(item)
+            try:
+                rule = ScheduleRule.from_dict(item)
+                prev_next = parse_iso_dt(rule.next_run_at, default_tz=now.tzinfo) if rule.enabled else None
+            except (KeyError, TypeError, ValueError, AttributeError):
+                logger.error('忽略无法读取的定时计划记录: %r', item)
+                continue
             if rule.enabled:
-                prev_next = parse_iso_dt(rule.next_run_at, default_tz=now.tzinfo)
                 if prev_next is not None and prev_next.astimezone(timezone.utc) < now_utc:
                     rule.missed_at = rule.next_run_at
                     rule.missed_reason = f'控制台关闭期间错过了计划时间 {rule.next_run_at}'
@@ -210,11 +217,9 @@ class ScheduleManager:
                         rule.enabled = _is_countdown_rule(rule)
                         rule.next_run_at = ''
                     else:
-                        nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
-                        rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
+                        self._recompute_loaded_rule(rule, now)
                 elif prev_next is None:
-                    nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
-                    rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
+                    self._recompute_loaded_rule(rule, now)
             loaded_rules[rule.id] = rule
 
         # Occurrences that were recorded as fired but whose hand-off never finished (crash in
@@ -232,6 +237,16 @@ class ScheduleManager:
 
         self._rules = loaded_rules
         self._save_locked()
+
+    def _recompute_loaded_rule(self, rule: ScheduleRule, now: datetime) -> None:
+        try:
+            nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
+        except ValueError as exc:
+            # One unusable saved rule must not stop the others from loading.
+            rule.next_run_at, rule.last_error = '', f'计划时间无效: {exc}'
+            logger.error('定时计划 %s 的时间无效，已停止排期: %s', rule.name, exc)
+        else:
+            rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
 
     @staticmethod
     def _undelivered_notice(entry: dict[str, Any], reason: str) -> dict[str, Any]:
@@ -448,15 +463,36 @@ class ScheduleManager:
             del self._rules[rule_id]
             self._save_locked()
 
+    def delete_rules_for_device(self, device_id: str) -> bool:
+        """Drop every rule of a removed device; its occurrences could never be delivered."""
+        with self._lock:
+            kept = {key: rule for key, rule in self._rules.items() if rule.device_id != device_id}
+            if len(kept) == len(self._rules):
+                return False
+            previous, self._rules = self._rules, kept
+            try:
+                self._save_locked()
+            except BaseException:
+                self._rules = previous
+                raise
+        return True
+
     def tick(self) -> list[str]:
-        if self._on_poll:
-            self._on_poll()
         """Evaluate due rules once; return fired IDs.
 
         Hand-off: "fired" and "pending delivery" are recorded in one atomic write, the queue
         de-duplicates by occurrence_id, and the pending entry is cleared after delivery. A crash
         anywhere in between is detected at the next start and shown as a notice (never re-run).
         """
+        if self._on_poll:
+            try:
+                self._on_poll()
+                self._last_poll_error = ''
+            except Exception as exc:
+                # Housekeeping of finished tasks must not stop the schedules from firing.
+                if repr(exc) != self._last_poll_error:
+                    self._last_poll_error = repr(exc)
+                    logger.exception('任务完成记录整理失败')
         now = self._now()
         now_utc = now.astimezone(timezone.utc)
         due_rules: list[tuple[ScheduleRule, dict[str, Any]]] = []
@@ -466,19 +502,27 @@ class ScheduleManager:
             for rule in self._rules.values():
                 if not rule.enabled or not rule.next_run_at:
                     continue
-                target_dt = parse_iso_dt(rule.next_run_at, default_tz=now.tzinfo)
-                if target_dt is not None and target_dt.astimezone(timezone.utc) <= now_utc:
-                    entry = {'occurrence_id': f'{rule.id}@{rule.next_run_at}', 'kind': 'schedule',
-                             'rule_id': rule.id, 'name': rule.name, 'device_id': rule.device_id,
-                             'due_at': rule.next_run_at}
-                    rule.last_run_at = now.isoformat(timespec='seconds')
-                    if rule.kind == 'once':
-                        rule.enabled = _is_countdown_rule(rule)
-                        rule.next_run_at = ''
-                    else:
-                        nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
-                        rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
-                    due_rules.append((ScheduleRule.from_dict(rule.to_dict()), entry))
+                try:
+                    target_dt = parse_iso_dt(rule.next_run_at, default_tz=now.tzinfo)
+                    if target_dt is None or target_dt.astimezone(timezone.utc) > now_utc:
+                        continue
+                    nxt = None if rule.kind == 'once' else compute_next_run(
+                        rule, now, tz=now.tzinfo if self._custom_clock else 'local')
+                except (ValueError, OverflowError) as exc:
+                    # One unusable rule must not keep the other rules from firing.
+                    error = f'计划时间无效: {exc}'
+                    if rule.last_error != error:
+                        rule.last_error = error
+                        logger.error('定时计划 %s 的时间无效，已跳过: %s', rule.name, exc)
+                    continue
+                entry = {'occurrence_id': f'{rule.id}@{rule.next_run_at}', 'kind': 'schedule',
+                         'rule_id': rule.id, 'name': rule.name, 'device_id': rule.device_id,
+                         'due_at': rule.next_run_at}
+                rule.last_run_at = now.isoformat(timespec='seconds')
+                if rule.kind == 'once':
+                    rule.enabled = _is_countdown_rule(rule)
+                rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
+                due_rules.append((ScheduleRule.from_dict(rule.to_dict()), entry))
 
             if due_rules:
                 self._pending.extend(entry for _rule, entry in due_rules)

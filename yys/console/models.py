@@ -4,12 +4,15 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
+import shutil
 from time import sleep
 from typing import Any, TypedDict
 import uuid
 
+logger = logging.getLogger(__name__)
 
 QUEUE_STATUSES = (
     'pending',
@@ -45,13 +48,32 @@ def new_id(prefix: str) -> str:
     return f'{stem}-{uuid.uuid4().hex[:8]}'
 
 
-def read_json(path: Path, default: Any) -> Any:
+def read_json(path: Path, default: Any, *, quarantine: bool = False) -> Any:
+    """Read a JSON file, or `default` when it is missing or empty.
+
+    With `quarantine`, an unreadable file is copied to `<name>.corrupt-<time>` and `default`
+    is returned, so one damaged state file cannot keep the console from starting.
+    """
     if not path.is_file():
         return default
-    raw = path.read_text(encoding='utf-8')
-    if not raw.strip():
+    try:
+        raw = path.read_text(encoding='utf-8')
+        if raw.strip():
+            return json.loads(raw)
+    except ValueError:
+        if not quarantine:
+            raise
+        kept = path.with_name(f'{path.name}.corrupt-{now_dt():%Y%m%dT%H%M%S}')
+        try:
+            shutil.copyfile(path, kept)
+        except OSError:
+            logger.exception('状态文件 %s 已损坏，且无法另存副本', path)
+        else:
+            logger.error('状态文件 %s 已损坏，已另存为 %s，本次按空状态启动', path, kept.name)
         return default
-    return json.loads(raw)
+    if quarantine:
+        logger.error('状态文件 %s 是空文件，本次按空状态启动', path)
+    return default
 
 
 def write_json(path: Path, payload: Any, *, compact: bool = False) -> None:

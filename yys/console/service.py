@@ -90,6 +90,17 @@ def _with_reason(hold: dict[str, Any], reason: str) -> dict[str, Any]:
     return updated
 
 
+def _load_completion(saved: Any) -> dict[str, Any] | None:
+    """A finished task's saved outbox record, with every field later code reads; None if unusable."""
+    try:
+        entry = saved['entry']
+        entry = {**QueueItem.from_dict(entry).to_dict(), 'device_id': '', 'device_name': '', **entry}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    return {**saved, 'entry': entry, 'history_pending': bool(saved.get('history_pending')),
+            'destination': str(saved.get('destination') or ''), 'sending': bool(saved.get('sending'))}
+
+
 class QueueEditConflict(ValueError):
     """The requested change refers to a queue state that has changed."""
 
@@ -232,24 +243,35 @@ class ConsoleService:
             self.broadcaster.publish({'type': 'schedule_missed', **entry})
 
     def _load_devices(self) -> None:
-        raw = read_json(self._devices_path, {'devices': []})
+        raw = read_json(self._devices_path, {'devices': []}, quarantine=True)
         with self._lock:
             self._devices = {}
             for item in raw.get('devices') or []:
-                dev = DeviceConfig.from_dict(item)
+                try:
+                    dev = DeviceConfig.from_dict(item)
+                except (KeyError, TypeError, AttributeError):
+                    logger.error('忽略无法读取的设备记录: %r', item)
+                    continue
                 self._devices[dev.id] = dev
 
     def _save_devices_locked(self) -> None:
         write_json(self._devices_path, {'devices': [d.to_dict() for d in self._devices.values()]})
 
     def _load_and_recover_queues(self) -> None:
-        raw = read_json(self._queues_path, {'queues': {}, 'presets': DEFAULT_PRESETS})
+        raw = read_json(self._queues_path, {'queues': {}, 'presets': DEFAULT_PRESETS}, quarantine=True)
         recovered = False
         interrupted: list[tuple[str, QueueItem]] = []
         with self._lock:
             self._progress_generation = str(raw.get('progress_generation') or '')
             progress = self._read_queue_progress(self._progress_generation)
-            self._completions = dict(raw.get('completions') or {})
+            self._completions = {}
+            for key, saved_completion in (raw.get('completions') or {}).items():
+                completion = _load_completion(saved_completion)
+                if completion is None:
+                    logger.error('忽略无法读取的任务完成记录 %s', key)
+                    recovered = True
+                else:
+                    self._completions[str(key)] = completion
             for completion in self._completions.values():
                 if completion['sending']:
                     self._mark_push_unknown(completion)
@@ -273,8 +295,13 @@ class ConsoleService:
                 for entry in raw_items or []:
                     try:
                         spec = find_task(str(entry.get('task') or ''))
+                        QueueItem.from_dict(entry)
                     except ValueError:
                         recovered = True  # a task that was removed from the catalog
+                        continue
+                    except (KeyError, TypeError, AttributeError):
+                        logger.error('忽略无法读取的队列记录: %r', entry)
+                        recovered = True
                         continue
                     if isinstance(entry.get('options'), dict):
                         options = strip_retired_options(spec.key, entry['options'])
@@ -328,7 +355,12 @@ class ConsoleService:
                 preset_rows = DEFAULT_PRESETS
                 recovered = True
             for p_raw in preset_rows:
-                preset = QueuePreset.from_dict(p_raw)
+                try:
+                    preset = QueuePreset.from_dict(p_raw)
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    logger.error('忽略无法读取的方案记录: %r', p_raw)
+                    recovered = True
+                    continue
                 kept = [item for item in preset.items if _known_task(item.get('task'))]
                 if preset.id in RETIRED_PRESET_IDS or not kept:
                     recovered = True
@@ -339,7 +371,8 @@ class ConsoleService:
                     preset = replace(preset, items=kept)
                     recovered = True
                 self._presets[preset.id] = preset
-            self._plan_runs = {str(k): dict(v) for k, v in (raw.get('plan_runs') or {}).items()}
+            self._plan_runs = {str(k): dict(v) for k, v in (raw.get('plan_runs') or {}).items()
+                               if plans.is_valid_run(v)}
             # A plan task cut off by a restart ends its loop like any failure would; runs whose
             # tasks are all gone from the queues can never advance again.
             for dev_id, item in interrupted:
@@ -846,34 +879,39 @@ class ConsoleService:
             payload = {**payload, 'adb_path': validate_adb_path(str(payload['adb_path']), self.workspace_dir)}
         if 'config_file' in payload:
             resolve_config_path(str(payload['config_file']), self.workspace_dir)
+        # The lifecycle lock keeps this device from starting or changing meanwhile, so the
+        # ADB identity query below does not need to hold the state lock.
+        current = self._ensure_device(device_id)
+        dev = replace(current)
+        if 'name' in payload:
+            dev.name = str(payload['name']).strip() or dev.name
+        if 'serial' in payload:
+            dev.serial = str(payload['serial']).strip()
+            if not dev.serial:
+                raise ValueError('设备 serial 不能为空')
+        if 'adb_path' in payload:
+            dev.adb_path = str(payload['adb_path']).strip() or 'adb'
+        if 'config_file' in payload:
+            dev.config_file = str(payload['config_file']).strip() or 'config.toml'
+        if 'enabled' in payload:
+            dev.enabled = bool(payload['enabled'])
+        if 'safe_mode' in payload:
+            dev.safe_mode = bool(payload['safe_mode'])
+        if dev.serial != current.serial or 'adb_path' in payload:
+            dev.identity = resolve_device_identity(dev.serial, dev.adb_path, runner=self._discovery_runner)
         with self._lock:
-            dev = self._devices.get(device_id)
-            if dev is None:
+            if device_id not in self._devices:
                 raise KeyError(f'Unknown device: {device_id}')
-            dev = replace(dev)
-            if 'name' in payload:
-                dev.name = str(payload['name']).strip() or dev.name
-            if 'serial' in payload:
-                new_serial = str(payload['serial']).strip()
-                if not new_serial:
-                    raise ValueError('设备 serial 不能为空')
-                if new_serial != dev.serial:
-                    dev.identity = resolve_device_identity(
-                        new_serial, str(payload.get('adb_path') or dev.adb_path), runner=self._discovery_runner,
-                    )
-                dev.serial = new_serial
-            if 'adb_path' in payload:
-                dev.adb_path = str(payload['adb_path']).strip() or 'adb'
-            if 'config_file' in payload:
-                dev.config_file = str(payload['config_file']).strip() or 'config.toml'
-            if 'enabled' in payload:
-                dev.enabled = bool(payload['enabled'])
-            if 'safe_mode' in payload:
-                dev.safe_mode = bool(payload['safe_mode'])
-            if 'adb_path' in payload:
-                dev.identity = resolve_device_identity(dev.serial, dev.adb_path, runner=self._discovery_runner)
+            # Fields the queue callbacks maintain may have moved during the ADB query.
+            live = self._devices[device_id]
+            dev = replace(dev, last_error=live.last_error, last_error_run_id=live.last_error_run_id,
+                          last_error_task=live.last_error_task, queue_loop=live.queue_loop)
             self._devices[device_id] = dev
-            self._save_devices_locked()
+            try:
+                self._save_devices_locked()
+            except BaseException:
+                self._devices[device_id] = live
+                raise
             devices_copy = list(self._devices.values())
             result = dev.to_dict()
         self.pool.sync_devices(devices_copy)
@@ -893,13 +931,18 @@ class ConsoleService:
             raise ValueError('设备正在运行中，请先停止后再删除')
         with self._lock:
             self._devices.pop(device_id, None)
-            self._queues.pop(device_id, None)
+            removed = self._queues.pop(device_id, [])
+            for group_id in {item.group_id for item in removed if item.group_id}:
+                self._plan_runs.pop(group_id, None)
             self._manual_holds.pop(device_id, None)
             self._save_devices_locked()
             self._save_queues_locked()
             devices_copy = list(self._devices.values())
         self.pool.sync_devices(devices_copy)
         self.broadcaster.publish({'type': 'devices_updated'})
+        # Its schedules would otherwise come due forever and only add "missed" notices.
+        if self.scheduler.delete_rules_for_device(device_id):
+            self.broadcaster.publish({'type': 'schedules_updated', 'schedules': self.scheduler.list_state()})
 
     # --- Queue & Presets ---
 
@@ -1582,15 +1625,30 @@ class ConsoleService:
             return {'skipped': True, 'mode': 'active'}
         with self._lock:
             queue = self._queues.get(device_id, [])
-            for item in queue:
-                if item.status == 'pending':
-                    item.status = 'skipped'
-                    item.error = 'skipped by user'
-                    item.finished_at = now_iso()
-                    snapshot = self._save_queues_locked()[device_id]
-                    self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
-                    return {'skipped': True, 'mode': 'pending', 'item': item.to_dict()}
-        return {'skipped': False, 'mode': 'empty'}
+            index = next((i for i, item in enumerate(queue) if item.status == 'pending'), None)
+            if index is None:
+                return {'skipped': False, 'mode': 'empty'}
+            previous_items = list(queue)
+            group_id = queue[index].group_id
+            previous_run = deepcopy(self._plan_runs.get(group_id))
+            skipped = replace(queue[index], status='skipped', error='skipped by user', finished_at=now_iso())
+            queue[index] = skipped
+            try:
+                # When this was the last open task of a plan round, the next round takes its place.
+                plan_note = self._advance_plan_locked(device_id, skipped)
+                snapshot = self._save_queues_locked()[device_id]
+            except BaseException:
+                self._queues[device_id] = previous_items
+                if previous_run is None:
+                    self._plan_runs.pop(group_id, None)
+                else:
+                    self._plan_runs[group_id] = previous_run
+                raise
+            self.broadcaster.publish({'type': 'queue_updated', 'device_id': device_id, 'items': snapshot})
+        if plan_note:
+            self.log_store.append(device_id, level=plan_note[0], logger_name='yys.console', kind='step',
+                                  event='plan.round', task=plan_note[1], message=plan_note[2])
+        return {'skipped': True, 'mode': 'pending', 'item': skipped.to_dict()}
 
     @serialized_lifecycle
     def start_all(self) -> list[str]:
@@ -1860,6 +1918,10 @@ class ConsoleService:
         if self._owns_run(device_id, run_id):
             return filter_log_entries(load_archived_run_logs(self.workspace_dir, device_id, run_id), **filters)
         return []
+
+    def clear_logs(self, device_id: str) -> None:
+        self._ensure_device(device_id)
+        self.log_store.clear(device_id)
 
     def export_logs(self, device_id: str, **filters: Any) -> str:
         return format_log_text(self.query_logs(device_id, limit=0, **filters))

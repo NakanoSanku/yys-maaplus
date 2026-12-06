@@ -507,8 +507,7 @@ def create_app(
 
     @app.delete('/api/devices/{device_id}/logs')
     def clear_logs(device_id: str) -> dict[str, Any]:
-        _call(resolved_service._ensure_device, device_id)
-        resolved_service.log_store.clear(device_id)
+        _call(resolved_service.clear_logs, device_id)
         return {'ok': True}
 
     @app.post('/api/devices/{device_id}/feedback')
@@ -631,7 +630,8 @@ def create_app(
         client_id, queue = resolved_service.broadcaster.subscribe(device_id=device_id, compact_progress=compact_progress)
         try:
             async def send_snapshot() -> None:
-                snapshot = resolved_service.snapshot()
+                # The snapshot waits on the service lock; keep the event loop free meanwhile.
+                snapshot = await asyncio.to_thread(resolved_service.snapshot)
                 await websocket.send_json({'type': 'snapshot', **snapshot})
                 if not log_backlog:
                     return
@@ -648,7 +648,7 @@ def create_app(
                     while True:
                         msg = await websocket.receive_text()
                         if msg == 'ping':
-                            resolved_service.broadcaster._push_nonblocking(queue, {'type': 'pong'})
+                            resolved_service.broadcaster.push(queue, {'type': 'pong'})
                 except (WebSocketDisconnect, RuntimeError):
                     pass
 

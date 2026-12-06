@@ -39,6 +39,14 @@ def new_run(*, name: str, items: list[dict[str, Any]], rounds: int, rest: bool, 
     }
 
 
+def is_valid_run(run: Any) -> bool:
+    """Whether a saved plan run has the fields every later step reads."""
+    return (isinstance(run, dict) and isinstance(run.get('name'), str)
+            and type(run.get('round')) is int and type(run.get('rounds')) is int
+            and isinstance(run.get('items'), list)
+            and all(isinstance(item, dict) and isinstance(item.get('task'), str) for item in run['items']))
+
+
 def round_entries(run: dict[str, Any], *, now: datetime, rng: random.Random) -> list[dict[str, Any]]:
     """The tasks of the run's current round, as queue entries."""
     today = guild_day(now.astimezone(TZ)).isoformat()
