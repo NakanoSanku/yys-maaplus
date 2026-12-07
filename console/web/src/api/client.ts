@@ -1,5 +1,8 @@
 import type {
   AuthStatus,
+  BackupCategory,
+  BackupImportResult,
+  BackupMode,
   ConfigView,
   ConsoleSnapshot,
   ConsoleWsEvent,
@@ -41,7 +44,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+async function request(url: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(url, {
     credentials: 'same-origin',
     ...init,
@@ -65,7 +68,11 @@ export async function requestJson<T>(url: string, init?: RequestInit): Promise<T
     }
     throw new ApiError(res.status, detail);
   }
-  return (await res.json()) as T;
+  return res;
+}
+
+export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  return (await request(url, init)).json() as Promise<T>;
 }
 
 export const consoleApi = {
@@ -82,6 +89,25 @@ export const consoleApi = {
   revokeAllSessions: () => requestJson<LanInfo>('/api/auth/revoke-all', { method: 'POST' }),
 
   getSnapshot: (signal?: AbortSignal) => requestJson<ConsoleSnapshot>('/api/snapshot', { signal }),
+
+  exportBackup: async (includeSecrets: boolean) => {
+    const suffix = includeSecrets ? '?include_secrets=true' : '';
+    const response = await request(`/api/backup/export${suffix}`, { cache: 'no-store' });
+    const filename = /filename="(yys-maaplus-backup-[\d-]+\.zip)"/.exec(
+      response.headers.get('Content-Disposition') ?? '',
+    )?.[1] ?? 'yys-maaplus-backup.zip';
+    return { archive: await response.blob(), filename };
+  },
+
+  importBackup: (file: File, options: { dryRun: boolean; mode: BackupMode; categories?: BackupCategory[] },
+    signal?: AbortSignal) => {
+    const params = new URLSearchParams({ dry_run: String(options.dryRun), mode: options.mode });
+    if (options.categories?.length === 0) params.set('categories', '');
+    for (const category of options.categories ?? []) params.append('categories', category);
+    return requestJson<BackupImportResult>(`/api/backup/import?${params}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file, signal,
+    });
+  },
 
   discoverDevices: (adbPath = 'adb') =>
     requestJson<{ groups: DiscoveredAliasGroup[] }>('/api/devices/discover', {

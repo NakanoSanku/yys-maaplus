@@ -56,6 +56,7 @@ import { AstryxZhCnProvider } from '../i18n/zhCn';
 import { copyText } from '../utils/clipboard';
 import { formatActionableError, formatBytes } from '../utils/labels';
 import { encodeQrMatrix, renderQrPathD } from '../utils/qrSvg';
+import { BackupSettings } from './BackupSettings';
 import { BattleDefaultSettings, battleDefaultTasks, battleDefaultsPatch } from './BattleDefaultSettings';
 import {
   DEFAULT_QUIET_HOURS, DEFAULT_WEBHOOK, EMPTY_WEBHOOK_DRAFT, QuietHoursFields, WebhookFields,
@@ -91,6 +92,8 @@ export interface SettingsViewProps {
   remote: boolean;
   isPhone: boolean;
   rosterSyncBusy: boolean;
+  notificationsRevision?: number;
+  importedTaskConfigsRevision?: number;
   onRefresh: () => Promise<void>;
   onSelectDevice: (deviceId: string) => void;
   onRunRosterSync: (deviceId: string) => Promise<void>;
@@ -397,6 +400,8 @@ export function SettingsView({
   remote,
   isPhone,
   rosterSyncBusy,
+  notificationsRevision = 0,
+  importedTaskConfigsRevision = 0,
   onRefresh,
   onSelectDevice,
   onRunRosterSync,
@@ -486,8 +491,10 @@ export function SettingsView({
   useEffect(() => {
     if (!canManageLocalSettings) return;
     void loadNotifications();
-    void loadLanInfo();
-  }, [canManageLocalSettings, loadNotifications, loadLanInfo]);
+  }, [canManageLocalSettings, loadNotifications, notificationsRevision]);
+  useEffect(() => {
+    if (canManageLocalSettings) void loadLanInfo();
+  }, [canManageLocalSettings, loadLanInfo]);
 
   const loadStorage = useCallback(async () => {
     setStorageError('');
@@ -801,7 +808,7 @@ export function SettingsView({
 
   const devicePreferencesNode = (
     <DevicePreferences
-      key={JSON.stringify([activeDevice?.id, activeDevice?.config_file])}
+      key={JSON.stringify([activeDevice?.id, activeDevice?.config_file, importedTaskConfigsRevision])}
       device={activeDevice}
       tasks={tasks}
       barrierCardTypes={barrierCardTypes}
@@ -1172,6 +1179,10 @@ export function SettingsView({
                   {!activeDevice && <Text type="supporting">连接模拟器后可提交问题反馈。</Text>}
                 </VStack>
               </Section>
+              {canManageLocalSettings && (
+                <BackupSettings isPhone={isPhone} onRefresh={onRefresh}
+                  importBlocked={devices.some(({ worker }) => worker.state !== 'idle' && worker.state !== 'error')} />
+              )}
             </VStack>
           </LayoutContent>
         }

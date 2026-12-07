@@ -73,7 +73,7 @@ from .models import (
     validate_schedule_retry_settings,
     write_json,
 )
-from . import plans
+from . import backup, plans
 from .pool import WorkerPool
 from .scheduler import ScheduleManager, parse_iso_dt
 
@@ -220,6 +220,7 @@ class ConsoleService:
         stored = catalog.read()
         return {'updated_at': stored.get('updated_at', ''), 'groups': stored.get('groups', [])}
 
+    @serialized_config
     def get_task_defaults(self, device_id: str) -> TaskFormDefaults:
         device = self._ensure_device(device_id)
         path = resolve_config_path(device.config_file, self.workspace_dir)
@@ -428,15 +429,8 @@ class ConsoleService:
             active.update(completion['entry']['occurrence_id'] for completion in self._completions.values()
                           if completion.get('retry') or completion.get('retry_failed_at'))
             retry_counts = {key: count for key, count in retry_counts.items() if key in active}
-        payload = {
-            'queues': queues,
-            'presets': [preset.to_dict() for preset in self._presets.values()],
-            'plan_runs': self._plan_runs,
-            'manual_holds': self._manual_holds,
-            'completions': self._completions,
-            'schedule_retry_counts': retry_counts,
-            'progress_generation': generation,
-        }
+        payload = self._queues_payload_locked(queues, self._presets)
+        payload.update(schedule_retry_counts=retry_counts, progress_generation=generation)
         write_json(self._queues_path, payload, compact=True)
         self._schedule_retry_counts = retry_counts
         # Only checkpoints written against this snapshot can be applied on restart.
@@ -445,6 +439,18 @@ class ConsoleService:
         self._completion_dirty = False
         self._completion_save_failed = False
         return queues
+
+    def _queues_payload_locked(self, queues: dict[str, list[dict[str, Any]]],
+                               presets: dict[str, QueuePreset]) -> dict[str, Any]:
+        return {
+            'queues': queues,
+            'presets': [preset.to_dict() for preset in presets.values()],
+            'plan_runs': self._plan_runs,
+            'manual_holds': self._manual_holds,
+            'completions': self._completions,
+            'schedule_retry_counts': self._schedule_retry_counts,
+            'progress_generation': self._progress_generation,
+        }
 
     def _pop_next_pending(self, device_id: str) -> QueueItem | None:
         with self._lock:
@@ -798,13 +804,13 @@ class ConsoleService:
         return [{**group.to_dict(), 'adb_path': adb_path} for group in groups]
 
     def list_devices(self) -> list[dict[str, Any]]:
-        worker_snaps = self.pool.all_snapshots()
-        sched_state = self.scheduler.list_state()
-        rules_by_dev: dict[str, list[str]] = {}
-        for rule in sched_state['rules']:
-            if rule.get('enabled') and rule.get('next_run_at'):
-                rules_by_dev.setdefault(rule['device_id'], []).append(rule['next_run_at'])
         with self._lock:
+            worker_snaps = self.pool.all_snapshots()
+            sched_state = self.scheduler.list_state()
+            rules_by_dev: dict[str, list[str]] = {}
+            for rule in sched_state['rules']:
+                if rule.get('enabled') and rule.get('next_run_at'):
+                    rules_by_dev.setdefault(rule['device_id'], []).append(rule['next_run_at'])
             output: list[dict[str, Any]] = []
             for dev in self._devices.values():
                 worker = worker_snaps.get(dev.id, {})
@@ -1442,24 +1448,7 @@ class ConsoleService:
             raise ValueError('循环轮数必须是正整数')
         if type(rest) is not bool:
             raise ValueError('rest must be boolean')
-        normalized_items: list[dict[str, Any]] = []
-        for entry in items:
-            spec = find_task(str(entry.get('task') or ''))
-            if spec is None:
-                raise ValueError(f'预设包含未知任务: {entry.get("task")}')
-            if spec.key in INTERNAL_TASK_KEYS:
-                raise ValueError(f'「{spec.name}」请在设置中执行，不能加入组合方案')
-            raw_times = entry.get('times')
-            validate_task_times(spec.key, raw_times)
-            options = entry.get('options')
-            if isinstance(options, dict):
-                options = {key: value for key, value in options.items() if key != 'rest_s'}
-            options = validate_task_options(spec.key, options)
-            normalized_items.append({
-                'task': spec.key,
-                'times': int(raw_times) if raw_times is not None else None,
-                'options': options,
-            })
+        normalized_items = plans.validate_preset_items(items)
         pid = preset_id.strip() or new_id('preset')
         with self._lock:
             previous = self._presets.get(pid)
@@ -1477,8 +1466,8 @@ class ConsoleService:
                 raise
             self.broadcaster.publish({'type': 'presets_updated', 'presets': self.list_presets()})
             self._refresh_schedule_retries_locked()
-        if self.scheduler.sync_preset_rule_names(pid, clean_name, old_name=previous.name if previous else ''):
-            self._publish_schedules()
+            if self.scheduler.sync_preset_rule_names(pid, clean_name, old_name=previous.name if previous else ''):
+                self._publish_schedules()
         return preset.to_dict()
 
     def delete_preset(self, preset_id: str) -> None:
@@ -2005,6 +1994,7 @@ class ConsoleService:
             target = config_file or 'config.toml'
         return resolve_config_path(target, self.workspace_dir)
 
+    @serialized_config
     def get_config(self, *, device_id: str = '', config_file: str = '') -> dict[str, Any]:
         path = self._config_path_for(device_id=device_id, config_file=config_file)
         return read_config_view(path, fallback_dir=self.workspace_dir)
@@ -2038,6 +2028,7 @@ class ConsoleService:
             self.broadcaster.publish({'type': 'task_defaults_updated'})
         return result
 
+    @serialized_config
     def get_ui_config(self) -> dict[str, Any]:
         return load_ui_config(self.workspace_dir)
 
@@ -2046,6 +2037,86 @@ class ConsoleService:
         saved = persist_ui_config(self.workspace_dir, payload)
         self.broadcaster.publish({'type': 'ui_config_updated', 'ui_config': saved})
         return saved
+
+    # --- Backup & Migration ---
+
+    def export_backup(self, *, include_secrets: bool = False) -> tuple[bytes, str]:
+        with (self._config_lock, self._lock, self.scheduler.locked_rules() as rules,
+              self.notifications.locked_settings()):
+            files = backup.make_export(
+                self.workspace_dir, devices=self._devices, presets=self._presets, schedules=rules,
+                ui=self.get_ui_config(), push=self.notifications.config_snapshot(), include_secrets=include_secrets,
+            )
+        return backup.pack_export(files, include_secrets=include_secrets)
+
+    def import_backup(self, content: bytes, *, dry_run: bool = False, mode: str = 'merge',
+                      categories: list[str] | None = None) -> dict[str, Any]:
+        archive = backup.read_archive(content)
+        # Wait for scheduled hand-offs before locking out both scheduled and manual starts.
+        with (self.scheduler.suspend_polling(), self._lifecycle_lock, self._config_lock, self._lock,
+              self.scheduler.locked_rules() as rules, self.notifications.locked_settings()):
+            if self._closed:
+                raise RuntimeError('控制台服务已关闭')
+            if (any(worker['state'] not in ('idle', 'error') for worker in self.pool.all_snapshots().values())
+                    or any(item.status in ('running', 'paused') for queue in self._queues.values() for item in queue)):
+                raise QueueEditConflict('有任务正在运行或暂停，请先停止任务再导入配置。')
+            plan = backup.plan_import(
+                archive, workspace=self.workspace_dir, devices=self._devices, presets=self._presets, schedules=rules,
+                scheduler=self.scheduler, notifications=self.notifications, mode=mode, categories=categories,
+            )
+            if dry_run:
+                return plan.result(dry_run=True)
+            name = self._apply_backup_locked(plan, rules)
+            return {**plan.result(dry_run=False), 'backup_dir': name}
+
+    def _apply_backup_locked(self, plan: backup.ImportPlan, previous_rules: dict[str, ScheduleRule]) -> str | None:
+        writes = plan.writes.copy()
+        if plan.devices is not None:
+            writes[self._devices_path] = backup.json_text({'devices': [dev.to_dict() for dev in plan.devices.values()]})
+        if plan.presets is not None:
+            queues = {dev_id: [item.to_dict() for item in queue] for dev_id, queue in self._queues.items()}
+            writes[self._queues_path] = backup.json_text(self._queues_payload_locked(queues, plan.presets))
+        if plan.schedules is not None:
+            writes[self.scheduler.path] = backup.json_text(self.scheduler.rules_payload(plan.schedules))
+
+        def synchronize() -> None:
+            syncing_devices = False
+            try:
+                if plan.schedules is not None:
+                    self.scheduler.install_rules(plan.schedules)
+                if plan.devices is not None:
+                    syncing_devices = True
+                    self.pool.sync_devices(list(plan.devices.values()))
+            except Exception:
+                try:
+                    try:
+                        if plan.schedules is not None:
+                            self.scheduler.install_rules(previous_rules)
+                    finally:
+                        if syncing_devices:
+                            self.pool.sync_devices(list(self._devices.values()))
+                except Exception:
+                    raise backup.BackupApplyError('设备或定时状态无法完全恢复，请重启控制台核对。') from None
+                raise
+            if plan.devices is not None:
+                self._devices = plan.devices
+            if plan.presets is not None:
+                self._presets = plan.presets
+
+        name = backup.apply_files(self.workspace_dir, writes, synchronize)
+        if plan.devices is not None:
+            self.broadcaster.publish({'type': 'devices_updated'})
+        if plan.presets is not None:
+            self.broadcaster.publish({'type': 'presets_updated', 'presets': self.list_presets()})
+        if plan.schedules is not None:
+            self._publish_schedules()
+        if any(path.suffix.lower() == '.toml' for path in writes):
+            self.broadcaster.publish({'type': 'task_defaults_updated', 'from_backup': True})
+        if backup.ui_config_path(self.workspace_dir) in writes:
+            self.broadcaster.publish({'type': 'ui_config_updated', 'ui_config': self.get_ui_config()})
+        if self.notifications.path in writes:
+            self.broadcaster.publish({'type': 'notifications_updated'})
+        return name
 
     # --- History & Logs ---
 
@@ -2120,10 +2191,10 @@ class ConsoleService:
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             queues = {device_id: [item.to_dict() for item in queue] for device_id, queue in self._queues.items()}
-        return {
-            'tasks': self.list_tasks(),
-            'devices': self.list_devices(),
-            'presets': self.list_presets(),
-            'schedules': self.list_schedules(),
-            'queues': queues,
-        }
+            return {
+                'tasks': self.list_tasks(),
+                'devices': self.list_devices(),
+                'presets': self.list_presets(),
+                'schedules': self.list_schedules(),
+                'queues': queues,
+            }

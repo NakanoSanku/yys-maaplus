@@ -91,12 +91,11 @@ def write_json(path: Path, payload: Any, *, compact: bool = False) -> None:
     atomic_write_text(path, encoded + '\n')
 
 
-def atomic_write_text(path: Path, text: str) -> None:
-    """Replace path with text in one step; readers never see a partial file."""
+def _atomic_file(path: Path, write) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f'.{path.name}.{uuid.uuid4().hex[:8]}.tmp')
     try:
-        tmp_path.write_text(text, encoding='utf-8')
+        write(tmp_path)
         # An open file handle can briefly prevent an atomic replace on Windows.
         for delay in (0.01, 0.05, 0.10):
             try:
@@ -113,6 +112,16 @@ def atomic_write_text(path: Path, text: str) -> None:
         except OSError:
             pass
         raise
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Replace path with text in one step; readers never see a partial file."""
+    _atomic_file(path, lambda tmp: tmp.write_text(text, encoding='utf-8'))
+
+
+def atomic_copy_file(source: Path, target: Path) -> None:
+    """Restore a file without changing its bytes, even if it is damaged."""
+    _atomic_file(target, lambda tmp: shutil.copyfile(source, tmp))
 
 
 @dataclass

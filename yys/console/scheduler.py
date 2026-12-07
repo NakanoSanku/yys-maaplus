@@ -1,6 +1,7 @@
 """Scheduling engine: daily/interval/once rules and DST-safe computation."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
@@ -56,7 +57,7 @@ def _countdown_rule_id(device_id: str, task: str) -> str:
     return f'renewal-{device_id}-{task}'
 
 
-def _is_countdown_rule(rule: ScheduleRule) -> bool:
+def is_countdown_rule(rule: ScheduleRule) -> bool:
     return (rule.kind == 'once' and rule.target_type == 'task'
             and rule.id == _countdown_rule_id(rule.device_id, rule.target_key))
 
@@ -169,7 +170,8 @@ class ScheduleManager:
         self._last_loop_error = ''
         self._last_poll_error = ''
 
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._tick_lock = threading.Lock()
         self._rules: dict[str, ScheduleRule] = {}
         self._missed_events: list[dict[str, Any]] = []
         self._stop_event = threading.Event()
@@ -185,12 +187,31 @@ class ScheduleManager:
 
     def _save_locked(self) -> None:
         del self._missed_events[:-MAX_MISSED_EVENTS]
-        payload = {
-            'rules': [rule.to_dict(persisted=True) for rule in self._rules.values()],
+        write_json(self._path, self.rules_payload(self._rules))
+
+    @contextmanager
+    def locked_rules(self):
+        with self._lock:
+            yield self._rules
+
+    def suspend_polling(self):
+        # Import must wait for a complete tick, including its queue hand-off.
+        return self._tick_lock
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def rules_payload(self, rules: dict[str, ScheduleRule]) -> dict[str, Any]:
+        return {
+            'rules': [rule.to_dict(persisted=True) for rule in rules.values()],
             'missed': self._missed_events,
             'pending': self._pending,
         }
-        write_json(self._path, payload)
+
+    def install_rules(self, rules: dict[str, ScheduleRule]) -> None:
+        with self._lock:
+            self._rules = rules
 
     def _load_and_check_missed(self) -> None:
         raw = read_json(self._path, {'rules': []}, quarantine=True)
@@ -219,7 +240,7 @@ class ScheduleManager:
                         'reason': rule.missed_reason,
                     })
                     if rule.kind == 'once':
-                        rule.enabled = _is_countdown_rule(rule)
+                        rule.enabled = is_countdown_rule(rule)
                         rule.next_run_at = ''
                     else:
                         self._recompute_loaded_rule(rule, now)
@@ -322,19 +343,34 @@ class ScheduleManager:
         if rule.enabled:
             now = self._now()
             nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
-            if rule.kind == 'once' and nxt is None and not _is_countdown_rule(rule):
+            if rule.kind == 'once' and nxt is None and not is_countdown_rule(rule):
                 raise ValueError('单次计划时间必须晚于当前时间')
             rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
         else:
             rule.next_run_at = ''
 
-    def upsert_rule(self, rule: ScheduleRule, *, default_cut_in: bool | None = None) -> ScheduleRule:
+    @staticmethod
+    def validate_rule(rule: ScheduleRule) -> None:
         if rule.kind not in ('daily', 'interval', 'once') or rule.target_type not in ('task', 'preset'):
-            raise ValueError('Invalid schedule kind or target type')
+            raise ValueError('计划类型或执行目标类型无效')
         if rule.interval_minutes < 1 or not rule.weekdays or any(day not in range(7) for day in rule.weekdays):
-            raise ValueError('Invalid interval or weekday mask')
+            raise ValueError('计划间隔或执行星期无效')
         validate_schedule_retry_settings(rule.retry_limit, rule.retry_delay_minutes)
         _parse_hhmm(rule.time_hhmm)
+
+    def prepare_imported_rule(self, rule: ScheduleRule) -> ScheduleRule:
+        """Recompute local timing without carrying over executions, misses or retry identity."""
+        self.validate_rule(rule)
+        now = self._now()
+        nxt = compute_next_run(replace(rule, enabled=True), now, tz=now.tzinfo if self._custom_clock else 'local')
+        if rule.kind == 'once' and nxt is None:
+            rule.enabled = False
+        rule.next_run_at = nxt.isoformat(timespec='seconds') if rule.enabled and nxt else ''
+        rule.retry_revision = uuid4().hex
+        return rule
+
+    def upsert_rule(self, rule: ScheduleRule, *, default_cut_in: bool | None = None) -> ScheduleRule:
+        self.validate_rule(rule)
         with self._lock:
             previous = self._rules.get(rule.id)
             if default_cut_in is not None:
@@ -511,6 +547,10 @@ class ScheduleManager:
         de-duplicates by occurrence_id, and the pending entry is cleared after delivery. A crash
         anywhere in between is detected at the next start and shown as a notice (never re-run).
         """
+        with self._tick_lock:
+            return self._tick()
+
+    def _tick(self) -> list[str]:
         if self._on_poll:
             try:
                 self._on_poll()
@@ -547,7 +587,7 @@ class ScheduleManager:
                          'due_at': rule.next_run_at}
                 rule.last_run_at = now.isoformat(timespec='seconds')
                 if rule.kind == 'once':
-                    rule.enabled = _is_countdown_rule(rule) or rule.retry_limit > 0
+                    rule.enabled = is_countdown_rule(rule) or rule.retry_limit > 0
                 rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
                 due_rules.append((replace(rule), entry))
 

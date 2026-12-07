@@ -1192,6 +1192,19 @@ body,
   min-inline-size: 0;
 }
 
+.yys-backup-filename, .yys-backup-issues {
+  overflow-wrap: anywhere;
+}
+
+.yys-backup-issues {
+  display: grid;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-wrap: balance;
+}
+
 .yys-battle-chip-dot {
   inline-size: var(--spacing-1-5);
   block-size: var(--spacing-1-5);

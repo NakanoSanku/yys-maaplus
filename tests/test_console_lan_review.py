@@ -21,6 +21,7 @@ ADMIN = {
     ('POST', '/api/config'), ('POST', '/api/config/from-example'), ('PUT', '/api/ui-config'),
     ('PUT', '/api/maintenance'), ('POST', '/api/maintenance/run'),
     ('GET', '/api/notifications'), ('PUT', '/api/notifications'), ('POST', '/api/notifications/test'),
+    ('GET', '/api/backup/export'), ('POST', '/api/backup/import'),
 }
 READS = {
     '/api/auth/status', '/api/health', '/api/snapshot', '/api/tasks', '/api/devices',

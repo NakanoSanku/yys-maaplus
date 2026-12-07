@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 import hashlib
@@ -177,7 +178,7 @@ class PushConfig:
     task_keys: tuple[str, ...] | None = None
     on_preview: bool = True
     quiet_hours: QuietHours | None = field(default=None, compare=False)
-    url: str = field(default='', repr=False)
+    url: str | None = field(default=None, repr=False)
     method: str = 'POST'
     content_type: str = _JSON_TYPE
     headers: dict[str, str] = field(default_factory=dict, repr=False)
@@ -203,7 +204,8 @@ class PushConfig:
         elif self.quiet_hours is not None and not isinstance(self.quiet_hours, QuietHours):
             raise ValueError('免打扰设置格式有误')
         if self.provider == 'webhook':
-            object.__setattr__(self, 'url', _webhook_url(self.url))
+            if self.url is not None:
+                object.__setattr__(self, 'url', _webhook_url(self.url))
             if self.method not in ('POST', 'GET'):
                 raise ValueError('Webhook 请求方法必须是 POST 或 GET')
             if self.content_type not in (_JSON_TYPE, _FORM_TYPE, 'text/plain'):
@@ -217,6 +219,8 @@ class PushConfig:
 
     def require_credentials(self) -> None:
         if self.provider == 'webhook':
+            if not self.url:
+                raise ValueError('请填写 Webhook 地址')
             return
         if not self.token:
             raise ValueError('请先保存推送 Token')
@@ -241,7 +245,8 @@ class PushConfig:
         values['task_keys'] = list(self.task_keys) if self.task_keys is not None else None
         values['on_preview'] = self.on_preview
         if self.provider == 'webhook':
-            values['url_origin'] = _webhook_origin(urlsplit(values.pop('url')))
+            url = values.pop('url', None)
+            values['url_origin'] = _webhook_origin(urlsplit(url)) if url else ''
             values['has_headers'] = bool(values.pop('headers'))
             values.setdefault('quiet_hours', asdict(QuietHours()))
         return values
@@ -258,6 +263,8 @@ class PushConfig:
         if self.provider != 'webhook':
             for key in _WEBHOOK_FIELDS:
                 del values[key]
+        elif self.url is None:
+            del values['url']
         return values
 
     def delivery_key(self) -> str:
@@ -432,6 +439,14 @@ class PushNotifications:
     def view(self) -> dict:
         return self._load().public_view()
 
+    @contextmanager
+    def locked_settings(self):
+        with self._settings_lock:
+            yield
+
+    def config_snapshot(self) -> PushConfig:
+        return self._load()
+
     def save(self, changes: dict) -> dict:
         with self._settings_lock:
             values = asdict(self._load())
@@ -442,6 +457,8 @@ class PushNotifications:
                 for key in _WEBHOOK_FIELDS:
                     del values[key]
             config = PushConfig(**{**values, **changes})
+            if config.provider == 'webhook' and ('url' in changes or 'provider' in changes):
+                config.require_credentials()
             self._write(config)
             self._cached_config = None
         return config.public_view()

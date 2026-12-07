@@ -90,12 +90,10 @@ class WorkerPool:
         retired = []
         with self._lock:
             target_ids = {device.id for device in devices}
+            created = {}
             for device in devices:
-                existing = self._workers.get(device.id)
-                if existing is not None:
-                    existing.update_device(device)
-                else:
-                    self._workers[device.id] = DeviceWorker(
+                if device.id not in self._workers:
+                    created[device.id] = DeviceWorker(
                         device,
                         workspace_dir=self._workspace_dir,
                         fleet=self._fleet,
@@ -109,10 +107,14 @@ class WorkerPool:
                         idle_input_fn=self._idle_input_fn,
                         identity_resolver=self._identity_resolver,
                     )
+            for device in devices:
+                if existing := self._workers.get(device.id):
+                    existing.update_device(device)
+            self._workers.update(created)
             for obsolete in list(self._workers):
                 if obsolete not in target_ids:
                     worker = self._workers[obsolete]
-                    if worker.status_snapshot()['state'] == 'idle':
+                    if worker.status_snapshot()['state'] in ('idle', 'error'):
                         retired.append(self._workers.pop(obsolete))
         for worker in retired:
             worker.close()

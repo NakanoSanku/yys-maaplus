@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+from base64 import b64decode
+from binascii import Error as Base64Error
 from contextlib import asynccontextmanager
+import json
+import logging
 from pathlib import Path
 from typing import Any, Literal, Sequence
 
@@ -22,6 +26,7 @@ from .auth import (
     is_allowed_origin,
     is_loopback_client,
 )
+from .backup import LABELS as BACKUP_LABELS, BackupApplyError, MAX_JSON_UPLOAD_BYTES, MAX_UPLOAD_BYTES
 from .device_input import DeviceInputConflict, DeviceInputRateLimited, parse_device_input
 from .service import ConsoleService, QueueEditConflict
 
@@ -189,6 +194,8 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except DeviceInputRateLimited as exc:
             raise HTTPException(status_code=429, detail=str(exc)) from exc
+        except BackupApplyError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
         except (ValueError, RuntimeError, TypeError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -599,6 +606,50 @@ def create_app(
     @app.post('/api/notifications/test', dependencies=[Depends(require_admin)])
     def test_notification() -> dict[str, Any]:
         return _call(resolved_service.notifications.test)
+
+    @app.get('/api/backup/export', dependencies=[Depends(require_admin)])
+    def export_backup(include_secrets: Literal['true', 'false'] = 'false') -> Response:
+        content, filename = _call(resolved_service.export_backup, include_secrets=include_secrets == 'true')
+        return Response(content, media_type='application/zip', headers={
+            'Content-Disposition': f'attachment; filename="{filename}"', 'Cache-Control': 'no-store',
+        })
+
+    @app.post('/api/backup/import', dependencies=[Depends(require_admin)])
+    async def import_backup(
+        request: Request, response: Response, dry_run: bool = False,
+        mode: Literal['merge', 'replace'] = 'merge', categories: list[str] | None = Query(None),
+    ) -> dict[str, Any]:
+        content_type = request.headers.get('content-type', '').split(';', 1)[0].strip().lower()
+        if content_type not in ('application/zip', 'application/json'):
+            raise HTTPException(status_code=415, detail='请上传 ZIP 备份文件')
+        limit = MAX_UPLOAD_BYTES if content_type == 'application/zip' else MAX_JSON_UPLOAD_BYTES
+        content = bytearray()
+        async for chunk in request.stream():
+            if len(content) + len(chunk) > limit:
+                raise HTTPException(status_code=413, detail='备份 ZIP 超出上传大小限制')
+            content.extend(chunk)
+        archive = bytes(content)
+        if categories == ['']:
+            categories = []
+        if content_type == 'application/json':
+            try:
+                payload = json.loads(content)
+                if not isinstance(payload, dict) or payload.keys() - {'archive', 'mode', 'categories'}:
+                    raise ValueError
+                archive = b64decode(payload['archive'], validate=True)
+            except (ValueError, TypeError, KeyError, Base64Error, RecursionError):
+                raise HTTPException(status_code=400, detail='导入请求需要有效的 Base64 ZIP 备份') from None
+            mode = payload.get('mode', mode)
+            categories = payload.get('categories', categories)
+        response.headers['Cache-Control'] = 'no-store'
+        result = await asyncio.to_thread(_call, resolved_service.import_backup, archive,
+                                         dry_run=dry_run, mode=mode, categories=categories)
+        if not dry_run:
+            counts = '，'.join(f'{BACKUP_LABELS[key]}新增 {value["added"]}、覆盖 {value["overwritten"]}、'
+                              f'跳过 {value["skipped"]}、移除 {value["removed"]}'
+                              for key, value in result['categories'].items() if value['selected'])
+            logging.getLogger('uvicorn.error').info('控制台配置导入完成（%s）%s', mode, counts)
+        return result
 
     @app.get('/api/maintenance')
     def get_maintenance() -> dict[str, Any]:

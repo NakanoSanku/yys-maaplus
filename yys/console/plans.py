@@ -10,13 +10,32 @@ import random
 from typing import Any
 
 from ..decisions import GUILD_TZ, guild_day, rest_range, rest_rounds
-from ..tasks import find_task, task_option_keys
+from ..tasks import INTERNAL_TASK_KEYS, find_task, task_option_keys, validate_task_options, validate_task_times
 
 # A plan keeps each task's supported choices and the plan's own rest marker.
 PLAN_OPTIONS = {'rest_s'}
 GUILD_ALREADY_BEATEN = 'guild target already defeated'
 BREAKING_STATUSES = ('failed', 'cancelled')
 TZ = GUILD_TZ
+
+
+def validate_preset_items(items: Any) -> list[dict[str, Any]]:
+    if not isinstance(items, list) or not items:
+        raise ValueError('请添加至少一项任务')
+    normalized = []
+    for entry in items:
+        if not isinstance(entry, dict):
+            raise ValueError('方案任务必须是对象')
+        spec = find_task(str(entry.get('task') or ''))
+        if spec.key in INTERNAL_TASK_KEYS:
+            raise ValueError(f'「{spec.name}」请在设置中执行，不能加入组合方案')
+        times = entry.get('times')
+        validate_task_times(spec.key, times)
+        options = entry.get('options')
+        if isinstance(options, dict):
+            options = {key: value for key, value in options.items() if key != 'rest_s'}
+        normalized.append({'task': spec.key, 'times': times, 'options': validate_task_options(spec.key, options)})
+    return normalized
 
 
 def clean_options(task: str, options: Any) -> dict[str, Any]:

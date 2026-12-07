@@ -7,6 +7,28 @@ export type WorkerState =
   | 'stopping'
   | 'error';
 
+export type BackupCategory = 'devices' | 'presets' | 'schedules' | 'ui' | 'notifications' | 'task_configs';
+export type BackupMode = 'merge' | 'replace';
+
+export interface BackupCategoryChanges {
+  present: boolean;
+  selected: boolean;
+  added: number;
+  overwritten: number;
+  skipped: number;
+  removed: number;
+}
+
+export interface BackupImportResult {
+  dry_run: boolean;
+  mode: BackupMode;
+  secrets_included: boolean;
+  categories: Record<BackupCategory, BackupCategoryChanges>;
+  warnings: string[];
+  conflicts: string[];
+  backup_dir?: string | null;
+}
+
 export type QueueStatus =
   | 'pending'
   | 'running'
@@ -372,10 +394,11 @@ export type ConsoleWsEvent =
   | { type: 'schedule_fired'; rule_id: string; name: string; device_id: string; ts?: string; due_at?: string }
   | ({ type: 'schedule_missed' } & MissedScheduleEvent)
   | { type: 'devices_updated' }
-  | { type: 'task_defaults_updated' }
+  | { type: 'task_defaults_updated'; from_backup?: boolean }
   | { type: 'presets_updated'; presets: QueuePreset[] }
   | { type: 'schedules_updated'; schedules: SchedulesState }
   | { type: 'ui_config_updated'; ui_config: UiConfig }
+  | { type: 'notifications_updated' }
   | { type: 'pong' };
 
 export interface AuthStatus {

@@ -5,7 +5,7 @@ import { Theme } from '@astryxdesign/core/theme';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { themes } from '../../astryx-themes.js';
-import type { Device, LogEntry, QueueItem, QueuePreset, ScheduleRule, SchedulesState, TaskCatalogEntry, WorkerState } from '../api/types';
+import type { BackupImportResult, Device, LogEntry, QueueItem, QueuePreset, ScheduleRule, SchedulesState, TaskCatalogEntry, WorkerState } from '../api/types';
 import { consoleApi } from '../api/client';
 import { LogPanel } from '../components/LogPanel';
 import { RunControls, type RunControlsProps } from '../components/RunControls';
@@ -17,6 +17,8 @@ import TaskPlansView from '../views/TaskPlansView';
 
 vi.mock('../api/client', () => ({
   consoleApi: {
+    exportBackup: vi.fn(),
+    importBackup: vi.fn(),
     logsDownloadUrl: () => '/mock-logs',
     screenshotUrl: (deviceId: string, version: string) => `/mock-screenshots/${deviceId}/${version}`,
     listFailureImages: async () => ({ images: [{ index: 0, roles: [] }, { index: 1, roles: [] }] }),
@@ -1182,6 +1184,94 @@ describe('SettingsView', () => {
       />,
       { wrapper: Providers },
     );
+
+  async function openStorage(user: ReturnType<typeof userEvent.setup>) {
+    const nav = within(screen.getByRole('navigation', { name: '设置分组' }));
+    await user.click(nav.getByRole('button', { name: '存储与反馈' }));
+    return within(await screen.findByTestId('storage-section'));
+  }
+
+  it('requires confirmation before including plaintext push credentials in an export', async () => {
+    const user = userEvent.setup();
+    const exportBackup = vi.mocked(consoleApi.exportBackup).mockReset().mockRejectedValue(new Error('测试下载失败'));
+    renderSettings();
+    const storage = await openStorage(user);
+    const secrets = storage.getByRole('checkbox', { name: '包含推送凭证' });
+    const exportButton = storage.getByRole('button', { name: '导出配置' });
+
+    await user.click(secrets);
+    const warning = within(await screen.findByRole('alertdialog'));
+    expect(warning.getByText(/备份文件将包含推送 Token 明文/)).toBeInTheDocument();
+    expect(secrets).not.toBeChecked();
+    await user.click(warning.getByRole('button', { name: '取消' }));
+    await user.click(exportButton);
+    expect(exportBackup).toHaveBeenLastCalledWith(false);
+
+    await user.click(secrets);
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '确认包含' }));
+    expect(secrets).toBeChecked();
+    expect(exportBackup).toHaveBeenCalledTimes(1);
+    await user.click(exportButton);
+    expect(exportBackup).toHaveBeenLastCalledWith(true);
+    expect(secrets).not.toBeChecked();
+  });
+
+  it('previews the selected mode and categories before applying the ZIP', async () => {
+    const user = userEvent.setup();
+    const onRefresh = vi.fn(async () => {});
+    const importBackup = vi.mocked(consoleApi.importBackup).mockReset().mockImplementation(async (_file, options) => {
+      const empty = { present: false, selected: false, added: 0, overwritten: 0, skipped: 0, removed: 0 };
+      const categories: BackupImportResult['categories'] = {
+        devices: { ...empty, present: true, selected: !options.categories || options.categories.includes('devices'),
+          added: 1, skipped: 2 },
+        presets: { ...empty, present: true, selected: !options.categories || options.categories.includes('presets'),
+          overwritten: Number(options.mode === 'replace'), skipped: Number(options.mode === 'merge') },
+        ui: empty, schedules: empty, notifications: empty, task_configs: empty,
+      };
+      return { dry_run: options.dryRun, mode: options.mode, secrets_included: false, categories,
+        warnings: ['模拟器的 ADB 路径在本机不存在。'], conflicts: options.mode === 'merge' ? ['方案已存在。'] : [],
+        backup_dir: options.dryRun ? undefined : 'backup-before-import-synthetic' };
+    });
+    renderSettings({ onRefresh });
+    const storage = await openStorage(user);
+    const file = new File(['synthetic zip'], 'test-backup.zip', { type: 'application/zip' });
+    await user.upload(storage.getByLabelText('选择 ZIP 备份文件'), file);
+    const preview = within(await screen.findByRole('dialog', { name: '导入预览' }));
+    expect(await preview.findByText('新增 1 · 覆盖 0 · 跳过 2')).toBeInTheDocument();
+    expect(preview.getByText(/ADB 路径在本机不存在/)).toBeInTheDocument();
+    expect(preview.getByText('方案已存在。')).toBeInTheDocument();
+    expect(importBackup).toHaveBeenLastCalledWith(file, expect.objectContaining({ dryRun: true, mode: 'merge' }), expect.any(AbortSignal));
+
+    await user.click(preview.getByRole('radio', { name: '替换所选类别' }));
+    expect(await preview.findByText('新增 0 · 覆盖 1 · 跳过 0')).toBeInTheDocument();
+    await user.click(preview.getByRole('checkbox', { name: '模拟器' }));
+    expect(importBackup).toHaveBeenLastCalledWith(file,
+      expect.objectContaining({ dryRun: true, mode: 'replace', categories: ['presets'] }), expect.any(AbortSignal));
+    await user.click(preview.getByRole('button', { name: '确认导入' }));
+    expect(importBackup).toHaveBeenLastCalledWith(file,
+      expect.objectContaining({ dryRun: false, mode: 'replace', categories: ['presets'] }));
+    const result = within(await screen.findByRole('dialog', { name: '导入完成' }));
+    expect(result.getByText('新增 0 · 覆盖 1 · 跳过 0')).toBeInTheDocument();
+    expect(result.getByText(/backup-before-import-synthetic/)).toBeInTheDocument();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['running', 'paused'] as const)('disables backup import while any worker is %s', async (state) => {
+    const user = userEvent.setup();
+    renderSettings({ devices: [device(state)] });
+    const storage = await openStorage(user);
+    expect(storage.getByRole('button', { name: '导入配置' })).toHaveAttribute('aria-disabled', 'true');
+    expect(storage.getByText(/请先停止任务再导入配置/)).toBeInTheDocument();
+    expect(storage.getByRole('button', { name: '导出配置' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('hides backup and migration controls from a remote session', async () => {
+    const user = userEvent.setup();
+    renderSettings({ canAdmin: false, remote: true });
+    const storage = await openStorage(user);
+    expect(storage.queryByRole('heading', { name: '备份与迁移' })).not.toBeInTheDocument();
+    expect(storage.queryByRole('button', { name: /导入配置|导出配置/ })).not.toBeInTheDocument();
+  });
 
   it('renders devices empty state, immediate device controls, and delete confirmation', async () => {
     const user = userEvent.setup();

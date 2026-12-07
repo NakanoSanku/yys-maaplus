@@ -121,6 +121,8 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [presets, setPresets] = useState<QueuePreset[]>([]);
   const [schedules, setSchedules] = useState<SchedulesState>(EMPTY_SCHEDULES);
+  const [notificationsRevision, bumpNotificationsRevision] = useState(0);
+  const [importedTaskConfigsRevision, bumpImportedTaskConfigsRevision] = useState(0);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [fleetSelected, setFleetSelected] = useState(false);
   const [queuesByDevice, setQueuesByDevice] = useState<Record<string, QueueItem[]>>({});
@@ -395,6 +397,11 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
           case 'task_defaults_updated':
             taskDefaults.invalidateAll();
+            if (event.from_backup) bumpImportedTaskConfigsRevision((revision) => revision + 1);
+            break;
+
+          case 'notifications_updated':
+            bumpNotificationsRevision((revision) => revision + 1);
             break;
 
           case 'presets_updated':
@@ -1178,6 +1185,8 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                   canAdmin={canAdmin}
                   remote={isRemote}
                   isPhone={isPhone}
+                  notificationsRevision={notificationsRevision}
+                  importedTaskConfigsRevision={importedTaskConfigsRevision}
                   rosterSyncBusy={Boolean(selectedDevice && busyDevices.has(selectedDevice.id)) || selectedQueue.some(
                     (item) => item.task === 'roster_catalog' && ['pending', 'running', 'paused'].includes(item.status),
                   )}
