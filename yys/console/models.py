@@ -25,6 +25,15 @@ QUEUE_STATUSES = (
 )
 
 TERMINAL_QUEUE_STATUSES = {'done', 'failed', 'cancelled', 'skipped'}
+MAX_SCHEDULE_RETRIES = 5
+MAX_SCHEDULE_RETRY_DELAY_MINUTES = 120
+
+
+def validate_schedule_retry_settings(limit: Any, delay: Any) -> None:
+    if type(limit) is not int or not 0 <= limit <= MAX_SCHEDULE_RETRIES:
+        raise ValueError(f'重试次数须为 0 到 {MAX_SCHEDULE_RETRIES} 的整数')
+    if type(delay) is not int or not 1 <= delay <= MAX_SCHEDULE_RETRY_DELAY_MINUTES:
+        raise ValueError(f'重试间隔须为 1 到 {MAX_SCHEDULE_RETRY_DELAY_MINUTES} 分钟的整数')
 
 
 def queue_outcome(status: str, result: Any) -> str:
@@ -175,6 +184,7 @@ class QueueItem:
     attempt_id: str = ''
     run_id: str = ''
     occurrence_id: str = ''  # schedule hand-off key: one occurrence adds at most one batch
+    schedule_retry_attempt: int = 0
     cut_in: bool = False  # added by a schedule that cuts in ahead of the waiting queue
     # Set when the item belongs to a plan (组合方案): which plan run, and which round of it.
     group_id: str = ''
@@ -213,6 +223,9 @@ class QueueItem:
         if isinstance(saved, dict) and isinstance(saved.get('options'), dict):
             count = saved.get('times')
             run_parameters = {'times': count if type(count) is int and count > 0 else None, 'options': dict(saved['options'])}
+        retry_attempt = raw.get('schedule_retry_attempt', 0)
+        if type(retry_attempt) is not int or not 0 <= retry_attempt <= MAX_SCHEDULE_RETRIES:
+            retry_attempt = MAX_SCHEDULE_RETRIES
         return cls(
             id=str(raw['id']),
             task=str(raw['task']),
@@ -232,6 +245,7 @@ class QueueItem:
             attempt_id=str(raw.get('attempt_id') or ''),
             run_id=str(raw.get('run_id') or ''),
             occurrence_id=str(raw.get('occurrence_id') or ''),
+            schedule_retry_attempt=retry_attempt,
             cut_in=raw.get('cut_in') is True,
             group_id=str(raw.get('group_id') or ''),
             group_name=str(raw.get('group_name') or ''),
@@ -288,6 +302,8 @@ class ScheduleRule:
     options: dict[str, Any] = field(default_factory=dict)
     auto_start: bool = True
     enabled: bool = True
+    retry_limit: int = 0
+    retry_delay_minutes: int = 5
     # Run at the due time inside whatever is running (at its next round boundary) instead of
     # after everything already in the queue.
     cut_in: bool = False
@@ -296,15 +312,25 @@ class ScheduleRule:
     missed_at: str = ''
     missed_reason: str = ''
     last_error: str = ''
+    retry_revision: str = ''
 
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+    def to_dict(self, *, persisted: bool = False) -> dict[str, Any]:
+        data = asdict(self)
+        if not persisted:
+            del data['retry_revision']
+        return data
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> ScheduleRule:
         raw_times = raw.get('times')
         times = int(raw_times) if raw_times is not None else None
         weekdays = [int(day) for day in raw.get('weekdays', [0, 1, 2, 3, 4, 5, 6])]
+        retry_limit = raw.get('retry_limit', 0)
+        retry_delay = raw.get('retry_delay_minutes', 5)
+        try:
+            validate_schedule_retry_settings(retry_limit, retry_delay)
+        except ValueError:
+            retry_limit, retry_delay = 0, 5
         return cls(
             id=str(raw['id']),
             name=str(raw.get('name') or raw.get('target_key') or raw['id']),
@@ -320,12 +346,15 @@ class ScheduleRule:
             options=dict(raw.get('options') or {}),
             auto_start=bool(raw.get('auto_start', True)),
             enabled=bool(raw.get('enabled', True)),
+            retry_limit=retry_limit,
+            retry_delay_minutes=retry_delay,
             cut_in=bool(raw.get('cut_in', False)),
             last_run_at=str(raw.get('last_run_at') or ''),
             next_run_at=str(raw.get('next_run_at') or ''),
             missed_at=str(raw.get('missed_at') or ''),
             missed_reason=str(raw.get('missed_reason') or ''),
             last_error=str(raw.get('last_error') or ''),
+            retry_revision=str(raw.get('retry_revision') or ''),
         )
 
 

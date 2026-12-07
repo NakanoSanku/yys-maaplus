@@ -169,6 +169,12 @@ export type SavePresetRequest = Pick<QueuePreset, 'name' | 'items'> & Partial<Pi
 
 export type ScheduleKind = 'daily' | 'interval' | 'once';
 
+export interface ScheduleRetry {
+  attempt: number;
+  limit: number;
+  next_at: string;
+}
+
 export interface ScheduleRule {
   id: string;
   name: string;
@@ -184,6 +190,9 @@ export interface ScheduleRule {
   options: Record<string, unknown>;
   auto_start: boolean;
   enabled: boolean;
+  retry_limit: number;
+  retry_delay_minutes: number;
+  retry: ScheduleRetry | null;
   /** Run at the due time inside the running task (at its next round boundary). */
   cut_in?: boolean;
   last_run_at: string;
@@ -192,6 +201,8 @@ export interface ScheduleRule {
   missed_reason: string;
   last_error: string;
 }
+
+export type SaveScheduleRequest = Partial<Omit<ScheduleRule, 'retry'>> & Pick<ScheduleRule, 'device_id'>;
 
 export interface MissedScheduleEvent {
   kind: string;

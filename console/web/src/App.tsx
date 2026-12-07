@@ -197,7 +197,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     setSchedules((cur) => ({
       ...cur,
       rules: cur.rules.map((r) =>
-        r.id === saved.id ? { ...r, enabled: saved.enabled, next_run_at: saved.next_run_at } : r,
+        r.id === saved.id ? { ...r, enabled: saved.enabled, next_run_at: saved.next_run_at, retry: saved.retry } : r,
       ),
     }));
   }, []);

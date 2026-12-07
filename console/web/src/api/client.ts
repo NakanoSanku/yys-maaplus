@@ -21,6 +21,7 @@ import type {
   RosterCatalog,
   SaveConfigResponse,
   ScheduleRule,
+  SaveScheduleRequest,
   SchedulesState,
   ScreenshotCaptureResult,
   SkipResult,
@@ -309,7 +310,7 @@ export const consoleApi = {
 
   listSchedules: () => requestJson<SchedulesState>('/api/schedules'),
 
-  upsertSchedule: (payload: Partial<ScheduleRule> & { device_id: string }) =>
+  upsertSchedule: (payload: SaveScheduleRequest) =>
     requestJson<ScheduleRule>('/api/schedules', {
       method: 'POST',
       body: JSON.stringify(payload),

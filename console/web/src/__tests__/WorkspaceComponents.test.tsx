@@ -448,6 +448,9 @@ describe('SchedulesView', () => {
     options: {},
     auto_start: true,
     enabled: true,
+    retry_limit: 0,
+    retry_delay_minutes: 5,
+    retry: null,
     cut_in: false,
     last_run_at: '',
     next_run_at: '',
@@ -455,6 +458,84 @@ describe('SchedulesView', () => {
     missed_reason: '',
     last_error: '',
     ...overrides,
+  });
+
+  it('validates and saves retry settings for a new rule', async () => {
+    const user = userEvent.setup();
+    vi.mocked(consoleApi.upsertSchedule).mockClear();
+    render(
+      <SchedulesView
+        devices={[device()]} selectedDeviceId="device-a" tasks={scheduleTasks} presets={[]}
+        schedules={{ rules: [], missed: [] }} isPhone={false}
+        onRuleCreated={vi.fn()} onRuleEnabled={vi.fn()} onRefresh={vi.fn(async () => {})} onNotify={vi.fn()}
+      />,
+      { wrapper: Providers },
+    );
+
+    await user.click(screen.getByRole('button', { name: '新建定时' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建定时' }));
+    const retry = within(dialog.getByRole('group', { name: '失败后重试' }));
+    const attempts = retry.getByRole('textbox', { name: '次数（0 为不重试）' });
+    const delay = retry.getByRole('textbox', { name: '首次间隔（分钟）' });
+    expect(attempts).toHaveValue('0');
+    expect(delay).toHaveValue('5');
+    expect(dialog.getByText('间隔逐次加倍，最长 120 分钟。')).toBeInTheDocument();
+
+    await user.clear(attempts);
+    await user.type(attempts, '6');
+    await user.clear(delay);
+    await user.type(delay, '1.5');
+    await user.click(dialog.getByRole('button', { name: '保存' }));
+    expect(retry.getByText('请输入 0 到 5 的整数')).toBeInTheDocument();
+    expect(retry.getByText('请输入 1 到 120 的整数')).toBeInTheDocument();
+    expect(attempts).toHaveFocus();
+    expect(consoleApi.upsertSchedule).not.toHaveBeenCalled();
+
+    await user.clear(attempts);
+    await user.type(attempts, '5');
+    await user.clear(delay);
+    await user.type(delay, '120');
+    await user.click(dialog.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledOnce();
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      retry_limit: 5, retry_delay_minutes: 120,
+    }));
+  });
+
+  it('shows only pending retries in the list and loads saved settings in the mobile editor', async () => {
+    const user = userEvent.setup();
+    vi.mocked(consoleApi.upsertSchedule).mockClear();
+    const waiting = makeScheduleRule({
+      retry_limit: 3, retry_delay_minutes: 10,
+      retry: { attempt: 2, limit: 3, next_at: '2026-12-07T09:05:00+08:00' },
+    });
+    render(
+      <SchedulesView
+        devices={[device()]} selectedDeviceId="device-a" tasks={scheduleTasks} presets={[]}
+        schedules={{
+          rules: [waiting, makeScheduleRule({ id: 'rule-2', name: '另一条规则', retry_limit: 2 })],
+          missed: [],
+        }}
+        isPhone
+        onRuleCreated={vi.fn()} onRuleEnabled={vi.fn()} onRefresh={vi.fn(async () => {})} onNotify={vi.fn()}
+      />,
+      { wrapper: Providers },
+    );
+
+    expect(screen.getByText('将在 09:05 重试（第 2/3 次）')).toBeInTheDocument();
+    expect(screen.getAllByText(/将在.*重试/)).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: `编辑 ${waiting.name}` }));
+    const dialog = within(await screen.findByRole('dialog', { name: '编辑定时' }));
+    const attempts = dialog.getByRole('textbox', { name: '次数（0 为不重试）' });
+    expect(attempts).toHaveValue('3');
+    expect(dialog.getByRole('textbox', { name: '首次间隔（分钟）' })).toHaveValue('10');
+    await user.clear(attempts);
+    await user.type(attempts, '0');
+    await user.click(dialog.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      id: waiting.id, retry_limit: 0, retry_delay_minutes: 10,
+    }));
+    expect(vi.mocked(consoleApi.upsertSchedule).mock.calls[0][0]).not.toHaveProperty('retry');
   });
 
   it('renders empty state with a single primary button disabled when no devices exist', () => {

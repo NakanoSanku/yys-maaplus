@@ -8,10 +8,11 @@ import logging
 import math
 import threading
 from typing import Any, Callable
+from uuid import uuid4
 
 from ..tasks import DEFAULT_CUT_IN_KEYS
 from .logs import EventBroadcaster
-from .models import QueueItem, ScheduleRule, now_dt, read_json, write_json
+from .models import QueueItem, ScheduleRule, now_dt, read_json, validate_schedule_retry_settings, write_json
 
 logger = logging.getLogger(__name__)
 UNDELIVERED_REASON = '计划已到点，但加入队列前控制台中断；没有自动补跑'
@@ -66,6 +67,10 @@ def same_instant(left: str, right: str) -> bool:
 
 
 def _same_schedule_timing(previous: ScheduleRule, updated: ScheduleRule) -> bool:
+    if (previous.kind == updated.kind == 'once' and previous.enabled and updated.enabled
+            and previous.last_run_at and not previous.next_run_at):
+        # A consumed one-off may still be enabled for retries. Editing its target must not rearm it.
+        return previous.run_at == updated.run_at or same_instant(previous.run_at, updated.run_at)
     if (previous.enabled, previous.device_id, previous.target_type, previous.target_key, previous.kind) != (
         updated.enabled, updated.device_id, updated.target_type, updated.target_key, updated.kind,
     ):
@@ -181,7 +186,7 @@ class ScheduleManager:
     def _save_locked(self) -> None:
         del self._missed_events[:-MAX_MISSED_EVENTS]
         payload = {
-            'rules': [rule.to_dict() for rule in self._rules.values()],
+            'rules': [rule.to_dict(persisted=True) for rule in self._rules.values()],
             'missed': self._missed_events,
             'pending': self._pending,
         }
@@ -300,6 +305,11 @@ class ScheduleManager:
                 'missed': list(self._missed_events),
             }
 
+    def get_rule(self, rule_id: str) -> ScheduleRule | None:
+        with self._lock:
+            rule = self._rules.get(rule_id)
+            return replace(rule) if rule is not None else None
+
     def clear_missed(self) -> None:
         with self._lock:
             self._missed_events.clear()
@@ -323,6 +333,7 @@ class ScheduleManager:
             raise ValueError('Invalid schedule kind or target type')
         if rule.interval_minutes < 1 or not rule.weekdays or any(day not in range(7) for day in rule.weekdays):
             raise ValueError('Invalid interval or weekday mask')
+        validate_schedule_retry_settings(rule.retry_limit, rule.retry_delay_minutes)
         _parse_hhmm(rule.time_hhmm)
         with self._lock:
             previous = self._rules.get(rule.id)
@@ -337,6 +348,12 @@ class ScheduleManager:
                                last_error=previous.last_error)
             else:
                 self._set_next_rule_run(rule)
+            retry_inputs = ('enabled', 'device_id', 'target_type', 'target_key', 'times', 'options',
+                            'retry_limit', 'retry_delay_minutes')
+            if previous is None or any(getattr(previous, key) != getattr(rule, key) for key in retry_inputs):
+                rule.retry_revision = uuid4().hex
+            else:
+                rule.retry_revision = previous.retry_revision
             self._rules[rule.id] = rule
             try:
                 self._save_locked()
@@ -351,8 +368,13 @@ class ScheduleManager:
     def replace_rule_options(self, rule_id: str, options: dict[str, Any]) -> None:
         """Rewrite a rule's saved task options without moving its next run."""
         with self._lock:
-            self._rules[rule_id].options = dict(options)
-            self._save_locked()
+            previous = self._rules[rule_id]
+            self._rules[rule_id] = replace(previous, options=dict(options), retry_revision=uuid4().hex)
+            try:
+                self._save_locked()
+            except OSError:
+                self._rules[rule_id] = previous
+                raise
 
     def reschedule_from_countdown(self, device_id: str, item: QueueItem, due: float) -> bool:
         now = self._now()
@@ -446,7 +468,7 @@ class ScheduleManager:
                 raise KeyError(f'Unknown schedule: {rule_id}')
             if previous.enabled == enabled:
                 return previous.to_dict()
-            updated = replace(previous, enabled=enabled)
+            updated = replace(previous, enabled=enabled, retry_revision=uuid4().hex)
             self._set_next_rule_run(updated)
             self._rules[rule_id] = updated
             try:
@@ -460,8 +482,13 @@ class ScheduleManager:
         with self._lock:
             if rule_id not in self._rules:
                 raise KeyError(f'Unknown schedule: {rule_id}')
-            del self._rules[rule_id]
-            self._save_locked()
+            previous = self._rules.copy()
+            self._rules.pop(rule_id)
+            try:
+                self._save_locked()
+            except OSError:
+                self._rules = previous
+                raise
 
     def delete_rules_for_device(self, device_id: str) -> bool:
         """Drop every rule of a removed device; its occurrences could never be delivered."""
@@ -498,7 +525,7 @@ class ScheduleManager:
         due_rules: list[tuple[ScheduleRule, dict[str, Any]]] = []
 
         with self._lock:
-            backup = ({key: rule.to_dict() for key, rule in self._rules.items()}, list(self._pending))
+            backup = ({key: replace(rule) for key, rule in self._rules.items()}, list(self._pending))
             for rule in self._rules.values():
                 if not rule.enabled or not rule.next_run_at:
                     continue
@@ -520,9 +547,9 @@ class ScheduleManager:
                          'due_at': rule.next_run_at}
                 rule.last_run_at = now.isoformat(timespec='seconds')
                 if rule.kind == 'once':
-                    rule.enabled = _is_countdown_rule(rule)
+                    rule.enabled = _is_countdown_rule(rule) or rule.retry_limit > 0
                 rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
-                due_rules.append((ScheduleRule.from_dict(rule.to_dict()), entry))
+                due_rules.append((replace(rule), entry))
 
             if due_rules:
                 self._pending.extend(entry for _rule, entry in due_rules)
@@ -530,8 +557,7 @@ class ScheduleManager:
                     self._save_locked()
                 except BaseException:
                     # Nothing was recorded, so nothing may be delivered: undo and retry next tick.
-                    self._rules = {key: ScheduleRule.from_dict(raw) for key, raw in backup[0].items()}
-                    self._pending = backup[1]
+                    self._rules, self._pending = backup
                     raise
 
         fired: list[str] = []

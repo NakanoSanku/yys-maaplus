@@ -360,12 +360,16 @@ class DeviceWorker:
                 if result is not None and hasattr(result, 'json'):
                     item.result = result.json()
                 task_failed = getattr(getattr(result, 'status', None), 'name', '') == 'FAILED'
-                if failure is not None:
+                with self._lock:
+                    skipped, stopped = self._skip_requested, self._stop_requested
+                if skipped:
+                    item.status, item.error = 'skipped', 'skipped by user'
+                elif stopped or status is TaskStatus.CANCELLED:
+                    item.status, item.error = 'cancelled', 'stopped by user'
+                elif failure is not None:
                     item.status, item.error = 'failed', str(failure.error)
                 elif task_failed:
                     item.status, item.error = 'failed', getattr(result, 'reason', '') or 'task failed'
-                elif status is TaskStatus.CANCELLED:
-                    item.status, item.error = 'cancelled', 'stopped by user'
                 else:
                     item.status = queue_outcome('done', item.result)
                 if item.status == 'failed':

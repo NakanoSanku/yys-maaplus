@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from copy import deepcopy
 
 from datetime import datetime
+from hashlib import sha256
+import json
 from pathlib import Path
 from dataclasses import replace
 from functools import partial
@@ -36,7 +38,10 @@ from .config_store import (
 )
 from .ui_config import load_ui_config, save_ui_config as persist_ui_config
 from .cleanup import CleanupManager
-from .completions import completion_notice, countdown_due, load_completion
+from .completions import (
+    can_retry_schedule_failure, completion_is_settled, completion_notice, countdown_due, load_completion,
+    retry_delay_minutes,
+)
 from .device_input import DeviceInput, IdleInputFn
 from .paths import config_path as resolve_config_path, validate_adb_path, validate_device_id
 from .worker import serialized_lifecycle, serialized_config
@@ -55,6 +60,7 @@ from .logs import (
 )
 from .models import (
     DeviceConfig,
+    MAX_SCHEDULE_RETRIES,
     QUEUE_STATUSES,
     QueueItem,
     QueuePreset,
@@ -63,11 +69,12 @@ from .models import (
     new_id,
     now_iso,
     read_json,
+    validate_schedule_retry_settings,
     write_json,
 )
 from . import plans
 from .pool import WorkerPool
-from .scheduler import ScheduleManager
+from .scheduler import ScheduleManager, parse_iso_dt
 
 
 # Built-in presets of removed tasks: dropped from saved data on load.
@@ -143,6 +150,7 @@ class ConsoleService:
         self._presets: dict[str, QueuePreset] = {}
         self._plan_runs: dict[str, dict[str, Any]] = {}
         self._completions: dict[str, dict[str, Any]] = {}
+        self._schedule_retry_counts: dict[str, int] = {}
         self._queued_notices: set[str] = set()
         self._history_errors: set[str] = set()
         self._completion_dirty = False
@@ -174,7 +182,7 @@ class ConsoleService:
             on_trigger=self._handle_schedule_trigger,
             clock=clock,
             is_delivered=self._occurrence_delivered,
-            on_poll=self._drain_completions,
+            on_poll=self._poll_schedules,
         )
         self._drop_rules_of_removed_tasks()
         self._emit_missed_notices()
@@ -264,6 +272,12 @@ class ConsoleService:
         with self._lock:
             self._progress_generation = str(raw.get('progress_generation') or '')
             progress = self._read_queue_progress(self._progress_generation)
+            retry_counts = raw.get('schedule_retry_counts')
+            if isinstance(retry_counts, dict):
+                self._schedule_retry_counts = {
+                    key: value for key, value in retry_counts.items()
+                    if key and type(value) is int and 1 <= value <= MAX_SCHEDULE_RETRIES
+                }
             self._completions = {}
             for key, saved_completion in (raw.get('completions') or {}).items():
                 completion = load_completion(saved_completion)
@@ -329,7 +343,7 @@ class ConsoleService:
                         item.finished_at = item.finished_at or now_iso()
                         recovered = True
                         interrupted.append((dev_id, item))
-                        self._record_completion_locked(dev_id, item, notify=False)
+                        self._record_completion_locked(dev_id, item, notify=False, interrupted=True)
                     elif (known_history is not None and item.attempt_id and item.status in TERMINAL_QUEUE_STATUSES
                           and f'{item.id}-{item.attempt_id}' not in known_history):
                         self._record_completion_locked(dev_id, item, notify=False)
@@ -403,15 +417,27 @@ class ConsoleService:
     def _save_queues_locked(self) -> dict[str, list[dict[str, Any]]]:
         queues = {dev_id: [item.to_dict() for item in items] for dev_id, items in self._queues.items()}
         generation = uuid4().hex
+        retry_counts = self._schedule_retry_counts
+        if retry_counts:
+            # A preset's siblings can finish separately. Keep the shared count while any
+            # item or retry from that normal occurrence is still outstanding.
+            active = {item.occurrence_id or item.group_id or item.id
+                      for items in self._queues.values() for item in items
+                      if item.schedule_id and item.status not in TERMINAL_QUEUE_STATUSES}
+            active.update(completion['entry']['occurrence_id'] for completion in self._completions.values()
+                          if completion.get('retry') or completion.get('retry_failed_at'))
+            retry_counts = {key: count for key, count in retry_counts.items() if key in active}
         payload = {
             'queues': queues,
             'presets': [preset.to_dict() for preset in self._presets.values()],
             'plan_runs': self._plan_runs,
             'manual_holds': self._manual_holds,
             'completions': self._completions,
+            'schedule_retry_counts': retry_counts,
             'progress_generation': generation,
         }
         write_json(self._queues_path, payload, compact=True)
+        self._schedule_retry_counts = retry_counts
         # Only checkpoints written against this snapshot can be applied on restart.
         self._progress_generation = generation
         self._queue_progress = {}
@@ -521,6 +547,7 @@ class ConsoleService:
             index, _ = replacement
             key = None
             plan_note = None
+            retry_note = None
             loop_outcome: tuple[str, str] | None = None
             previous_hold = self._manual_holds.get(device_id)
             try:
@@ -530,6 +557,9 @@ class ConsoleService:
                     self._reset_queue_attempt(self._queues[device_id][index])
                 else:
                     key = self._record_completion_locked(device_id, item)
+                    completion = self._completions[key]
+                    if failed_at := completion.pop('retry_failed_at', ''):
+                        retry_note = self._prepare_schedule_retry_locked(completion, failed_at)
                     plan_note = self._advance_plan_locked(device_id, item)
                     loop_outcome = self._rotate_loop_locked(device_id, item)
                 snapshot = self._save_queues_locked()[device_id]
@@ -568,6 +598,11 @@ class ConsoleService:
                 self._publish_manual_hold_locked(device_id)
         if waiting_to_start:
             return
+        if retry_note:
+            message, abandoned = retry_note
+            self._log_schedule_retry(completion['entry'], message, abandoned=abandoned)
+            if not abandoned:
+                self._publish_schedules()
         if plan_note:
             self.log_store.append(device_id, level=plan_note[0], logger_name='yys.console', kind='step',
                                   event='plan.round', task=plan_note[1], message=plan_note[2])
@@ -587,7 +622,9 @@ class ConsoleService:
         self.log_store.append(entry['device_id'], level='WARNING', logger_name='yys.notifications',
                               task=entry['task_name'], event='push.failed', message=f'消息推送失败 · {reason}')
 
-    def _record_completion_locked(self, device_id: str, item: QueueItem, *, notify: bool = True) -> str:
+    def _record_completion_locked(
+        self, device_id: str, item: QueueItem, *, notify: bool = True, interrupted: bool = False,
+    ) -> str:
         device = self._devices.get(device_id)
         key = f'{item.id}-{item.attempt_id or "interrupted"}'
         entry = {**item.to_dict(), 'id': key, 'queue_item_id': item.id, 'device_id': device_id,
@@ -603,6 +640,12 @@ class ConsoleService:
         }
         if notify and device and not device.safe_mode and countdown_due(entry) is not None:
             self._completions[key]['renewal_pending'] = True
+        elif (notify or interrupted) and can_retry_schedule_failure(item):
+            failed_at = self._clock()
+            entry['occurrence_id'] = item.occurrence_id or item.group_id or item.id
+            self._completions[key]['retry_failed_at'] = (
+                failed_at if failed_at.tzinfo is not None else failed_at.astimezone()
+            ).isoformat()
         return key
 
     def _drain_completions(self) -> None:
@@ -612,6 +655,12 @@ class ConsoleService:
                 return
             renewal_failed = False
             for key, completion in list(self._completions.items()):
+                if failed_at := completion.pop('retry_failed_at', ''):
+                    self._completion_dirty = True
+                    if retry_note := self._prepare_schedule_retry_locked(completion, failed_at):
+                        message, abandoned = retry_note
+                        self._log_schedule_retry(completion['entry'], message, abandoned=abandoned)
+                        schedules_changed |= not abandoned
                 if completion.get('renewal_pending') and not renewal_failed:
                     entry = completion['entry']
                     device = self._devices.get(entry['device_id'])
@@ -632,9 +681,10 @@ class ConsoleService:
                 self._save_completion_history_locked(key, completion)
                 if (completion['destination'] and not completion['sending'] and key not in self._queued_notices):
                     self._queue_push_locked(key, completion)
+            schedules_changed |= self._prune_schedule_retries_locked()
             self._save_completion_progress_locked()
         if schedules_changed:
-            self.broadcaster.publish({'type': 'schedules_updated', 'schedules': self.scheduler.list_state()})
+            self._publish_schedules()
 
     def _save_completion_history_locked(self, key: str, completion: dict[str, Any]) -> None:
         if completion['history_pending']:
@@ -651,7 +701,7 @@ class ConsoleService:
                 self._history_errors.discard(key)
                 # The saved completion can replay this history entry by ID until the next queue write.
                 completion['history_pending'] = False
-        if not completion['history_pending'] and not completion['destination'] and not completion.get('renewal_pending'):
+        if completion_is_settled(completion):
             del self._completions[key]
 
     def _queue_push_locked(self, key: str, completion: dict[str, Any]) -> None:
@@ -844,6 +894,7 @@ class ConsoleService:
                 raise
             devices_copy = list(self._devices.values())
             result = dev.to_dict()
+            self._refresh_schedule_retries_locked()
         self.pool.sync_devices(devices_copy)
         self.broadcaster.publish({'type': 'devices_updated'})
         return result
@@ -872,7 +923,10 @@ class ConsoleService:
         self.broadcaster.publish({'type': 'devices_updated'})
         # Its schedules would otherwise come due forever and only add "missed" notices.
         if self.scheduler.delete_rules_for_device(device_id):
-            self.broadcaster.publish({'type': 'schedules_updated', 'schedules': self.scheduler.list_state()})
+            with self._lock:
+                if self._prune_schedule_retries_locked():
+                    self._save_completion_progress_locked()
+                self._publish_schedules()
 
     # --- Queue & Presets ---
 
@@ -1026,7 +1080,8 @@ class ConsoleService:
         run['round'] = done_round + 1
         entries = plans.round_entries(run, now=now, rng=self._rng)
         new_items = [self._make_item(find_task(e['task']), e.get('times'), e.get('options'),
-                                     run.get('schedule_id', ''), '', group=(item.group_id, run), plan_index=e['plan_index'])
+                                     run.get('schedule_id', ''), item.occurrence_id,
+                                     group=(item.group_id, run), plan_index=e['plan_index'])
                      for e in entries]
         for new_item in new_items:
             new_item.cut_in = bool(run.get('cut_in'))
@@ -1124,6 +1179,7 @@ class ConsoleService:
         cls._reset_queue_attempt(target)
         # A manual replay is independent from its original plan/schedule occurrence.
         target.group_id = target.group_name = target.schedule_id = target.occurrence_id = ''
+        target.schedule_retry_attempt = 0
         target.round = target.rounds = 0
         target.plan_index = -1
         target.options.pop('rest_s', None)
@@ -1415,8 +1471,9 @@ class ConsoleService:
                     self._presets[pid] = previous
                 raise
             self.broadcaster.publish({'type': 'presets_updated', 'presets': self.list_presets()})
+            self._refresh_schedule_retries_locked()
         if self.scheduler.sync_preset_rule_names(pid, clean_name, old_name=previous.name if previous else ''):
-            self.broadcaster.publish({'type': 'schedules_updated', 'schedules': self.scheduler.list_state()})
+            self._publish_schedules()
         return preset.to_dict()
 
     def delete_preset(self, preset_id: str) -> None:
@@ -1590,6 +1647,181 @@ class ConsoleService:
 
     # --- Schedules ---
 
+    def _schedule_retries_used_locked(self, entry: dict[str, Any]) -> int:
+        return max(self._schedule_retry_counts.get(entry['occurrence_id'], 0), entry['schedule_retry_attempt'])
+
+    def _retry_preset_signature_locked(self, rule: ScheduleRule) -> str | None:
+        if rule.target_type == 'task':
+            return ''
+        preset = self._presets.get(rule.target_key)
+        if preset is None:
+            return None
+        params = json.dumps((preset.items, preset.rounds, preset.rest), sort_keys=True)
+        return sha256(params.encode('utf-8')).hexdigest()
+
+    def _retry_refusal_locked(
+        self, entry: dict[str, Any], rule: ScheduleRule | None, retry: dict[str, Any],
+    ) -> str:
+        if rule is None:
+            return '规则已删除'
+        if not rule.enabled:
+            return '规则已停用'
+        if rule.device_id != entry['device_id'] or rule.retry_revision != retry['revision']:
+            return '规则的目标、参数或重试设置已变更'
+        signature = self._retry_preset_signature_locked(rule)
+        if signature is None or signature != retry['preset_signature']:
+            return '方案已移除或参数已变更'
+        device = self._devices.get(rule.device_id)
+        if device is None or not device.enabled:
+            return '设备已禁用或移除'
+        if device.safe_mode:
+            return '设备处于安全模式'
+        if device.id in self._manual_holds:
+            return '设备待手动处理'
+        source = next((item for item in self._queues.get(device.id, ()) if item.id == entry['queue_item_id']
+                       and item.attempt_id == entry['attempt_id'] and item.schedule_id == rule.id
+                       and item.status == 'failed'), None)
+        if source is None:
+            return '失败的队列项已移除或手动重跑'
+        if ((source.task, source.times) != (entry['task'], entry['times'])
+                or source.options != strip_retired_options(source.task, entry['options'])):
+            return '失败队列项的参数已变更'
+        if self._schedule_retries_used_locked(entry) >= rule.retry_limit:
+            return f'已用完 {rule.retry_limit} 次重试'
+        try:
+            normal_at = parse_iso_dt(rule.next_run_at)
+            if normal_at and normal_at.timestamp() < datetime.fromisoformat(retry['next_at']).timestamp():
+                return '下一次正常触发早于重试时间'
+        except (ValueError, OverflowError, OSError):
+            return '规则的下次时间无效'
+        return ''
+
+    def _log_schedule_retry(self, entry: dict[str, Any], message: str, *, abandoned: bool = False) -> None:
+        self.log_store.append(
+            entry['device_id'], level='WARNING' if abandoned else 'INFO', logger_name=__name__, kind='step',
+            event='schedule.retry_abandoned' if abandoned else 'schedule.retry', task=entry['task_name'],
+            message=f'定时任务「{entry["task_name"]}」{message}',
+        )
+
+    def _prepare_schedule_retry_locked(
+        self, completion: dict[str, Any], failed_at_iso: str,
+    ) -> tuple[str, bool] | None:
+        failed_at = datetime.fromisoformat(failed_at_iso)
+        entry = completion['entry']
+        rule = self.scheduler.get_rule(entry['schedule_id'])
+        if rule is None or not rule.retry_limit:
+            return None
+        used = self._schedule_retries_used_locked(entry)
+        # Waiting failures reserve slots without counting as delivered retries for backoff.
+        reserved = sum(1 for row in self._completions.values()
+                       if row.get('retry') and row['entry']['occurrence_id'] == entry['occurrence_id'])
+        if used < rule.retry_limit <= used + reserved:
+            return f'放弃重试（本次触发的 {rule.retry_limit} 次重试已有安排）', True
+        delay = retry_delay_minutes(rule.retry_delay_minutes, used)
+        try:
+            next_at = datetime.fromtimestamp(failed_at.timestamp() + delay * 60, failed_at.tzinfo)
+        except (ValueError, OverflowError, OSError):
+            return '放弃重试（失败时间无效）', True
+        retry = {
+            'next_at': next_at.isoformat(),
+            'revision': rule.retry_revision,
+            'preset_signature': self._retry_preset_signature_locked(rule),
+        }
+        if reason := self._retry_refusal_locked(entry, rule, retry):
+            return f'放弃重试（{reason}）', True
+        completion['retry'] = retry
+        return f'失败，将在 {delay} 分钟后重试（第 {used + reserved + 1}/{rule.retry_limit} 次）', False
+
+    def _abandon_schedule_retry_locked(self, key: str, completion: dict[str, Any], reason: str) -> None:
+        completion.pop('retry')
+        if completion_is_settled(completion):
+            del self._completions[key]
+        self._completion_dirty = True
+        self._log_schedule_retry(completion['entry'], f'放弃重试（{reason}）', abandoned=True)
+
+    def _prune_schedule_retries_locked(self) -> bool:
+        changed = False
+        for key, completion in list(self._completions.items()):
+            if retry := completion.get('retry'):
+                entry = completion['entry']
+                rule = self.scheduler.get_rule(entry['schedule_id'])
+                if reason := self._retry_refusal_locked(entry, rule, retry):
+                    self._abandon_schedule_retry_locked(key, completion, reason)
+                    changed = True
+        return changed
+
+    def _poll_schedules(self) -> None:
+        self._drain_completions()
+        now = self._clock().timestamp()
+        with self._lock:
+            due = sorted(
+                ((datetime.fromisoformat(retry['next_at']).timestamp(), key)
+                 for key, completion in self._completions.items() if (retry := completion.get('retry'))),
+                key=lambda candidate: candidate[0],
+            )
+        for next_at, key in due:
+            if next_at > now:
+                break
+            self._enqueue_schedule_retry(key)
+
+    @serialized_lifecycle
+    def _enqueue_schedule_retry(self, key: str) -> None:
+        with self._lock:
+            completion = self._completions.get(key)
+            if completion is None or not (retry := completion.get('retry')):
+                return
+            entry = completion['entry']
+            rule = self.scheduler.get_rule(entry['schedule_id'])
+            if reason := self._retry_refusal_locked(entry, rule, retry):
+                self._abandon_schedule_retry_locked(key, completion, reason)
+                self._save_completion_progress_locked()
+                self._publish_schedules()
+                return
+            device_id = rule.device_id
+            try:
+                spec = find_task(entry['task'])
+                times = entry['times']
+                validate_task_times(spec.key, times)
+                options = strip_retired_options(spec.key, entry['options'])
+                rest = options.pop('rest_s', None)
+                options = validate_task_options(spec.key, options)
+                if type(rest) is int and rest > 0:
+                    options['rest_s'] = rest
+            except (TypeError, ValueError, AttributeError) as exc:
+                self._abandon_schedule_retry_locked(key, completion, f'任务参数无效：{exc}')
+                self._save_completion_progress_locked()
+                self._publish_schedules()
+                return
+            occurrence_id = entry['occurrence_id']
+            item = self._make_item(spec, times, options, rule.id, occurrence_id)
+            item.schedule_retry_attempt = self._schedule_retries_used_locked(entry) + 1
+            item.cut_in = rule.cut_in
+            # Retire the wait in the same queue snapshot that adds the new item.
+            completion.pop('retry')
+            if completion_is_settled(completion):
+                del self._completions[key]
+            previous_counts = self._schedule_retry_counts
+            self._schedule_retry_counts = {**previous_counts, occurrence_id: item.schedule_retry_attempt}
+            try:
+                added, = self._commit_items(device_id, [item], {}, occurrence_id='',
+                                            front=rule.cut_in or self._is_looping(device_id))
+            except BaseException as exc:
+                self._schedule_retry_counts = previous_counts
+                completion['retry'] = retry
+                self._completions[key] = completion
+                if not isinstance(exc, OSError):
+                    raise
+                self._report_completion_save_failure()
+                return
+            self._publish_schedules()
+        try:
+            if rule.cut_in and rule.target_type == 'task':
+                self._interrupt_with_queued_item(device_id, added)
+            if rule.auto_start:
+                self.start_device(device_id)
+        except Exception as exc:
+            self._log_schedule_retry(entry, f'已重新入队，自动开始失败（{exc}）')
+
     def _drop_rules_of_removed_tasks(self) -> None:
         """Remove obsolete schedule targets, strip retired options, and sync preset rule names."""
         for rule in self.scheduler.list_state()['rules']:
@@ -1619,13 +1851,14 @@ class ConsoleService:
         """Put one task ahead of everything waiting and, if a task is running, run it inside that run."""
         added = self.enqueue_batch(device_id, [entry], schedule_id=schedule_id,
                                    occurrence_id=occurrence_id, front=True, cut_in=True)
-        if not added:
-            return
+        if added:
+            self._interrupt_with_queued_item(device_id, added[0])
+
+    def _interrupt_with_queued_item(self, device_id: str, expected: dict[str, Any]) -> None:
         try:
             worker = self.pool.get(device_id)
         except KeyError:
             return
-        expected = added[0]
         worker.interrupt(expected['task'], lambda run_id: self._claim_pending(device_id, expected, run_id=run_id),
                          times=expected['times'], options=expected['options'])
 
@@ -1678,39 +1911,81 @@ class ConsoleService:
                     return None
         return None
 
+    def _schedule_retry_states_locked(self) -> dict[str, dict[str, Any]]:
+        states: dict[str, dict[str, Any]] = {}
+        for completion in self._completions.values():
+            if not (retry := completion.get('retry')):
+                continue
+            entry = completion['entry']
+            rule = self.scheduler.get_rule(entry['schedule_id'])
+            if self._retry_refusal_locked(entry, rule, retry):
+                continue
+            current = states.get(rule.id)
+            if current is None or datetime.fromisoformat(retry['next_at']) < datetime.fromisoformat(current['next_at']):
+                states[rule.id] = {
+                    'attempt': self._schedule_retries_used_locked(entry) + 1,
+                    'limit': rule.retry_limit,
+                    'next_at': retry['next_at'],
+                }
+        return states
+
     def list_schedules(self) -> dict[str, Any]:
-        return self.scheduler.list_state()
+        with self._lock:
+            state = self.scheduler.list_state()
+            retries = self._schedule_retry_states_locked()
+            for rule in state['rules']:
+                rule['retry'] = retries.get(rule['id'])
+            return state
+
+    def _publish_schedules(self) -> None:
+        self.broadcaster.publish({'type': 'schedules_updated', 'schedules': self.list_schedules()})
+
+    def _refresh_schedule_retries_locked(self) -> None:
+        if self._prune_schedule_retries_locked():
+            self._save_completion_progress_locked()
+            self._publish_schedules()
 
     def upsert_schedule(self, payload: dict[str, Any]) -> dict[str, Any]:
-        self._ensure_device(str(payload.get('device_id') or ''))
         for name in ('enabled', 'auto_start', 'cut_in'):
             if name in payload and type(payload[name]) is not bool:
                 raise ValueError(f'{name} must be boolean')
         validate_task_times('', payload.get('times'))
         rule_id = str(payload.get('id') or '').strip() or new_id('sched')
-        rule = ScheduleRule.from_dict({**payload, 'id': rule_id, 'options': {}})
         use_cut_in_default = 'cut_in' not in payload
-        if rule.target_type == 'preset':
-            validate_task_options('', payload.get('options'))
-            with self._lock:
+        with self._lock:
+            self._ensure_device(str(payload.get('device_id') or ''))
+            previous = self.scheduler.get_rule(rule_id)
+            limit = payload.get('retry_limit', previous.retry_limit if previous else 0)
+            delay = payload.get('retry_delay_minutes', previous.retry_delay_minutes if previous else 5)
+            validate_schedule_retry_settings(limit, delay)
+            rule = ScheduleRule.from_dict({**payload, 'id': rule_id, 'options': {},
+                                           'retry_limit': limit, 'retry_delay_minutes': delay})
+            if rule.target_type == 'preset':
+                validate_task_options('', payload.get('options'))
                 if rule.target_key not in self._presets:
                     raise ValueError(f'未知预设: {rule.target_key}')
-                return self.scheduler.upsert_rule(rule, default_cut_in=False if use_cut_in_default else None).to_dict()
-        spec = find_task(rule.target_key)
-        if spec.key in INTERNAL_TASK_KEYS:
-            raise ValueError(f'「{spec.name}」请在设置中执行，不能设为定时计划')
-        validate_task_times(spec.key, rule.times)
-        rule.options = validate_task_options(spec.key, payload.get('options'))
-        saved = self.scheduler.upsert_rule(
-            rule, default_cut_in=(spec.key in DEFAULT_CUT_IN_KEYS) if use_cut_in_default else None,
-        )
-        return saved.to_dict()
+                default_cut_in = False
+            else:
+                spec = find_task(rule.target_key)
+                if spec.key in INTERNAL_TASK_KEYS:
+                    raise ValueError(f'「{spec.name}」请在设置中执行，不能设为定时计划')
+                validate_task_times(spec.key, rule.times)
+                rule.options = validate_task_options(spec.key, payload.get('options'))
+                default_cut_in = spec.key in DEFAULT_CUT_IN_KEYS
+            saved = self.scheduler.upsert_rule(rule, default_cut_in=default_cut_in if use_cut_in_default else None)
+            self._refresh_schedule_retries_locked()
+            return {**saved.to_dict(), 'retry': self._schedule_retry_states_locked().get(rule_id)}
 
     def set_schedule_enabled(self, rule_id: str, enabled: bool) -> dict[str, Any]:
-        return self.scheduler.set_rule_enabled(rule_id, enabled)
+        with self._lock:
+            saved = self.scheduler.set_rule_enabled(rule_id, enabled)
+            self._refresh_schedule_retries_locked()
+            return {**saved, 'retry': self._schedule_retry_states_locked().get(rule_id)}
 
     def delete_schedule(self, rule_id: str) -> None:
-        self.scheduler.delete_rule(rule_id)
+        with self._lock:
+            self.scheduler.delete_rule(rule_id)
+            self._refresh_schedule_retries_locked()
 
     def clear_missed_schedules(self) -> None:
         self.scheduler.clear_missed()

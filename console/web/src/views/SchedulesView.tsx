@@ -59,6 +59,10 @@ const DEFAULT_CUT_IN_TASK_KEYS = new Set(['foster', 'barrier_card']);
 const WEEKDAY_NAMES = ['一', '二', '三', '四', '五', '六', '日'];
 const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 const DEFAULT_TIME = '08:00' as ISOTimeString;
+const DEFAULT_RETRY_LIMIT = 0;
+const DEFAULT_RETRY_DELAY = 5;
+const MAX_RETRY_LIMIT = 5;
+const MAX_RETRY_DELAY = 120;
 const WEEKDAY_SHORTCUTS = [
   { label: '每天', days: EVERY_DAY },
   { label: '工作日', days: [0, 1, 2, 3, 4] },
@@ -89,6 +93,11 @@ function splitOnceDatetime(runAt: string): { date?: ISODateString; time?: ISOTim
 function joinOnceDatetime(date?: string, time?: string): string {
   if (!date && !time) return '';
   return `${date ?? ''}T${time ?? ''}`;
+}
+
+function parseBoundedInteger(value: string, min: number, max: number): number | undefined {
+  const number = Number(value);
+  return /^\d+$/.test(value.trim()) && number >= min && number <= max ? number : undefined;
 }
 
 /** Request from another page to open the schedule editor. */
@@ -203,6 +212,9 @@ export function SchedulesView({
   const [runAt, setRunAt] = useState(defaultOnceDatetime);
   const [times, setTimes] = useState<string>('');
   const [cutIn, setCutIn] = useState(false);
+  const [retryLimit, setRetryLimit] = useState(String(DEFAULT_RETRY_LIMIT));
+  const [retryDelay, setRetryDelay] = useState(String(DEFAULT_RETRY_DELAY));
+  const [showRetryErrors, setShowRetryErrors] = useState(false);
   const [taskOptions, setTaskOptions] = useState<Record<string, unknown>>({});
   const [cardPriority, setCardPriority] = useState(() => readBarrierCardPriority());
   const [optionsEdited, setOptionsEdited] = useState(false);
@@ -217,6 +229,10 @@ export function SchedulesView({
   const kindLabelId = useId();
   const weekdaysGroupId = useId();
   const weekdaysLabelId = useId();
+  const retryGroupId = useId();
+  const retryLabelId = useId();
+  const retryDescriptionId = useId();
+  const retryGroupRef = useRef<HTMLDivElement>(null);
 
   const loadTaskOptions = (key: string, options?: Record<string, unknown>) => {
     const task = taskByKey.get(key);
@@ -238,6 +254,9 @@ export function SchedulesView({
     setRunAt(defaultOnceDatetime());
     setTimes('');
     setCutIn(DEFAULT_CUT_IN_TASK_KEYS.has(key));
+    setRetryLimit(String(DEFAULT_RETRY_LIMIT));
+    setRetryDelay(String(DEFAULT_RETRY_DELAY));
+    setShowRetryErrors(false);
     loadTaskOptions(key);
     setFormError('');
     setInvalidTime(false);
@@ -273,6 +292,9 @@ export function SchedulesView({
     setRunAt(rule.run_at || defaultOnceDatetime());
     setTimes(rule.times != null ? String(rule.times) : '');
     setCutIn(Boolean(rule.cut_in));
+    setRetryLimit(String(rule.retry_limit ?? DEFAULT_RETRY_LIMIT));
+    setRetryDelay(String(rule.retry_delay_minutes ?? DEFAULT_RETRY_DELAY));
+    setShowRetryErrors(false);
     loadTaskOptions(rule.target_type === 'task' ? rule.target_key : '', rule.options ?? {});
     setFormError('');
     setInvalidTime(false);
@@ -330,6 +352,8 @@ export function SchedulesView({
   const optionsError = challengeValidationError(selectedTask, taskOptions, true, taskDefaults);
 
   const { date: onceDate, time: onceTime } = splitOnceDatetime(runAt);
+  const parsedRetryLimit = parseBoundedInteger(retryLimit, 0, MAX_RETRY_LIMIT);
+  const parsedRetryDelay = parseBoundedInteger(retryDelay, 1, MAX_RETRY_DELAY);
 
   const handleSaveRule = async () => {
     if (saving || !selectedDeviceExists || !targetKey || optionsError) return;
@@ -348,6 +372,12 @@ export function SchedulesView({
     }
     if (kind === 'once' && (!onceDate || !onceTime || invalidDate || invalidOnceTime)) {
       setFormError('请选择有效的执行日期和时间');
+      return;
+    }
+    if (parsedRetryLimit === undefined || parsedRetryDelay === undefined) {
+      setShowRetryErrors(true);
+      const name = parsedRetryLimit === undefined ? 'retry_limit' : 'retry_delay_minutes';
+      retryGroupRef.current?.querySelector<HTMLInputElement>(`input[name="${name}"]`)?.focus();
       return;
     }
     let parsedTimes: number | null = null;
@@ -389,6 +419,8 @@ export function SchedulesView({
         target_key: targetKey,
         times: targetType === 'task' ? (takesTimes ? parsedTimes : 1) : null,
         auto_start: editingRule?.auto_start ?? true,
+        retry_limit: parsedRetryLimit,
+        retry_delay_minutes: parsedRetryDelay,
         cut_in: canCutIn && cutIn,
         ...(targetType === 'task' && Object.keys(options).length ? { options } : {}),
         enabled: editingRule?.enabled ?? true,
@@ -650,7 +682,16 @@ export function SchedulesView({
                             )}
                           </HStack>
                         }
-                        description={<Text type="supporting" textWrap="pretty">{description}</Text>}
+                        description={
+                          <VStack gap={0.5}>
+                            <Text type="supporting" textWrap="pretty">{description}</Text>
+                            {rule.retry && (
+                              <Text type="supporting" weight="semibold" textWrap="pretty">
+                                将在 {rule.retry.next_at.slice(11, 16)} 重试（第 {rule.retry.attempt}/{rule.retry.limit} 次）
+                              </Text>
+                            )}
+                          </VStack>
+                        }
                         endContent={
                           <HStack gap={1} align="center">
                             <Switch
@@ -940,6 +981,49 @@ export function SchedulesView({
                     onChange={setCutIn}
                   />
                 )}
+
+                <Field
+                  label="失败后重试"
+                  description="间隔逐次加倍，最长 120 分钟。"
+                  isGroupLabel
+                  labelID={retryLabelId}
+                  descriptionID={retryDescriptionId}
+                  inputID={retryGroupId}
+                  width="100%"
+                >
+                  <div
+                    ref={retryGroupRef}
+                    id={retryGroupId}
+                    role="group"
+                    aria-labelledby={retryLabelId}
+                    aria-describedby={retryDescriptionId}
+                  >
+                    <FormLayout direction={isPhone ? 'vertical' : 'horizontal'}>
+                      <TextInput
+                        label="次数（0 为不重试）"
+                        htmlName="retry_limit"
+                        inputMode="numeric"
+                        value={retryLimit}
+                        isDisabled={saving}
+                        onChange={setRetryLimit}
+                        status={showRetryErrors && parsedRetryLimit === undefined
+                          ? { type: 'error', message: '请输入 0 到 5 的整数' } : undefined}
+                        statusVariant="detached"
+                      />
+                      <TextInput
+                        label="首次间隔（分钟）"
+                        htmlName="retry_delay_minutes"
+                        inputMode="numeric"
+                        value={retryDelay}
+                        isDisabled={saving}
+                        onChange={setRetryDelay}
+                        status={showRetryErrors && parsedRetryDelay === undefined
+                          ? { type: 'error', message: '请输入 1 到 120 的整数' } : undefined}
+                        statusVariant="detached"
+                      />
+                    </FormLayout>
+                  </div>
+                </Field>
               </FormLayout>
             </LayoutContent>
           }
