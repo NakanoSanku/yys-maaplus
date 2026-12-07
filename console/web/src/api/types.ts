@@ -100,6 +100,33 @@ export interface QueueItem {
   plan_index?: number;
 }
 
+export type HistoryStatsDays = 1 | 7 | 30;
+
+export type HistoryTaskStats = {
+  task: string;
+  task_name: string;
+  runs: number;
+  success_rate: number;
+  average_seconds: number | null;
+  median_seconds: number | null;
+  average_unit_seconds: number | null;
+};
+
+export interface HistoryStats {
+  overview: {
+    runs: number;
+    done: number;
+    failed: number;
+    skipped: number;
+    cancelled: number;
+    success_rate: number | null;
+    duration_seconds: number;
+  };
+  tasks: HistoryTaskStats[];
+  daily: Array<{ date: string; runs: number; duration_seconds: number }>;
+  failures: Array<{ task: string; task_name: string; reason: string; count: number; last_at: string }>;
+}
+
 export interface WorkerSnapshot {
   connection?: 'connected' | 'disconnected';
   device_id: string;

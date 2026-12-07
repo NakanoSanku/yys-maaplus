@@ -51,6 +51,7 @@ from .history import (
     append_queue_history, list_failure_images, load_archived_run_logs, load_queue_history, resolve_failure_image,
     scan_run_history,
 )
+from .history_stats import aggregate_history_stats
 from .logs import (
     DeviceLogStore,
     EventBroadcaster,
@@ -2054,16 +2055,26 @@ class ConsoleService:
     def list_device_history(self, device_id: str) -> list[dict[str, Any]]:
         """Read saved queue results without walking the run or screenshot directories."""
         self._ensure_device(device_id)
+        return [{**QueueItem.from_dict(entry).to_dict(), 'archived': True}
+                for entry in self._queue_history_entries(device_id)
+                if entry.get('status') in TERMINAL_QUEUE_STATUSES and entry.get('id') and entry.get('task')]
+
+    def list_history_stats(self, *, days: int, device_id: str = '') -> dict[str, Any]:
+        if device_id:
+            self._ensure_device(device_id)
+        return aggregate_history_stats(self._queue_history_entries(device_id), days=days, device_id=device_id,
+                                       now=self._clock(), to_local=lambda value: value.astimezone())
+
+    def _queue_history_entries(self, device_id: str) -> list[dict[str, Any]]:
         with self._lock:
             pending = {
                 key: completion['entry'] for key, completion in self._completions.items()
-                if completion['history_pending'] and completion['entry']['device_id'] == device_id
+                if completion['history_pending'] and (not device_id or completion['entry']['device_id'] == device_id)
             }
         saved = (entry for entry in load_queue_history(self.workspace_dir)
-                 if entry.get('device_id') == device_id and entry.get('id') not in pending)
-        return [{**QueueItem.from_dict(entry).to_dict(), 'archived': True}
-                for entry in (*reversed(pending.values()), *saved)
-                if entry.get('status') in TERMINAL_QUEUE_STATUSES and entry.get('id') and entry.get('task')]
+                 if (not device_id or entry.get('device_id') == device_id)
+                 and (not isinstance(entry.get('id'), str) or entry['id'] not in pending))
+        return [*reversed(pending.values()), *saved]
 
     def _owns_run(self, device_id: str, run_id: str) -> bool:
         if not run_id:

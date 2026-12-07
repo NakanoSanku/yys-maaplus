@@ -1,5 +1,5 @@
 import type { BadgeVariant } from '@astryxdesign/core/Badge';
-import type { Device, QueueStatus, TaskCatalogEntry, WorkerState } from '../api/types';
+import type { Device, QueueItem, QueueStatus, TaskCatalogEntry, WorkerState } from '../api/types';
 
 export interface StateMeta {
   label: string;
@@ -167,6 +167,13 @@ export function taskProgressUnit(task?: string) {
     case 'hyakki': return '局';
     default: return '次';
   }
+}
+
+export function queueProgressText(item: QueueItem) {
+  const unit = taskProgressUnit(item.task);
+  const target = item.progress_target;
+  if (target != null && target > 0) return `${item.completed}/${target}${unit}`;
+  return item.completed > 0 ? `${item.completed}${unit}` : '';
 }
 
 export type TaskGroupKey = 'routine' | 'battle' | 'activity' | 'other';

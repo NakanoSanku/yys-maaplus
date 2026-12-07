@@ -13,7 +13,7 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { Theme, type ThemeMode } from '@astryxdesign/core/theme';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { TopNav } from '@astryxdesign/core/TopNav';
-import { CalendarClock, History, Layers, Moon, PlayCircle, Settings, Sun, X } from 'lucide-react';
+import { CalendarClock, History, Layers, LayoutGrid, Moon, PlayCircle, Settings, Sun, X } from 'lucide-react';
 import { defaultThemeSlug, themes } from '../astryx-themes.js';
 import { connectConsoleWs, consoleApi } from './api/client';
 import type {
@@ -42,13 +42,14 @@ import { ResponsiveConfirm } from './components/ResponsiveConfirm';
 import { RunControls } from './components/RunControls';
 import { useBreakpoint } from './hooks/useBreakpoint';
 import { useConsoleLogs } from './hooks/useConsoleLogs';
-import { createDeviceResourceStore, useDeviceResource } from './hooks/useDeviceResource';
+import { createDeviceResourceStore } from './hooks/useDeviceResource';
 import { ZH_CN_MESSAGES } from './i18n/zhCn';
 import { RosterCatalogContext, createRosterCatalogStore } from './hooks/useDeviceRosterCatalog';
 import { TaskDefaultsContext, createTaskDefaultsStore } from './hooks/useDeviceTaskDefaults';
 import { deviceStateMeta, formatActionableError } from './utils/labels';
 import { formatScheduleRuleName, presetItemsFromQueue, type PlanQueueSource } from './utils/queuePlans';
 import { readThemePreference, writeThemePreference } from './utils/theme';
+import { FleetOverview } from './views/FleetOverview';
 import { HomeView } from './views/HomeView';
 import type { ScheduleIntent } from './views/SchedulesView';
 
@@ -61,6 +62,7 @@ const LazyPairingGate = lazy(() => import('./components/PairingGate'));
 type PageKey = 'home' | 'plans' | 'schedules' | 'history' | 'settings';
 
 const MANAGE_DEVICES_OPTION = '__manage_devices__';
+const FLEET_OVERVIEW_OPTION = '__fleet_overview__';
 
 const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: ReactNode }> = [
   { key: 'home', label: '挂机', icon: <PlayCircle size={18} /> },
@@ -120,6 +122,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const [presets, setPresets] = useState<QueuePreset[]>([]);
   const [schedules, setSchedules] = useState<SchedulesState>(EMPTY_SCHEDULES);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
+  const [fleetSelected, setFleetSelected] = useState(false);
   const [queuesByDevice, setQueuesByDevice] = useState<Record<string, QueueItem[]>>({});
 
   const [rosterCatalogs] = useState(createRosterCatalogStore);
@@ -214,6 +217,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   const navigate = useCallback((next: PageKey) => {
     setScheduleIntent(undefined);
     setPlanQueueSource(undefined);
+    setFleetSelected(false);
     setPage(next);
   }, []);
 
@@ -268,7 +272,11 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   }, [isPaired, rosterCatalogs, taskDefaults, runHistory]);
 
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? devices[0] ?? null;
-  const historyState = useDeviceResource(runHistory, isPaired && page === 'history' ? selectedDevice?.id : undefined);
+  const hasFleet = page === 'home' && devices.length > 1;
+  const fleetVisible = hasFleet && fleetSelected;
+  useEffect(() => {
+    if (devices.length < 2) setFleetSelected(false);
+  }, [devices.length]);
   const logDeviceId = selectedDevice?.id ?? '';
   useEffect(() => {
     setLogSelection((selection) => selection?.deviceId === logDeviceId ? selection : undefined);
@@ -283,7 +291,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     reset: resetLogs,
   } = useConsoleLogs(
     logDeviceId,
-    authChecked && isPaired && page === 'home',
+    authChecked && isPaired && page === 'home' && !fleetVisible,
     logRunId,
     activeLogSelection?.focus?.task,
   );
@@ -906,10 +914,13 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
   // The brand doubles as the console status: connection first, then the selected device.
   const brandStatus: { tone: string; label: string } = !wsConnected
     ? { tone: 'offline', label: '连接中断，正在重连…' }
-    : selectedDevice
-      ? { tone: deviceStateMeta(selectedDevice).tone, label: `${selectedDevice.name} · ${deviceStateMeta(selectedDevice).label}` }
-      : { tone: 'idle', label: '已连接，尚未添加模拟器' };
+    : fleetVisible
+      ? { tone: 'idle', label: `已连接 · ${devices.length} 台模拟器` }
+      : selectedDevice
+        ? { tone: deviceStateMeta(selectedDevice).tone, label: `${selectedDevice.name} · ${deviceStateMeta(selectedDevice).label}` }
+        : { tone: 'idle', label: '已连接，尚未添加模拟器' };
   const deviceOptions: SelectorOptionType[] = [
+    ...(hasFleet ? [{ value: FLEET_OVERVIEW_OPTION, label: '全部设备总览', icon: <LayoutGrid size={14} aria-hidden="true" /> }] : []),
     {
       type: 'section',
       title: '模拟器',
@@ -927,6 +938,10 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
       ]
       : []),
   ];
+  const openDevice = (deviceId: string) => {
+    setFleetSelected(false);
+    setSelectedDeviceId(deviceId);
+  };
 
   const sideNav = (
     <SideNav
@@ -985,12 +1000,15 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 variant="secondary"
                 width={isPhone ? (devices.length > 1 ? '28vw' : 'min(35vw, 8.75rem)') : '13.75rem'}
                 placement="below"
-                value={selectedDevice.id}
+                value={fleetVisible ? FLEET_OVERVIEW_OPTION : selectedDevice.id}
                 options={deviceOptions}
-                renderValue={isPhone ? (option) => <Text type="inherit" maxLines={1}>{option.label}</Text> : undefined}
+                renderValue={isPhone ? (option) => (
+                  <Text type="inherit" maxLines={1}>{option.value === FLEET_OVERVIEW_OPTION ? '总览' : option.label}</Text>
+                ) : undefined}
                 onChange={(value) => {
                   if (value === MANAGE_DEVICES_OPTION) navigate('settings');
-                  else setSelectedDeviceId(value);
+                  else if (value === FLEET_OVERVIEW_OPTION) setFleetSelected(true);
+                  else openDevice(value);
                 }}
               />
               {devices.length > 1 && (
@@ -1007,7 +1025,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             </div>
           )}
 
-          {selectedDevice && (
+          {selectedDevice && !fleetVisible && (
             <RunControls
               device={selectedDevice}
               queue={selectedQueue}
@@ -1045,7 +1063,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
           topNav={topNav}
           contentPadding={0}
         >
-          <div className={`yys-main${page === 'home' ? ' is-workspace' : page === 'plans' ? ' is-plans-workspace' : ''}`}>
+          <div className={`yys-main${page === 'home' && !fleetVisible ? ' is-workspace' : page === 'plans' ? ' is-plans-workspace' : ''}`}>
             {loadError && (
               <InlineError
                 className="yys-snapshot-error"
@@ -1059,6 +1077,9 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
 
             {loading && devices.length === 0 ? (
               <LoadingState>正在加载…</LoadingState>
+            ) : fleetVisible ? (
+              <FleetOverview devices={devices} busyDevices={busyDevices}
+                onSelectDevice={openDevice} onControl={handleDeviceControl} />
             ) : page === 'home' ? (
               <HomeView
                 devices={devices}
@@ -1141,13 +1162,10 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
             ) : page === 'history' ? (
               <Suspense fallback={<LoadingState>正在加载执行记录…</LoadingState>}>
                 <LazyRunHistoryView
-                  key={selectedDevice?.id}
                   device={selectedDevice}
                   tasks={tasks}
-                  items={historyState.value}
-                  status={historyState.status}
+                  history={runHistory}
                   isPhone={isPhone}
-                  onRefresh={() => { if (selectedDevice) runHistory.refresh(selectedDevice.id); }}
                   onOpenLogs={(runId, task) => openLogs({ runId, task: task ?? '', problemsOnly: false })}
                 />
               </Suspense>

@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter, deque
 from collections.abc import Iterator
 from contextlib import suppress
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -19,6 +20,9 @@ from .models import queue_outcome, read_json, write_json
 _FAILURE_IMAGE_SUFFIXES = frozenset(('.png', '.jpg', '.jpeg', '.webp'))
 _FAILURE_IMAGE_ROLES = ('last-frame', 'last-input', 'defeat', 'last-hit')
 _HISTORY_LOCK = threading.Lock()
+_QUEUE_HISTORY_CACHE_LOCK = threading.Lock()
+_QUEUE_HISTORY_CACHE: dict[Path, tuple[tuple[int, int], list[dict[str, Any]]]] = {}
+_QUEUE_HISTORY_CACHE_MAX = 8
 MAX_EVENT_BYTES = 1024 * 1024        # raw Maa notifications can contain much larger payloads
 _TRACE_FIELDS = frozenset(('schema', 'run_id', 'sequence', 'timestamp', 'ts', 'event', 'task', 'level', 'message', 'key_log'))
 
@@ -322,9 +326,30 @@ def _collect_failures(run_dir: Path, report_dir: Path | None = None) -> list[dic
 
 
 def load_queue_history(workspace_dir: Path) -> list[dict[str, Any]]:
+    """Reuse the parsed archive while its file metadata matches."""
     path = workspace_dir / '.maaplus/console/history.json'
-    raw = read_json(path, {'items': []})
-    return [dict(item) for item in raw.get('items') or []]
+    with _QUEUE_HISTORY_CACHE_LOCK:
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            _QUEUE_HISTORY_CACHE.pop(path, None)
+            return []
+        signature = (stat.st_mtime_ns, stat.st_size)
+        cached = _QUEUE_HISTORY_CACHE.get(path)
+        if cached is None or cached[0] != signature:
+            raw = read_json(path, {'items': []})
+            if not isinstance(raw, dict):
+                raise ValueError('执行记录文件格式无效')
+            rows = raw.get('items')
+            if rows is not None and not isinstance(rows, list):
+                raise ValueError('执行记录文件格式无效')
+            items = [item for item in (rows or []) if isinstance(item, dict)]
+            if cached is None and len(_QUEUE_HISTORY_CACHE) >= _QUEUE_HISTORY_CACHE_MAX:
+                _QUEUE_HISTORY_CACHE.pop(next(iter(_QUEUE_HISTORY_CACHE)))
+            _QUEUE_HISTORY_CACHE[path] = (signature, items)
+        else:
+            items = cached[1]
+    return deepcopy(items)
 
 
 def append_queue_history(workspace_dir: Path, entry: dict[str, Any], *, max_items: int = 500) -> None:

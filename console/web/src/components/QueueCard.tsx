@@ -9,7 +9,7 @@ import type { QueueItem, ScheduleRule, TaskCatalogEntry } from '../api/types';
 import { cardTypesFromOptions } from './BarrierCardPriorityField';
 import { PanelHeader } from './Panel';
 import { describeChallengeOptions, describeConfirmedChallenge, describeRunOptions, hasTaskCustomization } from './TaskChallengeFields';
-import { QUEUE_STATUS_META, taskProgressUnit } from '../utils/labels';
+import { QUEUE_STATUS_META, queueProgressText, taskProgressUnit } from '../utils/labels';
 
 const TERMINAL_STATUSES = new Set<QueueItem['status']>(['done', 'failed', 'cancelled', 'skipped']);
 
@@ -27,13 +27,11 @@ function summarizeItem(item: QueueItem, spec?: TaskCatalogEntry): string {
   const cards = cardTypesFromOptions(item.options);
   if (cards?.length) parts.push(cards.join('→'));
 
-  const unit = taskProgressUnit(item.task);
   if (item.status === 'pending') {
-    if (item.times != null && item.times > 1) parts.push(`${item.times}${unit}`);
+    if (item.times != null && item.times > 1) parts.push(`${item.times}${taskProgressUnit(item.task)}`);
   } else {
-    const target = item.progress_target;
-    if (target != null && target > 0) parts.push(`${item.completed}/${target}${unit}`);
-    else if (item.completed > 0) parts.push(`${item.completed}${unit}`);
+    const progress = queueProgressText(item);
+    if (progress) parts.push(progress);
   }
 
   if (item.group_name && (item.rounds ?? 0) > 1) {

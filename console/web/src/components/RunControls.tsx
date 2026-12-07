@@ -4,15 +4,15 @@ import type { Device, QueueItem } from '../api/types';
 
 export interface RunControlsProps {
   device: Device;
-  queue: QueueItem[];
+  queue?: QueueItem[];
   busy: boolean;
   isPhone?: boolean;
   onStart: () => void;
   onContinueManual: (runId: string) => void;
   onPause: () => void;
   onResume: () => void;
-  onStop: () => void;
-  onSkip: () => void;
+  onStop?: () => void;
+  onSkip?: () => void;
 }
 
 /** Start / pause / skip / stop for the selected device, shown in the top bar. */
@@ -30,14 +30,14 @@ export function RunControls({
 }: RunControlsProps) {
   const state = device.worker?.state ?? 'idle';
   const isIdle = state === 'idle' || state === 'error';
-  const hasPending = queue.some((i) => i.status === 'pending');
+  const hasPending = queue?.some((i) => i.status === 'pending') ?? (device.pending_count > 0);
   const manualHold = device.manual_hold;
   const itemStatus = device.worker?.current_item?.status;
   const hasCurrentItem = itemStatus === 'running' || itemStatus === 'paused';
   const canPause = state === 'running' || state === 'starting';
   const canResume = state === 'paused' || state === 'pausing';
   const disabledDeviceMessage = !device.enabled ? '模拟器已停用，请在设置中启用' : undefined;
-  const stop = <Button label="停止" variant="destructive" size="sm" icon={<Square size={16} />}
+  const stop = onStop && <Button label="停止" variant="destructive" size="sm" icon={<Square size={16} />}
     isIconOnly={isPhone} isDisabled={busy} onClick={onStop} />;
 
   return (
@@ -70,8 +70,10 @@ export function RunControls({
             <Button label={state === 'starting' ? '启动中…' : '暂停'} variant="secondary" size="sm"
               icon={<Pause size={16} />} isIconOnly={isPhone} isDisabled={busy || state === 'starting'} onClick={onPause} />
           )}
-          <Button label="跳过" variant="ghost" size="sm" icon={<SkipForward size={16} />} isIconOnly={isPhone}
-            isDisabled={busy || !hasCurrentItem || state === 'starting'} onClick={onSkip} />
+          {onSkip && (
+            <Button label="跳过" variant="ghost" size="sm" icon={<SkipForward size={16} />} isIconOnly={isPhone}
+              isDisabled={busy || !hasCurrentItem || state === 'starting'} onClick={onSkip} />
+          )}
           {stop}
         </>
       ) : hasPending ? (

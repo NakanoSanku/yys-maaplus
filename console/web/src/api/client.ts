@@ -10,6 +10,8 @@ import type {
   DiscoveredAliasGroup,
   FeedbackBundle,
   FailureImage,
+  HistoryStats,
+  HistoryStatsDays,
   LanInfo,
   LogEntry,
   NotificationChanges,
@@ -128,6 +130,12 @@ export const consoleApi = {
     requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/queue`, { signal }),
   getDeviceHistory: (deviceId: string, signal?: AbortSignal) =>
     requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/history`, { signal }),
+
+  getHistoryStats: (days: HistoryStatsDays, deviceId?: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ days: String(days) });
+    if (deviceId) params.set('device_id', deviceId);
+    return requestJson<HistoryStats>(`/api/history/stats?${params}`, { signal });
+  },
 
   getRosterPresets: (deviceId: string, signal?: AbortSignal) =>
     requestJson<RosterCatalog>(`/api/devices/${encodeURIComponent(deviceId)}/roster-presets`, { signal }),

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConfigView, ConsoleSnapshot, ConsoleWsEvent, Device, LogEntry, QueueItem, ScheduleRule, TaskCatalogEntry } from '../api/types';
+import type { ConfigView, ConsoleSnapshot, ConsoleWsEvent, Device, HistoryStats, LogEntry, QueueItem, ScheduleRule, TaskCatalogEntry } from '../api/types';
 
 const wsHandlers = {
   onEvent: null as ((event: ConsoleWsEvent) => void) | null,
@@ -20,6 +20,7 @@ const apiMocks = vi.hoisted(() => ({
   deleteDevice: vi.fn(),
   getQueue: vi.fn(),
   getDeviceHistory: vi.fn(),
+  getHistoryStats: vi.fn(),
   getRosterPresets: vi.fn(),
   getTaskDefaults: vi.fn(),
   enqueue: vi.fn(),
@@ -668,6 +669,91 @@ describe('One-Click Refactored UI', () => {
     expect(within(await screen.findByRole('list', { name: '任务执行记录' })).getByText('设备 B 执行结果')).toBeInTheDocument();
   });
 
+  it('renders sortable history statistics and drills into the failed task records', async () => {
+    const user = userEvent.setup();
+    const stats: HistoryStats = {
+      overview: { runs: 4, done: 3, failed: 1, skipped: 0, cancelled: 0, success_rate: 0.75, duration_seconds: 480 },
+      tasks: [
+        { task: 'mail', task_name: '领取邮箱', runs: 1, success_rate: 1, average_seconds: 30,
+          median_seconds: 30, average_unit_seconds: null },
+        { task: 'exploration', task_name: '探索', runs: 3, success_rate: 2 / 3, average_seconds: 150,
+          median_seconds: 120, average_unit_seconds: 45 },
+      ],
+      daily: [{ date: '2026-12-07', runs: 4, duration_seconds: 480 }],
+      failures: [{ task: 'exploration', task_name: '探索', reason: '等待结算超时', count: 1,
+        last_at: '2026-12-07T08:00:00+08:00' }],
+    };
+    apiMocks.getHistoryStats.mockResolvedValue(stats);
+    apiMocks.getDeviceHistory.mockResolvedValue({ items: [
+      makeQueueItem({ id: 'success', task: 'exploration', task_name: '探索', status: 'done' }),
+      makeQueueItem({ id: 'failure', task: 'exploration', task_name: '探索', status: 'failed' }),
+      makeQueueItem({ id: 'other', task_name: '领取邮箱', status: 'failed', error: '探索后领取失败' }),
+    ] });
+    await renderSnapshot(makeSnapshot([makeDevice()]));
+    await user.click(screen.getByRole('button', { name: '执行记录' }));
+    expect(await screen.findByRole('tab', { name: '记录列表' })).toHaveAttribute('aria-selected', 'true');
+    expect(apiMocks.getHistoryStats).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('tab', { name: '统计' }));
+    const totals = within(await screen.findByRole('group', { name: '统计总览' }));
+    expect(totals.getByText('75%')).toBeInTheDocument();
+    expect(totals.getByText('8 分')).toBeInTheDocument();
+    expect(apiMocks.getHistoryStats).toHaveBeenCalledWith(7, 'dev-1', expect.any(AbortSignal));
+    expect(within(screen.getByRole('list', { name: '每日运行次数' })).getByRole('listitem'))
+      .toHaveAttribute('title', '2026-12-07 · 4 次');
+    const table = within(screen.getByRole('table', { name: '按任务统计' }));
+    const firstTask = () => within(table.getAllByRole('row')[1]).getAllByRole('cell')[0];
+    const sortButton = (name: RegExp) => within(table.getByRole('columnheader', { name })).getByRole('button');
+    expect(firstTask()).toHaveTextContent('探索');
+    await user.click(sortButton(/平均耗时/));
+    expect(firstTask()).toHaveTextContent('领取邮箱');
+    await user.click(sortButton(/成功率/));
+    expect(firstTask()).toHaveTextContent('探索');
+    await user.click(sortButton(/成功率/));
+    expect(firstTask()).toHaveTextContent('领取邮箱');
+    await user.click(sortButton(/^次数/));
+    expect(firstTask()).toHaveTextContent('领取邮箱');
+    await user.click(sortButton(/^次数/));
+    expect(firstTask()).toHaveTextContent('探索');
+    expect(table.getByText('45 秒 / 章')).toBeInTheDocument();
+    expect(table.getByText('2 分')).toBeInTheDocument();
+
+    const reasons = within(screen.getByRole('list', { name: '常见失败原因' }));
+    await user.click(reasons.getByRole('button', { name: /探索/ }));
+    expect(screen.getByRole('tab', { name: '记录列表' })).toHaveAttribute('aria-selected', 'true');
+    const archive = within(await screen.findByRole('list', { name: '任务执行记录' }));
+    expect(archive.getAllByRole('listitem')).toHaveLength(1);
+    expect(archive.getByText('探索')).toBeInTheDocument();
+    expect(archive.getByText('失败')).toBeInTheDocument();
+  });
+
+  it('refreshes statistics for a changed range and device and renders the empty state', async () => {
+    const user = userEvent.setup();
+    const delayed = deferred<HistoryStats>();
+    const empty: HistoryStats = {
+      overview: { runs: 0, done: 0, failed: 0, skipped: 0, cancelled: 0, success_rate: null, duration_seconds: 0 },
+      tasks: [], daily: [], failures: [],
+    };
+    apiMocks.getHistoryStats.mockReturnValueOnce(delayed.promise).mockResolvedValue(empty);
+    await renderSnapshot(makeSnapshot([makeDevice({ name: '模拟器 A' }), makeDevice({ id: 'dev-2', name: '模拟器 B' })]));
+    await user.click(screen.getByRole('button', { name: '执行记录' }));
+    await user.click(await screen.findByRole('tab', { name: '统计' }));
+    const first = apiMocks.getHistoryStats.mock.calls[0][2] as AbortSignal;
+    await user.click(screen.getByRole('radio', { name: '今天' }));
+    expect(first.aborted).toBe(true);
+    expect(await screen.findByText('暂无统计数据')).toBeInTheDocument();
+    expect(apiMocks.getHistoryStats).toHaveBeenLastCalledWith(1, 'dev-1', expect.any(AbortSignal));
+    expect(screen.queryByRole('table', { name: '按任务统计' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: '近 30 天' }));
+    expect(apiMocks.getHistoryStats).toHaveBeenLastCalledWith(30, 'dev-1', expect.any(AbortSignal));
+    await chooseDevice(user, /^模拟器 B/);
+    expect(apiMocks.getHistoryStats).toHaveBeenLastCalledWith(30, 'dev-2', expect.any(AbortSignal));
+    await act(async () => delayed.resolve({ ...empty, overview: { ...empty.overview, runs: 1 } }));
+    expect(screen.getByText('暂无统计数据')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '统计' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('edits a pending queue item in place', async () => {
     const user = userEvent.setup();
     const item = makeQueueItem({ id: 'q-exp', task: 'exploration', task_name: '探索', times: 5 });
@@ -1281,8 +1367,56 @@ describe('One-Click Refactored UI', () => {
     expect(switcher).toHaveTextContent('MuMu 模拟器');
     await user.click(switcher);
     expect(await screen.findByRole('option', { name: /^MuMu 模拟器/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('option', { name: '全部设备总览' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('option', { name: '管理模拟器…' }));
     expect(await screen.findByTestId('settings-view')).toBeInTheDocument();
+  });
+
+  it('shows the multi-device overview and controls the device on the chosen card', async () => {
+    const user = userEvent.setup();
+    const running = makeQueueItem({ task: 'exploration', task_name: '探索', status: 'running', completed: 2, progress_target: 4 });
+    const a = makeDevice({ name: '模拟器 A', pending_count: 2 });
+    const b = makeDevice({ id: 'dev-2', name: '模拟器 B', worker: {
+      ...a.worker, device_id: 'dev-2', state: 'running', current_item: running, has_screenshot: true,
+      last_screenshot_at: '2026-12-07T08:00:00+08:00',
+    } });
+    const c = makeDevice({ id: 'dev-3', name: '模拟器 C', worker: {
+      ...a.worker, device_id: 'dev-3', state: 'paused',
+    } });
+    apiMocks.controlDevice.mockResolvedValue(undefined);
+    await renderSnapshot(makeSnapshot([a, b, c]));
+    await chooseDevice(user, /^全部设备总览/);
+
+    const overview = within(await screen.findByRole('list', { name: '设备总览' }));
+    const [first, second, third] = overview.getAllByRole('listitem').map((card) => within(card));
+    expect(first.getByText('待运行 2 项')).toBeInTheDocument();
+    expect(first.getByText('暂无截图')).toBeInTheDocument();
+    expect(second.getByText('运行中')).toBeInTheDocument();
+    expect(second.getByText('2/4章')).toBeInTheDocument();
+    expect(second.getByRole('progressbar', { name: '探索 进度' })).toBeInTheDocument();
+    expect(second.getByRole('img', { name: '模拟器 B最近截图' })).toBeInTheDocument();
+    expect(apiMocks.screenshotUrl).toHaveBeenCalledWith('dev-2', b.worker.last_screenshot_at, true);
+    expect(apiMocks.captureScreenshot).not.toHaveBeenCalled();
+    await user.click(first.getByRole('button', { name: '开始运行' }));
+    await user.click(second.getByRole('button', { name: '暂停' }));
+    await user.click(third.getByRole('button', { name: '继续' }));
+    expect(apiMocks.controlDevice.mock.calls).toEqual([['dev-1', 'start'], ['dev-2', 'pause'], ['dev-3', 'resume']]);
+
+    act(() => wsHandlers.onEvent?.({ type: 'queue_updated', device_id: 'dev-2', items: [makeQueueItem()] }));
+    expect(second.getByText('待运行 1 项')).toBeInTheDocument();
+    act(() => wsHandlers.onEvent?.({
+      type: 'manual_hold_updated', device_id: 'dev-1',
+      manual_hold: { run_id: 'fake-run', task_name: '探索', reason: '请先选择奖励' },
+    }));
+    expect(first.getByText('待手动处理')).toBeInTheDocument();
+    await user.click(first.getByRole('button', { name: '处理好了，继续' }));
+    expect(apiMocks.controlDevice).toHaveBeenLastCalledWith('dev-1', 'start', 'fake-run');
+    expect(screen.getByRole('heading', { name: '多设备总览' })).toBeInTheDocument();
+
+    await user.click(second.getByRole('button', { name: '打开 模拟器 B 的挂机页' }));
+    expect(screen.getByTestId('home-workspace')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '切换模拟器' })).toHaveTextContent('模拟器 B');
+    expect(screen.queryByRole('heading', { name: '多设备总览' })).not.toBeInTheDocument();
   });
 
   it('keeps enabled and auto_start when saving an inactive schedule', async () => {

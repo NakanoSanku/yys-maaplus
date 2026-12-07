@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Literal, Sequence
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
@@ -304,6 +304,12 @@ def create_app(
     def get_device_history(device_id: str, response: Response) -> dict[str, Any]:
         response.headers['Cache-Control'] = 'no-store'
         return {'items': _call(resolved_service.list_device_history, device_id)}
+
+    @app.get('/api/history/stats')
+    def get_history_stats(response: Response, days: Literal['1', '7', '30'] = '7',
+                          device_id: str = '') -> dict[str, Any]:
+        response.headers['Cache-Control'] = 'no-store'
+        return _call(resolved_service.list_history_stats, days=int(days), device_id=device_id)
 
     @app.post('/api/devices/{device_id}/queue')
     def enqueue(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:

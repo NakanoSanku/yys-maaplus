@@ -10,14 +10,17 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Pagination } from '@astryxdesign/core/Pagination';
 import { Selector } from '@astryxdesign/core/Selector';
 import { HStack, VStack } from '@astryxdesign/core/Stack';
+import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { ChevronRight, History, RefreshCw, Search } from 'lucide-react';
+import { ChevronRight, History, RefreshCw, Search, X } from 'lucide-react';
 import type { Device, QueueItem, TaskCatalogEntry } from '../api/types';
 import { FailureScreenshotButton, failureScreenshotSource } from '../components/FailureScreenshotButton';
 import { InlineError, LoadingState, PanelHeader } from '../components/Panel';
 import { describeChallengeOptions, describeConfirmedChallenge, describeRunOptions } from '../components/TaskChallengeFields';
+import { useDeviceResource, type createDeviceResourceStore } from '../hooks/useDeviceResource';
 import { formatTaskError, QUEUE_STATUS_META, taskProgressUnit } from '../utils/labels';
+import { HistoryStatsView } from './HistoryStatsView';
 
 const PAGE_SIZE = 20;
 const RESULT_OPTIONS = [
@@ -131,16 +134,71 @@ function RunDetail({ item, device, task, isPhone, onClose, onOpenLogs }: {
 interface RunHistoryProps {
   device: Device | null;
   tasks: TaskCatalogEntry[];
-  items?: QueueItem[];
-  status: 'idle' | 'loading' | 'ready' | 'error';
+  history: ReturnType<typeof createDeviceResourceStore<QueueItem[], Device>>;
   isPhone: boolean;
-  onRefresh: () => void;
   onOpenLogs: (runId: string, task?: string) => void;
 }
 
-export default function RunHistoryView({ device, tasks, items, status, isPhone, onRefresh, onOpenLogs }: RunHistoryProps) {
+type TaskFilter = { task: string; task_name: string };
+
+export default function RunHistoryView({ device, tasks, history, isPhone, onOpenLogs }: RunHistoryProps) {
+  const [tab, setTab] = useState('list');
+  const [drilldown, setDrilldown] = useState<(TaskFilter & { deviceId: string })>();
+  const listTab = useRef<HTMLButtonElement>(null);
+  const historyState = useDeviceResource(history, tab === 'list' ? device?.id : undefined);
+  const refreshHistory = () => { if (device) history.refresh(device.id); };
+
+  return (
+    <div className="yys-content-column yys-history-page">
+      <div className="yys-history-heading">
+        <PanelHeader title="执行记录" level={1}
+          actions={tab === 'list' && device && (
+            <IconButton label="刷新执行记录" tooltip="刷新执行记录" variant="ghost" size="sm"
+              icon={<RefreshCw size={16} />} isDisabled={historyState.status === 'loading'} onClick={refreshHistory} />
+          )} />
+        <TabList aria-label="执行记录视图" value={tab} role="tablist" hasDivider onChange={(value) => {
+          setDrilldown(undefined);
+          setTab(value);
+        }}>
+          <Tab id="history-list-tab" ref={listTab} value="list" label="记录列表" panelId="history-list-panel" />
+          <Tab id="history-stats-tab" value="stats" label="统计" panelId="history-stats-panel" />
+        </TabList>
+      </div>
+      <div id="history-list-panel" role="tabpanel" aria-labelledby="history-list-tab" hidden={tab !== 'list'}>
+        {tab === 'list' && (
+          <RunHistoryList key={device?.id} device={device} tasks={tasks} items={historyState.value}
+            status={historyState.status} isPhone={isPhone} onRefresh={refreshHistory} onOpenLogs={onOpenLogs}
+            taskFilter={drilldown?.deviceId === device?.id ? drilldown : undefined}
+            onClearTaskFilter={() => setDrilldown(undefined)} />
+        )}
+      </div>
+      <div id="history-stats-panel" role="tabpanel" aria-labelledby="history-stats-tab" hidden={tab !== 'stats'}>
+        {tab === 'stats' && (
+          <HistoryStatsView deviceId={device?.id} isPhone={isPhone} onShowFailures={({ task, task_name }) => {
+            if (!device) return;
+            setDrilldown({ task, task_name, deviceId: device.id });
+            setTab('list');
+            listTab.current?.focus();
+          }} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface RunHistoryListProps extends Pick<RunHistoryProps, 'device' | 'tasks' | 'isPhone' | 'onOpenLogs'> {
+  items?: QueueItem[];
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  taskFilter?: TaskFilter;
+  onClearTaskFilter: () => void;
+  onRefresh: () => void;
+}
+
+function RunHistoryList({
+  device, tasks, items, status, isPhone, taskFilter, onClearTaskFilter, onRefresh, onOpenLogs,
+}: RunHistoryListProps) {
   const [query, setQuery] = useState('');
-  const [result, setResult] = useState('all');
+  const [result, setResult] = useState(taskFilter ? 'failed' : 'all');
   const [page, setPage] = useState(1);
   const [openId, setOpenId] = useState('');
   const panel = useRef<HTMLDivElement>(null);
@@ -152,39 +210,44 @@ export default function RunHistoryView({ device, tasks, items, status, isPhone, 
     const needle = query.trim().toLocaleLowerCase();
     return sorted.filter((item) => {
       if (result !== 'all' && item.status !== result) return false;
+      if (taskFilter && item.task !== taskFilter.task) return false;
       if (!needle) return true;
       const task = taskByKey.get(item.task);
       const { configured, confirmed } = optionsFor(item, task);
       return [item.task_name, task?.name, item.task, item.run_id, item.group_name, resultReason(item),
         ...configured, ...confirmed].some((text) => text?.toLocaleLowerCase().includes(needle));
     });
-  }, [query, result, sorted, taskByKey]);
+  }, [query, result, sorted, taskByKey, taskFilter]);
   const currentPage = Math.min(page, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)));
   const from = (currentPage - 1) * PAGE_SIZE;
   const selected = items?.find((item) => item.id === openId);
   return (
-    <div ref={panel} className="yys-content-column">
+    <div ref={panel}>
       <Card padding={0}>
         <Layout
           height="auto"
           defaultHasDividers
-          header={
+          header={(Boolean(items?.length) || taskFilter) && (
             <LayoutHeader padding={4}>
               <VStack gap={2}>
-                <PanelHeader title="执行记录" level={1}
-                  actions={device && <IconButton label="刷新执行记录" tooltip="刷新执行记录" variant="ghost" size="sm"
-                    icon={<RefreshCw size={16} />} isDisabled={status === 'loading'} onClick={onRefresh} />} />
-                {Boolean(items?.length) && <div className="yys-run-history-filters">
+                <div className="yys-run-history-filters">
                   <TextInput label="搜索执行记录" isLabelHidden width="100%" placeholder="搜索任务或编号"
                     startIcon={<Search size={16} aria-hidden="true" />} value={query} hasClear
                     onChange={(value) => { setQuery(value); setPage(1); }} />
                   <Selector label="筛选执行结果" isLabelHidden width="100%" options={RESULT_OPTIONS} value={result}
                     presentation={isPhone ? 'bottom-sheet' : undefined}
                     onChange={(value) => { setResult(value); setPage(1); }} />
-                </div>}
+                </div>
+                {taskFilter && (
+                  <HStack>
+                    <Button label={taskFilter.task_name} aria-label={`清除任务筛选 ${taskFilter.task_name}`}
+                      tooltip="清除任务筛选" icon={<X size={14} />} variant="secondary" size="sm"
+                      onClick={() => { onClearTaskFilter(); setPage(1); }} />
+                  </HStack>
+                )}
               </VStack>
             </LayoutHeader>
-          }
+          )}
           content={
             <LayoutContent padding={4} isScrollable={false}>
               {status === 'error' && <InlineError title="读取执行记录失败"
