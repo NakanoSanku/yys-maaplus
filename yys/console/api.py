@@ -22,6 +22,7 @@ from .auth import (
     is_allowed_origin,
     is_loopback_client,
 )
+from .device_input import DeviceInputConflict, DeviceInputRateLimited, parse_device_input
 from .service import ConsoleService, QueueEditConflict
 
 
@@ -47,6 +48,7 @@ OPERATOR_WRITES = frozenset({
     *(( 'POST', f'/api/global/{action}')
       for action in ('start', 'pause', 'resume', 'stop', 'skip')),
     ('POST', '/api/devices/{device_id}/screenshot/capture'),
+    ('POST', '/api/devices/{device_id}/input'),
     ('DELETE', '/api/devices/{device_id}/logs'),
     ('POST', '/api/devices/{device_id}/feedback'),
     ('POST', '/api/schedules'), ('DELETE', '/api/schedules/{rule_id}'),
@@ -99,9 +101,10 @@ def create_app(
 ) -> FastAPI:
     """Create the FastAPI application exposing REST, WebSocket, and built SPA UI."""
     if service is None:
-        from .discovery import adb_idle_capture
-        # Idle devices have no task controller; the preview takes one screencap under the lease.
-        service = ConsoleService(workspace_dir=workspace_dir, idle_capture_fn=adb_idle_capture)
+        from .discovery import adb_idle_capture, adb_idle_input
+        # Idle devices have no task controller; the worker uses ADB under the lease.
+        service = ConsoleService(workspace_dir=workspace_dir, idle_capture_fn=adb_idle_capture,
+                                 idle_input_fn=adb_idle_input)
         owns_service = True if owns_service is None else owns_service
     resolved_service = service
     should_close_service = (service is None) if owns_service is None else owns_service
@@ -182,8 +185,10 @@ def create_app(
             return fn(*args, **kwargs)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except QueueEditConflict as exc:
+        except (QueueEditConflict, DeviceInputConflict) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except DeviceInputRateLimited as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
         except (ValueError, RuntimeError, TypeError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -428,6 +433,10 @@ def create_app(
     @app.post('/api/global/skip')
     def skip_all() -> dict[str, Any]:
         return {'results': _call(resolved_service.skip_all)}
+
+    @app.post('/api/devices/{device_id}/input')
+    def send_device_input(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _call(resolved_service.send_device_input, device_id, _call(parse_device_input, payload))
 
     @app.post('/api/devices/{device_id}/screenshot/capture')
     def capture_screenshot(device_id: str, use_task_frame: bool = Query(False),

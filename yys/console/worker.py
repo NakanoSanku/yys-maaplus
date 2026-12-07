@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections import deque
 from contextlib import contextmanager, ExitStack
 from copy import copy
@@ -12,8 +13,11 @@ from functools import partial, wraps
 from pathlib import Path
 from typing import Any, Callable
 from maaplus import InstanceManager, TaskFailedError, TaskResult, TaskStatus
+from maaplus.path import linear
 from maaplus.scheduler import Scheduler
-from ..bootstrap import QueueConnectionCache, QueueResourceCache, _build_app, device_lease, resolve_device_identity
+from ..bootstrap import (
+    DeviceLeaseBusy, QueueConnectionCache, QueueResourceCache, _build_app, device_lease, resolve_device_identity,
+)
 from ..diagnostics import check_manual_resume, install_live_observer
 from ..narration import friendly_error
 from ..persistence import initialize_device_state, journal_scope
@@ -22,7 +26,8 @@ from ..settings import Settings
 from ..tasks import CUT_IN_KEYS, find_task, INTERRUPT_PRIORITY, register_tasks, task_option_keys
 from .config_store import prepare_task_settings, record_task_parameters, validate_toml_text
 from .paths import config_path as resolve_config_path
-from .discovery import adb_idle_capture
+from .device_input import DeviceInput, DeviceInputConflict, DeviceInputRateLimited, IdleInputFn, TapInput
+from .discovery import adb_idle_capture, adb_idle_input
 from .logs import (
     bind_device_thread,
     ConsoleTraceSession,
@@ -169,6 +174,9 @@ def serialized_config(method):
 class DeviceWorker:
     """Dedicated single-thread worker executing one device's queue via InstanceManager."""
 
+    # How long start() waits for a manual tap or swipe to finish before refusing.
+    MANUAL_INPUT_START_WAIT = 5.0
+
     def __init__(
         self,
         device: DeviceConfig,
@@ -182,6 +190,7 @@ class DeviceWorker:
         on_item_finished: Callable[[str, QueueItem], None],
         app_builder: Callable[..., Any] | None = None,
         idle_capture_fn: Callable[[DeviceConfig, Path], bytes] | None = None,
+        idle_input_fn: IdleInputFn | None = None,
         identity_resolver: Callable[[DeviceConfig], str] | None = None,
     ) -> None:
         self._device = device
@@ -194,13 +203,14 @@ class DeviceWorker:
         self._on_item_finished = on_item_finished
         self._app_builder = app_builder
         self._idle_capture_fn = idle_capture_fn
+        self._idle_input_fn = idle_input_fn or adb_idle_input
         self._identity_resolver = identity_resolver or (lambda dev: resolve_device_identity(dev.serial, dev.adb_path))
 
         self._lock = threading.Lock()
         self._control_lock = threading.RLock()
         self._condition = threading.Condition(self._lock)
         self._tick_lock = threading.Lock()
-        self._screenshot_lock = threading.Lock()
+        self._screenshot_lock = threading.RLock()
         self._state = 'idle'
         self._last_error = ''
         self._current_item: QueueItem | None = None
@@ -228,23 +238,34 @@ class DeviceWorker:
         self._resource_cache: QueueResourceCache | None = None
         self._closed = False
         self._last_screenshot: _CapturedScreenshot | None = None
+        self._last_input_at: float | None = None
+        self._manual_input_in_progress = False
 
     def interrupt(self, key: str, claim: Callable[[str], QueueItem | None], *, times: int | None = None,
                   options: dict[str, Any] | None = None) -> bool:
         """Keep the queue item pending until the running task yields a round boundary."""
-        with self._interrupt_lock, self._lock:
-            current = self._current_item
-            if (current is None or key not in CUT_IN_KEYS or current.task == key or self._device.safe_mode
-                    or self._stop_requested or self._skip_requested):
-                return False
-            retry = partial(self._submit_interrupt, key, claim, times=times, options=options)
-            self._waiting_interrupts.append((current.run_id, retry))
-            if current.task in ('liudao', 'liudao_jue'):
-                task_name = find_task(key).name
-                self._log_store.append(
-                    self._device.id, logger_name='yys.console', task=task_name, kind='step', event='task.cut_in.waiting',
-                    run_id=current.run_id, message=f'「{task_name}」已到点，将在「{current.task_name}」本轮结束后插队')
-            return True
+        with self._interrupt_lock:
+            with self._lock:
+                device_id = self._device.id
+                if self._manual_input_in_progress:
+                    accepted = False
+                    task_name, run_id = '', ''
+                    message = '设备正在手动操作，插队任务保留在队列中'
+                else:
+                    current = self._current_item
+                    if (current is None or key not in CUT_IN_KEYS or current.task == key or self._device.safe_mode
+                            or self._stop_requested or self._skip_requested):
+                        return False
+                    retry = partial(self._submit_interrupt, key, claim, times=times, options=options)
+                    self._waiting_interrupts.append((current.run_id, retry))
+                    if current.task not in ('liudao', 'liudao_jue'):
+                        return True
+                    accepted = True
+                    task_name, run_id = find_task(key).name, current.run_id
+                    message = f'「{task_name}」已到点，将在「{current.task_name}」本轮结束后插队'
+            self._log_store.append(device_id, logger_name='yys.console', task=task_name, kind='step',
+                                   event='task.cut_in.waiting', run_id=run_id, message=message)
+            return accepted
 
     def _submit_interrupt(self, key, claim, *, times, options):
         with self._interrupt_lock:
@@ -434,12 +455,20 @@ class DeviceWorker:
                 self._last_error = error
         self._emit_state()
 
+    def _require_idle_input_finished_locked(self) -> None:
+        if self._manual_input_in_progress:
+            raise DeviceInputConflict('设备正在手动操作，请稍候再启动任务')
+
     def start(self) -> bool:
         with self._lock:
             if self._closed:
                 raise RuntimeError('Worker is closed')
             if not self._device.enabled:
                 raise RuntimeError('设备已禁用，请先启用设备')
+            # A manual tap lasts well under a second. Waiting it out keeps a scheduled start
+            # that fires meanwhile from being dropped; only a stuck ADB call is refused.
+            self._condition.wait_for(lambda: not self._manual_input_in_progress, timeout=self.MANUAL_INPUT_START_WAIT)
+            self._require_idle_input_finished_locked()
             if self._thread is not None and self._thread.is_alive():
                 return False
             self._stop_requested = False
@@ -575,6 +604,8 @@ class DeviceWorker:
     @contextmanager
     def check_manual_resume(self):
         """Keep the screenshot lock through the caller's decision to resume."""
+        with self._lock:
+            self._require_idle_input_finished_locked()
         with self._screenshot_lock:
             with self._lock:
                 if self._closed or self._state not in ('idle', 'error'):
@@ -586,6 +617,92 @@ class DeviceWorker:
             with self._idle_captures(device) as capture:
                 observed = check_manual_resume(capture, resource_loader=resources)
             yield observed
+
+    def _require_manual_input_state_locked(self) -> None:
+        if self._closed:
+            raise DeviceInputConflict('设备已关闭，请刷新设备列表')
+        if self._state not in ('idle', 'error', 'paused') or self._stop_requested or self._skip_requested:
+            raise DeviceInputConflict('任务运行中，先暂停再手动操作')
+        if (self._state == 'paused') != (self._active_app is not None):
+            raise DeviceInputConflict('画面正忙')
+
+    def send_input(self, gesture: DeviceInput) -> dict[str, Any]:
+        # Measure arrivals before a previous input's screenshot delay can space them out.
+        requested_at = time.monotonic()
+        with self._screenshot_lock:
+            with self._lock:
+                self._require_manual_input_state_locked()
+                if self._last_input_at is not None and requested_at - self._last_input_at < 0.150:
+                    raise DeviceInputRateLimited('手动操作过于频繁，请稍后再试')
+                app, device = self._active_app, self._device
+
+            # Identity lookup may acquire the service lock. Do it before the final worker gate.
+            identity = self._identity_resolver(device) if app is None else None
+            idle_input_reserved = False
+            try:
+                with ExitStack() as locks:
+                    if app is not None:
+                        if not self._tick_lock.acquire(blocking=False):
+                            raise DeviceInputConflict('画面正忙')
+                        locks.callback(self._tick_lock.release)
+                    with self._lock:
+                        self._require_manual_input_state_locked()
+                        if self._device is not device or self._active_app is not app or self._in_tick:
+                            raise DeviceInputConflict('画面正忙')
+                        if app is None:
+                            # start() reserves the worker before launching the queue thread.
+                            # The refresh below also needs a lease while the worker is idle.
+                            self._manual_input_in_progress = idle_input_reserved = True
+                        active = self._cut_in_item or self._current_item
+                        task_name, run_id = (active.task_name, active.run_id) if active else ('', '')
+
+                    if app is None:
+                        try:
+                            locks.enter_context(device_lease(identity))
+                        except DeviceLeaseBusy as error:
+                            raise DeviceInputConflict(str(error)) from error
+                    else:
+                        runtime = getattr(app, 'runtime', None) or getattr(getattr(app, 'scheduler', None), 'runtime', None)
+                        if runtime is None or getattr(app, 'closed', False):
+                            raise DeviceInputConflict('画面正忙')
+
+                    with self._lock:
+                        self._last_input_at = time.monotonic()
+                    if isinstance(gesture, TapInput):
+                        message = f'手动点击 {gesture.point}'
+                        fields = {'type': 'tap', 'point': gesture.point}
+                    else:
+                        message = f'手动滑动 {gesture.points[0]} → {gesture.points[-1]}（{gesture.duration_ms} 毫秒）'
+                        fields = {'type': 'swipe', 'points': gesture.points, 'duration_ms': gesture.duration_ms}
+                    self._log_store.append(device.id, logger_name='yys.console', event='device.input',
+                                           task=task_name, run_id=run_id, message=message, fields=fields)
+
+                    if app is None:
+                        self._idle_input_fn(device, self._workspace_dir, gesture)
+                    else:
+                        try:
+                            if isinstance(gesture, TapInput):
+                                sent = runtime.click(gesture.point, pre_delay=0, post_delay=0)
+                            else:
+                                sent = runtime.swipe(gesture.points, gesture.duration_ms, pre_delay=0, post_delay=0,
+                                                     interpolation=linear())
+                        except (RuntimeError, OSError) as error:
+                            raise RuntimeError(f'手动操作失败：{error}') from error
+                        if sent is False:
+                            raise RuntimeError('手动操作失败，设备未确认输入')
+
+                time.sleep(0.3)
+                try:
+                    capture = self.capture_screenshot(defer_encode=True)
+                except (ValueError, RuntimeError, TypeError, OSError) as error:
+                    capture = {'captured': False, 'skipped': True, 'reason': 'capture_failed',
+                               'message': str(error), 'captured_at': ''}
+                return {'ok': True, **capture}
+            finally:
+                if idle_input_reserved:
+                    with self._condition:
+                        self._manual_input_in_progress = False
+                        self._condition.notify_all()
 
     def capture_screenshot(self, *, use_task_frame: bool = False, defer_encode: bool = False) -> dict[str, Any]:
         """Capture a frame for the console, optionally leaving encoding to its first reader."""
@@ -635,7 +752,7 @@ class DeviceWorker:
                         png = capture()
                 except RuntimeError as error:
                     # A held lease means a CLI run or another alias owns the emulator.
-                    busy = '另一个 live' in str(error)
+                    busy = isinstance(error, DeviceLeaseBusy)
                     return {'captured': False, 'skipped': True, 'reason': 'device_busy' if busy else 'capture_failed',
                             'message': str(error), 'captured_at': now_iso()}
                 screenshot = _CapturedScreenshot(now_dt().isoformat(timespec='microseconds'), png=png,

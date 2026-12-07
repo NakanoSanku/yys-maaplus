@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Callable, Iterable
 from ..bootstrap import resolve_device_identity
+from .device_input import DeviceInput, INPUT_HEIGHT, INPUT_WIDTH, InputPoint, TapInput
 from .models import DeviceConfig, DiscoveredAliasGroup
 from .paths import validate_adb_path
 
@@ -228,3 +230,44 @@ def adb_idle_capture(device: DeviceConfig, workspace_dir: Path, *, runner=subpro
     if not png.startswith(PNG_SIGNATURE):
         raise RuntimeError('ADB 截图返回的不是 PNG 数据')
     return png
+
+
+def adb_idle_input(device: DeviceConfig, workspace_dir: Path, gesture: DeviceInput, *, runner=subprocess.run) -> None:
+    """Send input to the default display while the caller holds the device lease."""
+    if not device.serial:
+        raise RuntimeError('设备没有配置 ADB 地址')
+    adb = validate_adb_path(device.adb_path or 'adb', workspace_dir)
+
+    def shell(*args: str) -> str:
+        try:
+            result = runner([adb, '-s', device.serial, 'shell', *args], capture_output=True,
+                            text=True, encoding='utf-8', errors='replace', timeout=10)
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError('ADB 手动操作超时') from error
+        except OSError as error:
+            raise RuntimeError(f'无法运行 adb：{error}') from error
+        if result.returncode != 0:
+            raise RuntimeError(f'ADB 手动操作失败：{result.stderr.strip() or result.returncode}')
+        return result.stdout
+
+    sizes = {kind: (int(width), int(height)) for kind, width, height in
+             re.findall(r'^(Physical|Override) size: *(\d+)x(\d+)\s*$', shell('wm', 'size'), re.MULTILINE)}
+    size = sizes.get('Override', sizes.get('Physical'))
+    if size is None or min(size) <= 0:
+        raise RuntimeError('无法读取设备屏幕尺寸')
+    width, height = size
+
+    # wm size reports the base size. The default display's current size supplies its orientation.
+    display = re.search(r'^ *Display: mDisplayId=0\b[^\n]*\n[^\n]*\bcur=(\d+)x(\d+)',
+                        shell('dumpsys', 'window', 'displays'), re.MULTILINE)
+    if display and (width > height) != (int(display[1]) > int(display[2])):
+        width, height = height, width
+
+    def scale(point: InputPoint) -> tuple[str, str]:
+        x, y = point
+        return str(x * width // INPUT_WIDTH), str(y * height // INPUT_HEIGHT)
+
+    if isinstance(gesture, TapInput):
+        shell('input', 'tap', *scale(gesture.point))
+    else:
+        shell('input', 'swipe', *scale(gesture.points[0]), *scale(gesture.points[-1]), str(gesture.duration_ms))

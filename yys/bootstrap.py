@@ -269,6 +269,10 @@ def _lease_path(identity=None):
     return ROOT / '.maaplus/leases' / f'{prefix}-{digest}.lock'
 
 
+class DeviceLeaseBusy(RuntimeError):
+    pass
+
+
 @contextmanager
 def device_lease(identity=None):
     """One live owner per device identity, excluding aliases of the same emulator."""
@@ -278,7 +282,7 @@ def device_lease(identity=None):
     detail = f' ({identity})' if identity else ''
     with _LEASE_GUARD:
         if resolved in _ACTIVE_LEASES:
-            raise RuntimeError(f'另一个 live 进程或任务正在使用设备{detail}；本次未连接设备')
+            raise DeviceLeaseBusy(f'另一个 live 进程或任务正在使用设备{detail}；本次未连接设备')
         _ACTIVE_LEASES.add(resolved)
     try:
         with path.open('a+b') as lease:
@@ -294,7 +298,7 @@ def device_lease(identity=None):
                     import fcntl
                     fcntl.flock(lease.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as error:
-                raise RuntimeError(f'另一个 live 进程正在使用设备{detail}；本次未连接设备') from error
+                raise DeviceLeaseBusy(f'另一个 live 进程正在使用设备{detail}；本次未连接设备') from error
             try:
                 yield
             finally:

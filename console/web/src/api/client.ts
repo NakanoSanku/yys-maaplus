@@ -5,6 +5,8 @@ import type {
   ConsoleWsEvent,
   CreateConfigFromExampleResponse,
   DeviceConfig,
+  DeviceInput,
+  DeviceInputResult,
   DiscoveredAliasGroup,
   FeedbackBundle,
   FailureImage,
@@ -237,6 +239,12 @@ export const consoleApi = {
       `/api/devices/${encodeURIComponent(deviceId)}/screenshot/capture?defer_encode=true${useTaskFrame ? '&use_task_frame=true' : ''}`,
       { method: 'POST' },
     ),
+
+  sendDeviceInput: (deviceId: string, input: DeviceInput) =>
+    requestJson<DeviceInputResult>(`/api/devices/${encodeURIComponent(deviceId)}/input`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
 
   screenshotUrl: (deviceId: string, cacheKey: string | number, preview = false) =>
     `/api/devices/${encodeURIComponent(deviceId)}/screenshot?v=${encodeURIComponent(String(cacheKey))}${preview ? '&preview=true' : ''}`,

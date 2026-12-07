@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type {
   Device,
+  DeviceInput,
   LogEntry,
   QueueItem,
   QueuePreset,
@@ -50,7 +51,7 @@ export interface HomeViewProps {
   onClearQueue: (deviceId: string, onlyFinished: boolean) => Promise<void> | void;
   onUpdateQueueItem: (deviceId: string, itemId: string, patch: QueueEdit) => Promise<void>;
   onSetQueueLoop: (deviceId: string, enabled: boolean) => Promise<void>;
-  onCaptureScreenshot: (deviceId: string) => Promise<void>;
+  onScreenAction: (deviceId: string, input?: DeviceInput) => Promise<void>;
   onOpenLogs: (focus?: LogFocus) => void;
   onOpenFailureImage: (source: FailureScreenshotSource) => void;
   onApproveConfig: (deviceId: string, failedRunId?: string) => void;
@@ -111,7 +112,7 @@ export function HomeView({
   onClearQueue,
   onUpdateQueueItem,
   onSetQueueLoop,
-  onCaptureScreenshot,
+  onScreenAction,
   onOpenLogs,
   onOpenFailureImage,
   onApproveConfig,
@@ -223,7 +224,7 @@ export function HomeView({
           screenshotError={screenshotErrors[device.id]}
           isCapturing={isCapturing}
           isPhone={isPhone}
-          onCapture={onCaptureScreenshot}
+          onScreenAction={onScreenAction}
         />
         <LogPanel
           deviceId={device.id}

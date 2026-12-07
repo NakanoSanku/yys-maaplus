@@ -20,6 +20,7 @@ import type {
   AuthStatus,
   ConsoleWsEvent,
   Device,
+  DeviceInput,
   QueueEdit,
   QueueItem,
   QueuePreset,
@@ -754,14 +755,19 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
     }
   };
 
-  const handleCaptureScreenshot = useCallback(async (deviceId: string) => {
+  const handleScreenAction = useCallback(async (deviceId: string, input?: DeviceInput) => {
     const inflight = capturesInFlight.current;
-    if (inflight.has(deviceId)) return;
+    if (inflight.has(deviceId)) {
+      if (input) throw new Error('画面正忙');
+      return;
+    }
     inflight.add(deviceId);
     setCapturingDevices(new Set(inflight));
     let error = '';
     try {
-      const res = await consoleApi.captureScreenshot(deviceId, true);
+      const res = input
+        ? await consoleApi.sendDeviceInput(deviceId, input)
+        : await consoleApi.captureScreenshot(deviceId, true);
       if (res.captured) {
         setScreenshotVersions((prev) => ({ ...prev, [deviceId]: res.captured_at }));
         setDevices((prev) =>
@@ -773,8 +779,10 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
         );
       } else {
         error = formatActionableError(res.reason || res.message, '暂时无法获取画面');
+        if (input) error = `操作已发送，${error}`;
       }
     } catch (err) {
+      if (input) throw err;
       error = formatActionableError(err, '刷新画面失败');
     } finally {
       setScreenshotErrors((prev) => ({ ...prev, [deviceId]: error }));
@@ -1085,7 +1093,7 @@ export function ConsoleShell({ themeMode, onToggleTheme }: ConsoleShellProps) {
                 onClearQueue={handleClearQueue}
                 onUpdateQueueItem={handleUpdateQueueItem}
                 onSetQueueLoop={handleSetQueueLoop}
-                onCaptureScreenshot={handleCaptureScreenshot}
+                onScreenAction={handleScreenAction}
                 onOpenLogs={openLogs}
                 onOpenFailureImage={setFailureImage}
                 onApproveConfig={(devId, runId) => void handleApproveConfig(devId, runId)}

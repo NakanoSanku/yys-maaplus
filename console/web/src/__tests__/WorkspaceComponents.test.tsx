@@ -107,16 +107,17 @@ function device(state: WorkerState = 'idle', currentItem: QueueItem | null = nul
   };
 }
 
+function loadScreenshot(image: HTMLImageElement, width: number, height: number) {
+  Object.defineProperties(image, { naturalWidth: { value: width }, naturalHeight: { value: height } });
+  fireEvent.load(image);
+}
+
 it('sizes the preview to the visible frame until a new screenshot loads', () => {
   const selected = device();
-  const props = { device: selected, isCapturing: false, isPhone: false, onCapture: vi.fn() };
+  const props = { device: selected, isCapturing: false, isPhone: false, onScreenAction: vi.fn() };
   const { rerender } = render(<ScreenPreviewCard {...props} />, { wrapper: Providers });
-  const stage = screen.getByRole('button', { name: '点击刷新游戏画面' });
+  const stage = screen.getByRole('button', { name: '点击刷新游戏画面' }).closest('.yys-screen-stage')!;
   const ratio = () => stage.closest<HTMLElement>('.yys-screen-media')?.style.getPropertyValue('--yys-screen-ratio');
-  const loadScreenshot = (image: HTMLImageElement, width: number, height: number) => {
-    Object.defineProperties(image, { naturalWidth: { value: width }, naturalHeight: { value: height } });
-    fireEvent.load(image);
-  };
   const firstVersion = '2026-11-24T08:00:00Z';
   const secondVersion = '2026-11-24T08:00:05Z';
 
@@ -133,6 +134,88 @@ it('sizes the preview to the visible frame until a new screenshot loads', () => 
   loadScreenshot(next, 1920, 1080);
   expect(screen.getByAltText('模拟器 A 游戏画面')).toBe(next);
   expect(ratio()).toBe(String(16 / 9));
+});
+
+describe('manual screen input', () => {
+  function preview(state: WorkerState = 'idle', onScreenAction = vi.fn()) {
+    render(<ScreenPreviewCard
+      device={device(state)}
+      isCapturing={false}
+      isPhone
+      onScreenAction={onScreenAction}
+      screenshotVersion="2026-11-24T08:00:00Z"
+    />, { wrapper: Providers });
+    const image = screen.getByAltText('模拟器 A 游戏画面') as HTMLImageElement;
+    const rect = new DOMRect(0, 0, 640, 480);
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(rect);
+    loadScreenshot(image, 1280, 720);
+    return {
+      stage: image.parentElement!,
+      toggle: screen.getByRole('switch', { name: '手动操作' }),
+      onScreenAction,
+    };
+  }
+
+  function pointer(stage: HTMLElement, type: string, x: number, y: number, pointerType = 'mouse') {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+    Object.defineProperties(event, {
+      isPrimary: { value: true },
+      pointerId: { value: 1 },
+      pointerType: { value: pointerType },
+    });
+    fireEvent(stage, event);
+  }
+
+  function tap(stage: HTMLElement, x: number, y: number) {
+    pointer(stage, 'pointerdown', x, y);
+    pointer(stage, 'pointerup', x, y);
+  }
+
+  it('leaves manual input off by default and still refreshes from the preview', () => {
+    const { stage, toggle, onScreenAction } = preview();
+    expect(toggle).not.toBeChecked();
+    tap(stage, 320, 240);
+    expect(onScreenAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '点击刷新游戏画面' }));
+    expect(onScreenAction).toHaveBeenCalledExactlyOnceWith('device-a');
+  });
+
+  it('disables the switch and explains that a running task must be paused', () => {
+    const { stage, toggle, onScreenAction } = preview('running');
+    expect(toggle).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('先暂停任务')).toBeVisible();
+    fireEvent.click(toggle);
+    tap(stage, 320, 240);
+    expect(toggle).not.toBeChecked();
+    expect(onScreenAction).not.toHaveBeenCalled();
+  });
+
+  it('sends a tap, blocks a second gesture until it settles, and displays the rejection', async () => {
+    let rejectInput!: (error: Error) => void;
+    const action = vi.fn(() => new Promise<void>((_, reject) => { rejectInput = reject; }));
+    const { stage, toggle } = preview('idle', action);
+    fireEvent.click(toggle);
+    tap(stage, 320, 20);
+    expect(action).not.toHaveBeenCalled();
+    tap(stage, 320, 240);
+    expect(action).toHaveBeenCalledExactlyOnceWith('device-a', { type: 'tap', x: 640, y: 360 });
+    expect(stage.querySelector('.yys-screen-marker')).toBeInTheDocument();
+    tap(stage, 400, 250);
+    expect(action).toHaveBeenCalledTimes(1);
+    rejectInput(new Error('任务运行中，先暂停再手动操作'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('任务运行中，先暂停再手动操作');
+  });
+
+  it('samples a touch drag into a swipe', async () => {
+    const { stage, toggle, onScreenAction } = preview('paused');
+    fireEvent.click(toggle);
+    pointer(stage, 'pointerdown', 20, 100, 'touch');
+    pointer(stage, 'pointermove', 40, 130, 'touch');
+    await act(async () => pointer(stage, 'pointerup', 100, 140, 'touch'));
+    expect(onScreenAction).toHaveBeenCalledExactlyOnceWith('device-a', {
+      type: 'swipe', points: [[40, 80], [80, 140], [200, 160]], duration_ms: 100,
+    });
+  });
 });
 
 type Control = keyof Pick<RunControlsProps, 'onStart' | 'onContinueManual' | 'onPause' | 'onResume' | 'onSkip' | 'onStop'>;

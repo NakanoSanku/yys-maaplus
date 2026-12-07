@@ -300,6 +300,13 @@ export interface ScreenshotCaptureResult {
   size?: number;
 }
 
+export type ScreenPoint = [x: number, y: number];
+
+export type DeviceInput =
+  | { type: 'tap'; x: number; y: number }
+  | { type: 'swipe'; points: ScreenPoint[]; duration_ms: number };
+
+export type DeviceInputResult = ScreenshotCaptureResult & { ok: true };
 
 export interface SkipResult {
   skipped: boolean;

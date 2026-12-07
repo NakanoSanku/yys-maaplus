@@ -37,6 +37,7 @@ from .config_store import (
 from .ui_config import load_ui_config, save_ui_config as persist_ui_config
 from .cleanup import CleanupManager
 from .completions import completion_notice, countdown_due, load_completion
+from .device_input import DeviceInput, IdleInputFn
 from .paths import config_path as resolve_config_path, validate_adb_path, validate_device_id
 from .worker import serialized_lifecycle, serialized_config
 from .task_info import task_catalog
@@ -111,6 +112,7 @@ class ConsoleService:
         *,
         app_builder: Callable[..., Any] | None = None,
         idle_capture_fn: Callable[[DeviceConfig, Path], bytes] | None = None,
+        idle_input_fn: IdleInputFn | None = None,
         discovery_runner: Callable[..., object] | None = None,
         toolkit_finder: Callable[[], Any] | None = None,
         clock: Callable[[], datetime] | None = None,
@@ -161,6 +163,7 @@ class ConsoleService:
             on_item_finished=self._handle_item_finished,
             app_builder=app_builder,
             idle_capture_fn=idle_capture_fn,
+            idle_input_fn=idle_input_fn,
             identity_resolver=self._resolve_worker_identity,
         )
         self.pool.sync_devices(list(self._devices.values()))
@@ -1567,6 +1570,10 @@ class ConsoleService:
         with self._lock:
             ids = list(self._devices)
         return [self.skip_device(device_id) for device_id in ids]
+
+    def send_device_input(self, device_id: str, gesture: DeviceInput) -> dict[str, Any]:
+        self._ensure_device(device_id)
+        return self.pool.get(device_id).send_input(gesture)
 
     def capture_screenshot(self, device_id: str, *, use_task_frame: bool = False,
                            defer_encode: bool = False) -> dict[str, Any]:

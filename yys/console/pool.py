@@ -10,6 +10,7 @@ from maaplus import InstanceManager
 from PIL import Image
 
 from .logs import DeviceLogStore, EventBroadcaster
+from .device_input import DeviceInputConflict, IdleInputFn
 from .models import DeviceConfig, QueueItem
 
 
@@ -66,6 +67,7 @@ class WorkerPool:
         on_item_finished: Callable[[str, QueueItem], None],
         app_builder: Callable[..., Any] | None = None,
         idle_capture_fn: Callable[[DeviceConfig, Path], bytes] | None = None,
+        idle_input_fn: IdleInputFn | None = None,
         identity_resolver: Callable[[DeviceConfig], str] | None = None,
     ) -> None:
         self._workspace_dir = workspace_dir
@@ -76,6 +78,7 @@ class WorkerPool:
         self._on_item_finished = on_item_finished
         self._app_builder = app_builder
         self._idle_capture_fn = idle_capture_fn
+        self._idle_input_fn = idle_input_fn
         self._identity_resolver = identity_resolver
         self._fleet = InstanceManager()
         self._lock = threading.Lock()
@@ -103,6 +106,7 @@ class WorkerPool:
                         on_item_finished=self._on_item_finished,
                         app_builder=self._app_builder,
                         idle_capture_fn=self._idle_capture_fn,
+                        idle_input_fn=self._idle_input_fn,
                         identity_resolver=self._identity_resolver,
                     )
             for obsolete in list(self._workers):
@@ -131,7 +135,12 @@ class WorkerPool:
             if not device.enabled or not has_pending(device.id):
                 continue
             worker = self.get(device.id)
-            if worker.start():
+            try:
+                started_now = worker.start()
+            except DeviceInputConflict as error:
+                self._log_store.append(device.id, level='WARNING', logger_name='yys.console', message=str(error))
+                continue
+            if started_now:
                 started.append(device.id)
         return started
 
