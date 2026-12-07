@@ -584,7 +584,10 @@ def create_app(
         return _call(resolved_service.notifications.view)
 
     @app.put('/api/notifications', dependencies=[Depends(require_admin)])
-    def save_notifications(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    def save_notifications(response: Response, payload: Any = Body(default=None)) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail='消息推送设置必须是 JSON 对象')
+        response.headers['Cache-Control'] = 'no-store'
         return _call(resolved_service.notifications.save, payload)
 
     @app.post('/api/notifications/test', dependencies=[Depends(require_admin)])

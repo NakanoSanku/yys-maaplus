@@ -84,7 +84,8 @@ def completion_notice(entry: dict[str, Any]) -> TaskNotice | None:
                       completed=None if previewed else entry['completed'],
                       target=None if goal_met or previewed else entry['progress_target'],
                       device_name=entry['device_name'], run_id=entry['run_id'], missing_card_types=missing_cards,
-                      reason=result.get('reason', '') if goal_met or previewed else '')
+                      reason=result.get('reason', '') if goal_met or previewed else '',
+                      device_id=entry.get('device_id', ''))
 
 
 def countdown_due(entry: dict[str, Any]) -> float | None:

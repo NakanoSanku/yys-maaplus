@@ -19,7 +19,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from ..bootstrap import resolve_device_identity
 from ..diagnostics import ManualResumeCheck
-from ..notifications import PushError, PushNotifications
+from ..notifications import PushError, PushNotifications, TaskNotice
 from ..paths import within_project
 from ..persistence import Journal, ROSTER_CATALOG_JOURNAL, device_state_root
 from ..tasks import (
@@ -140,7 +140,7 @@ class ConsoleService:
         ensure_log_capture_installed()
         self.broadcaster = EventBroadcaster()
         self.log_store = DeviceLogStore(self.broadcaster)
-        self.notifications = PushNotifications(self.workspace_dir)
+        self.notifications = PushNotifications(self.workspace_dir, on_quiet_drop=self._report_quiet_push_drop)
 
         self._devices: dict[str, DeviceConfig] = {}
         self._queues: dict[str, list[QueueItem]] = {}
@@ -621,6 +621,10 @@ class ConsoleService:
     def _report_push_error(self, entry: dict[str, Any], reason: str) -> None:
         self.log_store.append(entry['device_id'], level='WARNING', logger_name='yys.notifications',
                               task=entry['task_name'], event='push.failed', message=f'消息推送失败 · {reason}')
+
+    def _report_quiet_push_drop(self, notice: TaskNotice, message: str) -> None:
+        self.log_store.append(notice.device_id, level='INFO', logger_name='yys.notifications',
+                              task=notice.task_name, event='push.quiet_hours', message=message)
 
     def _record_completion_locked(
         self, device_id: str, item: QueueItem, *, notify: bool = True, interrupted: bool = False,

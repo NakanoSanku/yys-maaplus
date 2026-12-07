@@ -218,14 +218,29 @@ uv run yys console --lan --port 8765
 
 ## 消息推送（设置 → 消息推送）
 
-1. 在本机控制台打开「设置 → 消息推送」。WxPusher 填应用的 AppToken 和已关注该应用的接收人 UID。pushplus 填个人推送 Token，默认发到微信。 [WxPusher 接入说明](https://wxpusher.zjiecode.com/docs/api-reference.html) · [pushplus 接入说明](https://www.pushplus.plus/doc/guide/api.html)
-2. 保存设置后点「发送测试消息」。页面显示服务已受理时，到微信确认是否收到。自动推送关闭时也可以发送测试消息。
+1. 在本机控制台打开「设置 → 消息推送」。WxPusher 填应用的 AppToken 和已关注该应用的接收人 UID。pushplus 填个人推送 Token，默认发到微信。Webhook 可选预设并填写完整地址，也可自定义请求格式。 [WxPusher 接入说明](https://wxpusher.zjiecode.com/docs/api-reference.html) · [pushplus 接入说明](https://www.pushplus.plus/doc/guide/api.html)
+2. 保存设置后点「发测试消息」，然后到接收端确认。自动推送关闭或处于免打扰时段时也可以发测试消息。Webhook 将 HTTP 2xx 视为接收成功。
 3. 打开「启用自动推送」，选择任务完成、失败或两者，然后保存。「推送范围」默认为全部任务，切换到「指定任务」后可以搜索并多选任务。指定范围为空时暂停自动推送。
 4. 定时任务与手动加入的任务使用相同规则。控制台组合方案按实际执行的队列项推送。
+5. 免打扰按本机时区的任务结束时间判断，包含开始时刻，结束时刻恢复正常推送。`23:00–08:00` 跨午夜，起止相同表示空时段。时段内普通完成通知会直接丢弃，失败与缺货提醒仍按原设置推送。
 
 通过局域网配对创建的任务也使用本机控制台保存的推送设置。
 
 启用自动推送且范围包含放置结界卡时，任务确认所选卡种都无库存后会发送缺货提示，并列出已检查的卡种。
+
+Webhook 地址支持 HTTP 和 HTTPS，包括自建服务的内网地址。保存后仅回显协议和主机名，请求头只显示保存状态。留空沿用已保存的地址和请求头，填入 `{}` 可清除请求头。POST 支持 JSON、表单和纯文本。GET 将 `key=value&key2=value2` 模板追加到地址的查询串。JSON 模板中的占位符写在字符串内，表单和查询串的字段会自动做 URL 编码。
+
+模板可使用 `{title}`、`{content}`、`{status}`、`{task}`、`{device}`、`{time}`。`{status}` 为 `done`、`failed`、`skipped` 或 `test`，`{task}` 和 `{device}` 使用显示名称，`{time}` 使用任务结束时间。
+
+| 预设 | 请求格式与官方依据 |
+| --- | --- |
+| 飞书机器人 | POST JSON，文本字段 `content.text`。 [飞书自定义机器人](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot) |
+| 钉钉机器人 | 已有群自定义机器人使用 POST JSON，文本字段 `text.content`。 [钉钉群消息接口](https://open.dingtalk.com/document/development/custom-bot-to-send-group-chat-messages) · [钉钉开发者百科](https://open-dingtalk.github.io/developerpedia/docs/learn/bot/webhook/overview/) |
+| 企业微信机器人 | POST JSON，文本字段 `text.content`。 [企业微信消息推送配置](https://developer.work.weixin.qq.com/document/path/91770) |
+| Bark | POST JSON，字段 `title` 和 `body`，设备密钥放在地址中。 [Bark 请求示例](https://github.com/Finb/Bark/blob/master/docs/en-us/tutorial.md#request-methods) |
+| ntfy | POST 纯文本到主题地址。 [ntfy 发布消息](https://docs.ntfy.sh/publish/) |
+| Telegram Bot | POST JSON，填写 Bot Token 和模板中的 `CHAT_ID`，消息字段为 `text`。 [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage) |
+| ServerChan | Turbo 版 POST 表单，字段 `title` 和 `desp`。 [Server酱 SendKey](https://sct.ftqq.com/docs/getting-started/sendkey/) |
 
 寄养的选卡策略可在队列、方案、定时任务和「设置 → 配置 → 日常与结界」选择。「优先太鼓」或「优先斗鱼」在缺少偏好卡种时按综合收益选卡。「查找并寄养」若找不到「仅太鼓」或「仅斗鱼」指定的卡种，按配置记录下次重试时间。
 

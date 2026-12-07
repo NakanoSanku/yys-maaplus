@@ -1353,6 +1353,120 @@ describe('SettingsView', () => {
     expect(storageSection.getByRole('button', { name: '反馈问题' })).toBeInTheDocument();
   });
 
+  it('fills Webhook presets and switches the custom editor to a GET query template', async () => {
+    const user = userEvent.setup();
+    renderSettings();
+    await user.click(within(screen.getByRole('navigation', { name: '设置分组' })).getByRole('button', { name: '消息推送' }));
+    const section = within(await screen.findByTestId('notifications-section'));
+    async function select(label: RegExp, name: string) {
+      await user.click(section.getByRole('combobox', { name: label }));
+      await user.click(await screen.findByRole('option', { name }));
+    }
+    await select(/推送平台/, 'Webhook');
+    const address = section.getByLabelText('Webhook 地址');
+    const body = section.getByLabelText('消息模板');
+    const method = section.getByRole('combobox', { name: /请求方法/ });
+    const contentType = section.getByRole('combobox', { name: /内容类型/ });
+
+    for (const [name, example, content, bodyFragment] of [
+      ['飞书机器人', 'https://open.feishu.cn/open-apis/bot/v2/hook/WEBHOOK_KEY', 'application/json', '"msg_type"'],
+      ['钉钉机器人', 'https://oapi.dingtalk.com/robot/send?access_token=ACCESS_TOKEN', 'application/json', '"msgtype"'],
+      ['企业微信机器人', 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=WEBHOOK_KEY', 'application/json', '"msgtype"'],
+      ['Bark', 'https://api.day.app/DEVICE_KEY', 'application/json', '"body"'],
+      ['ntfy', 'https://ntfy.sh/YOUR_TOPIC', 'text/plain', '{content}'],
+      ['Telegram Bot', 'https://api.telegram.org/botBOT_TOKEN/sendMessage', 'application/json', 'CHAT_ID'],
+      ['ServerChan（Server酱 Turbo）', 'https://sctapi.ftqq.com/SEND_KEY.send', 'application/x-www-form-urlencoded', 'desp={content}'],
+      ['自定义', 'https://example.com/notify', 'application/json', '"content": "{content}"'],
+    ]) {
+      await select(/Webhook 预设/, name);
+      expect(address).toHaveAttribute('placeholder', example);
+      expect(address).toHaveValue('');
+      expect(method).toHaveTextContent('POST');
+      expect(contentType).toHaveTextContent(content);
+      expect((body as HTMLTextAreaElement).value).toContain(bodyFragment);
+    }
+    await select(/请求方法/, 'GET');
+    expect(contentType).toHaveAttribute('aria-disabled', 'true');
+    expect(section.getByLabelText('查询串模板')).toHaveValue('title={title}&content={content}');
+  });
+
+  it('validates Webhook URL, template and headers before saving', async () => {
+    const user = userEvent.setup();
+    const saves = vi.mocked(consoleApi.saveNotificationSettings);
+    saves.mockClear();
+    renderSettings();
+    await user.click(within(screen.getByRole('navigation', { name: '设置分组' })).getByRole('button', { name: '消息推送' }));
+    const section = within(await screen.findByTestId('notifications-section'));
+    await user.click(section.getByRole('combobox', { name: /推送平台/ }));
+    await user.click(await screen.findByRole('option', { name: 'Webhook' }));
+    const save = section.getByRole('button', { name: '保存通知设置' });
+    await user.click(save);
+    expect(section.getByRole('alert')).toHaveTextContent('有效的 HTTP 或 HTTPS Webhook 地址');
+
+    const url = section.getByLabelText('Webhook 地址');
+    fireEvent.change(url, { target: { value: 'file:///private' } });
+    expect(section.getByRole('alert')).toHaveTextContent('有效的 HTTP 或 HTTPS Webhook 地址');
+    fireEvent.change(url, { target: { value: 'http://127.0.0.1:18888/fixture' } });
+    const body = section.getByLabelText('消息模板');
+    fireEvent.change(body, { target: { value: '{"text": {title}}' } });
+    expect(section.getByRole('alert')).toHaveTextContent('JSON 模板格式有误');
+    fireEvent.change(body, { target: { value: '{"text":"{unknown}"}' } });
+    expect(section.getByRole('alert')).toHaveTextContent('未知占位符');
+    fireEvent.change(body, { target: { value: '{"text":"{title}"}' } });
+    const headers = section.getByLabelText('请求头（JSON）');
+    fireEvent.change(headers, { target: { value: '{"Authorization":1}' } });
+    expect(section.getByRole('alert')).toHaveTextContent('请求头必须是 JSON 对象');
+    expect(saves).not.toHaveBeenCalled();
+
+    fireEvent.change(headers, { target: { value: '{"Authorization":"Bearer fake-header"}' } });
+    await user.click(save);
+    expect(saves).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'webhook', url: 'http://127.0.0.1:18888/fixture', method: 'POST',
+      body_template: '{"text":"{title}"}', content_type: 'application/json',
+      headers: { Authorization: 'Bearer fake-header' },
+      quiet_hours: { enabled: false, start: '23:00', end: '08:00' },
+    }));
+  });
+
+  it('loads and saves quiet hours without sending the saved Webhook credentials back', async () => {
+    const user = userEvent.setup();
+    const saved = {
+      enabled: false, provider: 'webhook', uid: '', has_token: false, task_keys: null, on_success: true,
+      on_failure: true, method: 'POST', content_type: 'text/plain', body_template: '{content}',
+      url_origin: 'https://example.test', has_headers: true,
+      quiet_hours: { enabled: true, start: '22:30', end: '07:45' },
+    } as const;
+    const saves = vi.mocked(consoleApi.saveNotificationSettings);
+    saves.mockClear();
+    vi.mocked(consoleApi.getNotificationSettings).mockResolvedValueOnce(saved);
+    saves.mockResolvedValueOnce({ ...saved, quiet_hours: { enabled: true, start: '23:15', end: '08:30' } });
+    renderSettings();
+    await user.click(within(screen.getByRole('navigation', { name: '设置分组' })).getByRole('button', { name: '消息推送' }));
+    const section = within(await screen.findByTestId('notifications-section'));
+    expect(section.getByRole('checkbox', { name: '启用免打扰时段' })).toBeChecked();
+    expect(section.getByLabelText('Webhook 地址')).toHaveValue('');
+    expect(section.getByLabelText('请求头（JSON）')).toHaveValue('');
+    expect(section.getByRole('button', { name: '发测试消息' })).not.toHaveAttribute('aria-disabled', 'true');
+    const start = section.getByLabelText('开始时间');
+    const end = section.getByLabelText('结束时间');
+    expect(start).toHaveValue('22:30');
+    expect(end).toHaveValue('07:45');
+
+    await user.click(start);
+    fireEvent.change(start, { target: { value: '23:15' } });
+    await user.tab();
+    await user.click(end);
+    fireEvent.change(end, { target: { value: '08:30' } });
+    await user.tab();
+    await user.click(section.getByRole('button', { name: '保存通知设置' }));
+    expect(saves).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'webhook', url: undefined, headers: undefined,
+      quiet_hours: { enabled: true, start: '23:15', end: '08:30' },
+    }));
+    expect(section.getByLabelText('结束时间')).toHaveValue('08:30');
+    expect(section.getByRole('button', { name: '发测试消息' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('drills down cleanly on phone screens, preserves drafts across back navigation, and leaks zero English placeholders', async () => {
     const user = userEvent.setup();
     const OriginalResizeObserver = globalThis.ResizeObserver;

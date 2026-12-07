@@ -364,9 +364,23 @@ export interface LanInfo {
   session_count: number;
 }
 
-export type PushProvider = 'wxpusher' | 'pushplus';
+export type PushProvider = 'wxpusher' | 'pushplus' | 'webhook';
+export type WebhookMethod = 'POST' | 'GET';
+export type WebhookContentType = 'application/json' | 'application/x-www-form-urlencoded' | 'text/plain';
 
-export interface NotificationSettings {
+export interface WebhookTemplate {
+  method: WebhookMethod;
+  content_type: WebhookContentType;
+  body_template: string;
+}
+
+export interface QuietHours {
+  enabled: boolean;
+  start: string;
+  end: string;
+}
+
+export interface NotificationSettings extends Partial<WebhookTemplate> {
   enabled: boolean;
   provider: PushProvider;
   on_success: boolean;
@@ -374,9 +388,16 @@ export interface NotificationSettings {
   task_keys: string[] | null;
   uid: string;
   has_token: boolean;
+  url_origin?: string;
+  has_headers?: boolean;
+  quiet_hours?: QuietHours;
 }
 
-export type NotificationChanges = Omit<NotificationSettings, 'has_token'> & { token?: string };
+export type NotificationChanges = Omit<NotificationSettings, 'has_token' | 'url_origin' | 'has_headers'> & {
+  token?: string;
+  url?: string;
+  headers?: Record<string, string>;
+};
 
 export type DeviceConfig = Omit<Device, 'worker' | 'queue_length' | 'pending_count' | 'next_schedule_at'>;
 
