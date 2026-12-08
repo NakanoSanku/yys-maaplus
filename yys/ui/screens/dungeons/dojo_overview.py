@@ -5,7 +5,6 @@ from dataclasses import asdict
 from maa.pipeline import JAnd, JOCR, JTemplateMatch
 from maaplus import UI
 
-
 SCREEN_ID = 'dojo_overview'
 SCREEN_NAME = '道馆突破总览'
 SCENARIO = 'dungeons'
@@ -14,7 +13,6 @@ FIXTURES = ()
 
 ATTEMPTS_PATTERN = r'^今日可挑战机会\s*[:：]?\s*([0-9]{1,2})\s*次$'
 _COURTYARD_ICON = JTemplateMatch(template=['公用/返回庭院.png'], roi=(96, 15, 58, 48), threshold=[.7])
-
 
 class DojoOverviewUI(UI):
     标题 = JOCR(roi=(143, 9, 173, 52), expected=['^道馆突破$'], threshold=.74)
@@ -29,19 +27,13 @@ class DojoOverviewUI(UI):
         {'recognition': {'type': 'OCR', 'param': asdict(我的道馆)}},
     ])
 
-
 LOCATORS = DojoOverviewUI.locators()
 LEGACY = {}
 # 和右侧的庭院图标相邻的箭头回神社。由已确认的总览页面和导航栏定位。
 CLICK_AREAS = {'返回': (27, 15, 43, 41)}
-METADATA = {}
-SETTLEMENTS = {}
-DATA = {}
-
 
 def is_overview(tick):
     return bool(tick.match(DojoOverviewUI.返回))
-
 
 def overview_layout_matches(tick):
     return bool(tick.match(DojoOverviewUI.总览标题图案) and tick.match(DojoOverviewUI.我的道馆图案)

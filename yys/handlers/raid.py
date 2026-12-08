@@ -100,6 +100,8 @@ def read_guild_board(tick):
         cards = [card for card in cards if card[0] > top + 3]
         for anchor in _GUILD_CARD_COLUMNS:
             column = [card for card in row if abs(card[1] - anchor) <= 3]
+            if not column and not cards and anchor == _GUILD_CARD_COLUMNS[1]:
+                continue
             cell = Cell.UNKNOWN
             if len(column) == 1:
                 card_top, x, is_dark = column[0]
@@ -245,14 +247,26 @@ class RaidHandler:
             if run.phase is Phase.PRESET and not panel(tick):
                 run.enter(Phase.BOARD, tick)
         if run.phase is Phase.FINISHED:
+            tick.state.pop('battle_ended_offline', None)
             return DONE
+        if tick.state.get('battle_ended_offline'):
+            if run.phase not in (Phase.ENTER_BATTLE, Phase.RETRY_BATTLE, Phase.BATTLE):
+                tick.state.pop('battle_ended_offline')
+            elif self.spec.on_page(tick):
+                tick.state.pop('battle_ended_offline')
+                raise RuntimeError(f'{self.spec.name}: 断线期间战斗已结束，返回突破页后未见结算')
         if run.phase is Phase.ENTER_BATTLE:
             return self._enter_battle(tick, run)
         limit = self.settings.battle_timeout_ms if run.phase is Phase.BATTLE else self.settings.wait_timeout_ms
-        if now(tick) - run.since > limit:
+        since = run.since
+        if run.phase is Phase.PRESET:
+            since = max(since, tick.state.get('preset_application', {}).get('last_confirmed_at', since))
+        if now(tick) - since > limit:
             detail = run.reason or 'no repeated attack'
             raise TimeoutError(f'{self.spec.name}: {run.phase.name} timed out; {detail}')
         if run.phase in (Phase.BATTLE, Phase.RESULT) and self._handle_result_screen(tick, run):
+            return CONTINUE
+        if run.phase is Phase.BOARD and settlement_step(tick, success=self.spec.success, failure=(), intermediate=()) is not Outcome.NONE:
             return CONTINUE
         return self._advance(tick, run)
 
@@ -346,7 +360,9 @@ class RaidHandler:
         unlocked, locked = self.spec.unlocked, self.spec.locked
         if decision.action is Action.LOSE:
             unlocked, locked = locked, unlocked
-        if lock_team_step(tick, self.spec.group, unlocked, locked):
+            if lock_team_step(tick, self.spec.group, unlocked, locked):
+                return CONTINUE
+        elif self.settings.lock_team and lock_team_step(tick, self.spec.group, unlocked, locked):
             return CONTINUE
         run.target = decision.target
         run.intent = decision.action
@@ -413,12 +429,12 @@ class RaidHandler:
             return CONTINUE
         if run.outcome is Outcome.SUCCESS:
             run.completed += 1
-            if run.strategy in (None, Strategy.OFF):
+            if run.strategy in (None, Strategy.OFF) and run.target is not None and run.target < len(run.failures):
                 run.failures[run.target] = 0
         elif run.outcome is Outcome.FAILURE:
             if run.intent is Action.LOSE:
                 run.deliberate += 1
-            else:
+            elif run.target is not None and run.target < len(run.failures):
                 run.failures[run.target] += 1
                 explain(tick, f'第 {run.target + 1} 格战败', level='WARNING',
                         target=run.target + 1, failures=run.failures[run.target])

@@ -374,7 +374,8 @@ class DiguiHandler(CountedHandler):
             yield from navigate(s, self.navigator, Scene.DIGUI, config.wait_timeout_ms)
             return self.prepare_challenge
         if run.card_index in run.selection.bounties:
-            run.selection.bounty_checked = True
+            if run.selection.bounties <= (run.selection.selected | run.selection.rejected):
+                run.selection.bounty_checked = True
         rank = run.card_index + 1
         if config.extreme:
             self.explain(s, f'已确认热门榜第 {rank} 名 · 极境', extreme=True, hot_rank=rank)
@@ -388,7 +389,8 @@ class DiguiHandler(CountedHandler):
             if not (yield from wait_for(s, preset_challenge_page, config.wait_timeout_ms)):
                 raise TimeoutError('预设出战后未确认返回地域鬼王挑战页')
             run.preset_done = True
-        yield from lock(s, '地域鬼王', ('地鬼解锁',), ('地鬼上锁',), config.wait_timeout_ms)
+        if config.lock_team:
+            yield from lock(s, '地域鬼王', ('地鬼解锁',), ('地鬼上锁',), config.wait_timeout_ms)
         run.retries = 0
         return self.battle
 

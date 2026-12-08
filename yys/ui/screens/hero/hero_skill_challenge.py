@@ -1,7 +1,4 @@
-"""英杰技能挑战页。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""英杰技能挑战页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '英杰技能挑战页'
 SCENARIO = 'hero'
 SCENARIO_NAME = '英杰试炼'
 FIXTURES = ('tests/fixtures/live/hero_skill/expected.json',)
-
 
 class HeroSkillChallengeUI(UI):
     队伍预设 = JTemplateMatch(template=['live/hero_preset_badge.png'], roi=(893, 550, 72, 68), threshold=[0.9])
@@ -34,22 +30,6 @@ LEGACY = {('英杰技能本', '开始挑战'): '开始挑战',
  ('英杰技能本', '秘境解锁'): '秘境解锁'}
 
 CLICK_AREAS = {'式神录': (996, 567, 34, 35)}
-
-METADATA = {'开始挑战': {'region': [386, 258, 881, 542], 'template': './img/副本/英杰试炼/经验本/开始挑战.bmp', 'threshold': 0.8},
- '式神录': {'clickRegion': [996, 567, 1030, 602],
-         'disableGesture': True,
-         'region': [1068, 527, 1274, 708],
-         'template': './img/副本/英杰试炼/技能本/技能挑战.bmp',
-         'threshold': 0.8},
- '挑战': {'region': [1092, 550, 1259, 705], 'template': './img/副本/英杰试炼/技能本/技能挑战.bmp', 'threshold': 0.8},
- '梦墟上锁': {'region': [835, 634, 956, 706], 'template': './img/副本/英杰试炼/技能本/梦墟上锁.bmp', 'threshold': 0.8},
- '梦墟解锁': {'region': [835, 634, 956, 706], 'template': './img/副本/英杰试炼/技能本/梦墟解锁.bmp', 'threshold': 0.8},
- '秘境上锁': {'region': [835, 634, 956, 706], 'template': './img/副本/英杰试炼/技能本/秘境上锁.bmp', 'threshold': 0.8},
- '秘境解锁': {'region': [835, 634, 956, 706], 'template': './img/副本/英杰试炼/技能本/秘境解锁.bmp', 'threshold': 0.8}}
-
-SETTLEMENTS = {}
-
-DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 

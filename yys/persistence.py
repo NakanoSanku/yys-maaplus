@@ -3,11 +3,37 @@
 import hashlib
 import json
 import math
+import os
+import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from time import sleep
 
 from .paths import within_project
+
+
+def _atomic_write_json(path: Path, payload) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f'.{path.name}.{uuid.uuid4().hex[:8]}.tmp')
+    try:
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False),
+                             encoding='utf-8', newline='\n')
+        for delay in (0.01, 0.05, 0.10):
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError as error:
+                if getattr(error, 'winerror', None) not in (5, 32):
+                    raise
+                sleep(delay)
+        os.replace(temporary, path)
+    except OSError:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 # ── 任务记录 ────────────────────────────────────────────────────
@@ -42,10 +68,7 @@ class Journal:
         return value
 
     def write(self, value):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix('.tmp')
-        temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
-        temporary.replace(self.path)
+        _atomic_write_json(self.path, value)
 
 
 def device_state_root(workspace: Path, identity: str) -> Path:
@@ -117,7 +140,7 @@ class FosterDeadline(Journal):
         return value
 
     def save(self, due, reason, **details):
-        if not math.isfinite(due) or due < 0:
+        if type(due) not in (float, int) or not math.isfinite(due) or due < 0:
             raise ValueError('Invalid foster due time')
         self.write({'next_due': due, 'reason': reason, **details})
 
@@ -133,14 +156,16 @@ class RefreshCooldown:
         if not self.path.exists():
             return 0.0
         data = json.loads(self.path.read_text(encoding='utf-8'))
+        if not isinstance(data, dict) or 'refresh_until' not in data:
+            raise ValueError('Invalid persisted personal refresh deadline; refusing refresh')
         deadline = data['refresh_until']
         if type(deadline) not in (int, float) or not math.isfinite(deadline) or deadline < 0:
             raise ValueError('Invalid persisted personal refresh deadline; refusing refresh')
         return deadline
 
     def start(self, now):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix('.tmp')
-        temporary.write_text(json.dumps({'refresh_until': now + 300}), encoding='utf-8')
-        temporary.replace(self.path)
-        return now + 300
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+            raise ValueError('Invalid refresh start time')
+        deadline = now + 300
+        _atomic_write_json(self.path, {'refresh_until': deadline})
+        return deadline

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from maaplus import Tick
 from .logic import traced_handler
-from .navigation import Scene, SOLO_CHALLENGES, spirit_challenge_page
+from .navigation import NavigationApp, Scene, SOLO_CHALLENGES, spirit_challenge_page
 from .dungeon_choices import (
     AWAKENING_CURRENT_FLOOR, AWAKENING_KIRINS, AWAKENING_MAX_FLOOR, BOUNTY_MODES, BOUNTY_ROUTES,
     DARK_BATTLE_SECONDS, DARK_DOMAINS, DARK_ORDERS, DIGUI_HOT_RANKS, DIGUI_MAX_LEVEL, EXPLORATION_CHAPTERS,
@@ -626,10 +626,16 @@ def find_task(name):
     raise ValueError(f'未知任务: {name}')
 
 
+def _task_config(settings, key, overrides):
+    config = getattr(settings, key)
+    return replace(config, **overrides[key]) if overrides and key in overrides else config
+
+
 def register_tasks(app, settings, *, overrides=None):
     from .handlers.awakening import AwakeningHandler
     from .handlers.exploration import ExplorationHandler
     from .handlers.guild import GuildHandler
+    from .handlers.liudao import LiudaoHandler
     from .handlers.personal import PersonalHandler
     from .handlers.solo import SoloHandler
     from .handlers.sougenbi import SougenbiHandler
@@ -642,28 +648,26 @@ def register_tasks(app, settings, *, overrides=None):
     }
     result = {}
     for spec in REGISTRY + ROUND2_REGISTRY:
-        config = getattr(settings, spec.key)
-        if overrides and spec.key in overrides:
-            config = replace(config, **overrides[spec.key])
+        config = _task_config(settings, spec.key, overrides)
         args = (spec, config, app.navigator) if spec.key in ('exploration', 'solo', 'sougenbi', 'spirit') else (spec, config)
         handler = handlers[spec.key](*args)
-        # Solo handles either an explicit soul stage or the current supported challenge.
-        # Exploration confirms the requested chapter before accepting the generic map scene.
         context = None if spec.key in ('solo', 'exploration') else spec.scene
-        handle = app.task(spec.name, traced_handler(handler), context=context, priority=spec.priority,
-                          timeout=config.timeout_ms, navigation_timeout=config.wait_timeout_ms,
-                          navigation_max_steps=100, retries=0)
-        result[spec.key] = (handle, handler)
+        before_route = None
+        if spec.key == 'spirit':
+            before_route = lambda tick, h=handler: tick.state.__setitem__('spirit_boss', h.settings.boss)
+        elif spec.key == 'awakening':
+            before_route = lambda tick, h=handler: tick.state.__setitem__('awakening_kirin', h.settings.kirin)
+        extra = {'before_route': before_route} if before_route is not None and isinstance(app, NavigationApp) else {}
+        result[spec.key] = (app.task(spec.name, traced_handler(handler), context=context, priority=spec.priority,
+                                     timeout=config.timeout_ms, navigation_timeout=config.wait_timeout_ms,
+                                     navigation_max_steps=100, retries=0, **extra), handler)
     # submit/every/at belong to the caller; never launch unrequested work here.
     result.update(register_daily_tasks(app, settings))
     result.update(register_dungeon_tasks(app, settings, overrides))
-    from .handlers.liudao import LiudaoHandler
-    config = settings.liudao
-    if overrides and 'liudao' in overrides:
-        config = replace(config, **overrides['liudao'])
-    handler = LiudaoHandler(LIUDAO, config, getattr(app, 'navigator', None))
-    # The handler routes from public pages and can also resume on a private round screen.
-    result['liudao'] = (app.task(LIUDAO.name, traced_handler(handler), timeout=config.timeout_ms, retries=0), handler)
+    liudao_cfg = _task_config(settings, 'liudao', overrides)
+    liudao_handler = LiudaoHandler(LIUDAO, liudao_cfg, getattr(app, 'navigator', None))
+    result['liudao'] = (app.task(LIUDAO.name, traced_handler(liudao_handler), timeout=liudao_cfg.timeout_ms, retries=0),
+                        liudao_handler)
     result.update(register_activity_tasks(app, settings, overrides))
     return result
 
@@ -684,21 +688,15 @@ def register_activity_tasks(app, settings, overrides=None):
         'duel': DuelHandler, 'hyakki': HyakkiHandler, 'ultra': UltraHandler, 'dojo': DojoHandler,
         'lbs': LBSHandler, 'monthly': MonthlyHandler,
     }
+    navigator = getattr(app, 'navigator', None)
     result = {}
     for spec in ACTIVITY_REGISTRY:
-        config = getattr(settings, spec.key)
-        if overrides and spec.key in overrides:
-            config = replace(config, **overrides[spec.key])
-        navigator = getattr(app, 'navigator', None)
-        args = ((spec, config, navigator) if spec.key in ('liudao_jue', 'ultra', 'dark_domain', 'lbs', 'dojo')
-                else (spec, config))
+        config = _task_config(settings, spec.key, overrides)
+        args = (spec, config, navigator) if spec.key in ('liudao_jue', 'ultra', 'dark_domain', 'lbs', 'dojo') else (spec, config)
         handler = handlers[spec.key](*args)
-        automatic_route = spec.scene in (Scene.CONTRACT_SELECT, Scene.HYAKKI) or (
-            spec.scene is Scene.DUEL and config.page_title in ('', '斗技'))
-        route = ({'context': spec.scene, 'navigation_timeout': config.wait_timeout_ms, 'navigation_max_steps': 100}
-                 if automatic_route and getattr(app, 'navigator', None) is not None else {})
-        result[spec.key] = (app.task(spec.name, traced_handler(handler), timeout=config.timeout_ms,
-                                    retries=0, **route), handler)
+        auto = spec.scene in (Scene.CONTRACT_SELECT, Scene.HYAKKI) or (spec.scene is Scene.DUEL and config.page_title in ('', '斗技'))
+        route = {'context': spec.scene, 'navigation_timeout': config.wait_timeout_ms, 'navigation_max_steps': 100} if auto and navigator is not None else {}
+        result[spec.key] = (app.task(spec.name, traced_handler(handler), timeout=config.timeout_ms, retries=0, **route), handler)
     return result
 
 
@@ -721,20 +719,15 @@ def register_daily_tasks(app, settings):
         'foster': FosterHandler, 'barrier_card': BarrierCardHandler,
         'bounty': BountyHandler, 'roster_catalog': RosterCatalogHandler, 'yinjie': YinjieHandler,
     }
-    # The weekly shop checks its journal before navigating to the first required shelf.
     contexts = {'shop': None, 'weekly_shop': None, 'roster_catalog': None, 'foster': None,
                 'agency': None, 'share': None, 'bond': Scene.COURTYARD, 'yinjie': None}
     result = {}
     for spec in ROUND3_REGISTRY:
         config = getattr(settings, spec.key)
         handler = handlers[spec.key](config, app.navigator)
-        context = contexts.get(spec.key, spec.scene)
-        # 阴界之门 enforces its launch deadline in the handler, then owns the screen until it returns.
-        timeout = None if spec.key == 'yinjie' else config.timeout_ms
-        handle = app.task(spec.name, traced_handler(handler), context=context, priority=spec.priority,
-                           timeout=timeout, navigation_timeout=config.wait_timeout_ms,
-                          navigation_max_steps=100, retries=0)
-        result[spec.key] = (handle, handler)
+        result[spec.key] = (app.task(spec.name, traced_handler(handler), context=contexts.get(spec.key, spec.scene),
+                                     priority=spec.priority, timeout=None if spec.key == 'yinjie' else config.timeout_ms,
+                                     navigation_timeout=config.wait_timeout_ms, navigation_max_steps=100, retries=0), handler)
     return result
 
 
@@ -750,23 +743,17 @@ def register_dungeon_tasks(app, settings, overrides=None):
     dungeon_handlers = {'secret': SecretHandler, 'hero_experience': HeroExperienceHandler, 'hero_skill': HeroSkillHandler}
     result = {}
     for spec in DUNGEON_REGISTRY:
-        config = getattr(settings, spec.key)
-        if overrides and spec.key in overrides:
-            config = replace(config, **overrides[spec.key])
+        config = _task_config(settings, spec.key, overrides)
         if spec.key == 'qiling':
             handler = QilingHandler(config, app.navigator, settings.investigation)
         elif spec.key in handlers:
             handler = handlers[spec.key](config, app.navigator)
         else:
             handler = dungeon_handlers[spec.key](config, app.navigator, spec)
-        context = spec.scene
-        if spec.key == 'qiling':
-            context = None  # Resume a verified room or detail page, or navigate from the handler.
-        if spec.key == 'team' and not config.create_room:
-            context = None  # Observe manual invitations without navigating to the public list.
-        if spec.key == 'secret' and (config.dungeon != SECRET_AUTO_DUNGEON or config.floor):
-            context = None  # Select and verify the requested dungeon before going through the default entry.
-        handle = app.task(spec.name, traced_handler(handler), context=context, timeout=config.timeout_ms,
-                          navigation_timeout=config.wait_timeout_ms, navigation_max_steps=200, retries=0)
-        result[spec.key] = (handle, handler)
+        no_route = (spec.key == 'qiling'
+                    or (spec.key == 'team' and not config.create_room)
+                    or (spec.key == 'secret' and (config.dungeon != SECRET_AUTO_DUNGEON or config.floor)))
+        result[spec.key] = (app.task(spec.name, traced_handler(handler), context=None if no_route else spec.scene,
+                                     timeout=config.timeout_ms, navigation_timeout=config.wait_timeout_ms,
+                                     navigation_max_steps=200, retries=0), handler)
     return result

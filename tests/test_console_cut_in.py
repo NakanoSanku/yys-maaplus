@@ -96,7 +96,7 @@ class Scenario:
 def console(tmp_path, monkeypatch):
     monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
     (tmp_path / 'config.toml').write_text(
-        '[device]\nserial = "127.0.0.1:16384"\npackage = "com.netease.onmyoji"\n'
+        '[device]\nserial = "127.0.0.1:16384"\npackage = "com.netease.onmyoji"\ninterval_ms = 1\n'
         '[guards]\nauto_login = false\nrestart_on_disconnect = false\n', encoding='utf-8')
     services = []
 

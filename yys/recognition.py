@@ -120,16 +120,21 @@ def _matching_byte_channel(values, low, high):
 
 
 def _matching_pixels(pixels, color, tolerance):
-    matching = np.ones(pixels.shape[:-1], dtype=bool)
+    matching = None
     byte_channels = pixels.dtype == np.uint8
     for channel, (low, high) in enumerate(_color_bounds(color, tolerance)):
         values = pixels[..., channel]
         if byte_channels:
-            if (low, high) != (0, 255):
-                matching &= _matching_byte_channel(values, low, high)
+            if (low, high) == (0, 255):
+                continue
+            cond = _matching_byte_channel(values, low, high)
         else:
-            matching &= (values >= low) & (values <= high)
-    return matching
+            cond = (values >= low) & (values <= high)
+        if matching is None:
+            matching = cond
+        else:
+            matching &= cond
+    return np.ones(pixels.shape[:-1], dtype=bool) if matching is None else matching
 
 
 @lru_cache(maxsize=512)
@@ -259,6 +264,8 @@ def _masked_color_boxes(image, roi, params, count):
     work = image.copy() if accepts_black else None
     rx, ry, rw, rh = roi
     height, width = image.shape[:2]
+    if rw == 0 and rh == 0:
+        rx, ry, rw, rh = 0, 0, width, height
     mask_width = max(10, int(params.get('maskWidth', 90)))
     mask_height = max(6, int(params.get('maskHeight', 18)))
     box_width = int(params.get('estimateWidth', 80))

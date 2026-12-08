@@ -64,14 +64,15 @@ def team_entry(tick, config):
 
 def select_dungeon(tick, config):
     authorized(config)
-    state = tick.state.setdefault('team_selection', {'swipes': 0})
+    state = tick.state.setdefault('team_selection', {'left_swipes': 0, 'right_swipes': 0})
     if now(tick) < state.get('next', 0):
         return
     normal, selected = TARGETS[config.dungeon]
     ready = any_hit(tick, 'team_selection', ('层',)) and any_hit(tick, 'team_selection', ('御魂',))
-    key = selected if ready else '御魂选择'
-    if ready and not tick.match(locator('副本组队', selected)):
-        key = normal
+    if ready:
+        key = selected if tick.match(locator('副本组队', selected)) else normal
+    else:
+        key = '御魂选择' if tick.match(locator('team_selection', '御魂选择')) else '御魂选择一'
     hit = tick.match(locator('副本组队', key))
     current = boxes(hit)
     target = steady_box(state.get('boxes', ()), current)
@@ -82,18 +83,19 @@ def select_dungeon(tick, config):
         click(tick, 'team_create_dialog', '创建队伍')
     elif ready and target and click(tick, '副本组队', normal):
         pass
-    elif not ready and (click(tick, 'team_selection', '御魂选择') or click(tick, 'team_selection', '御魂选择一')):
+    elif not ready and target and click(tick, 'team_selection', key):
         pass
     else:
+        counter = 'right_swipes' if ready else 'left_swipes'
         limit = 10 if ready else 6
-        if state['swipes'] >= limit:
+        if state[counter] >= limit:
             raise RuntimeError('Team dungeon not found after bounded scrolling')
-        count = state['swipes']
+        count = state[counter]
         x, first, second = (500, 555, 190) if ready else (170, 302, 551)
         if count >= limit // 2:
             first, second = second, first
         tick.swipe([(x, first), (x, second)], duration=650)
-        state['swipes'] += 1
+        state[counter] += 1
     state['next'] = now(tick) + 1200
 
 
@@ -192,10 +194,10 @@ def register_dungeon_scenes(nav):
 
 def register_dungeon_links(nav, settings):
     def link(source, target, group, *keys):
-        nav.link(source, target, StableLink(group, keys))
+        nav.link(source, target, StableLink(group, keys, scope=source))
 
     link(Scene.EXPLORE, Scene.DIGUI, '地域鬼王', '地鬼入口')
-    nav.link(Scene.EXPLORE, Scene.SIX_PATHS, StableLink('explore', ('六道快捷入口', '六道之门入口')))
+    nav.link(Scene.EXPLORE, Scene.SIX_PATHS, StableLink('explore', ('六道快捷入口', '六道之门入口'), scope=Scene.EXPLORE))
     nav.link(Scene.SIX_PATHS, Scene.EXPLORE, six_paths_back_link(Scene.SIX_PATHS))
     for scene, banner in ((Scene.LIUDAO, '月之海'), (Scene.LIUDAO_JUE, '孔雀国')):
         nav.link(Scene.SIX_PATHS, scene, six_paths_lobby_link(banner))
@@ -209,13 +211,15 @@ def register_dungeon_links(nav, settings):
     link(Scene.SECRET, Scene.SECRET_SELECT, '秘闻副本', '秘闻界面关闭', '返回一')
     link(Scene.SECRET_SELECT, Scene.EXPLORE, '秘闻副本', '一键返回', '返回二')
     nav.link(Scene.EXPLORE, Scene.HERO_TRIAL, lambda tick: StableLink(
-        '英杰技能本' if tick.context.task_name == '英杰技能本' else '英杰经验本', ('英杰试炼入口',))(tick))
+        '英杰技能本' if tick.context.task_name == '英杰技能本' else '英杰经验本', ('英杰试炼入口',),
+        scope=Scene.EXPLORE)(tick))
     for scene, group in ((Scene.HERO_EXPERIENCE, '英杰经验本'), (Scene.HERO_SKILL, '英杰技能本')):
         link(Scene.HERO_TRIAL, scene, group, '鬼兵演武副本', '传承试炼副本')
         link(scene, Scene.HERO_TRIAL, group, '退出')
     link(Scene.HERO_EXPERIENCE_COST, Scene.HERO_EXPERIENCE, 'hero_experience_cost', '取消')
     nav.link(Scene.HERO_TRIAL, Scene.EXPLORE, lambda tick: StableLink(
-        '英杰技能本' if tick.context.task_name == '英杰技能本' else '英杰经验本', ('退出',))(tick))
+        '英杰技能本' if tick.context.task_name == '英杰技能本' else '英杰经验本', ('退出',),
+        scope=Scene.HERO_TRIAL)(tick))
     link(Scene.EXPLORE, Scene.CONTRACT_SELECT, '契灵', '契灵之境入口')
     link(Scene.CONTRACT_REGIONS, Scene.CONTRACT_SELECT, '契灵', '契灵返回')
     nav.link(Scene.CONTRACT_SEARCH_SETTINGS, Scene.CONTRACT_SELECT, close_qiling_search_settings)
@@ -287,8 +291,8 @@ def secret_entry(tick):
     state = tick.state.setdefault('secret_entry', {'selected': False})
     if now(tick) < state.get('next', 0):
         return
-    if not state['selected']:
-        corners = boxes(tick.match(SecretSelectionUI.选中副本右上角))
+    corners = boxes(tick.match(SecretSelectionUI.选中副本右上角))
+    if corners:
         state['selected'] = any(426 <= x <= 447 and 138 <= y <= 154 for x, y, _, _ in corners)
     key = '进入秘闻' if state['selected'] else '选择秘闻'
     if click(tick, '秘闻副本', key):
@@ -412,6 +416,10 @@ def register_scenes(nav, settings):
     nav.scene(Scene.FOSTER_LIST, lambda tick: bool(
         tick.match(locator('foster_friends', '列表标题')) or tick.match(locator('guild', '进入结界2'))))
     nav.scene(Scene.BOUNTY_LOCATION, bounty_location)
+    nav.scene(Scene.SHOP_DIALOG, lambda tick: any_hit(
+        tick, 'shop_purchase_dialog', ('金币购买', '勋章购买', '友情点购买'))
+        and (bool(tick.match(locator('shop_purchase_dialog', '全买')))
+             or bool(tick.match(locator('shop_purchase_dialog', '商品标题')))))
     definitions = (
         (Scene.FOSTER_TIME, '寄养', ('剩余时间',)),
         # The own panel's record sign identifies the page even when the friend's
@@ -451,10 +459,6 @@ def register_scenes(nav, settings):
               and bool(tick.match(locator('gallery', '分享蓝票_式神绘卷'))))
     nav.scene(Scene.GALLERY, lambda tick: bool(tick.match(GalleryUI.gallery_boss_label))
               or bool(tick.match(locator('gallery', '分享蓝票_图鉴首领'))))
-    nav.scene(Scene.SHOP_DIALOG, lambda tick: bool(
-        tick.match(locator('shop_purchase_dialog', '全买'))
-        and any_hit(tick, 'shop_purchase_dialog', ('金币购买', '勋章购买', '友情点购买', '功勋购买'))
-    ))
 
 
 
@@ -477,8 +481,12 @@ def shop_gift_entry(tick):
     and re-clicking 礼包屋 forever never revealed it (Auto.js 商店购买.js:107-123 only clicks
     礼包屋 three times). Click 礼包屋 once, then scroll only the right-hand tab list.
     """
-    state = tick.state.setdefault('shop_gift_entry', {'opened': False, 'next': 0})
+    state = tick.state.setdefault('shop_gift_entry', {'opened': False, 'next': 0, 'scrolls': 0})
     current = now(tick)
+    if current - state.get('last', current) > STALE_OBSERVATION_MS:
+        state.clear()
+        state.update(opened=False, next=0, scrolls=0)
+    state['last'] = current
     action = state.get('action')
     if action == 'daily' and current < state['next']:
         return False
@@ -492,19 +500,22 @@ def shop_gift_entry(tick):
         elif current < state['next']:
             return False
         if click(tick, 'shop_gifts', '商店日常'):
-            state.update(action='daily', next=current + 1500, daily_box=None)
+            state.update(action='daily', next=current + 1500, daily_box=None, scrolls=0)
             return True
         return False
     if current < state['next']:
         return False
     state['next'] = current + 1500
-    if not state['opened']:
+    if not state['opened'] or state.get('scrolls', 0) >= 6:
         if click(tick, 'shop_gifts', '礼包屋'):
-            state.update(action='open', opened=True)
+            state.update(action='open', opened=True, scrolls=0)
             return True
         return False
+    scrolls = state.get('scrolls', 0)
     state['action'] = 'scroll'
-    return bool(tick.swipe([(1210, 520), (1210, 220)], duration=700))
+    state['scrolls'] = scrolls + 1
+    points = [(1210, 520), (1210, 220)] if scrolls < 3 else [(1210, 220), (1210, 520)]
+    return bool(tick.swipe(points, duration=700))
 
 
 def shop_return_home(tick):
@@ -586,22 +597,34 @@ def register_links(nav):
     def link(source, target, group, key):
         nav.link(source, target, lambda tick: click(tick, group, key))
 
-    return_from_roster = StableLink('preset', ('式神录返回',))
-    nav.link(Scene.COURTYARD, Scene.ROSTER, StableLink('courtyard', ('式神录入口', '式神录文字')))
-    nav.link(Scene.ROSTER, Scene.ROSTER_PRESETS, StableLink('preset', ('式神录预设',)))
-    nav.link(Scene.ROSTER, Scene.COURTYARD, return_from_roster)
-    nav.link(Scene.ROSTER_PRESETS, Scene.COURTYARD, return_from_roster)
-    open_version_activity = StableLink('activity_overview', ('前往活动',))
-    choose_genji = StableLink('activity_overview', ('源氏秘造活动标签', '源氏秘造活动'))
-    nav.link(Scene.COURTYARD, Scene.ACTIVITY_OVERVIEW, StableLink('courtyard', ('版本活动入口',)))
-    nav.link(Scene.ACTIVITY_OVERVIEW, Scene.ULTRA_CAMPAIGN,
-             lambda tick: tick.match(ActivityOverviewUI.祸至无日横幅) and open_version_activity(tick))
+    nav.link(Scene.COURTYARD, Scene.ROSTER, StableLink('courtyard', ('式神录入口', '式神录文字'), scope=Scene.COURTYARD))
+    nav.link(Scene.ROSTER, Scene.ROSTER_PRESETS, StableLink('preset', ('式神录预设',), scope=Scene.ROSTER))
+    nav.link(Scene.ROSTER, Scene.COURTYARD, StableLink('preset', ('式神录返回',), scope=Scene.ROSTER))
+    nav.link(Scene.ROSTER_PRESETS, Scene.COURTYARD, StableLink('preset', ('式神录返回',), scope=Scene.ROSTER_PRESETS))
+    open_ultra_activity = StableLink('activity_overview', ('前往活动',), scope=Scene.ULTRA_CAMPAIGN)
+    open_genji_activity = StableLink('activity_overview', ('前往活动',), scope=Scene.MONTHLY_GENJI)
+    choose_genji = StableLink('activity_overview', ('源氏秘造活动标签', '源氏秘造活动'), scope=Scene.MONTHLY_GENJI)
+
+    def enter_ultra_campaign(tick):
+        if tick.match(ActivityOverviewUI.祸至无日横幅):
+            return open_ultra_activity(tick)
+        hit = tick.match(ActivityOverviewUI.侧栏文字)
+        rows = tuple(zip(hit.texts, hit.boxes)) if hit else ()
+        if not rows and hit and hit.text and hit.box:
+            rows = ((hit.text, hit.box),)
+        for text, box in rows:
+            if '祸至无日' in text:
+                return tick.click_area(box)
+        return False
+
+    nav.link(Scene.COURTYARD, Scene.ACTIVITY_OVERVIEW, StableLink('courtyard', ('版本活动入口',), scope=Scene.COURTYARD))
+    nav.link(Scene.ACTIVITY_OVERVIEW, Scene.ULTRA_CAMPAIGN, enter_ultra_campaign)
     nav.link(Scene.ACTIVITY_OVERVIEW, Scene.MONTHLY_GENJI,
-             lambda tick: open_version_activity(tick) if tick.match(ActivityOverviewUI.源氏秘造横幅)
+             lambda tick: open_genji_activity(tick) if tick.match(ActivityOverviewUI.源氏秘造横幅)
              else choose_genji(tick))
-    nav.link(Scene.ULTRA_CAMPAIGN, Scene.ACTIVITY_OVERVIEW, StableLink('ultra_campaign', ('返回',)))
-    nav.link(Scene.MONTHLY_GENJI, Scene.ACTIVITY_OVERVIEW, StableLink('monthly_genji', ('返回',)))
-    nav.link(Scene.ACTIVITY_OVERVIEW, Scene.COURTYARD, StableLink('activity_overview', ('返回',)))
+    nav.link(Scene.ULTRA_CAMPAIGN, Scene.ACTIVITY_OVERVIEW, StableLink('ultra_campaign', ('返回',), scope=Scene.ULTRA_CAMPAIGN))
+    nav.link(Scene.MONTHLY_GENJI, Scene.ACTIVITY_OVERVIEW, StableLink('monthly_genji', ('返回',), scope=Scene.MONTHLY_GENJI))
+    nav.link(Scene.ACTIVITY_OVERVIEW, Scene.COURTYARD, StableLink('activity_overview', ('返回',), scope=Scene.ACTIVITY_OVERVIEW))
     nav.link(Scene.COURTYARD, Scene.TOWN, StableLink('courtyard', ('町中招牌',)))
     nav.link(Scene.TOWN_MODE, Scene.TOWN_GUIDE, StableLink('town_mode', ('町中模式关闭',)))
     nav.link(Scene.TOWN_GUIDE, Scene.TOWN, StableLink('town_guide', ('町中提示继续',)))

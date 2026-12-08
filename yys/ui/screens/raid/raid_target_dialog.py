@@ -1,7 +1,4 @@
-"""突破对手详情页。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""突破对手详情页。"""
 from dataclasses import replace
 from functools import lru_cache
 
@@ -13,7 +10,6 @@ SCREEN_NAME = '突破对手详情页'
 SCENARIO = 'raid'
 SCENARIO_NAME = '个人与寮突破'
 FIXTURES = ()
-
 
 class RaidTargetDialogUI(UI):
     个突_进攻 = JTemplateMatch(template=['突破/进攻.png'], roi=(128, 122, 1152, 598), threshold=[0.7])
@@ -40,33 +36,6 @@ LEGACY = {('个人突破', '个突_进攻'): '个突_进攻',
  ('寮突', '进攻'): '进攻',
  ('预设阵容', '个突寮突预设'): '个突寮突预设'}
 
-CLICK_AREAS = {}
-
-METADATA = {'个突_进攻': {'region': [128, 122, 1280, 720], 'template': './img/突破/进攻.bmp', 'threshold': 0.7},
- '个突寮突预设': {'disableGesture': True,
-            'region': [1161, 499, 1273, 693],
-            'template': './img/阵容预设/个突寮突预设.bmp',
-            'threshold': 0.8},
- '寮突上锁': {'region': [173, 586, 270, 649], 'template': './img/突破/寮突/寮突上锁.bmp', 'threshold': 0.8},
- '寮突解锁': {'region': [173, 586, 270, 649], 'template': './img/突破/寮突/寮突解锁.bmp', 'threshold': 0.8},
- '式神录': {'colorThreshold': 8,
-         'isColor': True,
-         'region': [1175, 578, 1279, 700],
-         'template': './img/公用/式神录.bmp'},
- '进攻': {'region': [395, 115, 1111, 712], 'template': './img/突破/进攻.bmp', 'threshold': 0.7},
- '阵容上锁': {'disableGesture': True,
-          'region': [794, 562, 885, 636],
-          'template': './img/突破/阵容上锁.bmp',
-          'threshold': 0.8},
- '阵容解锁': {'disableGesture': True,
-          'region': [794, 562, 885, 636],
-          'template': './img/突破/阵容解锁.bmp',
-          'threshold': 0.8}}
-
-SETTLEMENTS = {}
-
-DATA = {}
-
 # BEGIN SCREEN CUSTOMIZATIONS
 
 # The personal opponent popup follows its cell. In the recorded 1280x720
@@ -79,21 +48,17 @@ PersonalAttackUI = type('PersonalAttackUI', (UI,), {
 PERSONAL_ATTACK_BUTTONS = tuple(getattr(PersonalAttackUI, f'slot_{index + 1}') for index in range(9))
 LOCATORS.update(PersonalAttackUI.locators())
 
-
 class GuildAttackUI(UI):
     左列进攻 = replace(RaidTargetDialogUI.进攻, roi=(576, 163, 174, 521))
     右列进攻 = replace(RaidTargetDialogUI.进攻, roi=(913, 163, 174, 521))
     组队文字 = JTemplateMatch(template=['live/guild_popup_team_label.png'], threshold=[0.86])
 
-
 LOCATORS.update(GuildAttackUI.locators())
 GUILD_ATTACK_BUTTONS = (GuildAttackUI.左列进攻, GuildAttackUI.右列进攻)
-
 
 @lru_cache(maxsize=48)
 def guild_team_label(x, y):
     return replace(GuildAttackUI.组队文字, roi=(x - 152, y - 5, 116, 54))
-
 
 def guild_solo_attack(tick, column, marker):
     attack = None

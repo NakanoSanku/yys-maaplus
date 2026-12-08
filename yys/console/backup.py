@@ -181,11 +181,16 @@ def read_archive(content: bytes) -> BackupArchive:
                 names.add(name)
             if MANIFEST not in names:
                 raise ValueError('备份 ZIP 缺少 manifest.json')
-            manifest = _parse_manifest(archive.read(MANIFEST))
+            manifest_info = archive.getinfo(MANIFEST)
+            with archive.open(manifest_info) as member:
+                manifest_bytes = member.read(min(MAX_EXPANDED_BYTES, manifest_info.file_size) + 1)
+            if len(manifest_bytes) != manifest_info.file_size or len(manifest_bytes) > MAX_EXPANDED_BYTES:
+                raise ValueError('备份 ZIP 的解压大小与文件清单不一致')
+            manifest = _parse_manifest(manifest_bytes)
             if manifest['files'].keys() != names - {MANIFEST}:
                 raise ValueError('备份 ZIP 内容与 manifest.json 文件清单不一致')
             files = {}
-            remaining = MAX_EXPANDED_BYTES - archive.getinfo(MANIFEST).file_size
+            remaining = MAX_EXPANDED_BYTES - len(manifest_bytes)
             for entry in entries:
                 if entry.filename == MANIFEST:
                     continue
@@ -560,8 +565,11 @@ def plan_import(
         plan.devices = final_devices
     if final_presets != presets:
         plan.presets = final_presets
-    if final_rules != configured_rules:
-        plan.schedules = {**{key: rule for key, rule in schedules.items() if key not in configured_rules}, **final_rules}
+    kept_countdowns = {key: rule for key, rule in schedules.items()
+                       if key not in configured_rules and rule.device_id in final_devices}
+    merged_schedules = {**kept_countdowns, **final_rules}
+    if merged_schedules != schedules:
+        plan.schedules = merged_schedules
     if plan.devices is not None or plan.presets is not None:
         for rule in final_rules.values():
             if rule.device_id in devices and rule.device_id not in final_devices:

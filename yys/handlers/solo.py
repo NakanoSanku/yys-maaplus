@@ -55,7 +55,9 @@ def open_orochi(session, navigator, timeout):
 def find_soul_row(session, label):
     target = OROCHI_ROW_ORDER[label]
     scrolled = False
-    for _ in range(5):
+    swipes = 0
+    started = now(session.tick)
+    while swipes < 6 and now(session.tick) - started < 12000:
         tick = session.tick
         rows = orochi_rows(tick)
         row = unique_text_row(rows, label)
@@ -77,6 +79,10 @@ def find_soul_row(session, label):
                 if not tick.swipe([(165, start), (165, end)], duration=450):
                     raise BattleFailed('八岐大蛇层数列表滑动失败')
                 scrolled = True
+                swipes += 1
+                yield CONTINUE
+                yield from wait_for(session, lambda frame: bool(orochi_rows(frame)), 1500)
+                continue
         yield CONTINUE
     raise BattleFailed(f'八岐大蛇列表未识别到「{label}」')
 

@@ -297,10 +297,6 @@ def get_task_info(task_key: str) -> dict[str, Any]:
     return info.to_dict()
 
 
-def missing_task_info_keys() -> list[str]:
-    return [spec.key for spec in ALL_TASKS if spec.key not in TASK_INFO]
-
-
 @lru_cache(maxsize=1)
 def _task_catalog() -> tuple[dict[str, Any], ...]:
     defaults = Settings()

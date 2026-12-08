@@ -177,7 +177,7 @@ class NavigationApp(App[Scene]):
     """Keep MaaPlus routing limits and add current-frame evidence to route failures."""
 
     def task(self, name, handler=None, *, context=None, navigation_max_steps=100,
-             navigation_timeout=30_000, yield_on_wait=False, **options):
+             navigation_timeout=30_000, yield_on_wait=False, before_route=None, **options):
         if handler is None or context is None:
             return super().task(name, handler, context=context, navigation_max_steps=navigation_max_steps,
                                 navigation_timeout=navigation_timeout, yield_on_wait=yield_on_wait, **options)
@@ -190,6 +190,8 @@ class NavigationApp(App[Scene]):
                        max_steps=navigation_max_steps, timeout=timeout, yield_on_wait=yield_on_wait)
 
         def with_overlay_evidence(tick):
+            if before_route is not None:
+                before_route(tick)
             try:
                 return route(tick)
             except NavigationError as error:
@@ -391,12 +393,13 @@ def create_navigator(settings):
     link(Scene.SOUGENBI, Scene.EXPLORE, '业原火', '业原火返回')
     link(Scene.SOUL_SELECTION, Scene.EXPLORE, '业原火', '业原火返回')
     navigator.link(Scene.EXPLORE, Scene.SPIRIT_SELECTION, enter_spirit_selection)
-    spirit_panel = SPIRIT_BOSS_PANELS[settings.spirit.boss]
-    navigator.link(Scene.SPIRIT_SELECTION, Scene.SPIRIT, lambda tick: tick.click_area(spirit_panel))
+    navigator.link(Scene.SPIRIT_SELECTION, Scene.SPIRIT,
+                   lambda tick: tick.click_area(SPIRIT_BOSS_PANELS[tick.state.get('spirit_boss', settings.spirit.boss)]))
     link(Scene.SPIRIT, Scene.EXPLORE, '御灵', '御灵界面返回')
     link(Scene.SPIRIT_SELECTION, Scene.EXPLORE, '御灵', '御灵界面返回')
     link(Scene.EXPLORE, Scene.AWAKENING_TOWER, '觉醒副本', '觉醒入口')
-    link(Scene.AWAKENING_TOWER, Scene.AWAKENING, '觉醒副本', '选择' + settings.awakening.kirin)
+    navigator.link(Scene.AWAKENING_TOWER, Scene.AWAKENING,
+                   lambda tick: click(tick, '觉醒副本', '选择' + tick.state.get('awakening_kirin', settings.awakening.kirin)))
     link(Scene.AWAKENING, Scene.EXPLORE, '觉醒副本', '觉醒界面返回')
     link(Scene.AWAKENING_TOWER, Scene.EXPLORE, '觉醒副本', '觉醒界面返回')
     # Other manual solo stages have no shared exit. SOLO is not a preemption safe point.

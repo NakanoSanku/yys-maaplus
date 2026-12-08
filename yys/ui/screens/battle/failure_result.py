@@ -1,7 +1,4 @@
-"""战斗失败结算页。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""战斗失败结算页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '战斗失败结算页'
 SCENARIO = 'battle'
 SCENARIO_NAME = '公共战斗与结算'
 FIXTURES = ()
-
 
 class FailureResultUI(UI):
     imageTemplates_失败结算通用 = JTemplateMatch(template=['结算/失败结算通用.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
@@ -27,22 +23,5 @@ LEGACY = {('结算', 'imageTemplates/失败结算'): 'imageTemplates_失败结�
  ('结算', 'settlements/失败结算通用'): 'settlements_失败结算通用',
  ('返回', '失败结算'): '失败结算'}
 
-CLICK_AREAS = {}
-
-METADATA = {'imageTemplates_失败结算': {'template': './img/结算/失败结算.bmp'},
- 'imageTemplates_失败结算通用': {'template': './img/结算/失败结算通用.bmp'},
- 'settlements_settleFail': {'region': [316, 450, 523, 611],
-                            'template': './img/结算/失败结算.bmp',
-                            'threshold': 0.8},
- 'settlements_失败结算通用': {'isColor': True,
-                        'region': [693, 376, 824, 449],
-                        'template': './img/结算/失败结算通用.bmp',
-                        'threshold': 0.8},
- '失败结算': {'region': [316, 450, 523, 611], 'template': './img/结算/失败结算.bmp', 'threshold': 0.8}}
-
 SETTLEMENTS = {'settlements_settleFail': {'areas': [(1147, 465, 122, 140), (794, 636, 385, 75)], 'method': 1},
  'settlements_失败结算通用': {'areas': [(1028, 361, 240, 301)], 'method': 1}}
-
-DATA = {}
-
-# BEGIN SCREEN CUSTOMIZATIONS

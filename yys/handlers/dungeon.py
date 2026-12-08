@@ -84,6 +84,9 @@ def fight(s, settings, *, page, start, success, max_misses=6,
 
     while True:
         s.tick.state['battle_phase'] = phase.name
+        if s.tick.state.pop('recovered_to_home', False):
+            result.reason = '战斗期间断线重启返回庭院，本场结果未知'
+            return result
         paused_at = s.tick.state.pop('network_resumed_from', None)
         if paused_at is not None:
             started += max(0, now(s.tick) - max(started, paused_at))
@@ -99,7 +102,7 @@ def fight(s, settings, *, page, start, success, max_misses=6,
         outcome = step(s.tick, success=success, intermediate=intermediate, defeat_marker=defeat_marker)
         if outcome is Outcome.INTERMEDIATE and phase is not Phase.RESULT:
             victory_seen = True
-            if phase is Phase.STARTING:
+            if phase is Phase.STARTING or (phase is Phase.START and (last_click is not None or member)):
                 result.entered = True
                 enter(Phase.BATTLE, reset_clock=waiting)
         if outcome is not Outcome.NONE:
@@ -118,8 +121,6 @@ def fight(s, settings, *, page, start, success, max_misses=6,
             if received:
                 result.entered = True
                 enter(Phase.BATTLE, reset_clock=True)
-            elif expired:
-                return entry_timeout()
         if hook and result.outcome is not Outcome.FAILURE:
             action = yield from hook(s, phase)
             if action is Hook.SUBMITTED:
@@ -131,10 +132,14 @@ def fight(s, settings, *, page, start, success, max_misses=6,
                 continue
             if action is Hook.HANDLED:
                 previous_return = None
+                if waiting:
+                    started = now(s.tick)
                 continue
             if action is Hook.STOP:
                 result.reason = 'gameplay stop condition'
                 return result
+        if waiting and phase is Phase.STARTING and expired:
+            return entry_timeout()
         on_page = page(s.tick)
         if phase is Phase.RESULT:
             # A return frame can flash before the same settlement reappears.
@@ -167,9 +172,6 @@ def fight(s, settings, *, page, start, success, max_misses=6,
                 enter(Phase.BATTLE)
             yield CONTINUE
             continue
-        if member:
-            yield CONTINUE
-            continue
         if phase is Phase.BATTLE:
             if victory_seen:
                 # Live 2026-11-13 秘闻 first clear: 胜利 screen, then straight back to the
@@ -183,6 +185,9 @@ def fight(s, settings, *, page, start, success, max_misses=6,
                 yield CONTINUE
                 continue
             raise RuntimeError('Battle returned without a recognized settlement')
+        if member:
+            yield CONTINUE
+            continue
         if last_click is not None and (entry_timeout_ms or now(s.tick) - last_click < 3000):
             yield CONTINUE
             continue
@@ -328,8 +333,9 @@ class DungeonHandler(CountedHandler):
         config = self.settings
         if config.preset_enabled and (yield from apply(s, config.preset, entry=self.preset_entry)):
             run.applied_preset = config.preset
-        yield from lock(s, spec.group, spec.unlocked, spec.locked, config.wait_timeout_ms,
-                        allow_missing=self.allow_missing_lock)
+        if config.lock_team:
+            yield from lock(s, spec.group, spec.unlocked, spec.locked, config.wait_timeout_ms,
+                            allow_missing=self.allow_missing_lock)
         yield from switch_buffs(s, config.buffs, True, config.wait_timeout_ms)
         return self.battle
 
@@ -375,6 +381,9 @@ class DungeonHandler(CountedHandler):
                 return self.finish_run(run)
             return self.cleanup
         run.completed += 1
+        if hook.stop_reason:
+            run.reason = hook.stop_reason
+            return self.cleanup
         if run.completed < config.times:
             run.next_challenge = result.next_challenge
         return self.battle

@@ -6,6 +6,7 @@ from .logic import explain
 from .steps import clear_navigation_overlays, now
 from .ui import any_hit, click, GROUPS, locator
 from .ui.screens.battle.battle_reminder_dialog import qiling_stock_warning
+from .ui.screens.courtyard.skin_promotion import SkinPromotionUI, close_skin_promotion
 from .ui.screens.daily.illustration_download_dialog import IllustrationDownloadDialogUI
 from .ui.screens.team.team_invitation_dialog import TEAM_INVITATION_KEYS
 
@@ -26,7 +27,7 @@ def maintenance_window():
 GENERIC_CONFIRM_TASKS = frozenset((
     '单人副本', '业原火', '御灵', '单人觉醒', '个人突破', '寮突', '探索', '悬赏封印',
     # Non-battle tasks with the legacy generic confirmation behaviour.
-    '一键完成庭院事务', '一键领取邮箱奖励', '分享首领绘卷领取每日蓝票', '一键祝福吉闻', '领取每日免费礼包', '每周商店购买', '寄养',
+    '一键完成庭院事务', '一键领取邮箱奖励', '分享首领绘卷领取每日蓝票', '一键祝福吉闻', '寄养',
 ))
 # Tasks whose own scoped guards/hooks decide every confirmation; the generic guard never clicks.
 # 六道椒图's 购买万相赐福 prompt must be ticked and *cancelled* (Auto.js 六道椒图.js:1211-1216);
@@ -34,14 +35,14 @@ GENERIC_CONFIRM_TASKS = frozenset((
 OWN_CONFIRM_TASKS = frozenset((
     '组队战斗', '契灵', '英杰经验本', '英杰技能本', '地域鬼王', '秘闻副本', '六道椒图', '六道觉', '狭间暗域',
     '探查', '斗技', '百鬼夜行', '超鬼王', '自动道馆', 'LBS现世', '每月活动', '放置结界卡',
-    '读取队伍预设', '阴界之门',
+    '读取队伍预设', '阴界之门', '领取每日免费礼包', '每周商店购买',
 ))
 
 # Purchase prompts and the only tasks allowed to see them. Anywhere else the run stops with the
 # dialog untouched: an unexpected purchase prompt is never answered.
 PURCHASE_PROMPTS = (
     (('六道椒图', '购买万相赐福'), frozenset({'六道椒图', '六道觉'})),
-    (('六道椒图', '是否购买'), frozenset({'六道椒图', '六道觉', '领取每日免费礼包', '每周商店购买'})),
+    (('六道椒图', '是否购买'), frozenset({'六道椒图', '六道觉'})),
     (('契灵', '购买鸣契石'), frozenset({'契灵'})),
 )
 
@@ -103,8 +104,8 @@ def popup_guard(tick):
         click(tick, 'battle_reminder_dialog', '单人挑战_不再提醒1')
         return GuardResult.HANDLED
     if _popup_present(tick, 'battle_reminder_dialog', '单人挑战_不再提醒2'):
-        click(tick, 'battle_reminder_dialog', '单人挑战_确定')
-        return GuardResult.HANDLED
+        if click(tick, 'battle_reminder_dialog', '单人挑战_确定'):
+            return GuardResult.HANDLED
     return GuardResult.IGNORE
 
 
@@ -118,7 +119,7 @@ class RecoveryGuard:
         state = tick.state.setdefault('recovery', {})
         current = now(tick)
         if _popup_present(tick, 'account_kicked_dialog', '账号被顶'):
-            if not policy.auto_confirm_kicked:
+            if not policy.auto_confirm_kicked or not policy.auto_login:
                 return GuardResult.ABORT
             if 'script' in state:
                 return GuardResult.ABORT if current - state['started'] > policy.recovery_timeout_ms else GuardResult.HANDLED
@@ -138,28 +139,39 @@ class RecoveryGuard:
             first_seen = state.setdefault('battle_end_seen_at', current)
             if current - first_seen > policy.recovery_timeout_ms:
                 return GuardResult.ABORT
-            if not state.get('battle_end_acknowledged') and click(tick, 'battle_reconnect_dialog', '战斗已结束确认'):
-                state['battle_end_acknowledged'] = True
+            retry_at = state.get('battle_end_retry_at', 0)
+            if current >= retry_at and click(tick, 'battle_reconnect_dialog', '战斗已结束确认'):
+                state['battle_end_retry_at'] = current + 3000
                 state.pop('script', None)
                 state.pop('started', None)
                 tick.state['battle_ended_offline'] = True
                 explain(tick, '已确认游戏提示「断线期间战斗已结束」')
             return GuardResult.HANDLED
         if (first_seen := state.pop('battle_end_seen_at', None)) is not None:
-            state.pop('battle_end_acknowledged', None)
+            state.pop('battle_end_retry_at', None)
             tick.state.setdefault('network_resumed_from', state.pop('network_at', first_seen))
         if 'script' in state:
             if current - state['started'] > policy.recovery_timeout_ms:
                 return GuardResult.ABORT
+            if disconnected:
+                if not policy.auto_login:
+                    return GuardResult.ABORT
+                if current >= state.get('disconnect_retry_at', 0):
+                    click(tick, 'server_disconnected_dialog', '断开游戏服务器')
+                    state['disconnect_retry_at'] = current + 3000
+                return GuardResult.HANDLED
             if state['script'](tick) is DONE:
+                recovered_to_home = bool(tick.state.get('recovered_to_home'))
+                if not recovered_to_home:
+                    tick.state.setdefault('network_resumed_from', state.get('network_at', state['started']))
                 state.clear()
-                return GuardResult.INVALIDATE if tick.state.get('recovered_to_home') else GuardResult.HANDLED
+                return GuardResult.INVALIDATE if recovered_to_home else GuardResult.HANDLED
             return GuardResult.HANDLED
         if disconnected:
             if not policy.auto_login:
                 return GuardResult.ABORT
             click(tick, 'server_disconnected_dialog', '断开游戏服务器')
-            state.update(script=make_recovery(self.settings), started=current)
+            state.update(script=make_recovery(self.settings), started=current, disconnect_retry_at=current + 3000)
             return GuardResult.HANDLED
         if _popup_present(tick, 'login', '监听游戏异常_游戏登录界面'):
             if not policy.auto_login:
@@ -244,6 +256,36 @@ def checked(job, label):
 def make_recovery(settings, restart=False):
     timeout = settings.guards.recovery_timeout_ms
 
+    def _dismiss_recovery_overlays(tick):
+        if clear_navigation_overlays(tick):
+            return True
+        if tick.match(SkinPromotionUI.skin_promotion):
+            return bool(close_skin_promotion(tick))
+        return False
+
+    def _wait_any_clearing(session, *markers):
+        started = now(session.tick)
+        while now(session.tick) - started <= timeout:
+            for mark in markers:
+                if session.tick.match(mark):
+                    return mark
+            _dismiss_recovery_overlays(session.tick)
+            yield
+        raise TimeoutError('登录或断线恢复等待目标画面超时')
+
+    def _click_until_gone(session, group, key, marker):
+        started = now(session.tick)
+        next_click = 0.0
+        while now(session.tick) - started <= timeout:
+            if not session.tick.match(marker):
+                return
+            current = now(session.tick)
+            if current >= next_click:
+                click(session.tick, group, key)
+                next_click = current + 4000
+            yield
+        raise TimeoutError(f'{group}/{key}: 恢复点击后弹窗未消失')
+
     @script(default_timeout=timeout)
     def recover(session):
         if restart:
@@ -256,26 +298,25 @@ def make_recovery(settings, restart=False):
         login = locator('login', '监听游戏异常_游戏登录界面')
         continuation = locator('battle_reconnect_dialog', '继续战斗')
         battle = locator('battle', '准备_检测在战斗场景')
-        chosen, _ = yield from session.wait_any(home, continuation, battle, login, timeout=timeout)
+        chosen = yield from _wait_any_clearing(session, home, continuation, battle, login)
         if chosen is login:
-            click(session.tick, 'login', '监听游戏异常_游戏登录界面')
-            yield
-            yield from session.wait_gone(login, timeout=timeout)
+            yield from _click_until_gone(session, 'login', '监听游戏异常_游戏登录界面', login)
             # 旧项目无第二登录页标识：只在已确认登录页消失后有限点击进入区域。
             for _ in range(3):
                 if any(session.tick.match(mark) for mark in (home, continuation, battle)):
                     break
+                if _dismiss_recovery_overlays(session.tick):
+                    yield
+                    continue
                 area = GROUPS['监听游戏异常'].CLICK_AREAS['登录后进入游戏']
                 if not session.tick.click_area(area):
                     raise RuntimeError('进入游戏点击失败')
                 yield
                 yield from session.sleep(4000)
-            chosen, _ = yield from session.wait_any(home, continuation, battle, timeout=timeout)
+            chosen = yield from _wait_any_clearing(session, home, continuation, battle)
         if chosen is continuation:
-            click(session.tick, 'battle_reconnect_dialog', '继续战斗')
-            yield
-            yield from session.wait_gone(continuation, timeout=timeout)
-            chosen, _ = yield from session.wait_any(battle, home, timeout=timeout)
+            yield from _click_until_gone(session, 'battle_reconnect_dialog', '继续战斗', continuation)
+            chosen = yield from _wait_any_clearing(session, battle, home)
         session.state['recovered_to_home'] = chosen is home
     return recover
 

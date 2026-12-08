@@ -62,13 +62,56 @@ def _safe_json_value(value: Any) -> Any:
     return str(value)
 
 
+_SEARCH_KEYS = ('message', 'logger', 'task', 'event', 'run_id', 'device_id', 'kind', 'level', 'ts')
+
+
+def _entry_matches_needle(entry: dict[str, Any], needle: str, *, multiword: bool, in_empty_json: bool) -> bool:
+    if not multiword:
+        for key in _SEARCH_KEYS:
+            value = entry.get(key)
+            if value is not None and needle in str(value).lower():
+                return True
+        fields = entry.get('fields')
+        if not fields:
+            return in_empty_json
+        return needle in json.dumps(fields, ensure_ascii=False, separators=(',', ':')).lower()
+    joined = ' '.join(str(entry.get(key, '')) for key in _SEARCH_KEYS).lower()
+    if needle in joined:
+        return True
+    fields = entry.get('fields')
+    context = '{}' if not fields else json.dumps(fields, ensure_ascii=False, separators=(',', ':')).lower()
+    return needle in (joined + ' ' + context)
+
+
 def filter_log_entries(entries: list[dict[str, Any]], *, after_seq: int = 0, limit: int = 500, level: str = '',
-                       task: str = '', search: str = '', run_id: str = '') -> list[dict[str, Any]]:
+                       task: str = '', search: str = '', run_id: str = '',
+                       _monotonic_seq: bool = False) -> list[dict[str, Any]]:
     levels = {value for part in level.split(',') if (value := part.strip().upper())}
     task_filter = task.strip()
     needle = search.strip().lower()
     run_filter = run_id.strip()
+    multiword = ' ' in needle if needle else False
+    in_empty_json = (needle in '{}') if needle else False
     filtered: list[dict[str, Any]] = []
+    if limit > 0:
+        for entry in reversed(entries):
+            if entry['seq'] <= after_seq:
+                if _monotonic_seq:
+                    break
+                continue
+            if levels and entry['level'] not in levels:
+                continue
+            if task_filter and entry['task'] != task_filter:
+                continue
+            if run_filter and entry.get('run_id') != run_filter:
+                continue
+            if needle and not _entry_matches_needle(entry, needle, multiword=multiword, in_empty_json=in_empty_json):
+                continue
+            filtered.append(entry)
+            if len(filtered) >= limit:
+                break
+        filtered.reverse()
+        return filtered
     for entry in entries:
         if entry['seq'] <= after_seq:
             continue
@@ -78,16 +121,9 @@ def filter_log_entries(entries: list[dict[str, Any]], *, after_seq: int = 0, lim
             continue
         if run_filter and entry.get('run_id') != run_filter:
             continue
-        if needle:
-            context = json.dumps(entry.get('fields', {}), ensure_ascii=False, separators=(',', ':'))
-            haystack = ' '.join(str(entry.get(key, '')) for key in (
-                'message', 'logger', 'task', 'event', 'run_id', 'device_id', 'kind', 'level', 'ts',
-            )) + ' ' + context
-            if needle not in haystack.lower():
-                continue
+        if needle and not _entry_matches_needle(entry, needle, multiword=multiword, in_empty_json=in_empty_json):
+            continue
         filtered.append(entry)
-    if limit > 0 and len(filtered) > limit:
-        return filtered[-limit:]
     return filtered
 
 
@@ -256,7 +292,7 @@ class DeviceLogStore:
         with self._lock:
             buf = list(self._buffers.get(device_id, ()))
         return filter_log_entries(buf, after_seq=after_seq, limit=limit, level=level,
-                                  task=task, search=search, run_id=run_id)
+                                  task=task, search=search, run_id=run_id, _monotonic_seq=True)
 
     def export_text(self, device_id: str, **filters: Any) -> str:
         return format_log_text(self.query(device_id, limit=0, **filters))

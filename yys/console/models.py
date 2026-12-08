@@ -68,8 +68,11 @@ def read_json(path: Path, default: Any, *, quarantine: bool = False) -> Any:
     try:
         raw = path.read_text(encoding='utf-8')
         if raw.strip():
-            return json.loads(raw)
-    except ValueError:
+            parsed = json.loads(raw)
+            if quarantine and isinstance(default, (dict, list)) and type(parsed) is not type(default):
+                raise ValueError(f'Expected {type(default).__name__}, got {type(parsed).__name__}')
+            return parsed
+    except (ValueError, RecursionError):
         if not quarantine:
             raise
         kept = path.with_name(f'{path.name}.corrupt-{now_dt():%Y%m%dT%H%M%S}')
@@ -116,7 +119,7 @@ def _atomic_file(path: Path, write) -> None:
 
 def atomic_write_text(path: Path, text: str) -> None:
     """Replace path with text in one step; readers never see a partial file."""
-    _atomic_file(path, lambda tmp: tmp.write_text(text, encoding='utf-8'))
+    _atomic_file(path, lambda tmp: tmp.write_text(text, encoding='utf-8', newline='\n'))
 
 
 def atomic_copy_file(source: Path, target: Path) -> None:

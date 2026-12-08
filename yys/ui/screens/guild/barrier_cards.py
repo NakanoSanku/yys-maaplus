@@ -8,19 +8,15 @@ SCENARIO = 'guild'
 SCENARIO_NAME = '阴阳寮与结界'
 FIXTURES = ('tests/fixtures/live/barrier_cards/expected.json',)
 
-
 def filter_item(asset, top):
     return JTemplateMatch(template=[f'live/own_barrier_select_{asset}.png'],
                           roi=(351, top, 170, 66), threshold=[0.94])
-
 
 def selected_filter(asset):
     return JTemplateMatch(template=[f'live/own_barrier_filter_{asset}.png'],
                           roi=(355, 94, 135, 56), threshold=[0.94])
 
-
 CARD_BONUS_TEXT = r'(?:勾玉|体力|金币|随机奖励)\s*[+＋]\s*[1-9][0-9]{0,5}\s*[/／]\s*h'
-
 
 class BarrierCardsUI(UI):
     标题 = JTemplateMatch(template=['live/own_barrier_cards_title.png'], roi=(562, 32, 149, 65), threshold=[0.90])
@@ -69,10 +65,6 @@ class BarrierCardsUI(UI):
     运行中 = JOCR(roi=(901, 247, 128, 57), expected=[
         r'[0-9]+小时\s*[0-9]+分|[0-9]+分(?:钟)?\s*[0-9]+秒|[0-9]{1,2}\s*[:：]\s*[0-5][0-9]\s*[:：]\s*[0-5][0-9]'])
 
-
 LOCATORS = BarrierCardsUI.locators()
 LEGACY = {}
 CLICK_AREAS = {'公开选项': (589, 588, 49, 46)}
-METADATA = {}
-SETTLEMENTS = {}
-DATA = {}

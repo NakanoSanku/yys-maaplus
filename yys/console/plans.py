@@ -6,6 +6,7 @@ queue as a group; when the round's last task ends, the next round is queued in i
 from __future__ import annotations
 
 from datetime import datetime
+import math
 import random
 from typing import Any
 
@@ -60,10 +61,21 @@ def new_run(*, name: str, items: list[dict[str, Any]], rounds: int, rest: bool, 
 
 def is_valid_run(run: Any) -> bool:
     """Whether a saved plan run has the fields every later step reads."""
-    return (isinstance(run, dict) and isinstance(run.get('name'), str)
+    if not (isinstance(run, dict) and isinstance(run.get('name'), str)
             and type(run.get('round')) is int and type(run.get('rounds')) is int
-            and isinstance(run.get('items'), list)
-            and all(isinstance(item, dict) and isinstance(item.get('task'), str) for item in run['items']))
+            and isinstance(run.get('items'), list)):
+        return False
+    rest_at = run.get('rest_at', 0)
+    if type(rest_at) is not int:
+        return False
+    retry_at = run.get('guild_retry_at', 0)
+    if type(retry_at) not in (int, float) or not math.isfinite(retry_at):
+        return False
+    return all(
+        isinstance(item, dict) and isinstance(item.get('task'), str)
+        and (item.get('options') is None or isinstance(item.get('options'), dict))
+        for item in run['items']
+    )
 
 
 def round_entries(run: dict[str, Any], *, now: datetime, rng: random.Random) -> list[dict[str, Any]]:

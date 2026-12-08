@@ -216,11 +216,16 @@ class ScheduleManager:
     def _load_and_check_missed(self) -> None:
         raw = read_json(self._path, {'rules': []}, quarantine=True)
         # The built-in foster auto-renewal was removed; drop its leftover notices.
-        self._missed_events = [entry for entry in raw.get('missed') or [] if entry.get('kind') != 'foster']
+        raw_missed = raw.get('missed')
+        self._missed_events = [
+            entry for entry in (raw_missed if isinstance(raw_missed, list) else [])
+            if isinstance(entry, dict) and entry.get('kind') != 'foster'
+        ]
         now = self._now()
         now_utc = now.astimezone(timezone.utc)
         loaded_rules: dict[str, ScheduleRule] = {}
-        for item in raw.get('rules') or []:
+        raw_rules = raw.get('rules')
+        for item in (raw_rules if isinstance(raw_rules, list) else []):
             try:
                 rule = ScheduleRule.from_dict(item)
                 prev_next = parse_iso_dt(rule.next_run_at, default_tz=now.tzinfo) if rule.enabled else None
@@ -353,7 +358,8 @@ class ScheduleManager:
     def validate_rule(rule: ScheduleRule) -> None:
         if rule.kind not in ('daily', 'interval', 'once') or rule.target_type not in ('task', 'preset'):
             raise ValueError('计划类型或执行目标类型无效')
-        if rule.interval_minutes < 1 or not rule.weekdays or any(day not in range(7) for day in rule.weekdays):
+        if (type(rule.interval_minutes) is not int or rule.interval_minutes < 1 or not rule.weekdays
+                or any(type(day) is not int or day not in range(7) for day in rule.weekdays)):
             raise ValueError('计划间隔或执行星期无效')
         validate_schedule_retry_settings(rule.retry_limit, rule.retry_delay_minutes)
         _parse_hhmm(rule.time_hhmm)
@@ -637,7 +643,10 @@ class ScheduleManager:
                     rule.missed_at, rule.missed_reason = entry['due_at'], reason
                 notice = self._undelivered_notice(entry, reason)
                 self._missed_events.append(notice)
-            self._save_locked()
+            try:
+                self._save_locked()
+            except OSError:
+                logger.exception('保存计划 %s 的交付结果失败，将继续处理其余到期计划', entry['name'])
         if notice:
             self._broadcaster.publish({'type': 'schedule_missed', **notice})
         return delivered

@@ -1,7 +1,4 @@
-"""探索主界面。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""探索主界面。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '探索主界面'
 SCENARIO = 'courtyard'
 SCENARIO_NAME = '庭院与入口'
 FIXTURES = ('tests/fixtures/live/explore/expected.json',)
-
 
 class ExploreUI(UI):
     一键每日_探索主界面加成 = JTemplateMatch(template=['探索/探索主界面加成.png'], roi=(217, 5, 300, 82), threshold=[0.8])
@@ -106,118 +102,6 @@ LEGACY = {('一键每日', '探索主界面加成'): '一键每日_探索主界�
  ('进入突破界面', '返回庭院'): '进入突破界面_返回庭院'}
 
 CLICK_AREAS = {'玩法界面': (1065, 174, 84, 24), '第二十八章': (1078, 464, 168, 76)}
-
-METADATA = {'一键每日_探索主界面加成': {'region': [217, 5, 517, 87], 'template': './img/探索/探索主界面加成.bmp', 'threshold': 0.8},
- '一键每日_返回庭院': {'region': [0, 0, 180, 90], 'template': './img/公用/返回庭院.bmp', 'threshold': 0.8},
- '六道之门入口': {'region': [31, 603, 1184, 713], 'template': './img/六道觉/六道之门入口.bmp', 'threshold': 0.8},
- '六道椒图_探索主界面加成': {'region': [217, 5, 517, 87], 'template': './img/探索/探索主界面加成.bmp', 'threshold': 0.8},
- '六道觉_探索主界面加成': {'region': [408, 44, 442, 71], 'template': './img/探索/探索主界面加成.bmp', 'threshold': 0.8},
- '副本组队_结界突破': {'region': [12, 593, 1273, 716], 'template': './img/副本/副本组队/结界突破.bmp', 'threshold': 0.8},
- '加成管理_探索主界面加成': {'disableGesture': True,
-                  'region': [171, 2, 712, 108],
-                  'silent': True,
-                  'template': './img/探索/探索主界面加成.bmp',
-                  'threshold': 0.8},
- '商店购买_返回庭院': {'colorMatchRatio': 0.5,
-               'colorSampleCount': 9,
-               'colorThreshold': 20,
-               'disableGesture': True,
-               'isColor': True,
-               'region': [0, 0, 180, 90],
-               'template': './img/公用/返回庭院.bmp',
-               'threshold': 0.8},
- '地域鬼王_返回庭院': {'region': [21, 1, 196, 92], 'template': './img/副本/地域鬼王/返回庭院.bmp', 'threshold': 0.6},
- '地鬼入口': {'region': [35, 609, 1158, 710], 'template': './img/副本/地域鬼王/地鬼入口.bmp', 'threshold': 0.8},
- '契灵_契灵之境入口': {'region': [38, 602, 1191, 714], 'template': './img/副本/契灵/契灵之境入口.bmp', 'threshold': 0.8},
- '契灵_探索主界面加成': {'region': [217, 5, 517, 87], 'template': './img/探索/探索主界面加成.bmp', 'threshold': 0.8},
- '宝箱': {'colorS': [[35, 15, '#4d0405'],
-                   [31, 12, '#ac3017'],
-                   [10, 19, '#e3a427'],
-                   [35, 8, '#4c0305'],
-                   [31, 10, '#b03117'],
-                   [2, 11, '#ae2b19'],
-                   [11, 23, '#d28c1e'],
-                   [39, 21, '#4d0405'],
-                   [38, 1, '#891d10']],
-        'disableGesture': True,
-        'firstColor': '#e3944a',
-        'region': [138, 95, 1058, 605],
-        'template': '宝箱',
-        'threshold': 15},
- '寄养_结界突破': {'region': [12, 593, 1273, 716], 'template': './img/突破/结界突破.bmp', 'threshold': 0.8},
- '寄养_返回庭院': {'region': [6, 0, 231, 121], 'template': './img/阴阳寮/寄养/返回庭院.bmp', 'threshold': 0.7},
- '御灵入口': {'disableGesture': True,
-          'region': [19, 614, 1165, 717],
-          'template': './img/副本/御灵/御灵入口.bmp',
-          'threshold': 0.8},
- '御魂入口': {'disableGesture': True,
-          'region': [20, 615, 1151, 714],
-          'template': './img/副本/业原火/御魂入口.bmp',
-          'threshold': 0.8},
- '悬赏封印_结界突破': {'region': [12, 593, 1273, 716], 'template': './img/突破/结界突破.bmp', 'threshold': 0.85},
- '悬赏封印_返回庭院': {'region': [0, 0, 280, 100], 'template': './img/公用/返回庭院.bmp', 'threshold': 0.85},
- '探查_契灵之境入口': {'region': [38, 602, 1191, 714], 'template': './img/副本/契灵/契灵之境入口.bmp', 'threshold': 0.8},
- '探查_探索主界面加成': {'region': [217, 5, 517, 87], 'template': './img/探索/探索主界面加成.bmp', 'threshold': 0.8},
- '探索_妖气封印': {'region': [49, 404, 154, 483], 'template': './img/探索/妖气封印.bmp', 'threshold': 0.8},
- '探索_探索主界面加成': {'region': [217, 5, 517, 87], 'template': './img/探索/探索主界面加成.bmp', 'threshold': 0.8},
- '探索_结界突破': {'region': [12, 593, 1273, 716], 'template': './img/突破/结界突破.bmp', 'threshold': 0.8},
- '探索_返回庭院': {'region': [15, 3, 257, 93], 'template': './img/公用/返回庭院.bmp', 'threshold': 0.7},
- '探索按钮': {'region': [819, 397, 1260, 715], 'template': './img/探索/探索按钮.bmp', 'threshold': 0.8},
- '探索界面': {'region': [975, 586, 1189, 632], 'template': './img/探索/探索界面.bmp', 'threshold': 0.8},
- '探索界面加成': {'region': [385, 3, 510, 87], 'template': './img/阴阳寮/寄养/探索界面加成.bmp', 'threshold': 0.8},
- '探索界面宝箱': {'colorS': [[19, 17, '#9e2216'],
-                       [20, 12, '#b23419'],
-                       [25, 0, '#d08a39'],
-                       [24, 25, '#c98b12'],
-                       [29, 3, '#4f0707'],
-                       [18, 11, '#b23519'],
-                       [9, 17, '#f4d855'],
-                       [11, 0, '#e75517'],
-                       [13, 23, '#951c16']],
-            'disableGesture': True,
-            'firstColor': '#e36450',
-            'region': [6, 504, 476, 631],
-            'template': '探索界面宝箱',
-            'threshold': 15},
- '每周商店_返回庭院': {'region': [0, 0, 180, 90], 'template': './img/公用/返回庭院.bmp', 'threshold': 0.8},
- '活动二_返回庭院': {'region': [0, 0, 280, 100], 'template': './img/公用/返回庭院.bmp', 'threshold': 0.85},
- '清理御魂_结界突破': {'region': [38, 601, 1116, 714], 'template': './img/突破/结界突破.bmp', 'threshold': 0.8},
- '玩法界面': {'clickRegion': [1065, 174, 1149, 198],
-          'disableGesture': True,
-          'region': [1059, 212, 1261, 548],
-          'template': './img/探索/玩法界面.bmp',
-          'threshold': 0.9},
- '秘闻副本入口': {'disableGesture': True,
-            'region': [26, 612, 1146, 714],
-            'template': './img/副本/秘闻副本/秘闻副本入口.bmp',
-            'threshold': 0.7},
- '突破界面': {'region': [513, 54, 770, 145], 'template': './img/突破/结界突破标识.bmp', 'threshold': 0.7},
- '第一章': {'region': [1050, 204, 1268, 558], 'template': './img/探索/第一章.bmp', 'threshold': 0.95},
- '第二十八章': {'clickRegion': [1078, 464, 1246, 540],
-           'disableGesture': True,
-           'region': [1065, 455, 1178, 488],
-           'template': './img/探索/第二十八章.bmp',
-           'threshold': 0.9},
- '英杰技能本_英杰试炼入口': {'disableGesture': True,
-                  'region': [13, 610, 1147, 712],
-                  'template': './img/副本/英杰试炼/英杰试炼入口.bmp',
-                  'threshold': 0.8},
- '英杰经验本_英杰试炼入口': {'disableGesture': True,
-                  'region': [13, 610, 1147, 712],
-                  'template': './img/副本/英杰试炼/英杰试炼入口.bmp',
-                  'threshold': 0.8},
- '觉醒入口': {'disableGesture': True,
-          'region': [14, 608, 1224, 719],
-          'template': './img/副本/觉醒副本/觉醒入口.bmp',
-          'threshold': 0.8},
- '进入突破界面_妖气封印': {'region': [49, 404, 154, 483], 'template': './img/探索/妖气封印.bmp', 'threshold': 0.8},
- '进入突破界面_探索主界面加成': {'region': [217, 5, 517, 87], 'template': './img/探索/探索主界面加成.bmp', 'threshold': 0.8},
- '进入突破界面_结界突破': {'region': [12, 593, 1273, 716], 'template': './img/突破/结界突破.bmp', 'threshold': 0.8},
- '进入突破界面_返回庭院': {'region': [15, 3, 257, 93], 'template': './img/公用/返回庭院.bmp', 'threshold': 0.7}}
-
-SETTLEMENTS = {}
-
-DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 

@@ -17,7 +17,7 @@ def click(tick, group, key, *, post_delay=None):
     hit = tick.match(locator(group, key))
     if not hit:
         return False
-    area = namespace(group).CLICK_AREAS.get(key)
+    area = getattr(namespace(group), 'CLICK_AREAS', {}).get(key)
     timing = {} if post_delay is None else {'post_delay': post_delay}
     ok = tick.click_area(area, **timing) if area else hit.click(**timing)
     if not ok:

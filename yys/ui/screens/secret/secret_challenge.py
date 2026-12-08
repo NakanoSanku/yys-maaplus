@@ -1,7 +1,4 @@
-"""秘闻副本挑战页。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""秘闻副本挑战页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 from yys.dungeon_choices import SECRET_FLOOR_PREFIXES
@@ -12,7 +9,6 @@ SCENARIO = 'secret'
 SCENARIO_NAME = '秘闻副本'
 FIXTURES = ('tests/fixtures/live/secret/expected.json', 'tests/fixtures/live/secret_preset/expected.json',
             'tests/fixtures/live/secret_floor/expected.json')
-
 
 class SecretChallengeUI(UI):
     秘闻解锁 = JTemplateMatch(template=['副本/秘闻副本/秘闻解锁.png'], roi=(1093, 665, 84, 50), threshold=[0.8])
@@ -39,50 +35,10 @@ LEGACY = {('秘闻副本', '一键返回'): '一键返回',
 
 CLICK_AREAS = {'挑战': (1114, 558, 90, 88), '秘闻界面关闭': (1157, 100, 41, 36)}
 
-METADATA = {'一键返回': {'disableGesture': True,
-          'region': [15, 3, 257, 93],
-          'template': './img/公用/返回庭院.bmp',
-          'threshold': 0.7},
- '挑战': {'clickRegion': [1114, 558, 1204, 646],
-        'disableGesture': True,
-        'region': [1093, 665, 1177, 715],
-        'template': './img/副本/秘闻副本/秘闻上锁.bmp',
-        'threshold': 0.8},
- '秘闻上锁': {'region': [1093, 665, 1177, 715],
-          'silent': True,
-          'template': './img/副本/秘闻副本/秘闻上锁.bmp',
-          'threshold': 0.8},
- '秘闻挑战': {'disableGesture': True,
-          'region': [992, 506, 1223, 711],
-          'template': './img/准备和挑战/秘闻挑战.bmp',
-          'threshold': 0.85},
- '秘闻界面关闭': {'clickRegion': [1157, 100, 1198, 136],
-            'disableGesture': True,
-            'region': [992, 506, 1223, 711],
-            'template': './img/准备和挑战/秘闻挑战.bmp',
-            'threshold': 0.85},
- '秘闻解锁': {'disableGesture': True,
-          'region': [1093, 665, 1177, 715],
-          'template': './img/副本/秘闻副本/秘闻解锁.bmp',
-          'threshold': 0.8},
- '返回一': {'disableGesture': True,
-         'region': [0, 0, 160, 120],
-         'template': './img/副本/秘闻副本/返回_一.bmp',
-         'threshold': 0.8},
- '返回二': {'disableGesture': True,
-         'region': [0, 0, 160, 120],
-         'template': './img/副本/秘闻副本/返回_二.bmp',
-         'threshold': 0.8}}
-
-SETTLEMENTS = {}
-
-DATA = {}
-
 # BEGIN SCREEN CUSTOMIZATIONS
 
 FLOOR_FILL_GOLD = '#eccc87'
 RACE_FILL_GOLD = '#cdb58a'
-
 
 class SecretChallengeUI(SecretChallengeUI):
     普通副本标题 = JOCR(roi=(503, 56, 262, 51), expected=[r'^[一-龥]{3,8}$'], threshold=0.32)
@@ -114,6 +70,5 @@ class SecretChallengeUI(SecretChallengeUI):
             'estimateWidth': 10, 'estimateHeight': 49,
         },
     )
-
 
 LOCATORS.update(SecretChallengeUI.locators())

@@ -55,7 +55,6 @@ class _CapturedScreenshot:
     pixels: Any = None
     png: bytes | None = None
     jpeg: bytes | None = None
-    idle_source: tuple[str, str] | None = None
     _encode_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def encode(self, *, preview: bool) -> bytes:
@@ -233,6 +232,8 @@ class DeviceWorker:
         self._in_tick = False
         self._stop_requested = False
         self._skip_requested = False
+        self._cut_in_skip_requested = False
+        self._manual_hold_requested = False
         self._pause_requested = False
         self._thread: threading.Thread | None = None
         self._resource_cache: QueueResourceCache | None = None
@@ -297,6 +298,8 @@ class DeviceWorker:
             if item is None:
                 return False
             item.run_parameters = record_task_parameters(key, task_settings)
+            if hasattr(handler, 'last_run'):
+                handler.last_run = None
             if task_settings is not previous_settings:
                 handler.settings = task_settings
             if key == 'guild':
@@ -361,7 +364,9 @@ class DeviceWorker:
                     item.result = result.json()
                 task_failed = getattr(getattr(result, 'status', None), 'name', '') == 'FAILED'
                 with self._lock:
-                    skipped, stopped = self._skip_requested, self._stop_requested
+                    skipped = self._skip_requested or self._cut_in_skip_requested
+                    stopped = self._stop_requested
+                    self._cut_in_skip_requested = False
                 if skipped:
                     item.status, item.error = 'skipped', 'skipped by user'
                 elif stopped or status is TaskStatus.CANCELLED:
@@ -378,9 +383,18 @@ class DeviceWorker:
                     item.report_path = handle.scheduler.trace.reports.skipped_paths.get(handle.task.name, '')
                 item.finished_at = now_iso()
                 self._interrupt = None
+                manual_hold = item.manual_input_required
                 with self._lock:
                     self._cut_in_item = None
                     self._current_phase = self._current_preset_step = self._current_step = None
+                    app = self._active_app if manual_hold else None
+                    if manual_hold:
+                        self._manual_hold_requested = True
+                if manual_hold and app is not None:
+                    try:
+                        self._fleet.stop(self._device.id, wait=False)
+                    except Exception:
+                        app.stop()
                 self._notify_item(self._device.id, item, finished=True)
             elif final:
                 item.status, item.started_at, item.run_id = 'pending', '', ''
@@ -440,14 +454,28 @@ class DeviceWorker:
             return None, ''
         return screenshot.encode(preview=preview), screenshot.captured_at
 
-    def cached_idle_screenshot(self, captured_at: str) -> bytes | None:
-        with self._lock:
-            screenshot = self._last_screenshot
-            if (not self._closed and self._state in ('idle', 'error') and screenshot is not None
-                    and screenshot.captured_at == captured_at
-                    and screenshot.idle_source == (self._device.serial, self._device.adb_path)):
-                return screenshot.png
-        return None
+    def _clear_active_task_locked(self) -> None:
+        self._active_app = None
+        self._current_item = None
+        self._cut_in_item = None
+        self._current_phase = None
+        self._current_preset_step = None
+        self._current_step = None
+        self._raw_screenshot_fn = None
+        self._task_frame = None
+        self._progress_reader = None
+
+    def _apply_stop_outcome_locked(self, item: QueueItem) -> bool:
+        if self._skip_requested:
+            item.status, item.error = 'skipped', 'skipped by user'
+            return True
+        if self._manual_hold_requested:
+            item.status, item.error = 'cancelled', '插队任务需要手动处理，已暂停队列'
+            return True
+        if self._stop_requested:
+            item.status, item.error = 'cancelled', 'stopped by user'
+            return True
+        return False
 
     def _emit_state(self) -> None:
         self._broadcaster.publish({'type': 'device_state', **self.status_snapshot()})
@@ -477,6 +505,8 @@ class DeviceWorker:
                 return False
             self._stop_requested = False
             self._skip_requested = False
+            self._cut_in_skip_requested = False
+            self._manual_hold_requested = False
             self._pause_requested = False
             self._last_error = ''
             self._state = 'starting'
@@ -493,57 +523,60 @@ class DeviceWorker:
         self._emit_state()
         return True
 
-    @serialized_control
     def pause(self) -> str:
-        with self._lock:
-            if self._state in ('idle', 'error', 'stopping'):
-                return self._state
-            if self._state == 'paused':
-                return 'paused'
-            self._pause_requested = True
-            app = self._active_app
-            in_tick = self._in_tick
-            self._state = 'pausing'
-        self._emit_state()
-        if app is not None:
-            try:
-                self._fleet.pause(self._device.id)
-            except Exception:
-                app.pause()
-            if not in_tick and getattr(app, 'running', False) and getattr(app, 'paused', False):
-                item_copy = None
-                with self._lock:
-                    if self._pause_requested and not self._stop_requested and not self._in_tick:
-                        self._state = 'paused'
-                        active = self._cut_in_item or self._current_item
-                        if active is not None and active.status == 'running':
-                            active.status = 'paused'
-                            item_copy = active
-                if item_copy is not None:
-                    self._notify_item(self._device.id, item_copy)
-                self._emit_state()
-        return self.status_snapshot()['state']
-
-    @serialized_control
-    def resume(self) -> str:
-        with self._lock:
-            if self._state not in ('pausing', 'paused'):
-                return self._state
-            self._pause_requested = False
-            app = self._active_app
-            self._state = 'running' if app is not None and app.running else 'starting'
-            item_copy = None
-            active = self._cut_in_item or self._current_item
-            if active is not None and active.status == 'paused':
-                active.status = 'running'
-                item_copy = active
+        item_copy = None
+        emit_final = False
+        with self._control_lock:
+            with self._lock:
+                if self._state in ('idle', 'error', 'stopping'):
+                    return self._state
+                if self._state == 'paused':
+                    return 'paused'
+                self._pause_requested = True
+                app = self._active_app
+                in_tick = self._in_tick
+                self._state = 'pausing'
+            self._emit_state()
+            if app is not None:
+                try:
+                    self._fleet.pause(self._device.id)
+                except Exception:
+                    app.pause()
+                if not in_tick and getattr(app, 'running', False) and getattr(app, 'paused', False):
+                    with self._lock:
+                        if self._pause_requested and not self._stop_requested and not self._in_tick:
+                            self._state = 'paused'
+                            active = self._cut_in_item or self._current_item
+                            if active is not None and active.status == 'running':
+                                active.status = 'paused'
+                                item_copy = active
+                    emit_final = True
         if item_copy is not None:
             self._notify_item(self._device.id, item_copy)
-        if app is not None:
-            try:
-                self._fleet.resume(self._device.id)
-            except Exception:
-                app.resume()
+        if emit_final:
+            self._emit_state()
+        return self.status_snapshot()['state']
+
+    def resume(self) -> str:
+        item_copy = None
+        with self._control_lock:
+            with self._lock:
+                if self._state not in ('pausing', 'paused'):
+                    return self._state
+                self._pause_requested = False
+                app = self._active_app
+                self._state = 'running' if app is not None and app.running else 'starting'
+                active = self._cut_in_item or self._current_item
+                if active is not None and active.status == 'paused':
+                    active.status = 'running'
+                    item_copy = active
+            if app is not None:
+                try:
+                    self._fleet.resume(self._device.id)
+                except Exception:
+                    app.resume()
+        if item_copy is not None:
+            self._notify_item(self._device.id, item_copy)
         self._emit_state()
         return self.status_snapshot()['state']
 
@@ -572,14 +605,34 @@ class DeviceWorker:
 
     @serialized_control
     def skip_current(self) -> bool:
-        with self._lock:
-            if self._thread is None or not self._thread.is_alive():
-                return False
-            if self._current_item is None or self._current_item.status not in ('running', 'paused'):
-                return False
-            self._skip_requested = True
-            self._pause_requested = False
-            app = self._active_app
+        cut_in_handle = None
+        resume_for_cut_in = False
+        app = None
+        with self._interrupt_lock:
+            entry = self._interrupt
+            with self._lock:
+                if self._thread is None or not self._thread.is_alive():
+                    return False
+                if self._current_item is None or self._current_item.status not in ('running', 'paused'):
+                    return False
+                if entry is not None and entry.get('submitted') and self._cut_in_item is not None:
+                    cut_in_handle = entry['handle']
+                    self._cut_in_skip_requested = True
+                    resume_for_cut_in = self._pause_requested
+                    self._pause_requested = False
+                    app = self._active_app
+                else:
+                    self._skip_requested = True
+                    self._pause_requested = False
+                    app = self._active_app
+        if cut_in_handle is not None:
+            cut_in_handle.cancel()
+            if resume_for_cut_in and app is not None:
+                try:
+                    self._fleet.resume(self._device.id)
+                except Exception:
+                    app.resume()
+            return True
         if app is not None:
             try:
                 self._fleet.stop(self._device.id, wait=False)
@@ -759,8 +812,7 @@ class DeviceWorker:
                     busy = isinstance(error, DeviceLeaseBusy)
                     return {'captured': False, 'skipped': True, 'reason': 'device_busy' if busy else 'capture_failed',
                             'message': str(error), 'captured_at': now_iso()}
-                screenshot = _CapturedScreenshot(now_dt().isoformat(timespec='microseconds'), png=png,
-                                                 idle_source=(device.serial, device.adb_path))
+                screenshot = _CapturedScreenshot(now_dt().isoformat(timespec='microseconds'), png=png)
             result: dict[str, Any] = {'captured': True, 'skipped': False, 'captured_at': screenshot.captured_at}
             if not defer_encode:
                 result['size'] = len(screenshot.encode(preview=False))
@@ -791,7 +843,9 @@ class DeviceWorker:
                             if item is None:
                                 break
                             self._execute_item(device, item, leases, resources, connections)
-                            if item.manual_input_required:
+                            with self._lock:
+                                hold_stop = self._manual_hold_requested
+                            if item.manual_input_required or hold_stop:
                                 break
                     finally:
                         connections.clear()
@@ -802,19 +856,13 @@ class DeviceWorker:
                                        message=f'工作线程异常: {exc}', fields=exception_log_fields(exc))
             finally:
                 with self._lock:
-                    self._active_app = None
-                    self._current_item = None
-                    self._cut_in_item = None
-                    self._current_phase = None
-                    self._current_preset_step = None
-                    self._current_step = None
-                    self._raw_screenshot_fn = None
-                    self._task_frame = None
-                    self._progress_reader = None
+                    self._clear_active_task_locked()
                     self._in_tick = False
                     self._pause_requested = False
                     self._stop_requested = False
                     self._skip_requested = False
+                    self._cut_in_skip_requested = False
+                    self._manual_hold_requested = False
                     self._state = final_state
                     if final_error:
                         self._last_error = final_error
@@ -858,12 +906,12 @@ class DeviceWorker:
                 app.stop()
             elif pause:
                 self._fleet.pause(self._device.id)
-            self._notify_item(self._device.id, item, progress_in_state=True)
-            self._emit_state()
 
         def started() -> None:
             with self._control_lock:
                 started_control()
+            self._notify_item(self._device.id, item, progress_in_state=True)
+            self._emit_state()
 
         @contextmanager
         def tick_scope(task_name):
@@ -881,7 +929,7 @@ class DeviceWorker:
                     else:
                         active, reader = item, self._progress_reader
                 with self._lock:
-                    allowed = not (self._stop_requested or self._skip_requested)
+                    allowed = not (self._stop_requested or self._skip_requested or self._manual_hold_requested)
                     self._in_tick = allowed
                     resumed = allowed and active is item and item.status == 'paused' and not self._pause_requested
                     if resumed:
@@ -931,13 +979,7 @@ class DeviceWorker:
 
     def _complete_item(self, item: QueueItem) -> None:
         with self._lock:
-            if self._skip_requested:
-                item.status = 'skipped'
-                item.error = 'skipped by user'
-            elif self._stop_requested:
-                item.status = 'cancelled'
-                item.error = 'stopped by user'
-            else:
+            if not self._apply_stop_outcome_locked(item):
                 item.status = queue_outcome('done', item.result)
                 if item.status == 'done':
                     self._last_error = ''
@@ -977,10 +1019,13 @@ class DeviceWorker:
                 raw_toml = config_path.read_text(encoding='utf-8-sig')
                 settings = validate_toml_text(raw_toml, config_path)
                 validate_adb_path(settings.device.adb_path, self._workspace_dir)
+                explicit_keys = settings.explicit_keys
                 if device.serial and settings.device.serial != device.serial and not device.safe_mode:
                     settings = replace(settings, device=replace(settings.device, serial=device.serial))
                 if device.adb_path and settings.device.adb_path != device.adb_path:
                     settings = replace(settings, device=replace(settings.device, adb_path=device.adb_path))
+                if settings.explicit_keys != explicit_keys:
+                    object.__setattr__(settings, 'explicit_keys', explicit_keys)
 
                 rest_seconds = int(item.options.get('rest_s') or 0)
                 if rest_seconds > 0:
@@ -1026,7 +1071,7 @@ class DeviceWorker:
                     self._emit_state()
                     self._fleet.wait(device.id)
                     with self._lock:
-                        if self._skip_requested or self._stop_requested:
+                        if self._skip_requested or self._stop_requested or self._manual_hold_requested:
                             raise SkipTaskInterrupt()
                     if raise_on_failure:
                         app.raise_for_failures()
@@ -1066,18 +1111,16 @@ class DeviceWorker:
                 self._complete_item(item)
             except SkipTaskInterrupt:
                 with self._lock:
-                    item.status = 'skipped' if self._skip_requested else 'cancelled'
-                    item.error = 'skipped by user' if self._skip_requested else 'stopped by user'
+                    if self._skip_requested:
+                        item.status, item.error = 'skipped', 'skipped by user'
+                    elif self._manual_hold_requested:
+                        item.status, item.error = 'cancelled', '插队任务需要手动处理，已暂停队列'
+                    else:
+                        item.status, item.error = 'cancelled', 'stopped by user'
             except Exception as exc:
                 connections.clear()
                 with self._lock:
-                    if self._skip_requested:
-                        item.status = 'skipped'
-                        item.error = 'skipped by user'
-                    elif self._stop_requested:
-                        item.status = 'cancelled'
-                        item.error = 'stopped by user'
-                    else:
+                    if not self._apply_stop_outcome_locked(item):
                         cause = exc
                         if (isinstance(exc, TaskFailedError) and len(exc.failures) == 1
                                 and exc.failures[0].task_name == task_name):
@@ -1114,15 +1157,7 @@ class DeviceWorker:
                     self._settle_interrupt(final=True)
                 with self._tick_lock:
                     with self._lock:
-                        self._active_app = None
-                        self._current_item = None
-                        self._cut_in_item = None
-                        self._current_phase = None
-                        self._current_preset_step = None
-                        self._current_step = None
-                        self._raw_screenshot_fn = None
-                        self._task_frame = None
-                        self._progress_reader = None
+                        self._clear_active_task_locked()
                     if registered_fleet:
                         try:
                             self._fleet.remove(device.id, wait=True)

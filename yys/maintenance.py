@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -33,12 +34,12 @@ GB = 1024 ** 3
 
 @dataclass
 class CleanupPolicy:
-    images_days: float = 3
-    run_days: float = 30
+    images_days: float = 3.0
+    run_days: float = 30.0
     runs_max_bytes: int = 3 * GB
     native_keep: int = 10
-    native_days: float = 14
-    protect_hours: float = 6
+    native_days: float = 14.0
+    protect_hours: float = 6.0
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> 'CleanupPolicy':
@@ -48,7 +49,7 @@ class CleanupPolicy:
         out = {}
         for key, default in asdict(base).items():
             value = raw.get(key, default)
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise ValueError(f'清理设置 {key} 必须是数字')
             if value < 0:
                 raise ValueError(f'清理设置 {key} 不能是负数')
@@ -77,30 +78,65 @@ class CleanupResult:
         return data
 
 
-def _tree_size(path: Path) -> int:
+def _scan_tree(path: Path) -> tuple[int, float]:
     total = 0
-    for root, _dirs, files in os.walk(path):
-        for name in files:
-            try:
-                total += (Path(root) / name).stat().st_size
-            except OSError:
-                pass
-    return total
-
-
-def _latest_mtime(path: Path) -> float:
-    latest = 0.0
-    for root, _dirs, files in os.walk(path):
-        for name in files:
-            try:
-                latest = max(latest, (Path(root) / name).stat().st_mtime)
-            except OSError:
-                pass
     try:
-        latest = max(latest, path.stat().st_mtime)
+        latest = path.stat().st_mtime
+    except OSError:
+        latest = 0.0
+    stack = [path]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            st = entry.stat(follow_symlinks=False)
+                            total += st.st_size
+                            if st.st_mtime > latest:
+                                latest = st.st_mtime
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total, latest
+
+
+def _tree_size(path: Path) -> int:
+    return _scan_tree(path)[0]
+
+
+def _scan_run(entry: Path) -> tuple[float, int, int]:
+    total = 0
+    images_bytes = 0
+    try:
+        latest = entry.stat().st_mtime
+    except OSError:
+        latest = 0.0
+    try:
+        with os.scandir(entry) as it:
+            for child in it:
+                try:
+                    if child.is_dir(follow_symlinks=False):
+                        sub_bytes, sub_mtime = _scan_tree(Path(child.path))
+                        total += sub_bytes
+                        if child.name == 'images':
+                            images_bytes = sub_bytes
+                        if sub_mtime > latest:
+                            latest = sub_mtime
+                    elif child.is_file(follow_symlinks=False):
+                        st = child.stat(follow_symlinks=False)
+                        total += st.st_size
+                        if st.st_mtime > latest:
+                            latest = st.st_mtime
+                except OSError:
+                    pass
     except OSError:
         pass
-    return latest
+    return latest, images_bytes, total
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -155,19 +191,27 @@ def run_cleanup(maaplus_dir: Path, policy: CleanupPolicy | None = None, *, dry_r
 
     runs_root = root / 'runs'
     runs: list[_Run] = []
+    protected_bytes = 0
     if runs_root.is_dir():
         for entry in runs_root.iterdir():
-            if not entry.is_dir() or not _RUN_ID.fullmatch(entry.name) or not _inside(entry, root):
-                continue
-            mtime = _latest_mtime(entry)
-            if mtime >= protect_after:
-                continue
-            images = entry / 'images'
-            runs.append(_Run(entry, mtime, _tree_size(images) if images.is_dir() else 0, _tree_size(entry)))
+            if entry.is_dir() and _RUN_ID.fullmatch(entry.name) and _inside(entry, root):
+                mtime, images_bytes, total_bytes = _scan_run(entry)
+                if mtime >= protect_after:
+                    protected_bytes += total_bytes
+                else:
+                    runs.append(_Run(entry, mtime, images_bytes, total_bytes))
+            else:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        protected_bytes += _tree_size(entry)
+                    elif entry.is_file(follow_symlinks=False):
+                        protected_bytes += entry.stat().st_size
+                except OSError:
+                    pass
     runs.sort(key=lambda r: r.mtime)
-    protected_bytes = (_tree_size(runs_root) if runs_root.is_dir() else 0) - sum(r.total_bytes for r in runs)
 
     alive: list[_Run] = []
+    alive_bytes = 0
     for run in runs:
         age_days = (now - run.mtime) / 86400
         if age_days >= policy.run_days:
@@ -180,24 +224,24 @@ def run_cleanup(maaplus_dir: Path, policy: CleanupPolicy | None = None, *, dry_r
                 run.total_bytes -= run.images_bytes
                 run.images_bytes = 0
         alive.append(run)
+        alive_bytes += run.total_bytes
 
-    def runs_total() -> int:
-        return protected_bytes + sum(r.total_bytes for r in alive)
-
+    total_runs_bytes = protected_bytes + alive_bytes
     for run in alive:  # oldest first
-        if runs_total() <= policy.runs_max_bytes:
+        if total_runs_bytes <= policy.runs_max_bytes:
             break
         if run.images_bytes and drop_tree(run.path / 'images', run.images_bytes, '超出容量，删除调试截图'):
             result.images_removed += 1
             run.total_bytes -= run.images_bytes
+            total_runs_bytes -= run.images_bytes
             run.images_bytes = 0
-    for run in list(alive):
-        if runs_total() <= policy.runs_max_bytes:
+    for run in alive:
+        if total_runs_bytes <= policy.runs_max_bytes:
             break
         if drop_tree(run.path, run.total_bytes, '超出容量，删除旧运行'):
             result.runs_removed += 1
-            alive.remove(run)
-    result.runs_bytes_after = max(0, runs_total())
+            total_runs_bytes -= run.total_bytes
+    result.runs_bytes_after = max(0, total_runs_bytes)
 
     for native in sorted(root.glob('native*')):
         debug = native / 'debug'

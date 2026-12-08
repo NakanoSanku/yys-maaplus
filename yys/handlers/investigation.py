@@ -55,6 +55,8 @@ class InvestigationScreens(Screens):
         if seconds and r.phase == 'ENTER':
             if self.results() or self.battle():
                 return CONTINUE
+            if self.page() and self.tick.state.pop('battle_ended_offline', False):
+                raise RuntimeError('探查断线期间战斗已结束，返回地图后未见结算')
             if now(self.tick) - r.since >= seconds * 1000:
                 raise TimeoutError(f'提交探查后 {seconds} 秒内未确认入战')
             return CONTINUE

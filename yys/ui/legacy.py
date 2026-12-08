@@ -4,6 +4,7 @@ The raw Auto.js configuration is retained outside the UI package for older task
 policies (settlement aliases, budgets, matrices). New recognition code should
 import a screen class directly.
 """
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
@@ -15,7 +16,6 @@ from .screens import SCREENS
 class LegacyGroup:
     LOCATORS: dict = field(default_factory=dict)
     CLICK_AREAS: dict = field(default_factory=dict)
-    METADATA: dict = field(default_factory=dict)
     SETTLEMENTS: dict = field(default_factory=dict)
     DATA: dict = field(default_factory=dict)
 
@@ -28,6 +28,8 @@ def build_groups():
     for screen_id, screen in SCREENS.items():
         for (group, key), value in getattr(screen, 'DATA', {}).items():
             groups[group].DATA[key] = value
+        click_areas = getattr(screen, 'CLICK_AREAS', {})
+        settlements = getattr(screen, 'SETTLEMENTS', {})
         for (group, key), attr in screen.LEGACY.items():
             if (group, key) in owners:
                 raise ValueError(f'Duplicate UI owner: {group}/{key}')
@@ -35,17 +37,39 @@ def build_groups():
             target = groups[group]
             if attr in screen.LOCATORS:
                 target.LOCATORS[key] = screen.LOCATORS[attr]
-            if attr in screen.CLICK_AREAS:
-                target.CLICK_AREAS[key] = screen.CLICK_AREAS[attr]
-            if attr in screen.METADATA:
-                target.METADATA[key] = screen.METADATA[attr]
-            if attr in screen.SETTLEMENTS:
-                target.SETTLEMENTS[key.removeprefix('settlements/')] = screen.SETTLEMENTS[attr]
+            if attr in click_areas:
+                target.CLICK_AREAS[key] = click_areas[attr]
+            if attr in settlements:
+                target.SETTLEMENTS[key.removeprefix('settlements/')] = settlements[attr]
     return groups, owners
 
 
-GROUPS, OWNERS = build_groups()
+_CACHE: tuple[dict, dict] | None = None
+
+
+def _ensure_groups():
+    global _CACHE
+    if _CACHE is None:
+        _CACHE = build_groups()
+    return _CACHE
+
+
+class _LazyGroups(Mapping):
+    def __getitem__(self, key):
+        return _ensure_groups()[0][key]
+
+    def __iter__(self):
+        return iter(_ensure_groups()[0])
+
+    def __len__(self):
+        return len(_ensure_groups()[0])
+
+    def __contains__(self, key):
+        return key in _ensure_groups()[0]
+
+
+GROUPS = _LazyGroups()
 
 
 def owning_screen(group, key):
-    return SCREENS[OWNERS[group, key]]
+    return SCREENS[_ensure_groups()[1][group, key]]

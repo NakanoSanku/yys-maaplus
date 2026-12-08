@@ -8,7 +8,6 @@ SCENARIO = 'activities'
 SCENARIO_NAME = '活动与竞猜'
 FIXTURES = ()
 
-
 class ActivityOverviewUI(UI):
     标题 = JTemplateMatch(template=['live/activity_overview_title.png'], roi=(137, 6, 166, 60), threshold=[0.9])
     祸至无日横幅 = JTemplateMatch(template=['live/activity_overview_ultra_banner.png'], roi=(1016, 53, 170, 140),
@@ -22,10 +21,5 @@ class ActivityOverviewUI(UI):
     返回 = JTemplateMatch(template=['live/activity_back.png'], roi=(3, 4, 77, 67), threshold=[0.87])
     侧栏文字 = JOCR(roi=(4, 86, 206, 597), expected=['.+'], threshold=.70)
 
-
 LOCATORS = ActivityOverviewUI.locators()
 LEGACY = {}
-CLICK_AREAS = {}
-METADATA = {}
-SETTLEMENTS = {}
-DATA = {}

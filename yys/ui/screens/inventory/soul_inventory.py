@@ -1,7 +1,4 @@
-"""御魂整理页。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""御魂整理页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '御魂整理页'
 SCENARIO = 'inventory'
 SCENARIO_NAME = '式神与御魂整理'
 FIXTURES = ()
-
 
 class SoulInventoryUI(UI):
     御魂清理入口 = JTemplateMatch(template=['副本/副本组队/御魂清理入口.png'], roi=(22, 123, 102, 118), threshold=[0.6])
@@ -40,28 +36,3 @@ LEGACY = {('副本组队', '御魂清理入口'): '御魂清理入口',
  ('清理御魂', '等级和星级'): '等级和星级',
  ('清理御魂', '红叉'): '红叉',
  ('清理御魂', '进入奉纳'): '进入奉纳'}
-
-CLICK_AREAS = {}
-
-METADATA = {'奉纳': {'colorThreshold': 5,
-        'isColor': True,
-        'region': [775, 613, 976, 710],
-        'template': './img/奉纳御魂/奉纳.bmp',
-        'threshold': 0.8},
- '奉纳一御魂': {'region': [841, 430, 877, 475], 'template': './img/奉纳御魂/奉纳一御魂.bmp', 'threshold': 0.8},
- '奉纳界面': {'region': [588, 366, 652, 429], 'template': './img/奉纳御魂/奉纳界面.bmp', 'threshold': 0.8},
- '奉纳零御魂': {'region': [835, 442, 894, 496], 'template': './img/奉纳御魂/奉纳零御魂.bmp', 'threshold': 0.8},
- '已弃置界面': {'region': [15, 99, 180, 170], 'template': './img/奉纳御魂/已弃置界面.bmp', 'threshold': 0.8},
- '御魂清理': {'region': [449, 380, 627, 469], 'template': './img/奉纳御魂/御魂清理.bmp', 'threshold': 0.8},
- '御魂清理入口': {'region': [22, 123, 124, 241], 'template': './img/副本/副本组队/御魂清理入口.bmp', 'threshold': 0.6},
- '等级升序': {'region': [300, 158, 465, 240], 'template': './img/奉纳御魂/等级升序.bmp', 'threshold': 0.8},
- '等级升序一': {'region': [305, 166, 460, 242], 'template': './img/奉纳御魂/等级升序一.bmp', 'threshold': 0.8},
- '等级和星级': {'region': [363, 256, 570, 365], 'template': './img/奉纳御魂/等级和星级.bmp', 'threshold': 0.8},
- '红叉': {'region': [891, 177, 1015, 273], 'template': './img/奉纳御魂/红叉.bmp', 'threshold': 0.7},
- '进入奉纳': {'region': [1139, 184, 1241, 309], 'template': './img/奉纳御魂/进入奉纳.bmp', 'threshold': 0.8}}
-
-SETTLEMENTS = {}
-
-DATA = {}
-
-# BEGIN SCREEN CUSTOMIZATIONS

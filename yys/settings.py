@@ -111,6 +111,18 @@ class BattleSettings:
             raise ValueError('kirin 必须为 火/风/水/雷麒麟')
 
 
+def booleans(obj, *names):
+    for name in names:
+        if type(getattr(obj, name)) is not bool:
+            raise ValueError(f'{name} must be boolean')
+
+
+def _validate_preset(obj):
+    booleans(obj, 'preset_enabled')
+    if not valid_preset_reference(obj.preset):
+        raise ValueError('preset must be 1-1 .. 8-4 or 分组名/队伍名')
+
+
 @dataclass(frozen=True)
 class PresetSettings(BattleSettings):
     preset_enabled: bool = False
@@ -118,10 +130,7 @@ class PresetSettings(BattleSettings):
 
     def __post_init__(self):
         super().__post_init__()
-        if type(self.preset_enabled) is not bool:
-            raise ValueError('preset_enabled must be boolean')
-        if not valid_preset_reference(self.preset):
-            raise ValueError('preset must be 1-1 .. 8-4 or 分组名/队伍名')
+        _validate_preset(self)
 
 
 SOLO_START_WAIT_SECONDS = (0, 5, 10, 15, 30, 60)
@@ -194,8 +203,7 @@ class RaidSettings(PresetSettings):
             raise ValueError(f'突破进攻上限必须为 0..{RAID_MAX_ATTACKS}，0 表示不限')
         if self.buffs:
             raise ValueError('Round 2 does not enable buffs')
-        if type(self.mark) is not bool:
-            raise ValueError('mark must be boolean')
+        booleans(self, 'mark')
         if type(self.mark_position) is not int or not 0 <= self.mark_position <= 5:
             raise ValueError('mark_position must be 0..5')
 
@@ -234,8 +242,7 @@ class ExplorationSettings(SoloBattleSettings):
             raise ValueError('探索阵容模式超出可选范围')
         if type(self.fodder_limit) is not int or not 1 <= self.fodder_limit <= EXPLORATION_FODDER_LIMIT:
             raise ValueError(f'探索候补人数必须为 1～{EXPLORATION_FODDER_LIMIT}')
-        if type(self.stop_when_tickets_full) is not bool:
-            raise ValueError('stop_when_tickets_full must be boolean')
+        booleans(self, 'stop_when_tickets_full')
         if self.buffs:
             raise ValueError('Round 2 does not enable buffs')
 
@@ -297,10 +304,7 @@ class YinjieSettings(TaskTimingSettings):
 
     def __post_init__(self):
         super().__post_init__()
-        if type(self.preset_enabled) is not bool:
-            raise ValueError('preset_enabled must be boolean')
-        if not valid_preset_reference(self.preset):
-            raise ValueError('preset must be 1-1 .. 8-4 or 分组名/队伍名')
+        _validate_preset(self)
 
 
 SHARE_FEEDBACK_WAIT_SECONDS = (3, 5, 10, 15, 30)
@@ -494,8 +498,7 @@ class LiudaoSettings(BattleSettings):
 
     def __post_init__(self):
         super().__post_init__()
-        if type(self.preset_enabled) is not bool:
-            raise ValueError('preset_enabled must be boolean')
+        booleans(self, 'preset_enabled')
         object.__setattr__(self, 'preset', validate_six_paths_presets(self.preset))
         for name in ('boss_timeout_ms', 'stuck_timeout_ms'):
             if type(getattr(self, name)) is not int or getattr(self, name) < 1000:
@@ -517,9 +520,7 @@ class DungeonSettings(PresetSettings):
 
     def __post_init__(self):
         super().__post_init__()
-        for name in ('mark', 'share_reward'):
-            if type(getattr(self, name)) is not bool:
-                raise ValueError(f'{name} must be boolean')
+        booleans(self, 'mark', 'share_reward')
         if type(self.mark_position) is not int or not 0 <= self.mark_position <= 5:
             raise ValueError('mark_position must be 0..5')
 
@@ -545,9 +546,7 @@ class TeamSettings(DungeonSettings):
             raise ValueError('Unknown team dungeon')
         if type(self.teammate_wait_seconds) is not int or self.teammate_wait_seconds not in TEAM_WAIT_SECONDS:
             raise ValueError('组队等候队友时间可选 15、30、60、90 或 120 秒')
-        for name in ('create_room', 'invite_friends', 'auto_invite', 'accept_invites'):
-            if type(getattr(self, name)) is not bool:
-                raise ValueError(f'{name} must be boolean')
+        booleans(self, 'create_room', 'invite_friends', 'auto_invite', 'accept_invites')
         if self.role == 'member' and self.create_room:
             raise ValueError('Only leader may create rooms')
         if self.preset_enabled or self.mark or self.share_reward:
@@ -605,9 +604,7 @@ class HeroSettings(SoloDungeonSettings):
 
     def __post_init__(self):
         super().__post_init__()
-        for name in ('stop_at_max_level', 'upgrade_skill', 'suppress_boost_reminder'):
-            if type(getattr(self, name)) is not bool:
-                raise ValueError(f'{name} must be boolean')
+        booleans(self, 'stop_at_max_level', 'upgrade_skill', 'suppress_boost_reminder')
         if self.mark or self.share_reward:
             raise ValueError('Hero dungeons do not expose marking or sharing')
 
@@ -664,9 +661,7 @@ class QilingSettings(DungeonSettings):
             raise ValueError(f'契灵探查上限必须为 0～{QILING_MAX_SEARCH_ATTACKS} 的整数')
         if type(self.teammate_wait_seconds) is not int or self.teammate_wait_seconds not in TEAM_WAIT_SECONDS:
             raise ValueError('契灵组队等候时间可选 15、30、60、90 或 120 秒')
-        for name in ('auto_summon', 'intermediate_compass', 'create_room', 'invite_friends', 'auto_invite', 'accept_invites'):
-            if type(getattr(self, name)) is not bool:
-                raise ValueError(f'{name} must be boolean')
+        booleans(self, 'auto_summon', 'intermediate_compass', 'create_room', 'invite_friends', 'auto_invite', 'accept_invites')
         if self.buffs:
             raise ValueError('Legacy qiling has no buff management')
         if self.mark or self.share_reward:
@@ -675,14 +670,6 @@ class QilingSettings(DungeonSettings):
     @property
     def summon_enabled(self):
         return self.auto_summon and self.target_policy == 'search'
-
-
-
-
-def booleans(obj, *names):
-    for name in names:
-        if type(getattr(obj, name)) is not bool:
-            raise ValueError(f'{name} must be boolean')
 
 
 @dataclass(frozen=True)
@@ -927,19 +914,27 @@ RETIRED_FIELDS = {
 RETIRED_VALUES = {('qiling', 'target_policy'): frozenset({'inspect'})}
 
 
+_DEFAULT_SETTINGS = Settings()
+_INIT_SECTIONS = frozenset(f.name for f in fields(Settings) if f.init)
+_SECTION_DEFAULTS = {
+    name: (type(getattr(_DEFAULT_SETTINGS, name)),
+           {f.name: getattr(getattr(_DEFAULT_SETTINGS, name), f.name) for f in fields(getattr(_DEFAULT_SETTINGS, name))})
+    for name in _INIT_SECTIONS
+}
+
+
 def parse_toml(text: str, *, source: Path | str) -> Settings:
     """Validate TOML text and attach its source to any error."""
     try:
         data = tomllib.loads(text.removeprefix('\ufeff'))
         for section in REMOVED_SECTIONS:
             data.pop(section, None)
-        defaults = Settings()
-        unknown = set(data) - {f.name for f in fields(Settings) if f.init}
+        unknown = set(data) - _INIT_SECTIONS
         if unknown:
             raise ValueError(f'未知配置节: {sorted(unknown)}')
         result = {}
         for section, values in data.items():
-            default = getattr(defaults, section)
+            section_cls, default_values = _SECTION_DEFAULTS[section]
             if not isinstance(values, dict):
                 raise ValueError(f'{section} 必须为 TOML 表')
             for key in RETIRED_FIELDS.get(section, ()):
@@ -952,18 +947,18 @@ def parse_toml(text: str, *, source: Path | str) -> Settings:
                 values.pop('max_battles', None)
                 values.pop('max_entries', None)
             # Ignore retired keys in older profiles; they cannot re-enable caps or dry runs.
-            if isinstance(default, (RaidSettings, DungeonSettings)):
+            if issubclass(section_cls, (RaidSettings, DungeonSettings)):
                 values.pop('max_attacks', None)
-            if isinstance(default, QilingSettings):
+            if issubclass(section_cls, QilingSettings):
                 values.pop('max_searches', None)
-            if isinstance(default, BountySettings):
+            if issubclass(section_cls, BountySettings):
                 values.pop('max_battles', None)
-            if isinstance(default, (ShopSettings, FosterSettings)):
+            if issubclass(section_cls, (ShopSettings, FosterSettings)):
                 values.pop('read_only', None)
-            allowed = {f.name for f in fields(default)}
-            if set(values) - allowed:
-                raise ValueError(f'{section} 未知字段: {sorted(set(values) - allowed)}')
-            result[section] = type(default)(**{**{f.name: getattr(default, f.name) for f in fields(default)}, **values})
+            extra = values.keys() - default_values.keys()
+            if extra:
+                raise ValueError(f'{section} 未知字段: {sorted(extra)}')
+            result[section] = section_cls(**{**default_values, **values})
         settings = Settings(**result)
         object.__setattr__(settings, 'explicit_keys', frozenset(
             f'{section}.{key}' for section, values in data.items() for key in values))

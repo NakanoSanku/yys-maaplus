@@ -84,6 +84,8 @@ class FodderReplacement:
         self.next_scan = 0
         self.pending_max = 0
         self.last_added = None
+        self.add_since = None
+        self.skip_candidates = 0
         self.result = None
 
     def __call__(self, tick):
@@ -154,14 +156,15 @@ class FodderReplacement:
             self._close(tick)
             return
         candidates = boxes(tick.match(locator(FODDER_EDITOR, '狗粮未选择图色')))
-        if candidates:
-            left, top, width, height = candidate_area(candidates[0])
+        if candidates and self.skip_candidates < len(candidates):
+            left, top, width, height = candidate_area(candidates[self.skip_candidates])
             point = (left + width // 2, top + height // 2)
             self.pending_max = FODDER_BATCH_SIZE if self.limit - self.count >= FODDER_BATCH_SIZE else 1
             duration = 900 if self.pending_max > 1 else None
             if not tick.click(point, duration=duration):
                 raise RuntimeError('探索候补式神点击失败')
             self.last_added = None
+            self.add_since = now(tick)
             self.stage = Stage.ADD
             return
         if self.slides >= FODDER_SCROLLS:
@@ -170,18 +173,25 @@ class FodderReplacement:
         if not tick.swipe([(1025, 584), (204, 584)], duration=520):
             raise RuntimeError('探索候补列表滑动失败')
         self.slides += 1
+        self.skip_candidates = 0
         self.next_scan = now(tick) + 500
 
     def _confirm_add(self, tick):
         count = fodder_count(tick)
         if count is None or count <= self.count:
             self.last_added = None
+            if self.add_since is not None and now(tick) - self.add_since >= 2500:
+                self.skip_candidates += 1
+                self.add_since = None
+                self.stage = Stage.FILL
             return
         if count > self.count + self.pending_max:
             raise RuntimeError('探索候补人数增幅超出预期')
         if count == self.count + self.pending_max or count == self.last_added:
             self.count = count
             self.slides = 0
+            self.skip_candidates = 0
+            self.add_since = None
             self.stage = Stage.FILL
         self.last_added = count
 
@@ -370,6 +380,7 @@ class Monster(Enum):
 class BattleProgress:
     monster: Monster = Monster.SMALL
     left_map: bool = False
+    off_map_frames: int = 0
     prepare_observed: bool = False
     combat_observed: bool = False
     victory_animation_observed: bool = False
@@ -385,7 +396,10 @@ class BattleProgress:
     def observe(self, tick, wait_ms):
         if self.combat_observed:
             return
-        self.combat_observed = bool(tick.match(locator('battle', '准备_检测在战斗场景')))
+        self.combat_observed = bool(
+            tick.match(locator('battle', '准备_检测在战斗场景'))
+            or tick.match(locator('battle', '自动战斗_战斗界面鬼火8'))
+        )
         if not self.prepare_observed:
             self.prepare_observed = any_hit(tick, '准备', ('准备', '准备一'))
         if self.combat_observed or self.prepare_observed or not tick.match(locator('battle_prepare', '探索站位蓝圈')):
@@ -752,8 +766,20 @@ class ExplorationHandler:
             run.chapter_phase = ChapterPhase.LOCATE
             run.enter(Phase.ENTER, tick)
         if run.phase is Phase.FINISHED:
+            tick.state.pop('battle_ended_offline', None)
             return DONE
-        elapsed = now(tick) - run.since
+        if tick.state.get('battle_ended_offline'):
+            if run.phase not in ACTIVE_BATTLE_PHASES:
+                tick.state.pop('battle_ended_offline')
+            elif (run.progress.left_map or run.progress.confirmed) and detect_scene_among(
+                    self.navigator, tick, (Scene.EXPLORE_MAP, Scene.EXPLORE_CHAPTER, Scene.EXPLORE)) is not None:
+                tick.state.pop('battle_ended_offline')
+                run.reason = '探索断线期间战斗已结束，返回探索画面后未见结算'
+                raise RuntimeError(run.reason)
+        since = run.since
+        if run.phase is Phase.PRESET:
+            since = max(since, tick.state.get('preset_application', {}).get('last_confirmed_at', since))
+        elapsed = now(tick) - since
         active_battle = run.phase in ACTIVE_BATTLE_PHASES
         if not active_battle and elapsed > self.settings.wait_timeout_ms:
             if run.phase is Phase.ENTER:
@@ -766,6 +792,9 @@ class ExplorationHandler:
             if run.phase is Phase.FODDER:
                 raise TimeoutError(f'探索自动轮换等待确认超时（{run.fodder.stage.name}）')
             raise TimeoutError(f'Exploration {run.phase.name} timed out; inspect screen before continuing')
+        if run.phase in (Phase.LOCK, Phase.SEARCH, Phase.EXIT):
+            if settlement_step(tick, success=self.spec.success, failure=(), intermediate=()) is not Outcome.NONE:
+                return CONTINUE
         if active_battle or run.phase is Phase.RESULT:
             entry_wait = self.settings.start_wait_seconds if run.phase is Phase.STARTING else 0
             entry_expired = 0 < entry_wait * 1000 < elapsed
@@ -828,11 +857,10 @@ class ExplorationHandler:
                     run.stable_since = None
                     return CONTINUE
                 if rotation is False:
-                    run.fodder.stage = Stage.RETURN
-                    run.fodder.result = None
+                    run.fodder = FodderReplacement(self.settings.fodder, self.settings.fodder_limit)
                     run.enter(Phase.FODDER, tick)
                     return self._fodder(tick, run)
-        if not rotation and not tick.match(locator('探索', '探索阵容上锁')):
+        if not rotation and self.settings.lock_team and not tick.match(locator('探索', '探索阵容上锁')):
             if run.phase is Phase.SEARCH:
                 run.enter(Phase.LOCK, tick)
             enabled = rotation_enabled(tick)
@@ -876,11 +904,23 @@ class ExplorationHandler:
             run.enter(Phase.BATTLE, tick, reset_clock=custom_wait)
 
     def _battle(self, tick, run, *, expired, entry_expired):
-        if not run.progress.left_map and not scene_is(self.navigator, Scene.EXPLORE_MAP, tick):
-            run.progress.left_map = True
-            run.misses = 0
-        if run.progress.left_map:
+        on_map = scene_is(self.navigator, Scene.EXPLORE_MAP, tick)
+        if not run.progress.left_map:
+            if on_map:
+                run.progress.off_map_frames = 0
+            else:
+                run.progress.observe(tick, self.settings.wait_timeout_ms)
+                run.progress.off_map_frames += 1
+                if (run.progress.confirmed or run.progress.formation_since is not None
+                        or run.progress.off_map_frames >= 2):
+                    run.progress.left_map = True
+                    run.misses = 0
+        else:
             run.progress.observe(tick, self.settings.wait_timeout_ms)
+            # If we never observed any combat/formation evidence and returned to map, undo the transient latch.
+            if on_map and not run.progress.confirmed and run.progress.formation_since is None:
+                run.progress.left_map = False
+                run.progress.off_map_frames = 0
         if expired:
             run.reason = run.progress.timeout_reason(tick, self.settings.wait_timeout_ms)
             raise TimeoutError(run.reason)
@@ -896,6 +936,8 @@ class ExplorationHandler:
         if run.progress.left_map:
             fight(tick, run.progress, self.settings.prepare_stable_ms)
             return CONTINUE
+        if not on_map:
+            return CONTINUE
         if run.stable_since is None:
             run.stable_since = now(tick)
             return CONTINUE
@@ -906,6 +948,8 @@ class ExplorationHandler:
         if run.misses == 1:
             explain(tick, '点怪后仍停在地图', level='WARNING', monster=run.progress.monster.value)
         if run.misses >= MAX_CONSECUTIVE_MISSES:
+            if not self.settings.start_wait_seconds:
+                run.attacks = max(0, run.attacks - 1)
             run.exit_reason = ExitReason.START_NOT_CONFIRMED
             run.enter(Phase.EXIT, tick)
             return CONTINUE
@@ -952,6 +996,13 @@ class ExplorationHandler:
         elif run.chest_state is ChestState.REWARD:
             if reward_step(tick) is Outcome.SUCCESS:
                 run.chest_state = chest_action(run.chest_state, {'reward'})
+            elif now(tick) - run.since >= 3000:
+                scene = detect_scene_among(self.navigator, tick, (Scene.EXPLORE_MAP, Scene.EXPLORE))
+                if scene is not None:
+                    if pickup_chest(tick, scene is Scene.EXPLORE_MAP):
+                        run.since = now(tick)
+                    else:
+                        run.chest_state = ChestState.DONE
         elif run.chest_state is ChestState.RETURN:
             if reward_step(tick) is not Outcome.NONE:
                 return CONTINUE

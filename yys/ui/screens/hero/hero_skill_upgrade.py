@@ -1,7 +1,4 @@
-"""英杰技能升级选择页。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""英杰技能升级选择页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '英杰技能升级选择页'
 SCENARIO = 'hero'
 SCENARIO_NAME = '英杰试炼'
 FIXTURES = ()
-
 
 class HeroSkillUpgradeUI(UI):
     技能确定 = JTemplateMatch(template=['副本/英杰试炼/技能本/技能确定.png'], roi=(520, 606, 247, 93), threshold=[0.8])
@@ -26,16 +22,6 @@ LEGACY = {('英杰技能本', '取消'): '取消',
  ('英杰技能本', '技能确定'): '技能确定',
  ('英杰技能本', '梦墟确定'): '梦墟确定',
  ('英杰技能本', '红叉'): '红叉'}
-
-CLICK_AREAS = {}
-
-METADATA = {'取消': {'region': [399, 331, 885, 531], 'template': './img/副本/英杰试炼/技能本/取消.bmp', 'threshold': 0.8},
- '技能满级': {'region': [422, 256, 862, 331], 'template': './img/副本/英杰试炼/技能本/技能满级.bmp', 'threshold': 0.8},
- '技能确定': {'region': [520, 606, 767, 699], 'template': './img/副本/英杰试炼/技能本/技能确定.bmp', 'threshold': 0.8},
- '梦墟确定': {'region': [516, 600, 765, 699], 'template': './img/副本/英杰试炼/技能本/确定.bmp', 'threshold': 0.8},
- '红叉': {'region': [1025, 98, 1181, 220], 'template': './img/副本/英杰试炼/技能本/红叉.bmp', 'threshold': 0.8}}
-
-SETTLEMENTS = {}
 
 DATA = {('英杰技能本', '技能选择区域'): [88, 426, 278, 576]}
 

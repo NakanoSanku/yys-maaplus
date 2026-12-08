@@ -68,6 +68,34 @@ class GuildHandler(RaidHandler):
         super().__init__(spec, settings)
         self.clock = clock or (lambda: datetime.now(GUILD_TZ))
 
+    def _tick(self, tick):
+        if tick.state.get('recovered_to_home') or 'network_resumed_from' in tick.state:
+            tick.state.pop('guild_scroll', None)
+            if (run := tick.state.get('battle')) is not None and tick.state.get('recovered_to_home'):
+                run.scrolls = 0
+        return super()._tick(tick)
+
+    def _result(self, tick, run):
+        result = super()._result(tick, run)
+        if run.phase is Phase.BOARD:
+            run.scrolls = 0
+            tick.state.pop('guild_scroll', None)
+        return result
+
+    def _enter_battle(self, tick, run):
+        result = super()._enter_battle(tick, run)
+        if (run.phase is Phase.ENTER_BATTLE and now(tick) - run.since >= 3500
+                and self.spec.on_page(tick) and not panel(tick)
+                and not tick.match(locator(self.spec.group, self.attack_key))):
+            cells, _ = self._read_board(tick)
+            if (run.target is not None and run.target < len(cells)
+                    and cells[run.target] in (Cell.DEFEATED, Cell.FAILED)):
+                explain(tick, f'寮突第 {run.target + 1} 格已被击破或不可进攻，重新选敌', target=run.target + 1)
+                run.target = None
+                run.reason = ''
+                run.enter(Phase.BOARD, tick)
+        return result
+
     def _new_run(self, tick):
         current = self.clock()
         target = None if self.automatic and current >= guild_evening(current) else self.settings.times
@@ -173,10 +201,10 @@ class GuildHandler(RaidHandler):
             return CONTINUE
         cells, areas = self._read_board(tick)
         decision = self._decide(tick, run, cells)
+        lock_ok = (not self.settings.lock_team) or any_hit(tick, self.spec.group, self.spec.locked)
         if decision.action is Action.WAIT:
             gate.previous = None
-        elif ((decision.action, decision.target) != (Action.ATTACK, run.target)
-                or not any_hit(tick, self.spec.group, self.spec.locked)):
+        elif (decision.action, decision.target) != (Action.ATTACK, run.target) or not lock_ok:
             run.target = None
             run.enter(Phase.BOARD, tick)
         elif gate.serial >= 2:
@@ -222,7 +250,7 @@ class GuildHandler(RaidHandler):
         if not attack:
             run.reason = '未确认所选列对手的单人进攻按钮'
             return False
-        area = namespace(self.spec.group).CLICK_AREAS.get(self.attack_key)
+        area = getattr(namespace(self.spec.group), 'CLICK_AREAS', {}).get(self.attack_key)
         ok = tick.click_area(area) if area else attack.click()
         if not ok:
             raise RuntimeError('点击失败: 寮突/进攻')

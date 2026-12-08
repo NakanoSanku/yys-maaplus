@@ -1,7 +1,4 @@
-"""挑战提醒确认弹窗。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""挑战提醒确认弹窗。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '挑战提醒确认弹窗'
 SCENARIO = 'battle'
 SCENARIO_NAME = '公共战斗与结算'
 FIXTURES = ()
-
 
 class BattleReminderDialogUI(UI):
     单人挑战_不再提醒1 = JTemplateMatch(template=['副本/契灵/不再提醒1.png'], roi=(500, 325, 125, 72), threshold=[0.8])
@@ -41,25 +37,6 @@ LEGACY = {('单人挑战', '不再提醒1'): '单人挑战_不再提醒1',
 
 CLICK_AREAS = {'契灵_不再提醒2': (691, 419, 125, 41)}
 
-METADATA = {'单人挑战_不再提醒1': {'region': [500, 325, 625, 397], 'template': './img/副本/契灵/不再提醒1.bmp', 'threshold': 0.8},
- '单人挑战_不再提醒2': {'region': [500, 325, 625, 397], 'template': './img/副本/契灵/不再提醒2.bmp', 'threshold': 0.8},
- '单人挑战_确定': {'region': [415, 226, 876, 530], 'template': './img/公用/通用确定按钮.bmp', 'threshold': 0.8},
- '契灵_不再提醒1': {'region': [500, 325, 625, 397], 'template': './img/副本/契灵/不再提醒1.bmp', 'threshold': 0.8},
- '契灵_不再提醒2': {'clickRegion': [691, 419, 816, 460],
-              'region': [500, 325, 625, 397],
-              'template': './img/副本/契灵/不再提醒2.bmp',
-              'threshold': 0.8},
- '契灵_确定': {'region': [391, 378, 880, 503], 'template': './img/公用/通用确定按钮.bmp', 'threshold': 0.8},
- '契灵_继续挑战': {'region': [644, 374, 859, 483], 'template': './img/副本/契灵/继续挑战.bmp', 'threshold': 0.8},
- '探查_不再提醒1': {'region': [500, 325, 625, 397], 'template': './img/副本/契灵/不再提醒1.bmp', 'threshold': 0.8},
- '探查_不再提醒2': {'region': [500, 325, 625, 397], 'template': './img/副本/契灵/不再提醒2.bmp', 'threshold': 0.8},
- '探查_确定': {'region': [391, 378, 880, 503], 'template': './img/公用/通用确定按钮.bmp', 'threshold': 0.8},
- '探查_继续挑战': {'region': [644, 374, 859, 483], 'template': './img/副本/契灵/继续挑战.bmp', 'threshold': 0.8}}
-
-SETTLEMENTS = {}
-
-DATA = {}
-
 # BEGIN SCREEN CUSTOMIZATIONS
 
 class BattleReminderDialogUI(BattleReminderDialogUI):
@@ -67,9 +44,7 @@ class BattleReminderDialogUI(BattleReminderDialogUI):
                       expected=['自动结契所需|影响契灵结契'], threshold=0.65)
     契灵_获取式盘 = JOCR(roi=(445, 415, 167, 49), expected=['^获取式盘$'], threshold=0.75)
 
-
 LOCATORS.update(BattleReminderDialogUI.locators())
-
 
 def qiling_stock_warning(tick):
     return bool(tick.match(BattleReminderDialogUI.契灵_继续挑战)

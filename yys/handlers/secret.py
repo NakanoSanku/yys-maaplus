@@ -244,10 +244,14 @@ class SecretHook:
     def run(self, s, phase):
         if step(s.tick, success=(), failure=(), intermediate=('秘闻对话',)) is not Outcome.NONE:
             self.story_absent = False
+            if self.formation.active_battle is not None and phase is Phase.STARTING:
+                self.formation.active_battle.entered = True
             yield CONTINUE
             return Hook.HANDLED
         if s.tick.match(locator('secret_story', '秘闻剧情界面')):
             self.story_absent = False
+            if self.formation.active_battle is not None and phase is Phase.STARTING:
+                self.formation.active_battle.entered = True
             if (self.story_retry_at is None or now(s.tick) >= self.story_retry_at) and secret_story(s.tick):
                 self.story_retry_at = now(s.tick) + 2000
             yield CONTINUE
@@ -312,6 +316,9 @@ class SecretHandler(DungeonHandler):
             suffix = f'第 {config.floor} 层' if config.floor else '跟随游戏层数'
             explain(s.tick, f'已确认秘闻「{run.dungeon_title}」 · {suffix}',
                     secret_dungeon=run.dungeon_title, secret_floor=config.floor)
+        if config.preset_enabled:
+            if not s.tick.match(locator('secret_challenge', '秘闻式神录')):
+                yield from wait_for(s, lambda tick: bool(tick.match(locator('secret_challenge', '秘闻式神录'))), 1500)
         if not (config.preset_enabled and s.tick.match(locator('secret_challenge', '秘闻式神录'))):
             return (yield from super().start(s, run))
         run.roster_preset = yield from equip_roster_preset(s, config.preset)
@@ -360,6 +367,7 @@ class SecretHandler(DungeonHandler):
     def battle(self, s, run):
         config, spec = self.settings, self.spec
         if run.dungeon_title is not None and run.completed < config.times:
+            yield from wait_for(s, lambda tick: bool(in_secret_race(tick) or normal_title(tick)), 2000)
             self.verify_dungeon(s.tick, run.dungeon_title)
             if config.floor:
                 yield from select_floor(s, config.floor, config.wait_timeout_ms, race=run.dungeon_title == SECRET_CURRENT_RACE)

@@ -334,7 +334,7 @@ def load_queue_history(workspace_dir: Path) -> list[dict[str, Any]]:
         except FileNotFoundError:
             _QUEUE_HISTORY_CACHE.pop(path, None)
             return []
-        signature = (stat.st_mtime_ns, stat.st_size)
+        signature = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
         cached = _QUEUE_HISTORY_CACHE.get(path)
         if cached is None or cached[0] != signature:
             raw = read_json(path, {'items': []})
@@ -364,7 +364,17 @@ def append_queue_history(workspace_dir: Path, entry: dict[str, Any], *, max_item
                 break
         else:
             items.insert(0, entry)
-        write_json(path, {'items': items[:max_items]})
+        trimmed = items[:max_items]
+        write_json(path, {'items': trimmed})
+        with _QUEUE_HISTORY_CACHE_LOCK:
+            try:
+                stat = path.stat()
+            except OSError:
+                _QUEUE_HISTORY_CACHE.pop(path, None)
+            else:
+                if path not in _QUEUE_HISTORY_CACHE and len(_QUEUE_HISTORY_CACHE) >= _QUEUE_HISTORY_CACHE_MAX:
+                    _QUEUE_HISTORY_CACHE.pop(next(iter(_QUEUE_HISTORY_CACHE)))
+                _QUEUE_HISTORY_CACHE[path] = ((stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size), deepcopy(trimmed))
 
 
 def scan_run_history(workspace_dir: Path, *, limit: int | None = 100,

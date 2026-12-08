@@ -8,7 +8,6 @@ SCENARIO = 'qiling'
 SCENARIO_NAME = '契灵'
 FIXTURES = ('tests/fixtures/live/qiling_search_settings/expected.json',)
 
-
 class QilingSearchSettingsUI(UI):
     搜索设置标题 = JTemplateMatch(template=['live/qiling_search_settings_title.png'],
                                roi=(508, 108, 265, 88), threshold=[0.88])
@@ -17,10 +16,8 @@ class QilingSearchSettingsUI(UI):
     搜索规则标题 = JTemplateMatch(template=['live/qiling_search_rules.png'],
                                roi=(216, 303, 140, 65), threshold=[0.9])
 
-
 LOCATORS = QilingSearchSettingsUI.locators()
 LEGACY = CLICK_AREAS = METADATA = SETTLEMENTS = DATA = {}
-
 
 def search_settings_open(tick):
     return bool(tick.match(QilingSearchSettingsUI.搜索设置标题)

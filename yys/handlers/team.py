@@ -57,7 +57,9 @@ def wait_for_invited_room(s, in_room, seconds):
 
 
 def room_permission_error(tick):
-    if room(tick) and not invite_only(tick):
+    if not room(tick):
+        return '队伍已退出，未达到目标胜场'
+    if not invite_only(tick):
         return INVITE_ONLY_REQUIRED
     return None
 
@@ -131,7 +133,8 @@ class TeamHandler(CountedHandler):
                 run.failure = f'建房后未确认目标为御魂{difficulty}'
                 return self.cleanup
             self.explain(s, '已确认不公开御魂房间的关卡', dungeon=difficulty)
-        yield from lock(s, '副本组队', ('组队解锁',), ('组队上锁',), config.wait_timeout_ms)
+        if config.lock_team:
+            yield from lock(s, '副本组队', ('组队解锁',), ('组队上锁',), config.wait_timeout_ms)
         yield from switch_buffs(s, config.buffs, True, config.wait_timeout_ms)
         run.buffs_active = bool(config.buffs)
         return self.wait_teammates if config.role == 'leader' else self.battle
@@ -168,7 +171,12 @@ class TeamHandler(CountedHandler):
         confirm_room = run.buffs_active and run.attacks == 0
         started = now(s.tick)
         room_seen = False
-        while now(s.tick) - started < config.teammate_wait_seconds * 1000:
+        while True:
+            if (paused_at := s.tick.state.pop('network_resumed_from', None)) is not None:
+                started += max(0, now(s.tick) - max(started, paused_at))
+                room_seen = False
+            if now(s.tick) - started >= config.teammate_wait_seconds * 1000:
+                break
             if friend_panel_open(s.tick):
                 yield CONTINUE
                 continue
@@ -190,7 +198,7 @@ class TeamHandler(CountedHandler):
                 return self.battle
             yield CONTINUE
         run.failure = f'等候队友超过 {config.teammate_wait_seconds} 秒，请手动邀请指定队友'
-        if not run.buffs_active and friend_panel_open(s.tick):
+        if friend_panel_open(s.tick):
             return self.finish(Status.FAILED, run.failure, completed=run.completed, attacks=run.attacks,
                                target=config.times)
         return self.cleanup

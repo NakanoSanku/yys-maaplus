@@ -1,7 +1,4 @@
-"""寮突破对手列表。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""寮突破对手列表。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -15,7 +12,6 @@ RECOVERY_POPUP = (SCREEN_ID, '次数恢复提示')
 RECOVERY_INFO = (339, 565, 26, 26)
 # Empty panel margin outside the tooltip and all interactive controls.
 RECOVERY_DISMISS = (380, 454, 15, 15)
-
 
 class GuildBoardUI(UI):
     寮突失败 = JTemplateMatch(template=['突破/寮突/寮突失败.png'], roi=(422, 136, 658, 521), threshold=[0.8])
@@ -40,31 +36,6 @@ LEGACY = {('寮突', '击败无次数'): '击败无次数',
 
 CLICK_AREAS = {}
 
-METADATA = {'击败无次数': {'region': [145, 526, 380, 645], 'template': './img/突破/寮突/击败无次数.bmp', 'threshold': 0.9},
- '寮突': {'template': './img/突破/寮突/寮突.bmp'},
- '寮突_已突破': {'template': './img/突破/已突破.bmp', 'threshold': 0.6},
- '寮突一': {'colorMatchRatio': 0.5,
-         'colorSampleCount': 9,
-         'colorThreshold': 20,
-         'disableGesture': True,
-         'isColor': True,
-         'region': [1183, 202, 1273, 512],
-         'template': './img/突破/寮突/寮突一.bmp',
-         'threshold': 0.8},
- '寮突位置': {'region': [1016, 351, 1095, 425], 'template': './img/突破/寮突/寮突位置.bmp', 'threshold': 0.8},
- '寮突失败': {'region': [422, 136, 1080, 657],
-          'silent': True,
-          'template': './img/突破/寮突/寮突失败.bmp',
-          'threshold': 0.8},
- '寮突破': {'region': [144, 544, 328, 598], 'silent': True, 'template': './img/突破/寮突/寮突破.bmp', 'threshold': 0.8},
- '达摩': {'colorThreshold': 80,
-        'isColor': True,
-        'region': [503, 530, 727, 681],
-        'template': './img/突破/达摩.bmp',
-        'threshold': 0.8}}
-
-SETTLEMENTS = {}
-
 DATA = {('寮突', '寮突失败矩阵'): [[663, 128, 755, 236],
                     [1003, 131, 1088, 233],
                     [667, 261, 751, 372],
@@ -83,7 +54,6 @@ DATA = {('寮突', '寮突失败矩阵'): [[663, 128, 755, 236],
                     [848, 546, 1082, 647]]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
-
 
 from copy import deepcopy
 from dataclasses import replace
@@ -108,9 +78,7 @@ class GuildCardUI(UI):
     左列暗卡 = JTemplateMatch(template=['突破/寮突/暗卡左上角.png'], roi=(415, 131, 32, 519), threshold=[0.84])
     右列暗卡 = JTemplateMatch(template=['突破/寮突/暗卡左上角.png'], roi=(752, 131, 32, 519), threshold=[0.84])
 
-
 LOCATORS.update(GuildCardUI.locators())
-
 
 class GuildBoardReadUI(UI):
     # The left panel's 击败次数 shows remaining win quota / capacity (0/6 when empty).
@@ -123,26 +91,11 @@ class GuildBoardReadUI(UI):
     下一次数恢复 = JOCR(roi=(226, 490, 234, 26), expected=[r'^下一次数恢复\s*\d{2}[:：]\d{2}[:：]\d{2}$'],
                      threshold=0.60, only_rec=True)
 
-
 LOCATORS.update(GuildBoardReadUI.locators())
 CLICK_AREAS['击败次数说明'] = RECOVERY_INFO
 CLICK_AREAS['次数恢复提示'] = RECOVERY_DISMISS
 
-# BEGIN WORKBENCH CONFIGURATION
-WORKBENCH_CONFIG = {'寮突_已突破': {'click_area': None,
-            'kind': 'template',
-            'params': {'green_mask': False,
-                       'index': 0,
-                       'method': 5,
-                       'order_by': 'Horizontal',
-                       'roi': [395, 117, 716, 542],
-                       'roi_offset': [0, 0, 0, 0],
-                       'template': ['突破/已突破.png'],
-                       'threshold': [0.6]}}}
-from yys.ui.configuration import apply_configuration as _apply_workbench_configuration
-_apply_workbench_configuration(globals(), WORKBENCH_CONFIG)
-# END WORKBENCH CONFIGURATION
-
+LOCATORS['寮突_已突破'].roi = (395, 117, 716, 542)
 
 def _board_stamp(marker, template, left):
     if (type(marker) is not JTemplateMatch or marker.template != [template]
@@ -153,7 +106,6 @@ def _board_stamp(marker, template, left):
     if not x < left < x + width:
         return marker
     return replace(marker, roi=(left, y, x + width - left, height))
-
 
 class GuildStampUI(UI):
     # The board accepts stamp positions from x=660 in the left column.

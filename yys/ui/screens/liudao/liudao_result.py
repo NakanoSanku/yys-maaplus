@@ -1,7 +1,4 @@
-"""月之海·通关评分页。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""月之海·通关评分页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '月之海·通关评分页'
 SCENARIO = 'liudao'
 SCENARIO_NAME = '六道之门·月之海'
 FIXTURES = ()
-
 
 class LiudaoResultUI(UI):
     结算获得奖励 = JTemplateMatch(template=['结算/获得奖励.png'], roi=(492, 31, 298, 663), threshold=[0.8])
@@ -27,16 +23,4 @@ LEGACY = {('六道椒图', '六道评分极'): '六道评分极',
 
 CLICK_AREAS = {'结算获得奖励': (998, 291, 264, 249)}
 
-METADATA = {'imageTemplates_六道通关结算': {'template': './img/结算/六道通关结算.bmp'},
- 'settlements_六道通关结算': {'region': [952, 346, 1163, 410], 'template': './img/结算/六道通关结算.bmp', 'threshold': 0.8},
- '六道评分极': {'region': [61, 83, 316, 346], 'template': './img/六道觉/六道评分极.bmp', 'threshold': 0.8},
- '结算获得奖励': {'clickRegion': [998, 291, 1262, 540],
-            'region': [492, 31, 790, 694],
-            'template': './img/结算/获得奖励.bmp',
-            'threshold': 0.8}}
-
 SETTLEMENTS = {'settlements_六道通关结算': {'areas': [(1068, 291, 184, 239)], 'method': 1}}
-
-DATA = {}
-
-# BEGIN SCREEN CUSTOMIZATIONS

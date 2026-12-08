@@ -48,8 +48,13 @@ def load_completion(saved: Any) -> dict[str, Any] | None:
     """A saved completion record with every field later code reads; None if unusable."""
     try:
         entry = saved['entry']
+        if not isinstance(entry, dict):
+            return None
         item = QueueItem.from_dict(entry)
-        entry = {**item.to_dict(), 'device_id': '', 'device_name': '', **entry}
+        normalized = item.to_dict()
+        extra = {key: value for key, value in entry.items() if key not in normalized}
+        entry = {**extra, **normalized, 'device_id': str(entry.get('device_id') or ''),
+                 'device_name': str(entry.get('device_name') or '')}
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
     completion = {**saved, 'entry': entry, 'history_pending': bool(saved.get('history_pending')),

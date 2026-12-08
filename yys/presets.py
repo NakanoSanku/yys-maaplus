@@ -662,6 +662,8 @@ def apply(s, value, *, entry=None):
 def optional_step(tick, config, *, entry=None):
     if not getattr(config, 'preset_enabled', False):
         return True
+    if tick.state.get('recovered_to_home'):
+        tick.state.pop('preset_application', None)
     state = tick.state.setdefault('preset_application', {})
     if state.get('done'):
         return True

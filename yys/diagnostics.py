@@ -101,6 +101,8 @@ def check_manual_resume(capture, *, resource_loader=load_resource) -> ManualResu
                 return ManualResumeCheck(reason)
             if scene is None or (first_scene is not None and scene is not first_scene):
                 return ManualResumeCheck('暂未确认游戏已回到稳定画面，请等画面稳定后再核对')
+            if not navigator._links.get(scene):
+                return ManualResumeCheck(f'当前停留在「{scene.value}」，无法自动返回庭院，请先关闭该面板再核对')
             if first_scene is None:
                 first_scene = scene
                 time.sleep(0.2)
@@ -149,10 +151,11 @@ def validate_live_settings(settings, spec, times):
     if times is None or times < 1:
         raise ValueError('--live-check 必须显式指定正整数 --times')
     guards = settings.guards
-    from .tasks import ACTIVITY_KEYS
-    if spec.key in ACTIVITY_KEYS:
+    from .tasks import ACTIVITY_KEYS, TEAM_PRESET_KEYS
+    if spec.key in ACTIVITY_KEYS or spec.key == 'liudao':
         config = getattr(settings, spec.key)
-        sensitive = {'liudao_jue': ('shop_buy', 'summon_shop', 'double_chest'),
+        sensitive = {'liudao': ('double_chest', 'preset_enabled'),
+                     'liudao_jue': ('shop_buy', 'summon_shop', 'double_chest', 'preset_enabled'),
                      'ultra': ('auto_summon', 'preset_enabled')}.get(spec.key, ('preset_enabled',))
         for key in sensitive:
             if getattr(config, key, False) and f'{spec.key}.{key}' not in settings.explicit_keys:
@@ -189,7 +192,7 @@ def validate_live_settings(settings, spec, times):
             if getattr(config, key) and f'{spec.key}.{key}' not in settings.explicit_keys:
                 raise ValueError(f'--live-check requires explicit [{spec.key}].{key}=true for this action')
     for key in (spec.key,):
-        if key in ('personal', 'guild', 'yinjie') and getattr(settings, key).preset_enabled and f'{key}.preset_enabled' not in settings.explicit_keys:
+        if key in TEAM_PRESET_KEYS and getattr(settings, key).preset_enabled and f'{key}.preset_enabled' not in settings.explicit_keys:
             raise ValueError(f'--live-check requires explicit [{key}].preset_enabled=true')
 
 
@@ -238,6 +241,8 @@ def install_live_observer(app, spec):
 
 def navigation_step(app, target):
     """One graph step on the App scheduler, after its global guards."""
+    from maaplus import CONTINUE, NavigationState
+
     def overlay_guard(tick):
         # Round 3: the agency summary and connecting overlay left background
         # scene markers visible. Diagnostic navigation must not act behind them.
@@ -245,16 +250,26 @@ def navigation_step(app, target):
             raise RuntimeError('Diagnostic navigation blocked by overlay; no graph input')
         return GuardResult.IGNORE
 
+    attempts = [0]
+
     def step(tick):
         current = app.navigator.detect(tick)
         if current is None:
             raise RuntimeError('Unknown scene; no graph input')
+        before_actions = len(getattr(tick.runtime, 'actions', ()))
         state = app.navigator.ensure(target, tick)
+        attempts[0] += 1
+        after_actions = len(getattr(tick.runtime, 'actions', ()))
+        # Multi-observation links (StableLink) wait for two steady frames before clicking.
+        if (state is NavigationState.WAITING and after_actions == before_actions
+                and attempts[0] < 3
+                and any(isinstance(k, tuple) and k and k[0] == 'route' for k in tick.state)):
+            return CONTINUE
         print(f'before={current.name} target={target.name} state={state.name}', flush=True)
         return DONE
 
     app.guard('diagnostic overlay stop', overlay_guard, priority=3000, cadence=0)
-    app.task('diagnostic graph step', step, timeout=5000).submit()
+    app.task('diagnostic graph step', step, timeout=15000).submit()
     app.run(interval=0, raise_on_failure=True)
 
 

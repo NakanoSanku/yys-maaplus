@@ -189,18 +189,29 @@ class CaptureHook:
     def rejected(self, s):
         if self.config.mode == 'single' and self.config.intermediate_compass and self.intermediate_used:
             again = s.tick.match(QilingCompassUI.再次结契)
-            count = s.tick.match(QilingCompassUI.连续结契次数) if again else None
-            if count and count.text:
-                current, maximum = (int(part.strip().removesuffix('次')) for part in count.text.split('/'))
-                if current < maximum:
-                    if current > self.retry_at_count and again.click():
-                        self.retry_at_count = current
-                        self.compass_selected = self.line_submitted = False
-                        self.compass_since = None
-                        explain(s.tick, f'第 {current}/{maximum} 次结契失败，已点击再次结契')
+            if again:
+                count = s.tick.match(QilingCompassUI.连续结契次数)
+                if not (count and count.text):
+                    self.count_misses = getattr(self, 'count_misses', 0) + 1
+                    if self.count_misses < 4:
                         yield CONTINUE
                         return Hook.HANDLED
-                    return Hook.NONE
+                else:
+                    self.count_misses = 0
+                    current, maximum = (int(part.strip().removesuffix('次')) for part in count.text.split('/'))
+                    if current < maximum:
+                        retry_ready = (current > self.retry_at_count
+                                       or (current == self.retry_at_count
+                                           and now(s.tick) >= getattr(self, 'again_retry_at', 0)))
+                        if retry_ready and again.click():
+                            self.retry_at_count = current
+                            self.again_retry_at = now(s.tick) + 3000
+                            self.compass_selected = self.line_submitted = False
+                            self.compass_since = None
+                            explain(s.tick, f'第 {current}/{maximum} 次结契失败，已点击再次结契')
+                            yield CONTINUE
+                            return Hook.HANDLED
+                        return Hook.NONE
         if click(s.tick, 'qiling_challenge', '放弃结契'):
             self.capture_failed = True
             yield CONTINUE
@@ -326,7 +337,12 @@ class MapEntry:
         previous = (None, ())
         open_attempts = 0
         search_preset_ready = False
-        while now(s.tick) - started < self.config.wait_timeout_ms:
+        while True:
+            if (paused_at := s.tick.state.pop('network_resumed_from', None)) is not None:
+                started += max(0, now(s.tick) - max(started, paused_at))
+                previous = (None, ())
+            if now(s.tick) - started >= self.config.wait_timeout_ms:
+                break
             if self.config.mode == 'single' and qiling_stock_warning(s.tick):
                 verify_contract_target(s.tick, self.config.target)
                 return None
@@ -408,7 +424,7 @@ class MapEntry:
                                           start=lambda session: start_search(session, confirmed),
                                           success=('探查结算', '契灵达摩结算'),
                                           intermediate=('通用胜利结算',), hook=self.search_card_prompt, max_misses=4,
-                                          progress=self.search_battle,
+                                          progress=result,
                                           entry_timeout_ms=self.config.wait_timeout_ms if self.search_limit else 0)
             finally:
                 self.search_battle = None
@@ -540,8 +556,8 @@ class QilingHandler(CountedHandler):
                 raise RuntimeError('未应用本次任务的结契预设，请退出式盘余量提示后重试')
             return self.battle
         if config.summon_enabled and run.summoned_at is not None and now(s.tick) - run.summoned_at >= 1800000:
-            run.summoned_at = now(s.tick)
             if click(s.tick, 'qiling_summon', '召唤按钮'):
+                run.summoned_at = now(s.tick)
                 yield CONTINUE
                 if (yield from wait_for(s, summon_page)):
                     if not (yield from summon(s, config)):
@@ -569,7 +585,8 @@ class QilingHandler(CountedHandler):
                 run.summoned_at = now(s.tick)
             return self.wait_teammate
         else:
-            yield from lock(s, '契灵', ('契灵解锁',), ('契灵上锁',), config.wait_timeout_ms)
+            if config.lock_team:
+                yield from lock(s, '契灵', ('契灵解锁',), ('契灵上锁',), config.wait_timeout_ms)
         if config.summon_enabled and run.summoned_at is None:
             run.summoned_at = now(s.tick)
         return self.battle

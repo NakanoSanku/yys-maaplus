@@ -5,7 +5,7 @@ from maaplus import CONTINUE, YIELD
 
 from ..logic import explain
 from ..persistence import RefreshCooldown
-from ..steps import InputGate, Outcome, Withdrawal, now, record_defeat, round_boundary, settlement_blocked
+from ..steps import InputGate, Outcome, Withdrawal, now, record_defeat, round_boundary, settlement_blocked, step as settlement_step
 from ..presets import panel
 from ..ui import any_hit, click, locator
 from ..ui.screens.battle.battle_retry_dialog import RETRY_REMINDER_CHECKBOX
@@ -125,7 +125,11 @@ class PersonalHandler(RaidHandler):
 
     def _select(self, tick, run):
         gate = tick.state.get('personal_selection_retry')
-        if panel(tick) or any_hit(tick, '结算', ('settlements/个突达摩结算', 'settlements/个突加成结算')):
+        if panel(tick):
+            if gate is not None:
+                gate.previous = None
+            return CONTINUE
+        if settlement_step(tick, success=self.spec.success, failure=(), intermediate=()) is not Outcome.NONE:
             if gate is not None:
                 gate.previous = None
             return CONTINUE
@@ -142,8 +146,8 @@ class PersonalHandler(RaidHandler):
         cells, _ = self._read_board(tick)
         decision = self._decide(tick, run, cells)
         lock = self.spec.unlocked if run.intent is Action.LOSE else self.spec.locked
-        if ((decision.action, decision.target) != (run.intent, run.target)
-                or not any_hit(tick, self.spec.group, lock)):
+        lock_ok = (run.intent is not Action.LOSE and not self.settings.lock_team) or any_hit(tick, self.spec.group, lock)
+        if (decision.action, decision.target) != (run.intent, run.target) or not lock_ok:
             run.target = None
             run.enter(Phase.BOARD, tick)
             return CONTINUE
@@ -325,7 +329,11 @@ class PersonalHandler(RaidHandler):
         if tick.match(locator('personal_refresh_dialog', '刷新确认')):
             run.cooldown_until = self.cooldown.start(time.time())
             click(tick, 'personal_refresh_dialog', '刷新确认')
-            tick.state.pop('personal_refresh_retry', None)
+            retry = tick.state.pop('personal_refresh_retry', None)
+            if retry is not None and retry[0] is not None:
+                tick.state['personal_refresh_before'] = retry[0]
+            else:
+                tick.state.pop('personal_refresh_before', None)
             run.reason = '已点击刷新确认，等待棋盘返回'
             run.enter(Phase.REFRESH_RETURN, tick)
             return CONTINUE
@@ -345,6 +353,11 @@ class PersonalHandler(RaidHandler):
 
     def _refresh_return(self, tick, run):
         if self.spec.on_page(tick) and not tick.match(locator('personal_refresh_dialog', '刷新确认')):
+            before = tick.state.get('personal_refresh_before')
+            current = opponent_name_pixels(tick) if before is not None else None
+            if before is not None and current == before and now(tick) - run.since < 2000:
+                return CONTINUE
+            tick.state.pop('personal_refresh_before', None)
             self._reset_board(run)
             run.reason = ''
             run.enter(Phase.BOARD, tick)

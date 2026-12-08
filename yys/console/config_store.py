@@ -20,7 +20,7 @@ from ..tasks import (
     BattleSpec, NON_BATTLE_ONCE_KEYS, TASK_CHALLENGE_OPTIONS, TEAM_PRESET_KEYS,
     task_run_settings, validate_task_run, validate_task_times,
 )
-from .models import TaskRunParameters, atomic_write_text
+from .models import TaskRunParameters, atomic_copy_file, atomic_write_text
 from .safety import active_safety_warnings, approve_config
 
 
@@ -89,10 +89,13 @@ def _format_toml_value(value: Any) -> str:
         escaped = (
             value.replace('\\', '\\\\')
             .replace('"', '\\"')
+            .replace('\b', '\\b')
+            .replace('\f', '\\f')
             .replace('\n', '\\n')
             .replace('\r', '\\r')
             .replace('\t', '\\t')
         )
+        escaped = ''.join(f'\\u{ord(ch):04x}' if (ord(ch) < 0x20 or ord(ch) == 0x7f) else ch for ch in escaped)
         return f'"{escaped}"'
     if isinstance(value, (list, tuple)):
         inner = ', '.join(_format_toml_value(item) for item in value)
@@ -218,7 +221,7 @@ def read_config_view(config_path: Path, *, fallback_dir: Path | None = None) -> 
 
 def save_raw_toml(config_path: Path, raw_toml: str, *, confirmed: bool = False) -> dict[str, Any]:
     """Validate, back up the previous file, and save; risky switches need confirmed=True."""
-    raw_toml = raw_toml.removeprefix('\ufeff')
+    raw_toml = raw_toml.removeprefix('\ufeff').replace('\r\n', '\n').replace('\r', '\n')
     new_settings = validate_toml_text(raw_toml, config_path)
     warnings = active_safety_warnings(new_settings)
     if warnings and confirmed is not True:
@@ -232,7 +235,7 @@ def save_raw_toml(config_path: Path, raw_toml: str, *, confirmed: bool = False) 
     backup_path_str = ''
     if config_path.is_file():
         backup_path = config_path.with_name(config_path.name + '.bak')
-        atomic_write_text(backup_path, config_path.read_text(encoding='utf-8'))
+        atomic_copy_file(config_path, backup_path)
         backup_path_str = str(backup_path)
     atomic_write_text(config_path, raw_toml)
     if confirmed is True:

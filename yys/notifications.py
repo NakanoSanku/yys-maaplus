@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 from threading import BoundedSemaphore, RLock
+import time
 from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import SplitResult, parse_qsl, quote, urlencode, urlsplit, urlunsplit
@@ -449,7 +450,11 @@ class PushNotifications:
 
     def save(self, changes: dict) -> dict:
         with self._settings_lock:
-            values = asdict(self._load())
+            try:
+                current = self._load()
+            except PushError:
+                current = PushConfig()
+            values = asdict(current)
             if changes.keys() - values.keys():
                 raise ValueError('消息推送设置中包含未知字段')
             if 'provider' in changes and changes['provider'] != values['provider']:
@@ -472,7 +477,16 @@ class PushNotifications:
                 temporary = Path(file.name)
                 json.dump(config.storage_values(), file, ensure_ascii=False, indent=2)
                 file.write('\n')
-            temporary.replace(self.path)
+                file.flush()
+            for attempt in range(8):
+                try:
+                    temporary.replace(self.path)
+                    temporary = None
+                    break
+                except PermissionError:
+                    if attempt == 7:
+                        raise
+                    time.sleep(0.01 * (attempt + 1))
         except OSError:
             raise PushError('无法保存消息推送设置') from None
         finally:
@@ -548,8 +562,18 @@ class PushNotifications:
 
         def settled(future):
             self._slots.release()
-            if on_settled:
-                on_settled('pending' if future.cancelled() else future.result())
+            if not on_settled:
+                return
+            if future.cancelled():
+                on_settled('pending')
+                return
+            try:
+                status = future.result()
+            except Exception:
+                _LOGGER.exception('消息推送回调执行异常')
+                on_error(f'{PROVIDERS[config.provider]} · 推送发送异常')
+                status = 'failed'
+            on_settled(status)
 
         job.add_done_callback(settled)
         return True

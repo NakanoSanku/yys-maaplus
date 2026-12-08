@@ -319,20 +319,20 @@ def create_app(settings, *, serial=None, debug_images='on_failure', trace=None, 
     from .persistence import initialize_device_state, journal_scope
 
     workspace = Path(workspace_dir or Path.cwd()).resolve()
-    explicit = serial or settings.device.serial
+    explicit = (serial or settings.device.serial).strip()
     adb_path = shutil.which(settings.device.adb_path) or settings.device.adb_path
     with ExitStack() as leases, ExitStack() as stack:
         if explicit:
             identity = resolve_device_identity(explicit, adb_path)
             leases.enter_context(device_lease(identity))
             state_root = None
-            if skip_connect is not None and identity and identity != explicit.strip():
+            if skip_connect is not None and identity and identity != explicit:
                 state_root = initialize_device_state(workspace, identity)
                 if skip_connect(state_root):
                     yield None
                     return
             app = stack.enter_context(
-                _create_app(settings, serial=serial, debug_images=debug_images, trace=trace)
+                _create_app(settings, serial=explicit, debug_images=debug_images, trace=trace)
             )
             if identity == explicit:
                 # A TCP address may only expose its real identity after ADB connects.

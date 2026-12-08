@@ -7,9 +7,16 @@ import json
 import logging
 import sys
 from pathlib import Path
-from .logic import FailureReports
 from .settings import load
-from .tasks import ALL_TASKS, find_task, register_tasks, task_run_settings, validate_task_run
+
+_LAZY_TASK_EXPORTS = frozenset(('ALL_TASKS', 'find_task', 'register_tasks', 'task_run_settings', 'validate_task_run'))
+
+
+def __getattr__(name):
+    if name in _LAZY_TASK_EXPORTS:
+        from . import tasks
+        return getattr(tasks, name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 def doctor():
@@ -61,10 +68,10 @@ def require_cli_approval(config_path: Path, settings, task: str, *, confirmed: b
         print(f'已通过 --confirm-risky 确认本次运行的开关: {keys}', file=sys.stderr)
 
 
-def clean_command(*, dry_run: bool) -> int:
+def clean_command(*, dry_run: bool, config_dir: Path | None = None) -> int:
     from .bootstrap import ROOT
     from .maintenance import load_policy, run_cleanup
-    maaplus = ROOT / '.maaplus'
+    maaplus = (config_dir or ROOT) / '.maaplus'
     policy = load_policy(maaplus / 'console/cleanup.json')
     result = run_cleanup(maaplus, policy, dry_run=dry_run)
     for line in result.actions:
@@ -91,6 +98,7 @@ def _run_task(args, settings, spec, trace, policy, reports, notifications, *, ov
     from contextlib import ExitStack
     from .bootstrap import create_app
     from .handlers.common import Status
+    reg = globals().get('register_tasks') or __getattr__('register_tasks')
 
     trace.write('task.started', task=spec.name)
     # App.close() also closes its trace. Record failures while the app still owns it.
@@ -99,7 +107,7 @@ def _run_task(args, settings, spec, trace, policy, reports, notifications, *, ov
             app_options = {'workspace_dir': args.config_dir} if args.config_dir else {}
             app = stack.enter_context(create_app(settings, serial=args.serial, debug_images=policy,
                                                  trace=trace, **app_options))
-            tasks = register_tasks(app, settings, overrides=overrides)
+            tasks = reg(app, settings, overrides=overrides)
             if args.live_check:
                 from .diagnostics import install_live_observer
                 install_live_observer(app, spec)
@@ -150,6 +158,7 @@ def main(argv=None):
     console.add_argument('--lan', action='store_true', help='开启局域网手机访问（绑定私网接口并启用配对令牌；默认仅本机可访问）')
     clean = sub.add_parser('clean', help='清理 .maaplus 下旧的调试截图和框架日志（保留失败报告）')
     clean.add_argument('--dry-run', action='store_true', help='只列出会删除的内容，不真正删除')
+    clean.add_argument('--config-dir', type=Path, default=None, help='配置与运行数据目录（默认项目目录）')
     migrate = sub.add_parser('migrate-state', help='将确认归属的旧任务记录复制到指定设备')
     migrate.add_argument('--serial', required=True, help='旧记录所属的设备地址')
     migrate.add_argument('--config-dir', type=Path, help='任务记录目录（默认当前工作目录）')
@@ -190,6 +199,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == 'list':
+            from .tasks import ALL_TASKS
             for spec in ALL_TASKS:
                 suffix = ' [disabled by default; event-specific]' if not spec.enabled_by_default else ''
                 print(f'{spec.key:12} {spec.name} — {spec.scene.value}{suffix}')
@@ -197,7 +207,7 @@ def main(argv=None):
         if args.command == 'doctor':
             return doctor()
         if args.command == 'clean':
-            return clean_command(dry_run=args.dry_run)
+            return clean_command(dry_run=args.dry_run, config_dir=args.config_dir)
         if args.command == 'console':
             from .console.server import serve
             return serve(host=args.host, port=args.port, config_dir=args.config_dir, lan=args.lan)
@@ -225,6 +235,8 @@ def main(argv=None):
         if args.command in ('capture', 'inspect', 'goto'):
             from .diagnostics import diagnostic_command
             return diagnostic_command(args, settings)
+        from .logic import FailureReports
+        from .tasks import find_task, task_run_settings, validate_task_run
         spec = find_task(args.task)
         validate_task_run(settings, spec.key, args.times)
         if args.command == 'schedule' and args.max_duration is not None and args.max_duration <= 0:

@@ -254,9 +254,10 @@ class ConsoleService:
 
     def _load_devices(self) -> None:
         raw = read_json(self._devices_path, {'devices': []}, quarantine=True)
+        raw_devices = raw.get('devices')
         with self._lock:
             self._devices = {}
-            for item in raw.get('devices') or []:
+            for item in (raw_devices if isinstance(raw_devices, list) else []):
                 try:
                     dev = DeviceConfig.from_dict(item)
                 except (KeyError, TypeError, AttributeError):
@@ -281,7 +282,8 @@ class ConsoleService:
                     if key and type(value) is int and 1 <= value <= MAX_SCHEDULE_RETRIES
                 }
             self._completions = {}
-            for key, saved_completion in (raw.get('completions') or {}).items():
+            raw_completions = raw.get('completions')
+            for key, saved_completion in (raw_completions.items() if isinstance(raw_completions, dict) else ()):
                 completion = load_completion(saved_completion)
                 if completion is None:
                     logger.error('忽略无法读取的任务完成记录 %s', key)
@@ -303,12 +305,13 @@ class ConsoleService:
                 except (OSError, ValueError):
                     known_history = set()
             self._queues = {}
-            for dev_id, raw_items in (raw.get('queues') or {}).items():
+            raw_queues = raw.get('queues')
+            for dev_id, raw_items in (raw_queues.items() if isinstance(raw_queues, dict) else ()):
                 device_progress = progress.get(dev_id)
                 if not isinstance(device_progress, dict):
                     device_progress = {}
                 parsed: list[QueueItem] = []
-                for entry in raw_items or []:
+                for entry in (raw_items if isinstance(raw_items, list) else []):
                     try:
                         spec = find_task(str(entry.get('task') or ''))
                         QueueItem.from_dict(entry)
@@ -853,9 +856,16 @@ class ConsoleService:
                 identity=identity,
             )
             self._devices[dev.id] = dev
+            had_queue = dev.id in self._queues
             self._queues.setdefault(dev.id, [])
-            self._save_devices_locked()
-            self._save_queues_locked()
+            try:
+                self._save_devices_locked()
+                self._save_queues_locked()
+            except BaseException:
+                self._devices.pop(dev.id, None)
+                if not had_queue:
+                    self._queues.pop(dev.id, None)
+                raise
             devices_copy = list(self._devices.values())
         self.pool.sync_devices(devices_copy)
         self.broadcaster.publish({'type': 'devices_updated'})
@@ -919,16 +929,30 @@ class ConsoleService:
     @serialized_lifecycle
     def delete_device(self, device_id: str) -> None:
         worker = self.pool.get(device_id)
-        if worker.status_snapshot()['state'] != 'idle':
+        if worker.status_snapshot()['state'] not in ('idle', 'error'):
             raise ValueError('设备正在运行中，请先停止后再删除')
         with self._lock:
-            self._devices.pop(device_id, None)
+            prev_device = self._devices.pop(device_id, None)
+            prev_queue_present = device_id in self._queues
             removed = self._queues.pop(device_id, [])
+            removed_plans = {}
             for group_id in {item.group_id for item in removed if item.group_id}:
-                self._plan_runs.pop(group_id, None)
-            self._manual_holds.pop(device_id, None)
-            self._save_devices_locked()
-            self._save_queues_locked()
+                if group_id in self._plan_runs:
+                    removed_plans[group_id] = self._plan_runs.pop(group_id)
+            prev_hold_present = device_id in self._manual_holds
+            prev_hold = self._manual_holds.pop(device_id, None)
+            try:
+                self._save_devices_locked()
+                self._save_queues_locked()
+            except BaseException:
+                if prev_device is not None:
+                    self._devices[device_id] = prev_device
+                if prev_queue_present:
+                    self._queues[device_id] = removed
+                self._plan_runs.update(removed_plans)
+                if prev_hold_present and prev_hold is not None:
+                    self._manual_holds[device_id] = prev_hold
+                raise
             devices_copy = list(self._devices.values())
         self.pool.sync_devices(devices_copy)
         self.broadcaster.publish({'type': 'devices_updated'})
@@ -1191,6 +1215,7 @@ class ConsoleService:
         # A manual replay is independent from its original plan/schedule occurrence.
         target.group_id = target.group_name = target.schedule_id = target.occurrence_id = ''
         target.schedule_retry_attempt = 0
+        target.cut_in = False
         target.round = target.rounds = 0
         target.plan_index = -1
         target.options.pop('rest_s', None)
@@ -2071,11 +2096,32 @@ class ConsoleService:
 
     def _apply_backup_locked(self, plan: backup.ImportPlan, previous_rules: dict[str, ScheduleRule]) -> str | None:
         writes = plan.writes.copy()
+        removed_device_ids = set(self._devices) - set(plan.devices) if plan.devices is not None else set()
+        pruned_groups = {
+            item.group_id
+            for dev_id in removed_device_ids
+            for item in self._queues.get(dev_id, ())
+            if item.group_id
+        }
+        pruned_state = bool(
+            removed_device_ids
+            and (any(dev_id in self._queues for dev_id in removed_device_ids)
+                 or any(dev_id in self._manual_holds for dev_id in removed_device_ids)
+                 or any(group_id in self._plan_runs for group_id in pruned_groups))
+        )
         if plan.devices is not None:
             writes[self._devices_path] = backup.json_text({'devices': [dev.to_dict() for dev in plan.devices.values()]})
-        if plan.presets is not None:
-            queues = {dev_id: [item.to_dict() for item in queue] for dev_id, queue in self._queues.items()}
-            writes[self._queues_path] = backup.json_text(self._queues_payload_locked(queues, plan.presets))
+        if plan.presets is not None or pruned_state:
+            queues = {
+                dev_id: [item.to_dict() for item in queue]
+                for dev_id, queue in self._queues.items()
+                if dev_id not in removed_device_ids
+            }
+            payload = self._queues_payload_locked(queues, plan.presets if plan.presets is not None else self._presets)
+            if removed_device_ids:
+                payload['manual_holds'] = {k: v for k, v in payload['manual_holds'].items() if k not in removed_device_ids}
+                payload['plan_runs'] = {k: v for k, v in payload['plan_runs'].items() if k not in pruned_groups}
+            writes[self._queues_path] = backup.json_text(payload)
         if plan.schedules is not None:
             writes[self.scheduler.path] = backup.json_text(self.scheduler.rules_payload(plan.schedules))
 
@@ -2100,6 +2146,11 @@ class ConsoleService:
                 raise
             if plan.devices is not None:
                 self._devices = plan.devices
+                for dev_id in removed_device_ids:
+                    self._queues.pop(dev_id, None)
+                    self._manual_holds.pop(dev_id, None)
+                for group_id in pruned_groups:
+                    self._plan_runs.pop(group_id, None)
             if plan.presets is not None:
                 self._presets = plan.presets
 

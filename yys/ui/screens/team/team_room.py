@@ -1,7 +1,4 @@
-"""组队房间。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""组队房间。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '组队房间'
 SCENARIO = 'team'
 SCENARIO_NAME = '组队与现世'
 FIXTURES = ()
-
 
 class TeamRoomUI(UI):
     组队界面 = JTemplateMatch(template=['副本/副本组队/组队界面.png'], roi=(80, 20, 151, 49), threshold=[0.8])
@@ -41,92 +37,9 @@ LEGACY = {('副本组队', '体力'): '体力',
 
 CLICK_AREAS = {'取消组队': (16, 129, 92, 162)}
 
-METADATA = {'体力': {'region': [821, 9, 882, 58], 'template': './img/副本/副本组队/体力.bmp', 'threshold': 0.8},
- '取消组队': {'clickRegion': [16, 129, 108, 291],
-          'region': [291, 524, 521, 660],
-          'template': './img/副本/副本组队/取消组队.bmp',
-          'threshold': 0.8},
- '永生之海组队挑战': {'colorThreshold': 5,
-              'disableGesture': True,
-              'isColor': True,
-              'region': [1000, 500, 1280, 720],
-              'silent': True,
-              'template': './img/准备和挑战/永生之海组队挑战.bmp',
-              'threshold': 0.9},
- '第二队友空位': {'colorS': [[90, -7, '#cdbeb3'],
-                       [45, -46, '#dfd0c1'],
-                       [49, 44, '#dbc8b3'],
-                       [47, 20, '#ffffe8'],
-                       [46, 6, '#fefef8'],
-                       [46, -7, '#fefdfd'],
-                       [46, -16, '#fefef8'],
-                       [28, -3, '#fefefe'],
-                       [58, -4, '#fffff5'],
-                       [45, -3, '#fffffe']],
-            'disableGesture': True,
-            'firstColor': '#d9c9b9',
-            'region': [932, 147, 1203, 368],
-            'silent': True,
-            'template': '第二队友空位图色',
-            'threshold': 15},
- '组队上锁': {'region': [5, 630, 106, 697],
-          'silent': True,
-          'template': './img/副本/副本组队/组队上锁.bmp',
-          'threshold': 0.8},
- '组队加成': {'disableGesture': True,
-          'region': [219, 8, 1218, 107],
-          'silent': True,
-          'template': './img/副本/加成管理/组队加成.bmp',
-          'threshold': 0.8},
- '组队挑战': {'colorMatchRatio': 0.5,
-          'colorSampleCount': 9,
-          'colorThreshold': 20,
-          'disableGesture': True,
-          'isColor': True,
-          'region': [1000, 500, 1280, 720],
-          'template': './img/准备和挑战/组队挑战.png',
-          'threshold': 0.8},
- '组队挑战新版': {'colorMatchRatio': 0.5,
-            'colorSampleCount': 9,
-            'colorThreshold': 20,
-            'disableGesture': True,
-            'isColor': True,
-            'region': [1138, 569, 1280, 720],
-            'template': './img/副本/副本组队/组队挑战按钮.bmp',
-            'threshold': 0.8},
- '组队界面': {'region': [80, 20, 231, 69], 'template': './img/副本/副本组队/组队界面.bmp', 'threshold': 0.8},
- '组队解锁': {'disableGesture': True,
-          'region': [5, 630, 106, 697],
-          'template': './img/副本/副本组队/组队解锁.bmp',
-          'threshold': 0.8},
- '队友等级框': {'colorS': [[-1, 24, '#bd9c77'],
-                      [1, 21, '#5a3821'],
-                      [-3, 18, '#2b1e12'],
-                      [-4, 20, '#754f2f'],
-                      [-2, 1, '#b19068'],
-                      [-2, 2, '#70502e'],
-                      [-2, 4, '#5f3d1f'],
-                      [0, 2, '#5b2f17'],
-                      [-2, 19, '#613f21']],
-           'estimateHeight': 25,
-           'estimateWidth': 25,
-           'firstColor': '#e9e1a2',
-           'macMax': 2,
-           'maskHeight': 40,
-           'maskWidth': 180,
-           'region': [481, 87, 1002, 163],
-           'silent': True,
-           'template': '队友等级框图色',
-           'threshold': 30}}
-
-SETTLEMENTS = {}
-
-DATA = {}
-
 # BEGIN SCREEN CUSTOMIZATIONS
 
 from dataclasses import replace
-
 
 class TeamRoomLiveUI(UI):
     协战队伍 = JOCR(roi=(90, 16, 142, 45), only_rec=True, expected=['^协战队伍$'], threshold=0.55)
@@ -138,6 +51,5 @@ class TeamRoomLiveUI(UI):
     神罚 = JTemplateMatch(template=['live/team_room_judgment.png'], roi=(955, 631, 91, 56), threshold=[0.9])
     虚无 = JTemplateMatch(template=['live/team_room_void.png'], roi=(955, 631, 91, 56), threshold=[0.9])
     第一队友空位 = replace(TeamRoomUI.第二队友空位, roi=(515, 147, 271, 221))
-
 
 LOCATORS.update(TeamRoomLiveUI.locators())

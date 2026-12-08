@@ -9,10 +9,8 @@ SCENARIO = 'courtyard'
 SCENARIO_NAME = '庭院与入口'
 FIXTURES = ()
 
-
 class VehicleLibraryUI(UI):
     标题 = JTemplateMatch(template=['live/vehicle_library_title.png'], roi=(145, 12, 115, 50), threshold=[0.92])
-
 
 LOCATORS = VehicleLibraryUI.locators()
 LEGACY = CLICK_AREAS = METADATA = SETTLEMENTS = DATA = {}

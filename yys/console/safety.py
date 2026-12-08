@@ -51,6 +51,8 @@ def active_safety_warnings(settings: Settings, task: str | None = None) -> list[
                 or (field.name == 'strategy' and current in ('auto', 'keep', 'drop'))
                 or (field.name == 'fodder' and current != 'off')
                 or (field.name == 'buffs' and bool(current))
+                or (field.name == 'experience_mode' and current == 'fivefold')
+                or (field.name == 'search_mode' and current == 'fivefold')
             )
             if risky:
                 key = f'{section.name}.{field.name}'

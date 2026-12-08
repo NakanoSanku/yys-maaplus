@@ -1,7 +1,4 @@
-"""杂货铺商品列表。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""杂货铺商品列表。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '杂货铺商品列表'
 SCENARIO = 'shop'
 SCENARIO_NAME = '商店'
 FIXTURES = ()
-
 
 class WeeklyShopUI(UI):
     杂货铺 = JTemplateMatch(template=['一键每日/每周商店/杂货铺.png'], roi=(818, 630, 155, 90), threshold=[0.8])
@@ -41,86 +37,6 @@ LEGACY = {('每周商店', '100体力'): 'item_100体力',
  ('每周商店', '神秘符咒'): '神秘符咒',
  ('每周商店', '随机六星御魂'): '随机六星御魂'}
 
-CLICK_AREAS = {}
-
-METADATA = {'item_100体力': {'colorMatchRatio': 0.5,
-                'colorSampleCount': 9,
-                'colorThreshold': 20,
-                'disableGesture': True,
-                'isColor': True,
-                'region': [144, 94, 1046, 590],
-                'template': './img/一键每日/每周商店/100体力.bmp',
-                'threshold': 0.8},
- '一键返回': {'region': [15, 3, 257, 93], 'template': './img/公用/返回庭院.bmp', 'threshold': 0.7},
- '勋章': {'disableGesture': True,
-        'region': [1161, 385, 1257, 480],
-        'template': './img/一键每日/每周商店/勋章.bmp',
-        'threshold': 0.8},
- '友情页': {'disableGesture': True,
-         'region': [1135, 83, 1268, 618],
-         'template': './img/一键每日/每周商店/友情页.bmp',
-         'threshold': 0.8},
- '奉为达摩': {'colorMatchRatio': 0.5,
-          'colorSampleCount': 9,
-          'colorThreshold': 20,
-          'disableGesture': True,
-          'isColor': True,
-          'region': [147, 77, 1018, 568],
-          'template': './img/一键每日/每周商店/奉为达摩.bmp',
-          'threshold': 0.8},
- '式神挑战券': {'colorMatchRatio': 0.5,
-           'colorSampleCount': 9,
-           'colorThreshold': 20,
-           'disableGesture': True,
-           'isColor': True,
-           'region': [144, 94, 1046, 590],
-           'template': './img/一键每日/每周商店/式神挑战券.bmp',
-           'threshold': 0.8},
- '御灵门票': {'colorMatchRatio': 0.5,
-          'colorSampleCount': 9,
-          'colorThreshold': 20,
-          'disableGesture': True,
-          'isColor': True,
-          'region': [137, 81, 1013, 619],
-          'template': './img/一键每日/每周商店/御灵门票.bmp',
-          'threshold': 0.8},
- '御行达摩': {'colorMatchRatio': 0.5,
-          'colorSampleCount': 9,
-          'colorThreshold': 20,
-          'disableGesture': True,
-          'isColor': True,
-          'region': [144, 94, 1046, 590],
-          'template': './img/一键每日/每周商店/御行达摩.bmp',
-          'threshold': 0.8},
- '杂货铺': {'disableGesture': True,
-         'region': [818, 630, 973, 720],
-         'template': './img/一键每日/每周商店/杂货铺.bmp',
-         'threshold': 0.8},
- '特殊': {'disableGesture': True,
-        'region': [1160, 84, 1255, 173],
-        'template': './img/一键每日/每周商店/特殊.bmp',
-        'threshold': 0.8},
- '神秘符咒': {'colorMatchRatio': 0.5,
-          'colorSampleCount': 9,
-          'colorThreshold': 20,
-          'disableGesture': True,
-          'isColor': True,
-          'region': [144, 94, 1046, 590],
-          'template': './img/一键每日/每周商店/神秘符咒.bmp',
-          'threshold': 0.8},
- '随机六星御魂': {'colorMatchRatio': 0.5,
-            'colorSampleCount': 9,
-            'colorThreshold': 20,
-            'disableGesture': True,
-            'isColor': True,
-            'region': [144, 94, 1046, 590],
-            'template': './img/一键每日/每周商店/随机六星御魂.bmp',
-            'threshold': 0.8}}
-
-SETTLEMENTS = {}
-
-DATA = {}
-
 # BEGIN SCREEN CUSTOMIZATIONS
 
 from dataclasses import replace
@@ -134,7 +50,6 @@ FIXTURES += (
 # both lantern colours; only the pink rim identifies the current category.
 _CATEGORY_RAIL = (1160, 84, 95, 515)
 
-
 class WeeklyShopCategoryUI(UI):
     分类_特殊 = replace(WeeklyShopUI.特殊, roi=_CATEGORY_RAIL)
     分类_勋章 = replace(WeeklyShopUI.勋章, roi=_CATEGORY_RAIL)
@@ -147,9 +62,7 @@ class WeeklyShopCategoryUI(UI):
         },
     )
 
-
 LOCATORS.update(WeeklyShopCategoryUI.locators())
-
 
 class WeeklyShopStockUI(UI):
     剩余购买次数 = JOCR(roi=(150, 85, 866, 500), expected=[r'剩余购买次数\s*[:：]\s*[1-9][0-9]*$'])
@@ -162,6 +75,5 @@ class WeeklyShopStockUI(UI):
             'thresholds': [0.92], 'tolerance': 15, 'samples': 25, 'ratio': 0.84,
         },
     )
-
 
 LOCATORS.update(WeeklyShopStockUI.locators())

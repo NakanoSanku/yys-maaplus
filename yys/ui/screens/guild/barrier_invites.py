@@ -8,7 +8,6 @@ SCENARIO = 'guild'
 SCENARIO_NAME = '阴阳寮与结界'
 FIXTURES = ()
 
-
 class BarrierInvitesUI(UI):
     标题 = JTemplateMatch(template=['live/own_barrier_invite_title.png'], roi=(567, 82, 158, 63), threshold=[0.94])
     关闭 = JTemplateMatch(template=['live/own_barrier_invite_close.png'], roi=(919, 47, 73, 65), threshold=[0.88])
@@ -17,10 +16,5 @@ class BarrierInvitesUI(UI):
                               threshold=[0.96])
     首位好友名 = JOCR(roi=(442, 168, 174, 27), expected=[r'\S+'], only_rec=True)
 
-
 LOCATORS = BarrierInvitesUI.locators()
 LEGACY = {}
-CLICK_AREAS = {}
-METADATA = {}
-SETTLEMENTS = {}
-DATA = {}

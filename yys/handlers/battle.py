@@ -84,16 +84,24 @@ class BattleHandler:
         run = tick.state['battle']
         self.last_run = run
         resumed(run, tick)
+        if run.phase is Phase.FINISHED:
+            tick.state.pop('recovered_to_home', None)
+            return DONE
         if tick.state.pop('recovered_to_home', False):
             # Preserve confirmed completions; interrupted battles have no trusted result.
             run.scripts.clear()
             tick.state.pop('preset_application', None)
             run.preset_applied = False
             run.retried_selection = False
-            run.enter(Phase.CONFIGURE, tick)
-        if run.phase is Phase.FINISHED:
-            return DONE
+            if (run.phase in (Phase.CLEANUP, Phase.FAILED_SETTLEMENT) or run.error
+                    or run.completed >= self.settings.times):
+                run.enter(Phase.CLEANUP, tick)
+            else:
+                run.enter(Phase.CONFIGURE, tick)
         if run.phase is Phase.CLEANUP:
+            self._check_deadline(tick, run)
+            if self._handle_result(tick, run):
+                return CONTINUE
             return self._cleanup(tick, run)
         waiting_for_entry = run.phase is Phase.STARTING
         if not waiting_for_entry:
@@ -152,12 +160,14 @@ class BattleHandler:
         outcome = settlement_step(tick, success=self.spec.success, failure=self.spec.failure)
         if outcome is Outcome.FAILURE:
             run.error = f'{self.spec.name}: 检测到失败结算，停止后续挑战'
-            if run.phase is not Phase.FAILED_SETTLEMENT:
+            if run.phase not in (Phase.FAILED_SETTLEMENT, Phase.CLEANUP):
                 run.enter(Phase.FAILED_SETTLEMENT, tick)
         elif outcome is Outcome.SUCCESS:
             if run.phase in (Phase.STARTING, Phase.BATTLE):
                 run.enter(Phase.SETTLEMENT, tick)
             # Clear orphan results without claiming a completion.
+        elif outcome is Outcome.INTERMEDIATE and run.phase is Phase.STARTING:
+            run.enter(Phase.BATTLE, tick)
         return outcome is not Outcome.NONE
 
     def _configure(self, tick, run):
@@ -236,7 +246,9 @@ class BattleHandler:
         if tick.match(locator('battle', '准备_检测在战斗场景')):
             if run.phase is Phase.STARTING:
                 run.enter(Phase.BATTLE, tick)
-        auto_battle_step(tick, run.auto)
+        if auto_battle_step(tick, run.auto):
+            if run.phase is Phase.STARTING:
+                run.enter(Phase.BATTLE, tick)
         # Never repeat a challenge click when a tap is lost or a ticket is missing.
         return CONTINUE
 

@@ -106,6 +106,7 @@ class SkillHook(HeroHook):
             self.stop_reason = 'no ticket or skill at maximum'
             click_any(s.tick, group, ('红叉', '取消'))
             yield CONTINUE
+            yield from wait_for(s, lambda tick: not any_hit(tick, group, ('判断无门票', '技能满级')), 1800)
             return Hook.STOP
         if any_hit(s.tick, group, ('确认重置', *REWARD_CONFIRM)):
             if not self.settings.upgrade_skill:

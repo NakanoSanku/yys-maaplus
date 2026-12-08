@@ -232,34 +232,24 @@ def create_app(
             'can_admin': is_local,
         }
 
+    def _lan_info_payload(token: str) -> dict[str, Any]:
+        urls = format_pairing_urls(resolved_lan_ips, port, token) if resolved_auth.lan_enabled else []
+        return {'lan': resolved_auth.lan_enabled, 'urls': urls, 'session_count': resolved_auth.session_count()}
+
     @app.get('/api/auth/lan-info', dependencies=[Depends(require_admin)])
     def get_lan_info() -> dict[str, Any]:
-        urls = (
-            format_pairing_urls(resolved_lan_ips, port, resolved_auth.pairing_token)
-            if resolved_auth.lan_enabled
-            else []
-        )
-        return {
-            'lan': resolved_auth.lan_enabled,
-            'urls': urls,
-            'session_count': resolved_auth.session_count(),
-        }
+        return _lan_info_payload(resolved_auth.pairing_token)
 
     @app.post('/api/auth/revoke-all', dependencies=[Depends(require_admin)])
     async def revoke_all_sessions() -> dict[str, Any]:
         new_token = resolved_auth.revoke_all()
         for ws in list(active_remote_websockets):
+            active_remote_websockets.discard(ws)
             try:
                 await ws.close(code=1008)
             except Exception:
                 pass
-        active_remote_websockets.clear()
-        urls = format_pairing_urls(resolved_lan_ips, port, new_token) if resolved_auth.lan_enabled else []
-        return {
-            'lan': resolved_auth.lan_enabled,
-            'urls': urls,
-            'session_count': resolved_auth.session_count(),
-        }
+        return _lan_info_payload(new_token)
 
     @app.get('/api/health')
     def health() -> dict[str, Any]:
@@ -331,7 +321,13 @@ def create_app(
 
     @app.post('/api/devices/{device_id}/queue/reorder')
     def reorder_queue(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        ordered = [str(x) for x in payload.get('ordered_ids') or []]
+        raw_ids = payload.get('ordered_ids')
+        if raw_ids is None:
+            ordered = []
+        elif not isinstance(raw_ids, list):
+            raise HTTPException(status_code=400, detail='ordered_ids must be a list')
+        else:
+            ordered = [str(x) for x in raw_ids]
         return {'items': _call(resolved_service.reorder_queue, device_id, ordered)}
 
     @app.post('/api/devices/{device_id}/queue/clear')
@@ -382,10 +378,17 @@ def create_app(
 
     @app.post('/api/presets')
     def save_preset(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        raw_items = payload.get('items')
+        if raw_items is None:
+            items = []
+        elif not isinstance(raw_items, list):
+            raise HTTPException(status_code=400, detail='items must be a list')
+        else:
+            items = list(raw_items)
         return _call(
             resolved_service.save_preset,
             str(payload.get('name') or ''),
-            list(payload.get('items') or []),
+            items,
             preset_id=str(payload.get('id') or ''),
             rounds=payload.get('rounds', 1),
             rest=payload.get('rest', False),
@@ -408,21 +411,16 @@ def create_app(
             raise HTTPException(status_code=400, detail='manual_run_id 必须是运行编号')
         return _call(resolved_service.start_device, device_id, manual_run_id=manual_run_id)
 
-    @app.post('/api/devices/{device_id}/pause')
-    def pause_device(device_id: str) -> dict[str, Any]:
-        return _call(resolved_service.pause_device, device_id)
+    def _register_device_action(action: str) -> None:
+        method_name = f'{action}_device'
 
-    @app.post('/api/devices/{device_id}/resume')
-    def resume_device(device_id: str) -> dict[str, Any]:
-        return _call(resolved_service.resume_device, device_id)
+        def handler(device_id: str) -> dict[str, Any]:
+            return _call(getattr(resolved_service, method_name), device_id)
 
-    @app.post('/api/devices/{device_id}/stop')
-    def stop_device(device_id: str) -> dict[str, Any]:
-        return _call(resolved_service.stop_device, device_id)
+        app.post(f'/api/devices/{{device_id}}/{action}', name=method_name)(handler)
 
-    @app.post('/api/devices/{device_id}/skip')
-    def skip_device(device_id: str) -> dict[str, Any]:
-        return _call(resolved_service.skip_device, device_id)
+    for _action in ('pause', 'resume', 'stop', 'skip'):
+        _register_device_action(_action)
 
     @app.post('/api/global/start')
     def start_all() -> dict[str, Any]:
@@ -572,12 +570,18 @@ def create_app(
 
     @app.post('/api/config', dependencies=[Depends(require_admin)])
     def save_config(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        raw_toml = payload.get('raw_toml')
+        if raw_toml is not None and not isinstance(raw_toml, str):
+            raise HTTPException(status_code=400, detail='raw_toml must be a string')
+        patch = payload.get('patch')
+        if patch is not None and not isinstance(patch, dict):
+            raise HTTPException(status_code=400, detail='patch must be an object')
         return _call(
             resolved_service.save_config,
             device_id=str(payload.get('device_id') or ''),
             config_file=str(payload.get('config_file') or ''),
-            raw_toml=payload.get('raw_toml'),
-            patch=payload.get('patch'),
+            raw_toml=raw_toml,
+            patch=patch,
             confirmed=payload.get('confirmed') is True,
         )
 
@@ -722,32 +726,32 @@ def create_app(
                     pass
 
             reader_task = asyncio.create_task(_reader())
+            wait_next: asyncio.Task[Any] | None = None
             try:
                 while True:
-                    wait_next = asyncio.create_task(queue.get())
+                    if wait_next is None:
+                        wait_next = asyncio.create_task(queue.get())
                     done, _pending = await asyncio.wait(
                         {reader_task, wait_next},
                         timeout=30,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     if is_remote and not resolved_auth.validate_session(session_id, touch=False):
-                        wait_next.cancel()
                         await websocket.close(code=1008)
                         break
                     if not done:
-                        wait_next.cancel()
                         continue
                     if reader_task in done:
-                        wait_next.cancel()
                         break
                     event = wait_next.result()
+                    wait_next = None
                     if event['type'] == 'resync_required':
                         await send_snapshot()
                     else:
                         await websocket.send_json(event)
             finally:
                 reader_task.cancel()
-                if 'wait_next' in locals():
+                if wait_next is not None and not wait_next.done():
                     wait_next.cancel()
         except (WebSocketDisconnect, RuntimeError):
             pass

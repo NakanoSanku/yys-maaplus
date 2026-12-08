@@ -5,8 +5,8 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import lru_cache
 import re
-from statistics import mean, median
 from typing import Any
 
 from .models import TERMINAL_QUEUE_STATUSES, queue_outcome
@@ -33,16 +33,24 @@ def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ''
 
 
+@lru_cache(maxsize=512)
 def _normalize_reason(reason: str, run_id: str) -> str:
     reason = _TIMESTAMP.sub(' ', reason)
     reason = _RUN_ID.sub(' ', reason)
     if run_id and run_id in reason:
         reason = re.sub(
             rf'(?:{_RUN_ID_LABEL}\s+)?(?<![a-zA-Z0-9]){re.escape(run_id)}(?![a-zA-Z0-9])', ' ', reason,
+            flags=re.IGNORECASE,
         )
     reason = _EMPTY_BRACKETS.sub(' ', reason)
     reason = _NUMBER.sub('…', reason)
     return ' '.join(reason.split()).strip(' ,，:：;；-—|…')
+
+
+def _fast_median(values: list[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    return ordered[mid] if len(ordered) & 1 else (ordered[mid - 1] + ordered[mid]) * 0.5
 
 
 def _local_timestamp(value: object, to_local: Callable[[datetime], datetime]) -> datetime | None:
@@ -78,7 +86,7 @@ def aggregate_history_stats(
     to_local: Callable[[datetime], datetime], device_id: str = '',
 ) -> dict[str, Any]:
     """Compute stats without I/O. The caller supplies the clock and local-time conversion."""
-    if days not in HISTORY_STATS_DAYS:
+    if type(days) is not int or days not in HISTORY_STATS_DAYS:
         raise ValueError('days 必须是 1、7 或 30')
     today = to_local(now).date()
     dates = [today - timedelta(days=offset) for offset in reversed(range(days))]
@@ -89,6 +97,27 @@ def aggregate_history_stats(
     outcomes: Counter[str] = Counter()
     tasks: dict[str, _TaskStats] = {}
     failures: dict[tuple[str, str], _FailureStats] = {}
+    ts_cache: dict[str, tuple[datetime, float] | None] = {}
+
+    def parse_local(raw: object) -> tuple[datetime, float] | None:
+        if not isinstance(raw, str):
+            return None
+        cached = ts_cache.get(raw)
+        if cached is not None or raw in ts_cache:
+            return cached
+        dt = _local_timestamp(raw, to_local)
+        if dt is None:
+            ts_cache[raw] = None
+            return None
+        try:
+            epoch = dt.timestamp()
+        except (ValueError, OverflowError, OSError):
+            ts_cache[raw] = None
+            return None
+        pair = (dt, epoch)
+        if len(ts_cache) < 2048:
+            ts_cache[raw] = pair
+        return pair
 
     for record in records:
         if not isinstance(record, dict) or (device_id and record.get('device_id') != device_id):
@@ -97,15 +126,18 @@ def aggregate_history_stats(
         outcome = queue_outcome(_text(record.get('status')), result)
         if outcome not in TERMINAL_QUEUE_STATUSES:
             continue
-        finished = _local_timestamp(record.get('finished_at'), to_local)
-        if finished is None or finished.date() not in daily:
+        finished_pair = parse_local(record.get('finished_at'))
+        if finished_pair is None:
+            continue
+        finished, finished_ts = finished_pair
+        day = daily.get(finished.date())
+        if day is None:
             continue
 
-        day = daily[finished.date()]
         day['runs'] += 1
         outcomes[outcome] += 1
-        started = _local_timestamp(record.get('started_at'), to_local)
-        elapsed = finished.timestamp() - started.timestamp() if started is not None else -1
+        started_pair = parse_local(record.get('started_at'))
+        elapsed = finished_ts - started_pair[1] if started_pair is not None else -1
         if elapsed >= 0:
             day['duration_seconds'] += elapsed
 
@@ -113,9 +145,10 @@ def aggregate_history_stats(
         if not task:
             continue
         task_name = _text(record.get('task_name'))
-        if task not in tasks:
-            tasks[task] = _TaskStats(task_name or task)
-        stats = tasks[task]
+        stats = tasks.get(task)
+        if stats is None:
+            stats = _TaskStats(task_name or task)
+            tasks[task] = stats
         if task_name and stats.name == task:
             stats.name = task_name
         stats.runs += 1
@@ -135,11 +168,12 @@ def aggregate_history_stats(
             if not reason:
                 continue
             key = (task, reason.casefold())
-            if key not in failures:
-                failures[key] = _FailureStats(reason, finished)
-            failure = failures[key]
+            failure = failures.get(key)
+            if failure is None:
+                failure = _FailureStats(reason, finished)
+                failures[key] = failure
             failure.count += 1
-            if finished.timestamp() > failure.last_at.timestamp():
+            if finished_ts > failure.last_at.timestamp():
                 failure.reason, failure.last_at = reason, finished
 
     runs = sum(outcomes.values())
@@ -157,8 +191,8 @@ def aggregate_history_stats(
         'tasks': [
             {
                 'task': task, 'task_name': stats.name, 'runs': stats.runs, 'success_rate': stats.successes / stats.runs,
-                'average_seconds': mean(stats.durations) if stats.durations else None,
-                'median_seconds': median(stats.durations) if stats.durations else None,
+                'average_seconds': sum(stats.durations) / len(stats.durations) if stats.durations else None,
+                'median_seconds': _fast_median(stats.durations) if stats.durations else None,
                 'average_unit_seconds': stats.counted_seconds / stats.completed if stats.completed else None,
             }
             for task, stats in tasks.items()

@@ -92,13 +92,22 @@ class CleanupManager:
             self._run_lock.release()
 
     def start_background(self) -> None:
-        if self._thread is not None:
-            return
-        self._thread = threading.Thread(target=self._loop, name='console-cleanup', daemon=True)
-        self._thread.start()
+        with self._state_lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._loop, name='console-cleanup', daemon=True)
+            self._thread.start()
 
     def stop_background(self) -> None:
         self._stop.set()
+        with self._state_lock:
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+        with self._state_lock:
+            if self._thread is thread and (thread is None or not thread.is_alive()):
+                self._thread = None
 
     def _remaining_interval(self, last_result: Any) -> float:
         if not isinstance(last_result, dict) or last_result.get('dry_run'):
