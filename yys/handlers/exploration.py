@@ -792,9 +792,6 @@ class ExplorationHandler:
             if run.phase is Phase.FODDER:
                 raise TimeoutError(f'探索自动轮换等待确认超时（{run.fodder.stage.name}）')
             raise TimeoutError(f'Exploration {run.phase.name} timed out; inspect screen before continuing')
-        if run.phase in (Phase.LOCK, Phase.SEARCH, Phase.EXIT):
-            if settlement_step(tick, success=self.spec.success, failure=(), intermediate=()) is not Outcome.NONE:
-                return CONTINUE
         if active_battle or run.phase is Phase.RESULT:
             entry_wait = self.settings.start_wait_seconds if run.phase is Phase.STARTING else 0
             entry_expired = 0 < entry_wait * 1000 < elapsed
@@ -948,8 +945,6 @@ class ExplorationHandler:
         if run.misses == 1:
             explain(tick, '点怪后仍停在地图', level='WARNING', monster=run.progress.monster.value)
         if run.misses >= MAX_CONSECUTIVE_MISSES:
-            if not self.settings.start_wait_seconds:
-                run.attacks = max(0, run.attacks - 1)
             run.exit_reason = ExitReason.START_NOT_CONFIRMED
             run.enter(Phase.EXIT, tick)
             return CONTINUE

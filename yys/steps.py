@@ -137,14 +137,14 @@ def stable_row(s, read_row, timeout):
     last_paused = None
     while True:
         started, last_paused = _adjust_for_recovery(s.tick, started, last_paused)
+        if now(s.tick) - started > timeout:
+            return None
         row = read_row(s.tick)
         current = (row,) if row else ()
         target = steady_box(previous, current)
         if target is not None:
             return target
         previous = current
-        if now(s.tick) - started > timeout:
-            return None
         yield CONTINUE
 
 
@@ -154,13 +154,13 @@ def stable(s, marker, timeout=5000):
     last_paused = None
     while True:
         started, last_paused = _adjust_for_recovery(s.tick, started, last_paused)
+        if now(s.tick) - started > timeout:
+            return None
         current = boxes(s.tick.match(marker))
         target = steady_box(previous, current)
         if target is not None:
             return target
         previous = current
-        if now(s.tick) - started > timeout:
-            return None
         yield CONTINUE
 
 
@@ -169,10 +169,10 @@ def wait_for(s, predicate, timeout=5000):
     last_paused = None
     while True:
         started, last_paused = _adjust_for_recovery(s.tick, started, last_paused)
-        if predicate(s.tick):
-            return True
         if now(s.tick) - started > timeout:
             return False
+        if predicate(s.tick):
+            return True
         yield CONTINUE
 
 
@@ -619,15 +619,15 @@ def switch_buffs(session, names, enabled, timeout):
                 yield CONTINUE
                 if (yield from wait_for(session, lambda tick: bool(tick.match(desired)), min(3000, timeout))):
                     break
-    close_started = now(session.tick)
-    while True:
-        if not session.tick.click_area(CLOSE):
-            raise RuntimeError('加成面板关闭失败')
-        yield CONTINUE
-        if (yield from wait_for(session, lambda tick: not any(tick.match(marker) for marker in markers), min(3000, timeout))):
-            break
-        if now(session.tick) - close_started >= timeout:
+    if not session.tick.click_area(CLOSE):
+        raise RuntimeError('加成面板关闭失败')
+    yield
+    started = now(session.tick)
+    # A closing animation can hide different labels on different frames.
+    while any(session.tick.match(marker) for marker in markers):
+        if now(session.tick) - started >= timeout:
             raise TimeoutError('未确认加成面板已关闭')
+        yield CONTINUE
 
 
 def make_buff_script(names, enabled, timeout):

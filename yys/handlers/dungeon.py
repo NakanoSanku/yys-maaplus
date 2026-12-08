@@ -121,6 +121,8 @@ def fight(s, settings, *, page, start, success, max_misses=6,
             if received:
                 result.entered = True
                 enter(Phase.BATTLE, reset_clock=True)
+            elif expired:
+                return entry_timeout()
         if hook and result.outcome is not Outcome.FAILURE:
             action = yield from hook(s, phase)
             if action is Hook.SUBMITTED:
@@ -132,14 +134,10 @@ def fight(s, settings, *, page, start, success, max_misses=6,
                 continue
             if action is Hook.HANDLED:
                 previous_return = None
-                if waiting:
-                    started = now(s.tick)
                 continue
             if action is Hook.STOP:
                 result.reason = 'gameplay stop condition'
                 return result
-        if waiting and phase is Phase.STARTING and expired:
-            return entry_timeout()
         on_page = page(s.tick)
         if phase is Phase.RESULT:
             # A return frame can flash before the same settlement reappears.

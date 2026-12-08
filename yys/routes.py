@@ -416,10 +416,6 @@ def register_scenes(nav, settings):
     nav.scene(Scene.FOSTER_LIST, lambda tick: bool(
         tick.match(locator('foster_friends', '列表标题')) or tick.match(locator('guild', '进入结界2'))))
     nav.scene(Scene.BOUNTY_LOCATION, bounty_location)
-    nav.scene(Scene.SHOP_DIALOG, lambda tick: any_hit(
-        tick, 'shop_purchase_dialog', ('金币购买', '勋章购买', '友情点购买'))
-        and (bool(tick.match(locator('shop_purchase_dialog', '全买')))
-             or bool(tick.match(locator('shop_purchase_dialog', '商品标题')))))
     definitions = (
         (Scene.FOSTER_TIME, '寄养', ('剩余时间',)),
         # The own panel's record sign identifies the page even when the friend's
@@ -459,6 +455,10 @@ def register_scenes(nav, settings):
               and bool(tick.match(locator('gallery', '分享蓝票_式神绘卷'))))
     nav.scene(Scene.GALLERY, lambda tick: bool(tick.match(GalleryUI.gallery_boss_label))
               or bool(tick.match(locator('gallery', '分享蓝票_图鉴首领'))))
+    nav.scene(Scene.SHOP_DIALOG, lambda tick: bool(
+        tick.match(locator('shop_purchase_dialog', '全买'))
+        and any_hit(tick, 'shop_purchase_dialog', ('金币购买', '勋章购买', '友情点购买', '功勋购买'))
+    ))
 
 
 

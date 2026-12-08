@@ -100,8 +100,6 @@ def read_guild_board(tick):
         cards = [card for card in cards if card[0] > top + 3]
         for anchor in _GUILD_CARD_COLUMNS:
             column = [card for card in row if abs(card[1] - anchor) <= 3]
-            if not column and not cards and anchor == _GUILD_CARD_COLUMNS[1]:
-                continue
             cell = Cell.UNKNOWN
             if len(column) == 1:
                 card_top, x, is_dark = column[0]
