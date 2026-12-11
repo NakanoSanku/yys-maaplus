@@ -4,7 +4,7 @@ from functools import lru_cache
 
 from maaplus import CONTINUE, YIELD
 
-from ..dungeon_choices import SECRET_AUTO_DUNGEON, SECRET_CURRENT_RACE, SECRET_DUNGEONS, SECRET_FLOOR_PREFIXES
+from ..dungeon_choices import SECRET_AUTO_DUNGEON, SECRET_CURRENT_BAIZHAN, SECRET_CURRENT_RACE, SECRET_DUNGEONS, SECRET_FLOOR_PREFIXES
 from ..logic import explain
 from ..navigation import Scene
 from ..routes import secret_story
@@ -20,6 +20,8 @@ from .roster_presets import (
 
 DUNGEON_ORDER = {name: index for index, name in enumerate(SECRET_DUNGEONS)}
 FLOOR_NUMBERS = {name: number for number, name in enumerate(SECRET_FLOOR_PREFIXES, 1)}
+FLOOR_NUMBERS['番'] = 11
+WEEKLY_DUNGEONS = (SECRET_CURRENT_RACE, SECRET_CURRENT_BAIZHAN)
 # Positions of the first and last card corners in the two clamped 1280×720 views.
 RACE_ROW_PITCH = 135
 RACE_FIRST_REWARD = 7
@@ -28,7 +30,7 @@ RACE_SCROLL = [(366, 557), (366, 275)]
 
 
 def dungeon_name(text):
-    return '溯间鲤踪' if text == '溯问鲤踪' else text
+    return '溯问鲤踪' if text == '溯间鲤踪' else text
 
 
 def normal_title(tick):
@@ -102,8 +104,16 @@ def in_secret_race(tick):
     return bool(tick.match(SecretChallengeUI.竞速页标记))
 
 
-def enter_race(s, timeout):
-    marker = SecretSelectionUI.竞速卡片
+def weekly_title(tick):
+    if in_secret_race(tick):
+        return SECRET_CURRENT_RACE
+    if tick.match(SecretChallengeUI.百战页标记):
+        return SECRET_CURRENT_BAIZHAN
+    return None
+
+
+def enter_race(s, timeout, dungeon=SECRET_CURRENT_RACE):
+    marker = SecretSelectionUI.竞速卡片 if dungeon == SECRET_CURRENT_RACE else SecretSelectionUI.百战卡片
 
     def select_first(session):
         if not click(session.tick, 'secret_selection', '选择秘闻'):
@@ -120,12 +130,12 @@ def enter_race(s, timeout):
                 break
             rows = new_rows
         if not (yield from select_first(s)):
-            raise RuntimeError('秘闻目录未确认本期竞速卡片')
+            raise RuntimeError(f'秘闻目录未确认{dungeon}卡片')
     if not click(s.tick, 'secret_selection', '进入秘闻'):
-        raise RuntimeError('本期竞速卡片已选中，进入按钮未显示')
+        raise RuntimeError(f'{dungeon}卡片已选中，进入按钮未显示')
     yield CONTINUE
-    if not (yield from wait_for(s, in_secret_race, timeout)):
-        raise TimeoutError('点击进入后未确认本期竞速挑战页')
+    if not (yield from wait_for(s, lambda tick: weekly_title(tick) == dungeon, timeout)):
+        raise TimeoutError(f'点击进入后未确认{dungeon}挑战页')
 
 
 @lru_cache(maxsize=512)
@@ -215,14 +225,14 @@ def select_floor(s, target, timeout, *, race=False):
         raise TimeoutError(f'点击后未确认已选中秘闻第 {target} 层')
 
 
-def equip_roster_preset(s, value):
-    yield from press(s, 'secret_challenge', '秘闻式神录')
-    yield from press(s, 'preset', '式神录预设')
-    yield from s.wait(locator('preset', ROSTER))
+def equip_roster_preset(s, value, timeout=30_000):
+    yield from press(s, 'secret_challenge', '秘闻式神录', timeout)
+    yield from press(s, 'preset', '式神录预设', timeout)
+    yield from s.wait(locator('preset', ROSTER), timeout=timeout)
     preset = yield from equip_roster_team(s, value)
     explain(s.tick, f'已确认秘闻预设御魂 · {value}', preset_group=preset.group, preset_team=preset.team)
-    yield from press(s, 'preset', '式神录返回')
-    yield from s.wait(locator('secret_challenge', '秘闻式神录'))
+    yield from press(s, 'preset', '式神录返回', timeout)
+    yield from s.wait(locator('secret_challenge', '秘闻式神录'), timeout=timeout)
     return preset
 
 
@@ -231,10 +241,14 @@ class SecretRun(DungeonRun):
     roster_preset: RosterPreset | None = None
     deployed: bool = False
     dungeon_title: str | None = None
+    requested_floor: int = 0
+    boss_preset_ready: bool = False
+    first_rewards: int = 0
 
 
 class SecretHook:
-    def __init__(self, marking, run):
+    def __init__(self, marking, run, wait_timeout_ms=30_000):
+        self.wait_timeout_ms = wait_timeout_ms
         self.marking = marking
         self.formation = run
         self.stop_reason = ''
@@ -242,6 +256,12 @@ class SecretHook:
         self.story_absent = False
 
     def run(self, s, phase):
+        if (phase is Phase.RESULT and s.tick.match(SecretChallengeUI.首通奖励)
+                and s.tick.match(SecretChallengeUI.领取首奖)):
+            yield from require_transition(s, 'secret_challenge', '领取首奖',
+                                          lambda tick: not tick.match(SecretChallengeUI.首通奖励), attempts=1)
+            self.formation.first_rewards += 1
+            return Hook.HANDLED
         if step(s.tick, success=(), failure=(), intermediate=('秘闻对话',)) is not Outcome.NONE:
             self.story_absent = False
             if self.formation.active_battle is not None and phase is Phase.STARTING:
@@ -266,7 +286,7 @@ class SecretHook:
         run = self.formation
         if phase is not Phase.RESULT and run.roster_preset is not None and not run.deployed:
             if s.tick.match(locator('preset', '备战预设灯笼')):
-                yield from deploy_ready_preset(s, run.roster_preset)
+                yield from deploy_ready_preset(s, run.roster_preset, self.wait_timeout_ms)
                 run.deployed = True
                 run.applied_preset = f'{run.roster_preset.group}/{run.roster_preset.team}'
                 battle = run.active_battle
@@ -288,31 +308,39 @@ class SecretHandler(DungeonHandler):
     share_key = '分享'
     preparation_markers = (locator('preset', '备战预设灯笼'),)
 
+    def finish_run(self, run):
+        result = super().finish_run(run)
+        if not self.settings.floor and run.dungeon_title in WEEKLY_DUNGEONS:
+            result.details['target'] = min(self.settings.times, 10 if self.settings.stop_after_floor_10 else 11)
+        if run.first_rewards:
+            result.details['first_rewards'] = run.first_rewards
+        return result
+
     def start(self, s, run):
         config = self.settings
         dungeon = run.dungeon_title or config.dungeon
-        if dungeon == SECRET_CURRENT_RACE:
-            if not in_secret_race(s.tick):
+        if dungeon in WEEKLY_DUNGEONS:
+            if weekly_title(s.tick) != dungeon:
                 yield from navigate(s, self.navigator, Scene.SECRET_SELECT, config.wait_timeout_ms)
-                yield from enter_race(s, config.wait_timeout_ms)
+                yield from enter_race(s, config.wait_timeout_ms, dungeon)
         elif dungeon != SECRET_AUTO_DUNGEON:
             if normal_title(s.tick) != dungeon or not self.challenge_page(s.tick):
                 yield from navigate(s, self.navigator, Scene.SECRET_SELECT, config.wait_timeout_ms)
                 yield from enter_dungeon(s, dungeon, config.wait_timeout_ms)
         elif config.floor and not self.challenge_page(s.tick):
             yield from navigate(s, self.navigator, Scene.SECRET, config.wait_timeout_ms)
-        if dungeon != SECRET_AUTO_DUNGEON or config.floor:
+        if dungeon != SECRET_AUTO_DUNGEON or config.floor or weekly_title(s.tick):
             if not (yield from wait_for(s, lambda tick: self.challenge_page(tick)
-                                        and (in_secret_race(tick) or normal_title(tick)), 4000)):
+                                        and (weekly_title(tick) or normal_title(tick)), 4000)):
                 raise RuntimeError('未确认秘闻挑战页的副本名称或竞速标记')
             race = in_secret_race(s.tick)
-            run.dungeon_title = SECRET_CURRENT_RACE if race else normal_title(s.tick)
+            run.dungeon_title = weekly_title(s.tick) or normal_title(s.tick)
             if dungeon != SECRET_AUTO_DUNGEON:
                 self.verify_dungeon(s.tick, dungeon)
             if config.floor:
                 if race:
                     yield from calibrate_race(s, config.wait_timeout_ms)
-                yield from select_floor(s, config.floor, config.wait_timeout_ms, race=race)
+                yield from select_floor(s, config.floor, config.wait_timeout_ms, race=race and config.floor <= 10)
             suffix = f'第 {config.floor} 层' if config.floor else '跟随游戏层数'
             explain(s.tick, f'已确认秘闻「{run.dungeon_title}」 · {suffix}',
                     secret_dungeon=run.dungeon_title, secret_floor=config.floor)
@@ -321,7 +349,7 @@ class SecretHandler(DungeonHandler):
                 yield from wait_for(s, lambda tick: bool(tick.match(locator('secret_challenge', '秘闻式神录'))), 1500)
         if not (config.preset_enabled and s.tick.match(locator('secret_challenge', '秘闻式神录'))):
             return (yield from super().start(s, run))
-        run.roster_preset = yield from equip_roster_preset(s, config.preset)
+        run.roster_preset = yield from equip_roster_preset(s, config.preset, config.wait_timeout_ms)
         if s.tick.match(locator('secret_challenge', '秘闻上锁')):
             yield from require_transition(s, 'secret_challenge', '秘闻上锁',
                                           lambda tick: tick.match(locator('secret_challenge', '秘闻解锁')),
@@ -334,7 +362,7 @@ class SecretHandler(DungeonHandler):
 
     @staticmethod
     def verify_dungeon(tick, expected):
-        actual = SECRET_CURRENT_RACE if in_secret_race(tick) else normal_title(tick)
+        actual = weekly_title(tick) or normal_title(tick)
         if actual != expected:
             raise RuntimeError(f'本次秘闻要求「{expected}」，当前识别为「{actual or "未知"}」')
         return actual
@@ -346,14 +374,14 @@ class SecretHandler(DungeonHandler):
         if run.dungeon_title is not None:
             title = self.verify_dungeon(tick, run.dungeon_title)
         else:
-            title = SECRET_CURRENT_RACE if in_secret_race(tick) else normal_title(tick)
+            title = weekly_title(tick) or normal_title(tick)
         selection = super().observe_challenge(tick)
         if title is not None:
-            floor = selected_race_floor(tick) if title == SECRET_CURRENT_RACE else selected_floor(tick)
-            wanted = self.settings.floor
+            wanted = run.requested_floor or self.settings.floor
+            floor = selected_race_floor(tick) if title == SECRET_CURRENT_RACE and wanted != 11 else selected_floor(tick)
             if wanted and floor != wanted:
                 raise RuntimeError(f'秘闻开打前未确认第 {wanted} 层')
-            if title == SECRET_CURRENT_RACE or title in DUNGEON_ORDER:
+            if title in WEEKLY_DUNGEONS or title in DUNGEON_ORDER:
                 selection['dungeon'] = title
             if floor is not None:
                 selection['floor'] = floor
@@ -366,11 +394,24 @@ class SecretHandler(DungeonHandler):
 
     def battle(self, s, run):
         config, spec = self.settings, self.spec
+        climbing = not config.floor and run.dungeon_title in WEEKLY_DUNGEONS
+        run.requested_floor = run.completed + 1 if climbing else config.floor
+        if climbing and run.requested_floor > (10 if config.stop_after_floor_10 else 11):
+            run.reason = f'已完成{run.dungeon_title}第 {run.completed} 层'
+            return self.cleanup
         if run.dungeon_title is not None and run.completed < config.times:
-            yield from wait_for(s, lambda tick: bool(in_secret_race(tick) or normal_title(tick)), 2000)
+            yield from wait_for(s, lambda tick: bool(weekly_title(tick) or normal_title(tick)), 2000)
             self.verify_dungeon(s.tick, run.dungeon_title)
-            if config.floor:
-                yield from select_floor(s, config.floor, config.wait_timeout_ms, race=run.dungeon_title == SECRET_CURRENT_RACE)
+            if run.requested_floor:
+                yield from select_floor(s, run.requested_floor, config.wait_timeout_ms,
+                                        race=run.dungeon_title == SECRET_CURRENT_RACE and run.requested_floor <= 10)
+            if config.boss_floor_preset and run.requested_floor >= config.boss_floor_from and not run.boss_preset_ready:
+                run.roster_preset = yield from equip_roster_preset(s, config.boss_floor_preset, config.wait_timeout_ms)
+                if s.tick.match(locator('secret_challenge', '秘闻上锁')):
+                    yield from require_transition(s, 'secret_challenge', '秘闻上锁', lambda t: t.match(locator('secret_challenge', '秘闻解锁')))
+                run.deployed = False
+                run.applied_preset = None
+                run.boss_preset_ready = True
             run.next_challenge = None  # The last settlement can advance the selected floor.
         if run.deployed:
             if config.lock_team:
@@ -381,8 +422,7 @@ class SecretHandler(DungeonHandler):
             if not run.deployed:
                 run.applied_preset = None
         next_phase = yield from super().battle(s, run)
-        if (next_phase == self.battle and run.completed < config.times and spec.preemptible
-                and config.floor and run.dungeon_title is not None):
+        if next_phase == self.battle and run.completed < config.times and spec.preemptible:
             suspended = s.tick.context.excluded_seconds
             yield YIELD
             if s.tick.context.excluded_seconds != suspended:
@@ -390,8 +430,9 @@ class SecretHandler(DungeonHandler):
                 run.deployed = False
                 run.applied_preset = None
                 run.roster_preset = None
+                run.boss_preset_ready = False
                 return self.start
         return next_phase
 
     def make_hook(self):
-        return SecretHook(Marking(self.settings.mark, self.settings.mark_position), self.last_run)
+        return SecretHook(Marking(self.settings.mark, self.settings.mark_position), self.last_run, self.settings.wait_timeout_ms)

@@ -598,18 +598,14 @@ def test_fixed_ce17_fivefold_jade_and_search_card_modes_require_safety_confirmat
 def test_witness_open_design_findings_are_reproducible():
     """Machine-check concrete counterexample witnesses documented in engineering_report.md.
     These tests confirm the exact witnesses exist as reported (without altering external policy)."""
-    # Witness W2 [Geometry]: decisions.merge() is NOT idempotent on 3-bar transitive proximity!
+    # The W2 chain must converge on its first call, preserving all three observations.
     bars = [(0, 300, 10, 6), (100, 300, 10, 6), (70, 301, 10, 6)]
-    pass1 = decisions.merge(bars)
-    pass2 = decisions.merge([b.box for b in pass1])
-    assert len(pass1) == 2 and len(pass2) == 1, 'Expected merge non-idempotency witness'
+    first = decisions.merge(bars)
+    assert [(bar.box, bar.count) for bar in first] == [((0, 300, 110, 7), 3)]
+    assert [bar.box for bar in decisions.merge([bar.box for bar in first])] == [bar.box for bar in first]
 
-    # Witness W3 [Scene Graph]: Scene.PRESET has in-degree 0 and out-degree 0 in create_navigator().
     nav = navigation.create_navigator(Settings())
-    in_deg = sum(1 for edges in nav._links.values() for dst, _ in edges if dst is Scene.PRESET)
-    out_deg = len(nav._links.get(Scene.PRESET, []))
-    assert in_deg == 0 and out_deg == 0
+    assert Scene.COURTYARD in [dst for dst, _ in nav._links[Scene.PRESET]]
 
-    # Witness W4 [Notifications]: QuietHours(enabled=True, start == end) suppresses zero minutes.
-    qh = QuietHours(enabled=True, start='22:00', end='22:00')
-    assert not any(quiet_hours_suppress(qh, 'done', datetime(2026, 6, 15, h, m)) for h in range(24) for m in (0, 30))
+    with pytest.raises(ValueError, match='不能相同'):
+        QuietHours(enabled=True, start='22:00', end='22:00')

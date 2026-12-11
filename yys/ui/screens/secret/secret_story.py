@@ -11,7 +11,7 @@ FIXTURES = ()
 class SecretStoryUI(UI):
     秘闻剧情界面 = JCustomRecognition(roi=(1112, 232, 133, 181), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#9a833e', 'points': [[2, 85, '#847f77'], [9, 90, '#76766c'], [26, 66, '#aba183'], [10, 75, '#aba69a'], [0, 77, '#84642c'], [22, 79, '#a5a28f'], [5, 69, '#9d8d6e'], [13, 73, '#191817'], [7, 19, '#a39f93']], 'tolerance': 15})
     colorPatterns_秘闻对话 = JCustomRecognition(roi=(18, 504, 1236, 190), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#8c0814', 'points': [[-8, 4, '#890712'], [-10, 0, '#910814'], [-4, -1, '#910815'], [-17, 1, '#8c0812'], [-7, -2, '#8e0813'], [-62, 0, '#f6f0de'], [-76, 0, '#241a11'], [-86, 2, '#564d41'], [-67, 3, '#473e33'], [13, 6, '#810515'], [-6, 2, '#8d0612']], 'tolerance': 25})
-    settlements_秘闻对话 = JCustomRecognition(roi=(18, 504, 1236, 190), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#8c0814', 'points': [[-8, 4, '#890712'], [-10, 0, '#910814'], [-4, -1, '#910815'], [-17, 1, '#8c0812'], [-7, -2, '#8e0813'], [-62, 0, '#f6f0de'], [-76, 0, '#241a11'], [-86, 2, '#564d41'], [-67, 3, '#473e33'], [13, 6, '#810515'], [-6, 2, '#8d0612']], 'tolerance': 25})
+    settlements_秘闻对话 = colorPatterns_秘闻对话
 
 LOCATORS = SecretStoryUI.locators()
 

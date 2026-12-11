@@ -79,6 +79,9 @@ class MailRun:
     claimed: bool | None = False
     mailbox: str | None = None
     receipt: str | None = None
+    reopen_mail: bool = False
+    confirm_attempts: int = 0
+    retry_confirm_at: float = 0
     result: HandlerResult | None = None
 
     def enter(self, phase, tick):
@@ -127,6 +130,21 @@ class MailHandler:
         self.last_run = run
         if run.phase is Phase.FINISHED:
             return DONE
+        if tick.state.pop('recovered_to_home', False):
+            run.confirm_attempts = 0
+            run.enter(Phase.RETURN_HOME if run.claimed else Phase.CHECK_MAIL, tick)
+            run.reopen_mail = not run.claimed
+        if run.reopen_mail:
+            if self.navigator.ensure(Scene.MAIL, tick) is not NavigationState.READY:
+                if now(tick) - run.since >= self.settings.wait_timeout_ms:
+                    raise TimeoutError('重登后未能重新打开邮箱')
+                return CONTINUE
+            run.reopen_mail = False
+            if run.claimed is None:
+                # The previous claim may already have landed. Check its receipt in the reopened inbox.
+                run.enter(Phase.WAIT_REWARD, tick)
+                if tick.match(locator(*CLAIM_BUTTON)) and not tick.match(locator(*CONFIRM_BUTTON)) and not visible_mail_reward(tick):
+                    run.enter(Phase.CHECK_MAIL, tick)
         if 'network_resumed_from' in tick.state:
             run.clear_evidence()
             resumed(run, tick)
@@ -173,6 +191,8 @@ class MailHandler:
             run.claimed = None
             run.enter(Phase.WAIT_REWARD, tick)
             click(tick, *CONFIRM_BUTTON)
+            run.confirm_attempts = 1
+            run.retry_confirm_at = now(tick) + 1500
         return CONTINUE
 
     def _wait_reward(self, tick, run):
@@ -182,6 +202,12 @@ class MailHandler:
             run.claimed = True
             run.enter(Phase.RETURN_HOME, tick)
             click(tick, *reward)
+            return CONTINUE
+        if mail_confirmation_open(tick):
+            if run.confirm_attempts < 3 and now(tick) >= run.retry_confirm_at:
+                click(tick, *CONFIRM_BUTTON)
+                run.retry_confirm_at = now(tick) + 2000
+                run.confirm_attempts += 1
             return CONTINUE
         mailbox = (mailbox_without_attachments(tick) if not tick.match(locator(*CONFIRM_BUTTON))
                    and not tick.match(locator(*CLAIM_BUTTON)) else None)

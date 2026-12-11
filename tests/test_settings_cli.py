@@ -117,7 +117,7 @@ def test_cli_task_uses_the_compact_log_and_keeps_result_json(tmp_path, monkeypat
     from tests.safe_config import SAFE_CONFIG
     from .fakes import FakeDevice, Frame, evidence
 
-    monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
+    monkeypatch.chdir(tmp_path)
 
     @contextmanager
     def create_app(settings, *, serial, debug_images, trace):
@@ -175,7 +175,7 @@ def test_cli_preview_uses_the_same_notification_scope(tmp_path, monkeypatch, fak
         handler = Preview()
         return {'hyakki': (app.task(find_task('hyakki').name, traced_handler(handler)), handler)}
 
-    monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(bootstrap, 'create_app', create_app)
     monkeypatch.setattr(cli, 'register_tasks', register)
     push = notifications.PushNotifications(tmp_path)
@@ -199,7 +199,7 @@ def test_cli_initialization_error_preserves_task_name_and_original_traceback(tmp
     def fail_before_scheduler(*args, **kwargs):
         raise KeyError('设备配置记录缺失')
 
-    monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(bootstrap, 'create_app', fail_before_scheduler)
     assert main(['run', 'mail', '--config', str(SAFE_CONFIG), '--confirm-risky']) == 1
     assert capsys.readouterr().err.count('设备配置记录缺失') == 1
@@ -233,7 +233,7 @@ def test_cli_foster_schedule_records_when_it_ends_before_its_due_time(tmp_path, 
             yield app
 
     handler = SimpleNamespace(result=None, deadline=SimpleNamespace(due=lambda: time.time() + 3600))
-    monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(bootstrap, 'create_app', create_app)
     monkeypatch.setattr(cli, 'register_tasks', lambda app, *a, **kw: {'foster': (app.task('寄养', pytest.fail), handler)})
     assert main(['schedule', 'foster', '--max-duration', '1', '--config', str(SAFE_CONFIG), '--confirm-risky']) == 0

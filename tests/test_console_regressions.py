@@ -161,7 +161,8 @@ def test_finished_task_without_push_writes_the_queue_once_and_replays_history(tm
 
         svc._handle_item_finished('d1', item)
 
-        assert writes == ['queues.json', 'history.json']
+        assert writes == ['queues.json']
+        assert (tmp_path / '.maaplus/console/history.db').is_file()
         saved, = load_queue_history(tmp_path)
         assert saved['id'] == f'{item.id}-{item.attempt_id}'
     finally:

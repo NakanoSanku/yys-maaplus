@@ -1,0 +1,457 @@
+/* ── Compact Status Strip ─────────────────────────────────────── */
+.yys-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+}
+
+.yys-status-main {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.yys-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--color-text-secondary);
+}
+
+.yys-status-dot.tone-running {
+  background: var(--color-text-success);
+  box-shadow: 0 0 0 3px var(--color-success-muted);
+  animation: yys-pulse 1.8s ease-in-out infinite;
+}
+
+.yys-status-dot.tone-paused {
+  background: var(--color-text-warning);
+}
+
+.yys-status-dot.tone-error {
+  background: var(--color-text-error);
+}
+
+.yys-status-detail {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  flex-wrap: wrap;
+  font-size: var(--text-supporting-size);
+  min-width: 0;
+}
+
+.yys-progress-num {
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-accent);
+}
+
+.yys-phase-chip {
+  font-size: var(--font-size-xs);
+  padding: 0 var(--spacing-2);
+  border-radius: var(--radius-full);
+  background: var(--color-neutral);
+  color: var(--color-accent);
+  font-weight: var(--font-weight-medium);
+}
+
+/* Game preview */
+.yys-screen-card {
+  flex: none;
+}
+
+.yys-screen-media {
+  display: grid;
+  justify-items: center;
+}
+
+.yys-screen-stage {
+  box-sizing: border-box;
+  position: relative;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: var(--radius-element);
+  background: var(--color-background-muted);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.yys-screen-refresh-target {
+  all: unset;
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+}
+
+.yys-screen-refresh-target:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: -2px;
+}
+
+.yys-screen-stage[data-manual] {
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.yys-screen-stage[data-manual][aria-busy],
+.yys-screen-refresh-target:disabled {
+  cursor: wait;
+}
+
+.yys-screen-marker {
+  position: absolute;
+  inline-size: var(--spacing-4);
+  block-size: var(--spacing-4);
+  border: 2px solid var(--color-accent);
+  border-radius: var(--radius-full);
+  box-shadow: 0 0 0 2px var(--color-background-card);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.yys-screen-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.yys-screen-img[hidden] {
+  display: none;
+}
+
+.yys-screen-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+}
+
+/* Queue Card (Right Rail Bottom) */
+.yys-queue-card {
+  flex: 1;
+  min-block-size: 11rem;
+}
+
+.yys-queue-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.yys-queue-empty {
+  flex: 1;
+}
+
+.yys-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1-5);
+}
+
+.yys-queue-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-2);
+  border-radius: var(--radius-element);
+  border: 1px solid var(--color-border);
+  background: var(--color-background-muted);
+}
+
+.yys-queue-row[data-status='running'],
+.yys-queue-row[data-status='paused'] {
+  border-inline-start: var(--spacing-0-5) solid var(--color-accent);
+  background: var(--color-background-card);
+}
+
+.yys-queue-row[data-status='failed'] {
+  border-inline-start: var(--spacing-0-5) solid var(--color-text-error);
+}
+
+.yys-queue-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+  min-width: 0;
+  flex: 1;
+}
+
+.yys-queue-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  flex-wrap: wrap;
+}
+
+.yys-queue-row-head strong {
+  font-size: var(--text-body-size);
+  font-weight: var(--font-weight-semibold);
+}
+
+.yys-queue-inline-meta {
+  font-size: var(--font-size-xs);
+}
+
+.yys-queue-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-0-5);
+  flex: none;
+}
+
+/* Settings */
+.yys-settings-card-shell {
+  overflow: clip;
+  min-inline-size: 0;
+}
+
+.yys-backup-filename, .yys-backup-issues {
+  overflow-wrap: anywhere;
+}
+
+.yys-backup-issues {
+  display: grid;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-wrap: balance;
+}
+
+.yys-battle-chip-dot {
+  inline-size: var(--spacing-1-5);
+  block-size: var(--spacing-1-5);
+  border-radius: 50%;
+  flex: none;
+}
+
+.yys-battle-chip-dot.is-dirty {
+  background: var(--color-info);
+}
+
+.yys-battle-chip-dot.is-error {
+  background: var(--color-error);
+}
+
+.astryx-toggle-button[data-is-pressed='true'] .yys-battle-chip-dot.is-dirty {
+  background: currentColor;
+}
+
+.yys-team-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  flex-wrap: wrap;
+}
+
+.yys-team-search {
+  flex: 1 1 200px;
+  max-inline-size: 18rem;
+  min-width: 0;
+}
+
+.yys-team-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1-5);
+}
+
+.yys-team-preset-item {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-element);
+  background: var(--color-background-card);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.yys-team-preset-item.is-expanded {
+  border-color: var(--color-border-emphasized);
+}
+
+.yys-team-preset-item.is-dirty {
+  border-color: var(--color-border-blue);
+}
+
+.yys-team-preset-item.is-error {
+  border-color: var(--color-border-error);
+}
+
+.yys-team-preset-trigger {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: var(--spacing-2) var(--spacing-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-element);
+}
+
+.yys-team-preset-trigger:hover {
+  background: var(--color-overlay-hover);
+}
+
+.yys-team-preset-trigger:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: -2px;
+}
+
+.yys-team-preset-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.yys-team-preset-name strong {
+  font-size: var(--text-body-size);
+  font-weight: var(--font-weight-semibold);
+}
+
+.yys-team-preset-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  max-width: 60%;
+}
+
+.yys-team-preset-value {
+  font-size: var(--text-supporting-size);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yys-team-preset-value.is-default {
+  color: var(--color-text-secondary);
+}
+
+.yys-team-preset-value.is-configured {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-medium);
+  padding: var(--spacing-0-5) var(--spacing-2);
+  border-radius: var(--radius-full);
+  background: var(--color-neutral);
+}
+
+.yys-team-preset-value.is-invalid {
+  color: var(--color-text-error);
+  font-weight: var(--font-weight-medium);
+}
+
+.yys-team-preset-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3) var(--spacing-3) var(--spacing-3);
+  border-block-start: 1px solid var(--color-border);
+  background: var(--color-background-muted);
+  border-radius: 0 0 var(--radius-element) var(--radius-element);
+}
+
+.yys-roster-dir-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: var(--spacing-2);
+  max-height: 260px;
+  overflow-y: auto;
+  padding-inline-end: var(--spacing-0-5);
+}
+
+.yys-roster-dir-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1-5);
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-element);
+  border: 1px solid var(--color-border);
+  background: var(--color-background-muted);
+}
+
+.yys-roster-dir-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+.yys-roster-dir-head strong {
+  font-size: var(--text-supporting-size);
+  font-weight: var(--font-weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yys-roster-dir-teams {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+
+.yys-roster-team-tag {
+  font-size: var(--font-size-xs);
+  padding: var(--spacing-0-5) var(--spacing-2);
+  border-radius: var(--radius-inner);
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+}
+
+@media (max-width: 767px) {
+  .yys-team-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .yys-team-preset-meta {
+    max-width: 55%;
+  }
+}
+
+.yys-lan-qr-box {
+  padding: var(--spacing-2);
+  border-radius: var(--radius-container);
+  background: var(--color-on-dark);
+  border: 1px solid var(--color-border);
+  line-height: 0;
+  flex: none;
+  width: fit-content;
+}
+
+.yys-lan-links-stack {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.yys-lan-code {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+

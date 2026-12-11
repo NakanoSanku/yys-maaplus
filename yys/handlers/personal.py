@@ -96,6 +96,13 @@ class PersonalHandler(RaidHandler):
         deadline = self.cooldown.read()
         return RaidRun(since=now(tick), cooldown_until=deadline)
 
+    def _finish(self, run, reason):
+        if reason == 'five-minute refresh cooldown':
+            status = Status.COMPLETED if run.attacks or run.completed else Status.SKIPPED
+            run.result = HandlerResult(status, reason, {'personal_renewal': 'cooldown', 'next_due': run.cooldown_until,
+                                                        'completed': run.completed, 'target': self.settings.times})
+        return super()._finish(run, reason)
+
     def _tick(self, tick):
         result = super()._tick(tick)
         run = self.last_run
@@ -112,7 +119,7 @@ class PersonalHandler(RaidHandler):
                 or tick.match(locator('personal_no_ticket_dialog', '突破无票'))):
             reason = '个人突破次数不足，突破券已用完，补充后可再次挑战'
             status = Status.COMPLETED if run.attacks or run.completed else Status.SKIPPED
-            run.result = HandlerResult(status, reason)
+            run.result = HandlerResult(status, reason, {'personal_renewal': 'no_tickets'})
             return self._finish(run, reason)
         return None
 
@@ -174,7 +181,11 @@ class PersonalHandler(RaidHandler):
     def _decide(self, tick, run, cells):
         defeated = cells.count(Cell.DEFEATED)
         if run.previous_defeated >= 8 and defeated == 0:
+            if not run.awaiting_empty_board:
+                run.awaiting_empty_board = True
+                return Decision(Action.WAIT, reason='等待第二帧确认九胜自动刷新')
             self._reset_board(run)
+        run.awaiting_empty_board = False
         run.previous_defeated = defeated
         for index, cell in enumerate(cells):
             if cell is Cell.FAILED:
@@ -358,3 +369,4 @@ class PersonalHandler(RaidHandler):
         run.deliberate = 0
         run.ninth_failures = 0
         run.previous_defeated = 0
+        run.awaiting_empty_board = False

@@ -189,3 +189,37 @@ def test_yinjie_requires_a_configured_preset_before_starting():
         prepare_task_settings(Settings(), spec, None)
     with pytest.raises(ValueError, match='选择队伍预设'):
         prepare_task_settings(Settings(), spec, None, options={'team_preset': False})
+
+
+def test_one_incorrect_round_frame_does_not_skip_36(fake_clock):
+    from maaplus import script
+    from yys.handlers.yinjie import verified_round
+
+    device = FakeDevice([Frame('31', after_captures=(1, '36')), Frame('36')], '31', fake_clock)
+
+    @script
+    def check(s):
+        assert (yield from verified_round(s, lambda tick: int(tick.image['frame']), 3000)) == 36
+
+    with App.from_runtime(device) as app:
+        app.task('核对阴界起始轮次', check).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+
+def test_yinjie_stuck_after_battle_has_its_own_deadline(fake_clock):
+    from maaplus import script
+    from yys.handlers.yinjie import YinjieHandler
+
+    device = FakeDevice([Frame('battle', evidence(('battle', '准备_检测在战斗场景')))], 'battle', fake_clock)
+    config = replace(Settings().yinjie, battle_timeout_ms=2000)
+    handler = YinjieHandler(config, create_navigator(Settings()))
+
+    @script
+    def check(s):
+        yield from handler._wait_for_return(s)
+
+    with App.from_runtime(device) as app:
+        app.task('等待阴界返回', check).submit()
+        with pytest.raises(TaskFailedError, match='开战后'):
+            app.run(interval=0, raise_on_failure=True)
+    assert device.captures <= 6

@@ -1,6 +1,10 @@
 """狭间暗域奖励已满弹窗。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import (
+    DARK_REWARD_LIMIT_NOTICE,
+    TEAM_EXIT_CONFIRM_BUTTON,
+)
 
 SCREEN_ID = 'dark_reward_limit'
 SCREEN_NAME = '狭间暗域奖励已满弹窗'
@@ -9,8 +13,8 @@ SCENARIO_NAME = '狭间暗域'
 FIXTURES = ()
 
 class DarkRewardLimitUI(UI):
-    无法获得奖励 = JTemplateMatch(template=['狭间暗域/蛇魔次数满.png'], roi=(438, 241, 399, 81), threshold=[0.8])
-    确定按钮 = JTemplateMatch(template=['公用/通用确定按钮.png'], roi=(397, 388, 474, 111), threshold=[0.8])
+    无法获得奖励 = DARK_REWARD_LIMIT_NOTICE
+    确定按钮 = TEAM_EXIT_CONFIRM_BUTTON
 
 LOCATORS = DarkRewardLimitUI.locators()
 

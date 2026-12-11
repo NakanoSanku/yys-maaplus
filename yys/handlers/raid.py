@@ -22,6 +22,7 @@ class Cell(Enum):
     DEFEATED = 'defeated'
     FAILED = 'failed'
     UNKNOWN = 'unknown'
+    UNAVAILABLE = 'unavailable'
 
 
 class Strategy(Enum):
@@ -105,7 +106,9 @@ def read_guild_board(tick):
                 card_top, x, is_dark = column[0]
                 if _guild_stamp_on_card(stamps, x, card_top):
                     cell = Cell.DEFEATED
-                elif not is_dark:
+                elif is_dark:
+                    cell = Cell.UNAVAILABLE
+                else:
                     if failures is None:
                         failures = _guild_stamps(tick, GuildStampUI.失败印章, light_cards)
                     cell = Cell.FAILED if _guild_stamp_on_card(failures, x, card_top) else Cell.AVAILABLE
@@ -161,6 +164,7 @@ class Phase(Enum):
 
 @dataclass
 class RaidRun:
+    defeats: int = 0
     phase: Phase = Phase.BOARD
     completed: int = 0
     attacks: int = 0
@@ -168,6 +172,7 @@ class RaidRun:
     deliberate: int = 0
     ninth_failures: int = 0
     previous_defeated: int = 0
+    awaiting_empty_board: bool = False
     target: int | None = None
     # Effective personal strategy for the current board; None = not decided yet.
     strategy: Strategy | None = None
@@ -430,6 +435,7 @@ class RaidHandler:
             if run.strategy in (None, Strategy.OFF) and run.target is not None and run.target < len(run.failures):
                 run.failures[run.target] = 0
         elif run.outcome is Outcome.FAILURE:
+            run.defeats += 1
             if run.intent is Action.LOSE:
                 run.deliberate += 1
             elif run.target is not None and run.target < len(run.failures):

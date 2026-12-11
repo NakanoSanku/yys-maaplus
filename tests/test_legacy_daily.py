@@ -199,6 +199,54 @@ def test_bond_refocuses_and_resends_greeting_when_the_first_save_is_empty(fake_c
     assert device.current == 'saved'
 
 
+@pytest.mark.parametrize('window_writes', [True, False])
+def test_bond_tries_the_mumu_window_after_two_empty_native_writes(fake_clock, monkeypatch, window_writes):
+    settings = Settings()
+    focused = BLESSING | evidence(('blessing_dialog', '中央赠言光标'))
+    filled = BLESSING | {id(locator('blessing_dialog', '赠言内容')): {'text': settings.bond.blessing_text}}
+    device = FakeDevice([Frame('dialog', EMPTY_BLESSING, 'central_editor'),
+                         Frame('central_editor', focused), Frame('filled', filled)], 'dialog', fake_clock)
+    typed = []
+    window_inputs = []
+
+    def post_input_text(text):
+        typed.append(text)
+        return SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=True))
+
+    def input_mumu_text(controller, package, text):
+        assert controller is device.controller
+        assert package == device.game_package
+        assert device.current == 'central_editor'
+        window_inputs.append(text)
+        if window_writes:
+            device.current = 'filled'
+        return window_writes
+
+    monkeypatch.setattr('yys.handlers.bond.input_mumu_text', input_mumu_text)
+    device.game_package = 'com.netease.onmyoji'
+    device.controller.post_input_text = post_input_text
+    handler = BondHandler(settings.bond, create_navigator(settings))
+
+    @script
+    def edit(s):
+        receipt = yield from handler.edit_blessing(s, None)
+        if window_writes:
+            assert receipt == handler.submit_blessing
+        else:
+            assert receipt.status is Status.SKIPPED
+            assert receipt.details['manual_input_required'] is True
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('吉闻中央赠言未写入', edit).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert typed == [settings.bond.blessing_text] * 2
+    assert window_inputs == [settings.bond.blessing_text]
+    assert [scene for scene, _ in device.actions] == ['dialog']
+    assert device.current == ('filled' if window_writes else 'central_editor')
+
+
 def test_bond_returns_to_courtyard_when_no_friends_can_be_blessed(fake_clock):
     frames = [
         Frame('home', HOME | evidence(('一键每日', '加号按钮'), ('一键每日', '加号按钮_好友')), 'friends'),

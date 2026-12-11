@@ -461,5 +461,58 @@
       73,
       34
     ]
+  },
+  "capture-wave5-map-mixed-slots.png": {
+    "scene": "CONTRACT_SELECT",
+    "source": "Gemini ADB 2026-12-10 MuMu YYS-001 w5_qiling.png",
+    "review": "平安京地图的镇墓兽和茨球为加号，火灵和小黑均有两只。五倍未选，自动控件为蓝色。",
+    "locators": {
+      "qiling_map/qiling_title": {
+        "hit": true
+      },
+      "qiling_map/qiling_empty_0": {
+        "hit": true
+      },
+      "qiling_map/qiling_empty_2": {
+        "hit": true
+      },
+      "qiling_map/qiling_count_1": {
+        "hit": true,
+        "text": "×2"
+      },
+      "qiling_map/qiling_count_3": {
+        "hit": true,
+        "text": "×2"
+      },
+      "qiling_map/五倍未选": {
+        "hit": true
+      },
+      "qiling_map/自动探查": {
+        "hit": true
+      },
+      "qiling_map/顶栏鸣契石数值": {
+        "hit": true,
+        "text": "0/200"
+      },
+      "qiling_map/顶栏探查券数值": {
+        "hit": true,
+        "text": "1/30"
+      },
+      "qiling_map/顶栏体力数值": {
+        "hit": true
+      },
+      "qiling_map/qiling_count_0": {
+        "hit": false
+      },
+      "qiling_map/qiling_count_2": {
+        "hit": false
+      },
+      "qiling_map/qiling_empty_1": {
+        "hit": false
+      },
+      "qiling_map/qiling_empty_3": {
+        "hit": false
+      }
+    }
   }
 }

@@ -1,6 +1,11 @@
 """分享方式选择页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import (
+    GILT_BACK_ARROW,
+    REGIONAL_BOSS_WECHAT_ICON,
+    SECRET_DUNGEON_WECHAT_ICON,
+)
 
 SCREEN_ID = 'share'
 SCREEN_NAME = '分享方式选择页'
@@ -10,14 +15,14 @@ FIXTURES = ()
 
 class ShareUI(UI):
     截图分享 = JTemplateMatch(template=['一键每日/截图分享.png'], roi=(1130, 593, 135, 114), threshold=[0.8])
-    返回 = JCustomRecognition(roi=(1, 2, 91, 92), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#b38960', 'points': [[30, 24, '#b47c47'], [11, 32, '#a5774c'], [3, 25, '#a4784d'], [5, 19, '#ba8149'], [18, 9, '#f2de9e'], [16, 10, '#f3e09f'], [12, 24, '#be8445'], [26, 7, '#ce9458'], [31, 10, '#b07a48']], 'tolerance': 15})
+    返回 = GILT_BACK_ARROW
     分享蓝票_微信 = JCustomRecognition(roi=(380, 615, 70, 50), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#2c693b', 'points': [[15, 2, '#ffffff'], [44, -7, '#2e693c'], [37, 15, '#ffffff'], [17, 21, '#30683c']], 'tolerance': 15})
     分享蓝票_分享返回 = JCustomRecognition(roi=(15, 20, 60, 55), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#1f0e42', 'points': [[36, 18, '#2f3581'], [27, 0, '#f3f9fb'], [10, 18, '#f0f5fb'], [29, 29, '#deeaf8']], 'tolerance': 15})
     分享战绩 = JTemplateMatch(template=['副本/地域鬼王/分享战绩.png'], roi=(1146, 250, 119, 97), threshold=[0.8])
-    地域鬼王_分享微信 = JTemplateMatch(template=['副本/地域鬼王/分享微信.png'], roi=(751, 626, 103, 88), threshold=[0.8])
+    地域鬼王_分享微信 = REGIONAL_BOSS_WECHAT_ICON
     地域鬼王_分享首次 = JTemplateMatch(template=['副本/地域鬼王/分享首次.png'], roi=(878, 532, 150, 82), threshold=[0.8])
     分享 = JTemplateMatch(template=['副本/秘闻副本/分享.png'], roi=(872, 540, 117, 108), threshold=[0.8])
-    秘闻副本_分享微信 = JTemplateMatch(template=['副本/秘闻副本/分享微信.png'], roi=(685, 607, 102, 79), threshold=[0.8])
+    秘闻副本_分享微信 = SECRET_DUNGEON_WECHAT_ICON
     秘闻副本_分享首次 = JTemplateMatch(template=['副本/秘闻副本/分享首次.png'], roi=(877, 520, 374, 172), threshold=[0.8])
     imageTemplates_分享界面 = JTemplateMatch(template=['六道觉/分享界面.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
     分享一 = JTemplateMatch(template=['一键每日/领取邮箱/分享一.png'], roi=(1106, 567, 112, 120), threshold=[0.8])

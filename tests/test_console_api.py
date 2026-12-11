@@ -252,9 +252,9 @@ def test_api_rest_websocket_history_and_static_spa(tmp_path):
         assert ok_res['saved'] is True
         assert Path(ok_res['backup_path']).is_file()
 
-        # Run history stays available to the service (feedback bundles), not as a route
+        # Indexed history is available for feedback and paginated API clients.
         assert any(item['run_id'] == 'run123' for item in svc.list_history())
-        assert client.get('/api/history').status_code == 404
+        assert any(item['run_id'] == 'run123' for item in client.get('/api/history').json()['items'])
 
         # Logs query & download + WebSocket live stream
         svc.log_store.append(dev_id, level='INFO', task='单人御魂', message='hello-ws-log')

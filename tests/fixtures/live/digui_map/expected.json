@@ -1,0 +1,58 @@
+{
+  "capture-wave5-scroller-closed.png": {
+    "scene": "DIGUI",
+    "source": "Gemini ADB 2026-12-10 MuMu YYS-001 w5_hero.png",
+    "review": "地域鬼王地图上的右侧热门抽屉已收起。顶部全服跑马灯不是挑战地点，左下今日挑战图标可点。",
+    "locators": {
+      "digui_filter/今日挑战": {
+        "hit": true,
+        "box": [
+          34,
+          367,
+          86,
+          83
+        ]
+      },
+      "digui_filter/筛选": {
+        "hit": true
+      },
+      "digui_filter/地图返回": {
+        "hit": true
+      },
+      "digui_filter/热门抽屉标题": {
+        "hit": false
+      },
+      "digui_challenge/地点标题": {
+        "hit": false
+      }
+    }
+  },
+  "capture-wave5-hot-drawer-open.png": {
+    "scene": "DIGUI",
+    "source": "Gemini ADB 2026-12-10 MuMu YYS-001 w5_digui_real.png",
+    "review": "地域鬼王默认热门抽屉展开，左下可见今日挑战，地图顶部感叹号仅表示规则。",
+    "locators": {
+      "digui_filter/今日挑战": {
+        "hit": true,
+        "box": [
+          34,
+          367,
+          86,
+          83
+        ]
+      },
+      "digui_filter/筛选": {
+        "hit": true
+      },
+      "digui_filter/地图返回": {
+        "hit": true
+      },
+      "digui_filter/热门抽屉标题": {
+        "hit": true
+      },
+      "digui_challenge/地点标题": {
+        "hit": false
+      }
+    }
+  }
+}

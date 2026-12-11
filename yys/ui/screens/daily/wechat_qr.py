@@ -1,6 +1,10 @@
 """微信分享二维码页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import (
+    REGIONAL_BOSS_WECHAT_ICON,
+    SECRET_DUNGEON_WECHAT_ICON,
+)
 
 SCREEN_ID = 'wechat_qr'
 SCREEN_NAME = '微信分享二维码页'
@@ -10,10 +14,10 @@ FIXTURES = ()
 
 class WechatQrUI(UI):
     分享蓝票_微信关闭 = JCustomRecognition(roi=(470, 145, 335, 305), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#3e2215', 'points': [[303, 0, '#3f2316'], [48, 69, '#ffffff'], [52, 273, '#ffffff'], [294, 237, '#cdc5bb']], 'tolerance': 15})
-    地域鬼王_分享微信页 = JTemplateMatch(template=['副本/地域鬼王/分享微信.png'], roi=(751, 626, 103, 88), threshold=[0.8])
+    地域鬼王_分享微信页 = REGIONAL_BOSS_WECHAT_ICON
     地域鬼王_分享二维码 = JTemplateMatch(template=['副本/地域鬼王/分享二维码.png'], roi=(521, 206, 252, 245), threshold=[0.8])
-    秘闻副本_分享微信页 = JTemplateMatch(template=['副本/秘闻副本/分享微信.png'], roi=(685, 607, 102, 79), threshold=[0.8])
-    秘闻副本_分享二维码 = JTemplateMatch(template=['副本/秘闻副本/分享二维码.png'], roi=(512, 367, 117, 84), threshold=[0.8])
+    秘闻副本_分享微信页 = SECRET_DUNGEON_WECHAT_ICON
+    秘闻副本_分享二维码 = JTemplateMatch(template=['副本/地域鬼王/分享二维码.png'], roi=(512, 367, 117, 84), threshold=[0.8])
 
 LOCATORS = WechatQrUI.locators()
 

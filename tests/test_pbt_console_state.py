@@ -215,7 +215,8 @@ def test_pbt_bug_14_atomic_write_survives_transient_windows_locks(tmp_path, monk
         return real_replace(src, dst)
 
     monkeypatch.setattr(os, 'replace', flaky_replace)
-    monkeypatch.setattr(models, 'sleep', lambda _d: None)
+    from yys import atomic_io
+    monkeypatch.setattr(atomic_io, 'sleep', lambda _d: None)
     atomic_write_text(target, 'ok\n')
     assert target.read_bytes() == b'ok\n'
     assert not list(tmp_path.glob('*.tmp'))
@@ -593,10 +594,15 @@ def test_pbt_bug_55_webhook_templates_secrets_and_quiet_hours(
     assert parsed_form['t'] == title
     assert parsed_form['c'] == content
 
-    qh = QuietHours(enabled=True, start=f'{start_h:02d}:{start_m:02d}', end=f'{end_h:02d}:{end_m:02d}')
+    start, end = f'{start_h:02d}:{start_m:02d}', f'{end_h:02d}:{end_m:02d}'
+    if start == end:
+        with pytest.raises(ValueError, match='起止时间不能相同'):
+            QuietHours(enabled=True, start=start, end=end)
+        return
+    qh = QuietHours(enabled=True, start=start, end=end)
     dt = datetime(2026, 12, 1, cur_h, cur_m, tzinfo=TZ8)
     suppressed = quiet_hours_suppress(qh, status, dt)
-    if status != 'done' or qh.start == qh.end:
+    if status != 'done':
         assert suppressed is False
     else:
         s_min, e_min, c_min = start_h * 60 + start_m, end_h * 60 + end_m, cur_h * 60 + cur_m

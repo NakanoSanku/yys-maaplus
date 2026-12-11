@@ -40,6 +40,10 @@ def guild_day(current):
 
 
 GUILD_TZ = timezone(timedelta(hours=8))
+KIRIN_WEEKDAYS = range(4)
+KIRIN_OPEN_HOUR = 6
+KIRIN_CLOSE_HOUR = 23
+KIRIN_WINDOW_LABEL = f'周一至周四 {KIRIN_OPEN_HOUR:02d}:00–{KIRIN_CLOSE_HOUR:02d}:00'
 
 
 def guild_evening(current):
@@ -120,9 +124,18 @@ class Bar:
 
 
 def merge(boxes):
+    bars = [Bar(tuple(box)) for box in boxes]
+    while True:
+        merged = _merge_pass(bars)
+        if len(merged) == len(bars):
+            return merged
+        bars = merged
+
+
+def _merge_pass(bars):
     result = []
-    for box in sorted(boxes, key=lambda item: (item[1], item[0])):
-        candidate = Bar(tuple(box))
+    for candidate in sorted(bars, key=lambda bar: (bar.box[1], bar.box[0], bar.box)):
+        box = candidate.box
         for old in result:
             gap = max(0, max(box[0], old.box[0]) - min(box[0] + box[2], old.box[0] + old.box[2]))
             near = max(6, min(box[2], old.box[2]) * .2)
@@ -134,7 +147,7 @@ def merge(boxes):
                 right = max(box[0] + box[2], old.box[0] + old.box[2])
                 bottom = max(box[1] + box[3], old.box[1] + old.box[3])
                 old.box = (left, top, right - left, bottom - top)
-                old.count += 1
+                old.count += candidate.count
                 break
         else:
             result.append(candidate)

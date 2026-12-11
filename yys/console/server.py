@@ -39,7 +39,7 @@ def serve(
     app = create_app(
         workspace_dir=workspace,
         lan=lan,
-        lan_ips=lan_ips,
+        lan_ips=lan_ips if lan else None,
         bind_host=resolved_host,
         port=port,
         auth_manager=auth_manager,

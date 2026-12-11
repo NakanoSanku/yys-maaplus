@@ -14,3 +14,12 @@ class BetSelectionUI(UI):
 LOCATORS = BetSelectionUI.locators()
 
 LEGACY = {('对弈竞猜', '选边界面'): '选边界面'}
+
+
+class BetDialogUI(UI):
+    局号 = JOCR(roi=(270, 0, 745, 188), expected=[r'第[0-9]+[局场轮]'], threshold=.85)
+    选择文字 = JOCR(roi=(80, 200, 1120, 450), expected=['.+'], threshold=.82)
+    确认内容 = JOCR(roi=(322, 177, 635, 337), expected=['.+'], threshold=.85)
+    领取奖励 = JOCR(roi=(275, 314, 753, 322), expected=['^(?:领取竞猜奖励|领取应援奖励)$'], threshold=.84)
+
+LOCATORS.update(BetDialogUI.locators())

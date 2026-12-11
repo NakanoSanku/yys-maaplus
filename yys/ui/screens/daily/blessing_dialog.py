@@ -6,7 +6,7 @@ SCREEN_ID = 'blessing_dialog'
 SCREEN_NAME = '吉闻祝福输入弹窗'
 SCENARIO = 'daily'
 SCENARIO_NAME = '日常领取与社交'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/jiwen_blessing/expected.json',)
 
 class BlessingDialogUI(UI):
     祝福按钮 = JCustomRecognition(roi=(516, 405, 269, 115), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#402b22', 'points': [[3, 0, '#422c23'], [95, 16, '#87673d'], [98, 13, '#9f7844'], [69, 0, '#f3b25e'], [11, 24, '#d9bc95'], [85, 23, '#f3b25e'], [95, 0, '#f3b25e'], [5, 2, '#452d24'], [5, 22, '#796649']], 'tolerance': 15})
@@ -43,6 +43,8 @@ class BlessingDialogUI(BlessingDialogUI):
     上移赠言内容 = JOCR(roi=FOCUSED_GREETING_AREA, threshold=.70)
     # The blank edit box has a blinking teal cursor. Accept it as blank even while the cursor is on.
     上移赠言深色像素 = JColorMatch(roi=FOCUSED_GREETING_AREA, lower=[[0, 0, 0]], upper=[[105, 105, 105]], count=4)
+    中央赠言深色像素 = JColorMatch(roi=GREETING_AREA, lower=[[0, 0, 0]], upper=[[105, 105, 105]], count=4)
+    中央赠言光标 = JColorMatch(roi=(445, 315, 13, 48), lower=[[0, 145, 130]], upper=[[10, 157, 144]], count=24)
     编辑确认 = JOCR(roi=(742, 377, 538, 343), expected=[EDITOR_CONFIRM_TEXT], threshold=.82)
     提交提示 = JOCR(roi=(300, 142, 680, 400), expected=[SKIP_TEXT, FAILURE_TEXT], threshold=.82)
 

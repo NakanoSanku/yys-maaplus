@@ -1,0 +1,78 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          package_json_file: console/web/package.json
+      - run: pnpm --dir console/web install --frozen-lockfile
+      - run: pnpm --dir console/web build
+      - run: uv build --out-dir dist
+      - name: Package the portable runtime and installer
+        shell: pwsh
+        run: |
+          $candidates = @("${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe", "$env:ProgramFiles\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")
+          if (-not ($candidates | Where-Object { Test-Path -LiteralPath $_ })) {
+            winget install --id JRSoftware.InnoSetup.7 --exact --source winget --silent --accept-source-agreements --accept-package-agreements
+          }
+          $wheel = Get-ChildItem -LiteralPath dist -Filter '*.whl' | Select-Object -First 1
+          $expected = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '' }
+          ./tools/release/portable.ps1 -Wheel $wheel.FullName -Destination release-output -ExpectedVersion $expected -Installer
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: YYS-MaaPlus-Windows
+          if-no-files-found: error
+          path: |
+            release-output/*.zip
+            release-output/*.exe
+            release-output/*.whl
+            release-output/SHA256SUMS.txt
+            release-output/CHANGELOG.md
+
+  publish:
+    needs: package
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    concurrency: release-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: YYS-MaaPlus-Windows
+          path: release-output
+      - name: Verify and sign release checksums
+        env:
+          YYS_RELEASE_ED25519_PRIVATE_KEY: ${{ secrets.YYS_RELEASE_ED25519_PRIVATE_KEY }}
+          YYS_RELEASE_ED25519_PUBLIC_KEY: ${{ vars.YYS_RELEASE_ED25519_PUBLIC_KEY }}
+        run: uv run --locked --no-dev python -m tools.release.sign_release release-output "$GITHUB_REF_NAME"
+      - name: Publish signed GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "YYS MaaPlus $GITHUB_REF_NAME" \
+            --notes-file release-output/CHANGELOG.md \
+            release-output/*.zip release-output/*.exe release-output/*.whl \
+            release-output/SHA256SUMS.txt release-output/SHA256SUMS.txt.sig

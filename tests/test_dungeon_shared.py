@@ -88,16 +88,22 @@ def test_buff_close_requires_all_requested_labels_to_disappear_on_one_frame(fake
     assert [name for name, _ in device.actions] == ['panel']
 
 
-def test_preset_group_soul_confirm_team_deploy_sequence(fake_clock):
-    panel = evidence(('预设阵容', '预设滑块'))
+def test_preset_group_soul_confirm_team_deploy_sequence(fake_clock, monkeypatch):
+    monkeypatch.setattr('yys.presets.numbered_teams_at_top', lambda tick, _: tick.image['frame'] in ('rows', 'team'))
+    panel = evidence(('预设阵容', '预设滑块'), ('preset', '地鬼预设滑块')) | {
+        id(locator('preset', '预设轨道底角')): (926, 448, 20, 16),
+    }
+    group = panel | {id(locator('preset', '地鬼选中小组边框')): (411, 510, 25, 25)}
+    team = group | {id(locator('preset', '地鬼选中队伍边框')): (534, 448, 17, 26),
+                    id(locator('preset', '地鬼御魂快捷更换')): (880, 457, 29, 29)}
     frames = [Frame('entry', evidence(('预设阵容', '地鬼预设')), 'panel'),
               Frame('panel', panel, 'top'), Frame('top', panel, 'group'),
-              Frame('group', panel, 'rows'), Frame('rows', panel, 'team'),
-              Frame('team', panel, 'confirm'),
+              Frame('group', group, 'rows'), Frame('rows', group, 'team'),
+              Frame('team', team, 'confirm'),
               Frame('confirm', evidence(('预设阵容', '更换确定'), ('preset_confirm', '更换预设御魂')), 'applying'),
               Frame('applying', panel, 'confirm', after_captures=(3, 'applied')),
               Frame('applied', panel, 'verified'),
-              Frame('verified', {**panel, **evidence(('预设阵容', '出战'), ('preset', '预设御魂已使用'))}, 'done'),
+              Frame('verified', {**panel, **evidence(('preset', '地鬼出战'), ('preset', '预设御魂已使用'))}, 'done'),
               Frame('done', evidence(('preset', '预设出战成功')))]
     device = FakeDevice(frames, 'entry', fake_clock)
     results = []
@@ -718,8 +724,10 @@ def test_named_preset_checks_the_team_name_again_after_the_list_moves(fake_clock
 
 
 @pytest.mark.parametrize('case', ['already-selected', 'newly-selected', 'wrong-row-gear'])
-def test_numbered_preset_reuses_an_observed_selection_and_requires_its_shortcut(fake_clock, case):
-    group = {id(locator('preset', '预设滑块')): (924, 182, 25, 26),
+def test_numbered_preset_reuses_an_observed_selection_and_requires_its_shortcut(fake_clock, case, monkeypatch):
+    monkeypatch.setattr('yys.presets.numbered_teams_at_top', lambda tick, _: tick.image['frame'] not in ('start', 'group'))
+    group = {id(locator('preset', '预设滑块')): (924, 419, 25, 26),
+             id(locator('preset', '预设轨道底角')): (926, 448, 20, 16),
              id(locator('preset', '地鬼选中小组边框')): (411, 167, 25, 25)}
     team = id(locator('preset', '地鬼选中队伍边框'))
     gear = id(locator('preset', '地鬼御魂快捷更换'))
@@ -756,6 +764,7 @@ def test_numbered_preset_changes_team_without_resetting_a_confirmed_top(fake_clo
     anchor = (924, 182, 25, 26)
     team_area = offset(presets.TEAM_REGIONS[0], anchor)
     group = {id(locator('preset', '预设滑块')): anchor,
+             id(locator('preset', '预设轨道底角')): (926, 448, 20, 16),
              id(locator('preset', '地鬼选中小组边框')): (411, 167, 25, 25)}
     edge = id(locator('preset', '地鬼选中队伍边框'))
     gear = id(locator('preset', '地鬼御魂快捷更换'))

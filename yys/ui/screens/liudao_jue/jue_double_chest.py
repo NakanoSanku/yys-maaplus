@@ -10,7 +10,7 @@ FIXTURES = ()
 
 class JueDoubleChestUI(UI):
     双倍宝箱取消 = JTemplateMatch(template=['六道觉/双倍宝箱.png'], roi=(566, 317, 169, 93), threshold=[0.8])
-    双倍宝箱使用 = JTemplateMatch(template=['六道觉/双倍宝箱.png'], roi=(566, 317, 169, 93), threshold=[0.8])
+    双倍宝箱使用 = 双倍宝箱取消
 
 LOCATORS = JueDoubleChestUI.locators()
 

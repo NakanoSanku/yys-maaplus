@@ -4,9 +4,10 @@ import type { Device } from '../api/types';
 import { createDeviceResourceStore, useDeviceResource } from './useDeviceResource';
 
 export function createTaskDefaultsStore() {
-  return createDeviceResourceStore(async (deviceId, signal) => (await consoleApi.getTaskDefaults(deviceId, signal)).defaults,
-    (device: Pick<Device, 'id' | 'identity' | 'serial' | 'config_file'>) => JSON.stringify([
-      device.identity || device.serial, device.config_file,
+  return createDeviceResourceStore(async (deviceId, signal, accountId) => (await (accountId
+    ? consoleApi.getTaskDefaults(deviceId, signal, accountId) : consoleApi.getTaskDefaults(deviceId, signal))).defaults,
+    (device: Pick<Device, 'id' | 'identity' | 'serial' | 'config_file' | 'accounts'>) => JSON.stringify([
+      device.identity || device.serial, device.config_file, device.accounts,
     ]));
 }
 

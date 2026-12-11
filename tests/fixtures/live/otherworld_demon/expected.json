@@ -1,0 +1,215 @@
+{
+  "capture-wave4-otherworld-hub-night.png": {
+    "scene": "DEMON_HUB",
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave4-otherworld-hub-night.png",
+    "review": "现世逢魔在零点关闭，全天开放的彼世入口可见。",
+    "locators": {
+      "otherworld_demon/标题": {
+        "hit": false
+      },
+      "demon_encounter/彼世入口": {
+        "hit": true
+      }
+    }
+  },
+  "capture-wave4-otherworld-first.png": {
+    "scene": "OTHERWORLD_DEMON",
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave4-otherworld-first.png",
+    "review": "首次进入的逢魔首领御魂上新公告，有我知道了按钮。",
+    "locators": {
+      "otherworld_demon/标题": {
+        "hit": true,
+        "box": [
+          157,
+          23,
+          121,
+          17
+        ]
+      },
+      "otherworld_demon/返回": {
+        "hit": true,
+        "box": [
+          24,
+          18,
+          35,
+          38
+        ]
+      },
+      "otherworld_demon/公告标题": {
+        "hit": true,
+        "box": [
+          395,
+          157,
+          490,
+          60
+        ]
+      },
+      "otherworld_demon/公告关闭": {
+        "hit": true,
+        "box": [
+          585,
+          559,
+          119,
+          30
+        ]
+      },
+      "otherworld_demon/挑战体力图标": {
+        "hit": false
+      }
+    }
+  },
+  "capture-wave4-otherworld-lobby.png": {
+    "scene": "OTHERWORLD_DEMON",
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave4-otherworld-lobby.png",
+    "review": "未满足悲鸣前置的彼世大厅。显示 60/60 本周奖励加成、预设和挑战按钮，未显示已选难度或挑战体力报价。",
+    "locators": {
+      "otherworld_demon/标题": {
+        "hit": true,
+        "box": [
+          157,
+          23,
+          121,
+          17
+        ]
+      },
+      "otherworld_demon/返回": {
+        "hit": true,
+        "box": [
+          24,
+          18,
+          35,
+          38
+        ]
+      },
+      "otherworld_demon/挑战": {
+        "hit": true,
+        "box": [
+          1152,
+          621,
+          61,
+          29
+        ]
+      },
+      "otherworld_demon/队伍预设": {
+        "hit": true,
+        "box": [
+          633,
+          678,
+          71,
+          19
+        ]
+      },
+      "otherworld_demon/本周奖励加成": {
+        "hit": true
+      },
+      "otherworld_demon/当前难度": {
+        "hit": false
+      },
+      "otherworld_demon/挑战体力图标": {
+        "hit": false
+      }
+    }
+  },
+  "capture-wave4-otherworld-rules.png": {
+    "scene": "OTHERWORLD_DEMON",
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave4-otherworld-rules.png",
+    "review": "可安全关闭的副本规则。示例费用只在说明内，隐藏在浮层下方的场景标题仍能识别。",
+    "locators": {
+      "otherworld_demon/标题": {
+        "hit": true,
+        "box": [
+          157,
+          23,
+          121,
+          17
+        ]
+      },
+      "otherworld_demon/返回": {
+        "hit": true,
+        "box": [
+          24,
+          18,
+          35,
+          38
+        ]
+      },
+      "otherworld_demon/规则标题": {
+        "hit": true,
+        "box": [
+          551,
+          64,
+          193,
+          48
+        ]
+      },
+      "otherworld_demon/规则关闭": {
+        "hit": true,
+        "box": [
+          1133,
+          66,
+          34,
+          31
+        ]
+      },
+      "otherworld_demon/挑战体力图标": {
+        "hit": false
+      }
+    }
+  },
+  "capture-wave4-otherworld-bonus.png": {
+    "scene": "OTHERWORLD_DEMON",
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave4-otherworld-bonus.png",
+    "review": "奖励加成说明可安全关闭。60/60 是周奖励加成次数，每周发放 30 次，最多存 60 次。",
+    "locators": {
+      "otherworld_demon/标题": {
+        "hit": true,
+        "box": [
+          157,
+          23,
+          121,
+          17
+        ]
+      },
+      "otherworld_demon/返回": {
+        "hit": true,
+        "box": [
+          24,
+          18,
+          35,
+          38
+        ]
+      },
+      "otherworld_demon/挑战": {
+        "hit": true,
+        "box": [
+          1152,
+          621,
+          61,
+          29
+        ]
+      },
+      "otherworld_demon/队伍预设": {
+        "hit": true,
+        "box": [
+          633,
+          678,
+          71,
+          19
+        ]
+      },
+      "otherworld_demon/本周奖励加成": {
+        "hit": true
+      },
+      "otherworld_demon/当前难度": {
+        "hit": false
+      },
+      "otherworld_demon/挑战体力图标": {
+        "hit": false
+      },
+      "otherworld_demon/加成说明": {
+        "hit": true,
+        "text": "奖励加成说明"
+      }
+    }
+  }
+}

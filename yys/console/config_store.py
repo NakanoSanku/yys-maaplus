@@ -14,6 +14,7 @@ else:
     import tomli as tomllib
 
 from ..bootstrap import ROOT
+from ..config_migrations import SCHEMA_VERSION, migrate_config_dict, patch_document
 from ..diagnostics import validate_live_settings
 from ..settings import Settings, load as load_settings, parse_toml
 from ..tasks import (
@@ -126,7 +127,7 @@ def _write_toml_table(lines: list[str], prefix: str, table: dict[str, Any]) -> N
 
 def dump_toml(data: dict[str, Any]) -> str:
     lines: list[str] = []
-    _write_toml_table(lines, '', data)
+    _write_toml_table(lines, '', {'schema_version': SCHEMA_VERSION, **data})
     return '\n'.join(lines).rstrip() + '\n'
 
 
@@ -182,8 +183,10 @@ def record_task_parameters(task, config, times=None) -> TaskRunParameters | None
 
 
 def _example_path(fallback_dir: Path | None) -> Path:
-    example = (fallback_dir or ROOT) / 'config.example.toml'
-    return example if example.is_file() else ROOT / 'config.example.toml'
+    from ..assets import example_config
+    if fallback_dir is not None and (example := fallback_dir / 'config.example.toml').is_file():
+        return example
+    return example_config()
 
 
 def read_config_view(config_path: Path, *, fallback_dir: Path | None = None) -> dict[str, Any]:
@@ -193,7 +196,7 @@ def read_config_view(config_path: Path, *, fallback_dir: Path | None = None) -> 
     parsed_settings = Settings()
 
     if exists:
-        raw_toml = config_path.read_text(encoding='utf-8-sig')
+        raw_toml = config_path.read_bytes().decode('utf-8-sig')
         try:
             parsed_settings = load_settings(config_path)
         except Exception as exc:
@@ -201,7 +204,7 @@ def read_config_view(config_path: Path, *, fallback_dir: Path | None = None) -> 
     else:
         example_path = _example_path(fallback_dir)
         if example_path.is_file():
-            raw_toml = example_path.read_text(encoding='utf-8')
+            raw_toml = example_path.read_bytes().decode('utf-8-sig')
             try:
                 parsed_settings = validate_toml_text(raw_toml, config_path)
             except Exception as exc:
@@ -213,15 +216,18 @@ def read_config_view(config_path: Path, *, fallback_dir: Path | None = None) -> 
         'path': str(config_path),
         'exists': exists,
         'raw_toml': raw_toml,
+        'migration': None if validation_error else asdict(migrate_config_dict(tomllib.loads(raw_toml))[1]),
         'settings': settings_to_dict(parsed_settings),
         'validation_error': validation_error,
         'has_backup': config_path.with_name(config_path.name + '.bak').is_file(),
     }
 
 
-def save_raw_toml(config_path: Path, raw_toml: str, *, confirmed: bool = False) -> dict[str, Any]:
+def save_raw_toml(config_path: Path, raw_toml: str, *, confirmed: bool = False, preserve_newlines: bool = False) -> dict[str, Any]:
     """Validate, back up the previous file, and save; risky switches need confirmed=True."""
-    raw_toml = raw_toml.removeprefix('\ufeff').replace('\r\n', '\n').replace('\r', '\n')
+    raw_toml = raw_toml.removeprefix('\ufeff')
+    if not preserve_newlines:
+        raw_toml = raw_toml.replace('\r\n', '\n').replace('\r', '\n')
     new_settings = validate_toml_text(raw_toml, config_path)
     warnings = active_safety_warnings(new_settings)
     if warnings and confirmed is not True:
@@ -257,7 +263,7 @@ def render_form_patch(config_path: Path, patch: dict[str, Any], *, fallback_dir:
     An unparsable current file is an error: patching defaults over it would discard it.
     """
     view = read_config_view(config_path, fallback_dir=fallback_dir)
-    return dump_toml(deep_merge(tomllib.loads(view['raw_toml']), patch))
+    return patch_document(view['raw_toml'], patch)
 
 
 def create_config_from_example(

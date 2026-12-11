@@ -1,0 +1,49 @@
+{
+  "capture-wave5-soul-shop.png": {
+    "scene": "SOUL_SHOP",
+    "visible_underlays": ["SHOP"],
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave5-mystery-shelves.png",
+    "review": "秘魂屋选中且自动刷新计时牌可见，底部商店导航仍显示礼包屋。货架金币券标有 240000 或 120000，右侧刷新显示 2948/3 勾玉。",
+    "locators": {
+      "specialty_shop/秘魂屋已选": {"hit": true},
+      "specialty_shop/秘魂屋计时牌": {"hit": true},
+      "specialty_shop/秘魂屋标价金币": {"hit": true},
+      "specialty_shop/秘魂屋顶栏金币": {"hit": true},
+      "specialty_shop/秘魂屋顶栏金币数值": {"hit": true, "text": "6353万"},
+      "specialty_shop/秘魂屋刷新勾玉": {"hit": true},
+      "specialty_shop/秘魂屋刷新费用": {"hit": true, "text": "2948/3"},
+      "specialty_shop/秘魂屋上排价格": {"hit": true},
+      "specialty_shop/秘魂屋下排价格": {"hit": true},
+      "specialty_shop/斗技页签已选": {"hit": false},
+      "specialty_shop/魅力页签已选": {"hit": false},
+      "specialty_shop/免费刷新": {"hit": false}
+    }
+  },
+  "capture-wave5-honor-shop.png": {
+    "scene": "HONOR_SHOP",
+    "visible_underlays": ["WEEKLY_SHOP", "SHOP"],
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave5-honor-shelves.png",
+    "review": "杂货铺斗技常驻货架显示粉色斗技页签及混合货币的商品。右栏仍显示杂货铺的特殊、友情分类，底栏仍显示秘魂屋和礼包屋。",
+    "locators": {
+      "specialty_shop/斗技页签已选": {"hit": true},
+      "specialty_shop/魅力页签已选": {"hit": false},
+      "specialty_shop/秘魂屋已选": {"hit": false},
+      "specialty_shop/秘魂屋计时牌": {"hit": false},
+      "specialty_shop/秘魂屋刷新勾玉": {"hit": false},
+      "specialty_shop/秘魂屋刷新费用": {"hit": false}
+    }
+  },
+  "capture-wave5-charm-shop.png": {
+    "scene": "CHARM_SHOP",
+    "visible_underlays": ["WEEKLY_SHOP", "SHOP"],
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave5-charm-shelves.png",
+    "review": "杂货铺魅力货架显示粉色魅力页签与魅力标价。右栏仍显示杂货铺的特殊、友情和勋章分类，底栏仍显示秘魂屋和礼包屋。",
+    "locators": {
+      "specialty_shop/魅力页签已选": {"hit": true},
+      "specialty_shop/斗技页签已选": {"hit": false},
+      "specialty_shop/秘魂屋已选": {"hit": false},
+      "specialty_shop/秘魂屋计时牌": {"hit": false},
+      "specialty_shop/秘魂屋刷新费用": {"hit": false}
+    }
+  }
+}

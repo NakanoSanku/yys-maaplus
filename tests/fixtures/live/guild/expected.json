@@ -387,5 +387,25 @@
       }
     },
     "review": "Dec 5, 12:08, run 92709f705fea4dbfbab208871bcd1809, failure frame 4. The second complete row in the list shows two unmarked opponents after the swipe. The old right-column threshold missed this corner."
+  },
+  "capture-wave5-board-zero-percent.png": {
+    "scene": "GUILD_BREAKTHROUGH",
+    "source": "Gemini ADB 2026-12-10 MuMu YYS-001 w5_raid_guild.png",
+    "review": "突破进度 0.00%，击败次数 6/6。底排头像和勋章边缘无失败箭头。",
+    "locators": {
+      "guild_board/击败次数": {
+        "hit": true,
+        "text": "6/6"
+      },
+      "guild_board/左列亮卡": {
+        "hit": true
+      },
+      "guild_board/右列亮卡": {
+        "hit": true
+      },
+      "guild_board/寮突失败": {
+        "hit": false
+      }
+    }
   }
 }

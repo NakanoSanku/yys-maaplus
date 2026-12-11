@@ -105,7 +105,7 @@ def test_mail_handler_uses_fresh_phase_state_on_resubmission(fake_clock, loaded_
     [
         ('already_open', 'CHECK_MAIL', False, []),
         ('mail', 'WAIT_CONFIRM', False, ['mail']),
-        ('confirm', 'WAIT_REWARD', None, ['mail', 'confirm']),
+        ('confirm', 'WAIT_REWARD', None, ['mail', 'confirm', 'confirm']),
         ('still_claimable', 'WAIT_REWARD', None, ['mail', 'confirm']),
         ('transient_miss', 'WAIT_REWARD', None, ['mail', 'confirm']),
         ('partial_toolbar', 'WAIT_REWARD', None, ['mail', 'confirm']),
@@ -325,3 +325,34 @@ def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_pat
     assert [capture - read_at[0] for capture in read_at] == offsets
     assert saved_at == [read_at[-1]]
     assert [name for name, _ in device.actions] == ['foster', 'time', 'foster_return', 'barrier', 'guild']
+
+
+@pytest.mark.parametrize('disconnect', ['pending', 'claimed', None])
+def test_mail_reward_recovers_from_lost_confirmation_or_relogin(fake_clock, disconnect):
+    from maaplus import ExecutionContext, Tick
+    from yys.handlers.mail import MailHandler
+    settings = Settings()
+    home = evidence(('庭院灯笼', '加成'), ('领取邮箱', '邮箱入口图片'))
+    mailbox = evidence(('mail', '红叉'), ('mail', '一键领取'))
+    confirm = mailbox | evidence(('mail_claim_confirm', '全部领取确定'))
+    frames = [Frame('mail', mailbox, 'confirm'), Frame('confirm', confirm, 'stuck'),
+              Frame('stuck', confirm, 'reward'), Frame('home', home, 'empty' if disconnect == 'claimed' else 'mail'),
+              Frame('empty', evidence(('mail', '无邮件'), ('mail', '红叉')), 'done'),
+              Frame('reward', mail_reward_evidence(('领取邮箱', '获得奖励')), 'read'),
+              Frame('read', evidence(('mail', '删除已读'), ('mail', '红叉')), 'done'), Frame('done', home)]
+    device = FakeDevice(frames, 'mail', fake_clock)
+    context = ExecutionContext('邮箱')
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = MailHandler(settings.mail, app.navigator)
+        for _ in range(20):
+            handler(Tick(device, device.screenshot(), context))
+            if disconnect and device.current == 'stuck':
+                device.current = 'home'
+                device.frames['confirm'].next_click = 'reward'
+                context.state['recovered_to_home'] = True
+            if handler.result:
+                break
+        assert handler.result.details == {'claimed': True, 'receipt': 'mailbox' if disconnect == 'claimed' else 'reward'}
+    actions = [name for name, _ in device.actions]
+    assert actions.count('stuck') == int(not disconnect)
+    assert actions.count('home') == int(bool(disconnect))

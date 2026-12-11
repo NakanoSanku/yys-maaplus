@@ -1,22 +1,39 @@
 """各任务共用的脚本积木：稳定按钮、截图观察、结算、战斗准备/撤退、标记、加成、分享奖励。预设阵容见 presets.py。"""
 
 import random
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from enum import auto, Enum
 from functools import lru_cache
-from time import monotonic
-from maaplus import CONTINUE, YIELD, script
+from time import monotonic, sleep as sleep
+from maaplus import CONTINUE, YIELD
 from .decisions import mark_region, steady_box
 from .logic import explain
-from .ui import any_hit, click, click_any, GROUPS, locator, namespace
+from .step_buffs import (
+    close_active_buffs as close_active_buffs,
+    make_buff_script as make_buff_script,
+    switch_buffs as switch_buffs,
+)
+from .step_data import (
+    BUFF_ENTRIES as BUFF_ENTRIES, LABELS as LABELS, RETURNS, Outcome, Withdrawal,
+    aligned_text_rows as aligned_text_rows,
+    boxes,
+    _expand_settlement_names,
+    ocr_rows as ocr_rows,
+    region_box as region_box,
+    unique_text_row as unique_text_row,
+)
+from .ui.skin_calibration import click_battle_arrow
+from .ui import any_hit, matching_keys, click, click_any, GROUPS, locator, namespace
 from .ui.screens.battle.battle import BloodUI
-from .ui.screens.battle.buff_panel import BuffRowsUI, CLOSE, ROWS
+from .ui.screens.battle.buff_panel import BuffRowsUI as BuffRowsUI, CLOSE as CLOSE, ROWS as ROWS
 from .ui.screens.common.chat_panel import ChatPanelUI, chat_panel_visible
 from .ui.screens.daily.blessing_dialog import BLANK_DISMISS_AREA, BlessingDialogUI, focused_blessing_dialog
 from .ui.screens.daily.signin import SIGNIN_BLANK_AREA, SigninUI, signin_card_visible
 
 
-# ── 通用积木 ────────────────────────────────────────────────────
+
+requested_round_boundary = ContextVar('requested_round_boundary', default=None)
+
 
 def round_boundary(run, spec):
     """End of a round on a settled page: another task (e.g. a due 寄养) may take the screen here.
@@ -24,7 +41,7 @@ def round_boundary(run, spec):
     The run keeps its counters. `resumed` restarts its phase clock, because the time another
     task spent on screen is not time this phase was stuck.
     """
-    if not spec.preemptible:
+    if not spec.preemptible and not ((request := requested_round_boundary.get()) and request(spec.key)):
         return CONTINUE
     run.yielded = True
     return YIELD
@@ -99,21 +116,6 @@ def lock_team_step(tick, group, unlocked, locked):
     return True
 
 
-# ── 截图观察 ────────────────────────────────────────────────────
-
-def boxes(hit):
-    return tuple(hit.boxes or ((hit.box,) if hit.box else ()))
-
-
-def ocr_rows(hit):
-    rows = tuple(zip(hit.texts, hit.boxes))
-    return rows or (((hit.text, hit.box),) if hit.text and hit.box else ())
-
-
-def unique_text_row(rows, label):
-    matching = [box for text, box in rows if text == label]
-    return matching[0] if len(matching) == 1 else None
-
 
 def challenge_row_selected(tick, row, marker):
     if row is None:
@@ -176,6 +178,18 @@ def wait_for(s, predicate, timeout=5000):
         yield CONTINUE
 
 
+def stable_reading(s, read, timeout):
+    """Return a nonempty value observed on two consecutive frames."""
+    previous = None
+    def unchanged(tick):
+        nonlocal previous
+        value = read(tick)
+        ready = value is not None and value == previous
+        previous = value
+        return ready
+    return previous if (yield from wait_for(s, unchanged, timeout)) else None
+
+
 def close_signin_card(tick):
     """Dismiss the topmost sign-in card and recheck on the next screenshot."""
     if not signin_card_visible(tick):
@@ -216,7 +230,8 @@ def controller_job(tick, operation, *args):
     if method is None:
         return False
     try:
-        return bool(method(*args).wait().succeeded)
+        from .adb import wait_job
+        return bool(wait_job(method(*args)).succeeded)
     except (OSError, RuntimeError, ValueError):
         return False
 
@@ -288,45 +303,36 @@ def require_transition(s, group, key, predicate, **kwargs):
         raise TimeoutError(f'{group}/{key}: transition not observed after bounded retries')
 
 
-def region_box(region):
-    left, top, right, bottom = region
-    return left, top, right - left, bottom - top
-
-
-# ── 结算 ────────────────────────────────────────────────────────
 # 结算 v2 profiles/aliases/groups；每 tick 只点击一次，不在这里累计战斗次数。
 
 def _source():
     return GROUPS['结算']
 
 
-class Outcome(Enum):
-    NONE = 0
-    BLOCKED = 1
-    INTERMEDIATE = 2
-    SUCCESS = 3
-    FAILURE = 4
-
-
 @lru_cache(maxsize=None)
 def expand(name, stack=()):
     """Settlement names behind an alias or group. The table is static, so results are kept."""
-    source = _source()
-    name = source.DATA['aliases'].get(name, name)
-    if name in stack:
-        raise ValueError('settlement alias/group cycle')
-    group = source.DATA['settlementGroups'].get(name)
-    if group is not None:
-        return tuple(child for member in group for child in expand(member, stack + (name,)))
-    if name not in source.SETTLEMENTS:
-        raise ValueError(f'未知结算: {name}')
-    return (name,)
+    return _expand_settlement_names(_source(), name, stack, expand)
 
 
 def record_defeat(tick, variant, hit):
     debug = getattr(getattr(tick, 'runtime', None), 'debug', None)
     if record := getattr(debug, 'record_defeat', None):
         record(tick.image, tick.context.task_name, variant, hit.box)
+
+
+def settlement_variants(tick, name, defeat_marker=None):
+    variants = expand(name)
+    batch = getattr(getattr(tick, 'runtime', None), 'first_template_match', None)
+    if batch is None or len(variants) < 2:
+        yield from variants
+        return
+    # Keep the independent defeat title at its original priority.
+    if defeat_marker is not None and '失败结算通用' in variants:
+        yield from variants
+        return
+    for key in matching_keys(tick, '结算', ('settlements/' + variant for variant in variants)):
+        yield key.removeprefix('settlements/')
 
 
 def _settlement_hit(tick, key):
@@ -348,7 +354,7 @@ def settlement_blocked(tick):
 def step(tick, *, success, failure=('失败结算通用',), intermediate=('胜利结算',), defeat_marker=None, choose=random.choice):
     for names, outcome in ((failure, Outcome.FAILURE), (success, Outcome.SUCCESS), (intermediate, Outcome.INTERMEDIATE)):
         for name in names:
-            for variant in expand(name):
+            for variant in settlement_variants(tick, name, defeat_marker):
                 hit = _settlement_hit(tick, 'settlements/' + variant)
                 if not hit and defeat_marker is not None and variant == '失败结算通用':
                     hit = tick.match(defeat_marker)
@@ -368,43 +374,35 @@ def step(tick, *, success, failure=('失败结算通用',), intermediate=('胜�
     return Outcome.NONE
 
 
-# ── 战斗准备与撤退 ──────────────────────────────────────────────
 # Battle preparation/withdrawal, separate from target selection and navigation.
-
-RETURNS = ('默认返回', '含青主题', '寒雪主题', '花踪主题', '金秋主题', '藏金主题',
-           '幽芳主题', '之邦主题', '之境主题', '圣域主题', '蝶舞主题', '登云主题', '招财主题', '茨球返回')
-
-
-class Withdrawal(Enum):
-    RETURN = auto()
-    CONFIRM = auto()
-    RESULT = auto()
-
 
 def withdraw(tick, state, *, post_delay=None):
     tick_state = getattr(tick, 'state', None)
     if state is Withdrawal.CONFIRM:
         if click(tick, 'battle_exit_dialog', '退出确认', post_delay=post_delay):
             if tick_state is not None:
+                tick_state.pop('await_shape_exit_dialog', None)
                 tick_state['withdraw_confirm_retry_at'] = now(tick) + 2500
             return Withdrawal.RESULT
         retry_at = tick_state.get('withdraw_return_retry_at', 0) if tick_state is not None else 0
         if tick_state is not None and now(tick) >= retry_at:
             ready = tick.match(locator('battle_prepare', '个人突破_配置队伍')) or tick.match(locator('battle', '准备_检测在战斗场景'))
-            if ready and click_any(tick, '返回', RETURNS, post_delay=post_delay):
+            if ready and (click_any(tick, '返回', RETURNS, post_delay=post_delay) or click_battle_arrow(tick)):
                 tick_state['withdraw_return_retry_at'] = now(tick) + 2500
     elif state is Withdrawal.RESULT:
         retry_at = tick_state.get('withdraw_confirm_retry_at', 0) if tick_state is not None else 0
         if tick_state is not None and now(tick) >= retry_at:
             if click(tick, 'battle_exit_dialog', '退出确认', post_delay=post_delay):
+                tick_state.pop('await_shape_exit_dialog', None)
                 tick_state['withdraw_confirm_retry_at'] = now(tick) + 2500
     elif state is Withdrawal.RETURN:
         if click(tick, 'battle_exit_dialog', '退出确认', post_delay=post_delay):
             if tick_state is not None:
+                tick_state.pop('await_shape_exit_dialog', None)
                 tick_state['withdraw_confirm_retry_at'] = now(tick) + 2500
             return Withdrawal.RESULT
         ready = tick.match(locator('battle_prepare', '个人突破_配置队伍')) or tick.match(locator('battle', '准备_检测在战斗场景'))
-        if ready and click_any(tick, '返回', RETURNS, post_delay=post_delay):
+        if ready and (click_any(tick, '返回', RETURNS, post_delay=post_delay) or click_battle_arrow(tick)):
             if tick_state is not None:
                 tick_state['withdraw_return_retry_at'] = now(tick) + 2500
             return Withdrawal.CONFIRM
@@ -420,7 +418,6 @@ def fight(tick, run, stable_ms, marking=None):
         marking.step(tick)
 
 
-# ── 画面步骤 ────────────────────────────────────────────────────
 # Per-tick input gate: two equal observations, >=3s between inputs, bounded retries.
 #
 # Only call from the owning screen. A generic button is never evidence of a page.
@@ -445,7 +442,7 @@ class InputGate:
         return self.target(tick, (group, key), tuple(hit.box),
                            area or getattr(namespace(group), 'CLICK_AREAS', {}).get(key) or hit.box, limit)
 
-    def target(self, tick, identity, box, area=None, limit=6):
+    def target(self, tick, identity, box, area=None, limit=6, *, before_click=None):
         observation = (identity, tuple(box))
         ready = self.previous == observation
         self.previous = observation
@@ -454,6 +451,8 @@ class InputGate:
         count = self.attempts.get(identity, 0)
         if count >= limit:
             raise TimeoutError(f'{identity}: click did not advance after {limit} attempts')
+        if before_click is not None:
+            before_click()
         sent = tick.click_area(area or box)
         self.attempts[identity] = count + 1
         self.previous = None
@@ -466,7 +465,7 @@ def settlement(tick, gate, *, success, failure=('失败结算通用',), intermed
     """The existing settlement profiles with stable observation before input."""
     for names, outcome in ((failure, Outcome.FAILURE), (success, Outcome.SUCCESS), (intermediate, Outcome.INTERMEDIATE)):
         for name in names:
-            for variant in expand(name):
+            for variant in settlement_variants(tick, name):
                 key = 'settlements/' + variant
                 hit = _settlement_hit(tick, key)
                 if not hit:
@@ -497,35 +496,39 @@ def withdraw_stable(tick, state, gate):
     if state is Withdrawal.CONFIRM:
         if tick.match(locator('battle_exit_dialog', '退出确认')):
             if gate.click(tick, 'battle_exit_dialog', '退出确认'):
+                if getattr(tick, 'state', None) is not None:
+                    tick.state.pop('await_shape_exit_dialog', None)
                 return Withdrawal.RESULT
             return state
         if tick.match(locator('battle_prepare', '个人突破_配置队伍')) or tick.match(locator('battle', '准备_检测在战斗场景')):
-            for key in RETURNS:
-                if tick.match(locator('返回', key)):
-                    gate.click(tick, '返回', key)
-                    return state
+            key = next(matching_keys(tick, '返回', RETURNS), None)
+            if key is None:
+                click_battle_arrow(tick)
+            else:
+                gate.click(tick, '返回', key)
+            return state
     elif state is Withdrawal.RETURN:
         if tick.match(locator('battle_exit_dialog', '退出确认')):
             if gate.click(tick, 'battle_exit_dialog', '退出确认'):
+                if getattr(tick, 'state', None) is not None:
+                    tick.state.pop('await_shape_exit_dialog', None)
                 return Withdrawal.RESULT
             return state
         if not (tick.match(locator('battle_prepare', '个人突破_配置队伍')) or tick.match(locator('battle', '准备_检测在战斗场景'))):
             return state
-        for key in RETURNS:
-            if tick.match(locator('返回', key)):
-                if gate.click(tick, '返回', key):
-                    return Withdrawal.CONFIRM
-                return state
+        key = next(matching_keys(tick, '返回', RETURNS), None)
+        if (gate.click(tick, '返回', key) if key is not None else click_battle_arrow(tick)):
+            return Withdrawal.CONFIRM
     return state
 
 
-# ── 标记 ────────────────────────────────────────────────────────
 # Optional, once per battle; never scan bars when disabled. UNVERIFIED markers.
 
 class Marking:
-    def __init__(self, enabled, position):
+    def __init__(self, enabled, position, *, region=mark_region):
         self.enabled = enabled
         self.position = position
+        self.region = region
         self.attempts = 0
         self.empty_scans = 0
         self.next_at = 0
@@ -535,7 +538,7 @@ class Marking:
     def step(self, tick):
         if not self.enabled or self.done or self.attempts >= 3 or self.empty_scans >= 10 or now(tick) < self.next_at:
             return False
-        region = mark_region(boxes(tick.match(BloodUI.bars)), self.position)
+        region = self.region(boxes(tick.match(BloodUI.bars)), self.position)
         current = (region,) if region else ()
         target = steady_box(self.previous, current)
         self.previous = current
@@ -551,93 +554,6 @@ class Marking:
         return False
 
 
-# ── 加成开关 ────────────────────────────────────────────────────
-# 加成面板有限子脚本；先识别行名，再验证开/关，绝不把未知状态当关闭。
-
-BUFF_ENTRIES = ('封魔界面加成', '挑战界面加成', '组队加成', '局内加成', '探索主界面加成')
-LABELS = {'觉醒加成': ('觉醒加成',), '御魂加成': ('御魂加成',), '封魔加成': ('封魔加成',),
-          '金币加成': ('金币一百', '金币五十'), '经验加成': ('经验一百', '经验五十'),
-          '金币经验加成': ('金币一百', '金币五十', '经验一百', '经验五十')}
-
-
-def switch_buffs(session, names, enabled, timeout):
-    if not names:
-        return
-    all_labels = tuple(dict.fromkeys(k for name in names for k in LABELS[name]))
-    markers = tuple(locator('加成管理', key) for key in all_labels)
-    if not any(session.tick.match(mark) for mark in markers):
-        open_started = now(session.tick)
-        while not any(session.tick.match(mark) for mark in markers):
-            if now(session.tick) - open_started > timeout:
-                raise TimeoutError('未确认加成面板打开')
-            if click_any(session.tick, '加成管理', BUFF_ENTRIES):
-                yield CONTINUE
-                if (yield from wait_for(session, lambda tick: any(tick.match(mark) for mark in markers), min(3000, timeout))):
-                    break
-            else:
-                yield CONTINUE
-
-    def locate_rows(tick):
-        found_rows = set()
-        for name in names:
-            hits = [tick.match(locator('加成管理', key)) for key in LABELS[name]]
-            found = False
-            for hit in hits:
-                if not hit or hit.box is None:
-                    continue
-                center = hit.box[1] + hit.box[3] / 2
-                row = next((i for i, (lo, hi, _) in enumerate(ROWS) if lo <= center <= hi), None)
-                if row is None:
-                    raise RuntimeError(f'加成行坐标超出已知范围: {name} {hit.box}')
-                found = True
-                found_rows.add(row)
-            if not found:
-                return None, name
-        return found_rows, ''
-
-    rows = None
-    missing_name = ''
-    scan_started = now(session.tick)
-    while now(session.tick) - scan_started <= min(2500, timeout):
-        rows, missing_name = locate_rows(session.tick)
-        if rows is not None:
-            break
-        yield CONTINUE
-    if rows is None:
-        raise RuntimeError(f'加成面板未找到指定加成: {missing_name}')
-    for index in sorted(rows):
-        desired = getattr(BuffRowsUI, f'{"ON" if enabled else "OFF"}_{index}')
-        opposite = getattr(BuffRowsUI, f'{"OFF" if enabled else "ON"}_{index}')
-        yield from session.wait_any(desired, opposite, timeout=timeout)
-        if not session.tick.match(desired):
-            toggle_started = now(session.tick)
-            while not session.tick.match(desired):
-                if now(session.tick) - toggle_started > timeout:
-                    raise TimeoutError('未确认加成状态切换')
-                if not session.tick.click_area(ROWS[index][2]):
-                    raise RuntimeError('加成切换点击失败')
-                yield CONTINUE
-                if (yield from wait_for(session, lambda tick: bool(tick.match(desired)), min(3000, timeout))):
-                    break
-    if not session.tick.click_area(CLOSE):
-        raise RuntimeError('加成面板关闭失败')
-    yield
-    started = now(session.tick)
-    # A closing animation can hide different labels on different frames.
-    while any(session.tick.match(marker) for marker in markers):
-        if now(session.tick) - started >= timeout:
-            raise TimeoutError('未确认加成面板已关闭')
-        yield CONTINUE
-
-
-def make_buff_script(names, enabled, timeout):
-    @script(default_timeout=timeout)
-    def run(session):
-        yield from switch_buffs(session, names, enabled, timeout)
-    return run
-
-
-# ── 分享奖励 ────────────────────────────────────────────────────
 # Game QR reward only; no external application/contact is opened. UNVERIFIED.
 
 def share(s, group, entry, timeout=30000):

@@ -10,7 +10,7 @@ FIXTURES = ()
 
 class LbsLimitDialogUI(UI):
     LBS现世_无次数 = JTemplateMatch(template=['测试/无次数.png'], roi=(997, 667, 189, 47), threshold=[0.95])
-    测试_无次数 = JTemplateMatch(template=['测试/无次数.png'], roi=(997, 667, 189, 47), threshold=[0.95])
+    测试_无次数 = LBS现世_无次数
 
 LOCATORS = LbsLimitDialogUI.locators()
 

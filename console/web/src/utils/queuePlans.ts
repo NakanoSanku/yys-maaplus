@@ -22,8 +22,9 @@ export function presetItemsFromQueue(queue: QueueItem[], tasks: TaskCatalogEntry
   const taskKeys = new Set(tasks.filter((task) => !task.internal).map((task) => task.key));
   return queue
     .filter((item) => taskKeys.has(item.task) && ['pending', 'running', 'paused'].includes(item.status))
-    .map(({ task, times, options }) => ({
+    .map(({ task, times, options, account_id }) => ({
       task,
+      ...(account_id ? { account_id } : {}),
       times,
       options: Object.fromEntries(Object.entries(options ?? {}).filter(([key]) => key !== 'rest_s')),
     }));

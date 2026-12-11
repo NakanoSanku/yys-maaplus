@@ -11,6 +11,7 @@ FIXTURES = ()
 class DojoChallengeUI(UI):
     道馆挑战 = JCustomRecognition(roi=(1077, 506, 192, 202), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['突破/道馆/道馆挑战.png'], 'thresholds': [0.8], 'tolerance': 5, 'samples': 1, 'ratio': 0.7})
     馆主 = JTemplateMatch(template=['突破/道馆/馆主.png'], roi=(659, 136, 116, 62), threshold=[0.8])
+    队伍预设 = JOCR(roi=(66, 484, 1019, 226), threshold=.86, expected=['^(?:队伍预设|阵容预设)$'])
 
 LOCATORS = DojoChallengeUI.locators()
 

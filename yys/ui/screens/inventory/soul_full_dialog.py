@@ -8,33 +8,36 @@ SCENARIO = 'inventory'
 SCENARIO_NAME = '式神与御魂整理'
 FIXTURES = ()
 
+class FullInventoryUI(UI):
+    前往整理 = JOCR(roi=(355, 348, 570, 205), expected=['^(?:前往整理|御魂整理|去整理)$'], threshold=.85)
+
 class SoulFullDialogUI(UI):
     业原火_御魂满 = JTemplateMatch(template=['公用/御魂满.png'], roi=(449, 246, 392, 133), threshold=[0.8])
     业原火_知道了 = JTemplateMatch(template=['公用/知道了.png'], roi=(433, 232, 413, 262), threshold=[0.8])
-    六道椒图_御魂满 = JTemplateMatch(template=['公用/御魂满.png'], roi=(449, 246, 392, 133), threshold=[0.8])
-    副本组队_御魂满 = JTemplateMatch(template=['副本/副本组队/御魂满.png'], roi=(449, 246, 392, 133), threshold=[0.8])
-    副本组队_御魂满确认 = JTemplateMatch(template=['副本/副本组队/御魂满确认.png'], roi=(454, 378, 382, 92), threshold=[0.8])
+    六道椒图_御魂满 = 业原火_御魂满
+    副本组队_御魂满 = 业原火_御魂满
+    副本组队_御魂满确认 = JTemplateMatch(template=['公用/御魂满确认.png'], roi=(454, 378, 382, 92), threshold=[0.8])
     副本组队_知道了 = JTemplateMatch(template=['副本/副本组队/知道了.png'], roi=(622, 364, 226, 114), threshold=[0.8])
     单人挑战_御魂满 = JTemplateMatch(template=['公用/御魂满.png'], roi=(436, 234, 407, 152), threshold=[0.8])
     单人挑战_知道了 = JTemplateMatch(template=['公用/知道了.png'], roi=(606, 333, 306, 193), threshold=[0.8])
-    御灵_御魂满 = JTemplateMatch(template=['公用/御魂满.png'], roi=(449, 246, 392, 133), threshold=[0.8])
-    御灵_知道了 = JTemplateMatch(template=['公用/知道了.png'], roi=(433, 232, 413, 262), threshold=[0.8])
-    探索_御魂满 = JTemplateMatch(template=['公用/御魂满.png'], roi=(449, 246, 392, 133), threshold=[0.8])
+    御灵_御魂满 = 业原火_御魂满
+    御灵_知道了 = 业原火_知道了
+    探索_御魂满 = 业原火_御魂满
     探索_知道了 = JTemplateMatch(template=['公用/知道了.png'], roi=(433, 228, 406, 266), threshold=[0.7])
-    探索_御魂满确认 = JTemplateMatch(template=['公用/御魂满确认.png'], roi=(454, 378, 382, 92), threshold=[0.8])
-    活动_御魂满 = JTemplateMatch(template=['活动/御魂满.png'], roi=(436, 234, 407, 152), threshold=[0.8])
-    活动_知道了 = JTemplateMatch(template=['活动/知道了.png'], roi=(606, 333, 306, 193), threshold=[0.8])
-    活动二_御魂满 = JTemplateMatch(template=['活动/御魂满.png'], roi=(436, 234, 407, 152), threshold=[0.8])
-    活动二_知道了 = JTemplateMatch(template=['活动/知道了.png'], roi=(606, 333, 306, 193), threshold=[0.8])
+    探索_御魂满确认 = 副本组队_御魂满确认
+    活动_御魂满 = 单人挑战_御魂满
+    活动_知道了 = 单人挑战_知道了
+    活动二_御魂满 = 单人挑战_御魂满
+    活动二_知道了 = 单人挑战_知道了
     清理御魂_知道了 = JTemplateMatch(template=['奉纳御魂/知道了.png'], roi=(647, 360, 190, 118), threshold=[0.8])
-    guards_御魂满 = JTemplateMatch(template=['公用/御魂满.png'], roi=(449, 246, 392, 133), threshold=[0.8])
+    guards_御魂满 = 业原火_御魂满
     guards_知道了 = JTemplateMatch(template=['公用/知道了.png'], roi=(431, 229, 414, 260), threshold=[0.8])
-    guards_御魂满确认 = JTemplateMatch(template=['公用/御魂满确认.png'], roi=(454, 378, 382, 92), threshold=[0.8])
-    英杰技能本_御魂满 = JTemplateMatch(template=['公用/御魂满.png'], roi=(449, 246, 392, 133), threshold=[0.8])
-    英杰技能本_知道了 = JTemplateMatch(template=['公用/知道了.png'], roi=(606, 333, 306, 193), threshold=[0.8])
-    英杰经验本_御魂满 = JTemplateMatch(template=['公用/御魂满.png'], roi=(449, 246, 392, 133), threshold=[0.8])
-    英杰经验本_御魂满确认 = JTemplateMatch(template=['公用/御魂满确认.png'], roi=(454, 378, 382, 92), threshold=[0.8])
-    英杰经验本_知道了 = JTemplateMatch(template=['公用/知道了.png'], roi=(606, 333, 306, 193), threshold=[0.8])
+    guards_御魂满确认 = 副本组队_御魂满确认
+    英杰技能本_御魂满 = 业原火_御魂满
+    英杰技能本_知道了 = 单人挑战_知道了
+    英杰经验本_御魂满 = 业原火_御魂满
+    英杰经验本_御魂满确认 = 副本组队_御魂满确认
+    英杰经验本_知道了 = 单人挑战_知道了
 
 LOCATORS = SoulFullDialogUI.locators()
 

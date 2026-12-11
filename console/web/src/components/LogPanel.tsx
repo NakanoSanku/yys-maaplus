@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -12,7 +12,8 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Copy, Download, ScrollText } from 'lucide-react';
 import { consoleApi } from '../api/client';
 import type { LogEntry } from '../api/types';
-import type { LogHistoryState } from '../hooks/useConsoleLogs';
+import { useConsoleLogs, type ConsoleLogStore, type LogHistoryState } from '../hooks/useConsoleLogs';
+import { ResponsiveConfirm } from './ResponsiveConfirm';
 import { copyText } from '../utils/clipboard';
 import { FailureScreenshotDialog, failureScreenshotSource } from './FailureScreenshotButton';
 import { FeedbackButton } from './FeedbackButton';
@@ -25,6 +26,10 @@ export interface LogFocus {
 }
 
 export interface LogPanelProps {
+  mode?: 'step' | 'all';
+  onLevelChange?: (level: string) => void;
+  onModeChange?: (mode: 'step' | 'all') => void;
+  onClear?: () => Promise<void>;
   deviceId: string;
   entries: LogEntry[];
   history?: LogHistoryState;
@@ -51,9 +56,15 @@ function logTime(ts: string): string {
   return match ? `${match[1]}${match[2] ?? ''}` : ts;
 }
 
+const searchIndex = new WeakMap<LogEntry, string>();
 function matchesSearch(entry: LogEntry, needle: string): boolean {
-  return [entry.message, entry.logger, entry.task, entry.event, entry.run_id ?? '', entry.device_id,
-    entry.kind, entry.level, LEVEL_LABELS[entry.level], entry.ts, JSON.stringify(entry.fields)].join(' ').toLowerCase().includes(needle);
+  let text = searchIndex.get(entry);
+  if (text === undefined) {
+    text = [entry.message, entry.logger, entry.task, entry.event, entry.run_id ?? '', entry.device_id,
+      entry.kind, entry.level, LEVEL_LABELS[entry.level], entry.ts, JSON.stringify(entry.fields)].join(' ').toLowerCase();
+    searchIndex.set(entry, text);
+  }
+  return text.includes(needle);
 }
 
 function LogDetailDialog({ entry, isPhone, onClose, onViewShot }: {
@@ -110,9 +121,15 @@ export function LogPanel({
   runId,
   isPhone,
   onShowAllRuns,
+  mode, onModeChange, onLevelChange, onClear,
 }: LogPanelProps) {
   const [level, setLevel] = useState(focus?.problemsOnly ? 'problems' : 'all');
+  useEffect(() => onLevelChange?.(level === 'all' ? '' : level === 'problems' ? [...PROBLEM_LEVELS].join(',') : level), [level, onLevelChange]);
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
+  const [page, setPage] = useState(0);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearError, setClearError] = useState('');
   const [selection, setSelection] = useState<{ seq: number; showShot?: boolean; shotIndex?: number }>();
   const listRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -131,14 +148,17 @@ export function LogPanel({
   );
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return scoped.filter((e) => {
       const matchesLevel = level === 'problems' ? PROBLEM_LEVELS.has(e.level) : level === 'all' || e.level === level;
-      return matchesLevel && (!q || matchesSearch(e, q));
+      return matchesLevel && (mode !== 'step' || e.kind === 'step' || PROBLEM_LEVELS.has(e.level)) && (!q || matchesSearch(e, q));
     });
-  }, [scoped, level, search]);
+  }, [scoped, level, deferredSearch, mode]);
 
-  const visibleRows = filtered.slice(-MAX_VISIBLE_LOGS);
+  useEffect(() => setPage(0), [deviceId, runId, mode, level, deferredSearch]);
+  const lastPage = Math.max(0, Math.ceil(filtered.length / MAX_VISIBLE_LOGS) - 1);
+  const end = filtered.length - Math.min(page, lastPage) * MAX_VISIBLE_LOGS;
+  const visibleRows = filtered.slice(Math.max(0, end - MAX_VISIBLE_LOGS), end);
   const lastSeq = visibleRows.at(-1)?.seq;
 
   useLayoutEffect(() => {
@@ -160,7 +180,7 @@ export function LogPanel({
   const title = runId && focus?.task ? `${focus.task} · 开发日志` : '开发日志';
   const downloadUrl = consoleApi.logsDownloadUrl(deviceId, {
     level: level === 'problems' ? [...PROBLEM_LEVELS].join(',') : level === 'all' ? '' : level,
-    search: search.trim(), run_id: runId, archive: Boolean(history?.archive),
+    ...(mode === 'step' ? { kind: 'step' } : {}), search: search.trim(), run_id: runId, archive: Boolean(history?.archive),
   });
 
   return (
@@ -170,6 +190,8 @@ export function LogPanel({
           {filtered.length > visibleRows.length ? `${visibleRows.length} / ` : ''}{filtered.length} 条
         </Text>}
         actions={<>
+          {onClear && <Button label="清空日志" variant="ghost" size="sm" isDisabled={entries.length === 0}
+            onClick={() => setConfirmClear(true)} />}
           {runId && onShowAllRuns && (
             <Button label="查看全部" size="sm" variant="ghost" onClick={onShowAllRuns} />
           )}
@@ -180,12 +202,23 @@ export function LogPanel({
       />
 
       <div className="yys-log-filters">
+        {onModeChange && <Selector label="日志内容" isLabelHidden size="sm" value={mode} onChange={(v) => onModeChange(v as 'step' | 'all')}
+          options={[{ value: 'step', label: '关键步骤' }, { value: 'all', label: '全部开发日志' }]} />}
         <TextInput label="搜索日志" isLabelHidden size="sm" placeholder="搜索事件、任务或字段…"
           value={search} hasClear onChange={setSearch} />
         <Selector label="日志级别" isLabelHidden size="sm" variant="secondary" width="100%"
           options={LOG_LEVELS} value={level} onChange={setLevel} />
       </div>
 
+      {lastPage > 0 && <div className="yys-panel-actions">
+        <Button label="较早记录" size="sm" variant="ghost" isDisabled={page >= lastPage} onClick={() => setPage(page + 1)} />
+        <Button label="较新记录" size="sm" variant="ghost" isDisabled={page <= 0} onClick={() => setPage(page - 1)} />
+      </div>}
+      <ResponsiveConfirm isOpen={confirmClear} onOpenChange={setConfirmClear} title="清空此设备的日志？"
+        description="已保存的运行报告仍可从执行记录查看。" actionLabel="清空日志" cancelLabel="取消" actionVariant="destructive"
+        onAction={() => { void onClear?.().then(() => { setClearError(''); setConfirmClear(false); },
+          (e: Error) => { setClearError(e.message); setConfirmClear(false); }); }} />
+      {clearError && <InlineError title={clearError} />}
       {history?.loaded === false && (
         history.error ? <InlineError title="读取日志失败" description={history.error}
           endContent={<Button label="重试" size="sm" variant="secondary" onClick={history.onRetry} />} />
@@ -241,4 +274,14 @@ export function LogPanel({
       )}
     </section>
   );
+}
+
+export function ConnectedLogPanel({ store, ...props }: Omit<LogPanelProps, 'entries' | 'history'> & { store: ConsoleLogStore }) {
+  const focusKey = props.focus?.runId || props.runId || '';
+  const [choice, setChoice] = useState<{ key: string; mode: 'step' | 'all' }>();
+  const [level, setLevel] = useState('');
+  const selectedMode = choice?.key === focusKey ? choice.mode : props.focus || props.runId ? 'all' : 'step';
+  const { entries, history } = useConsoleLogs(store, props.deviceId, props.runId, props.focus?.task, selectedMode, level);
+  return <LogPanel {...props} entries={entries} history={history} mode={selectedMode} onModeChange={(mode) => setChoice({ key: focusKey, mode })} onLevelChange={setLevel}
+    onClear={() => store.clear(props.deviceId)} />;
 }

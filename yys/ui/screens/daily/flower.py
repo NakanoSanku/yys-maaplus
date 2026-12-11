@@ -6,13 +6,15 @@ SCREEN_ID = 'flower'
 SCREEN_NAME = '花合战任务页'
 SCENARIO = 'daily'
 SCENARIO_NAME = '日常领取与社交'
-FIXTURES = ('tests/fixtures/live/flower_task_tab/expected.json',)
+FIXTURES = ('tests/fixtures/live/flower_task_tab/expected.json', 'tests/fixtures/live/flower_rewards/expected.json')
 REWARDS_TAB_AREA = (1191, 181, 52, 102)
 GIFT_REWARD_LABELS = ('御魂养成', '货币', '玩法体力')
 GIFT_AMOUNT_PATTERN = r'^(?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2})$'
 GIFT_REWARD_PATTERNS = [*(f'^{label}$' for label in GIFT_REWARD_LABELS), GIFT_AMOUNT_PATTERN]
 
 class FlowerUI(UI):
+    标题 = JTemplateMatch(template=['live/wave4_tour_flower_title.png'], roi=(82, 10, 130, 69), threshold=[.89])
+    花合战返回 = JTemplateMatch(template=['live/wave4_tour_flower_back.png'], roi=(8, 6, 78, 66), threshold=[.89])
     奖励页签已选 = JCustomRecognition(
         roi=(1196, 192, 2, 2), custom_recognition='LegacyMultiColor',
         custom_recognition_param={
@@ -59,3 +61,12 @@ LEGACY = {('一键每日', '全部领取'): '全部领取',
 DATA = {('一键每日', '花合战任务页签区域'): [1194, 309, 1239, 415],
  ('一键每日', '花合战皮肤展示点击区域'): [1076, 21, 1274, 100],
  ('一键每日', '花合战返回区域'): [27, 22, 70, 56]}
+
+# BEGIN SCREEN CUSTOMIZATIONS
+
+class FlowerRewardUI(UI):
+    当前周期 = JOCR(roi=(422, 215, 640, 375), expected=['^(?:今日|本周|本月)(?:任务|任务进度|进度)$'], threshold=.8)
+    礼盒领取 = JOCR(roi=(414, 547, 455, 129), expected=['^(?:领取|确定)$'], threshold=.85)
+    礼盒已选 = JOCR(roi=(160, 191, 980, 317), expected=['^(?:已选|已选中|已选择)$'], threshold=.84)
+
+LOCATORS.update(FlowerRewardUI.locators())

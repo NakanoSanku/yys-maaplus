@@ -1,16 +1,26 @@
 """英杰技能本的升级、重置和无票退出。"""
 from dataclasses import replace
 from functools import lru_cache
+
 from maaplus import CONTINUE
 
 from ..logic import explain
-from ..steps import boxes, now, region_box, wait_for
+from ..navigation import Scene
 from ..presets import HERO_SKILL_PRESET_ENTRY
-from ..ui import any_hit, click, click_any, GROUPS, locator
+from ..steps import (
+    boxes,
+    now,
+    ocr_rows,
+    region_box,
+    stable_reading,
+    unique_text_row,
+    wait_for,
+)
+from ..ui import GROUPS, any_hit, click, click_any, locator
 from ..ui.screens.hero.hero_skill_challenge import HeroSkillChallengeUI
 from ..ui.screens.hero.hero_skill_upgrade import HeroSkillUpgradeUI
 from .dungeon import DungeonHandler, HeroHook, Hook, Phase
-
+from .hero_experience import prepare_configured_hero
 
 REWARD_CONFIRM = ('技能确定', '梦墟确定')
 
@@ -55,6 +65,39 @@ def selected_reward(tick):
     if tick.match(HeroSkillUpgradeUI.首张奖励未选):
         return False
     return None
+
+
+def priority_card(tick, priority):
+    rows = ocr_rows(tick.match(HeroSkillUpgradeUI.技能卡名称))
+    for name in priority:
+        if box := unique_text_row(rows, name):
+            return name, tuple(box)
+
+
+def select_named_reward(s, group, priority, timeout):
+    def pick(tick):
+        return priority_card(tick, priority) if any_hit(tick, group, REWARD_CONFIRM) else None
+    chosen = yield from stable_reading(s, pick, timeout)
+    if chosen is None:
+        raise RuntimeError('未识别到优先表中的英杰技能卡')
+    name, box = chosen
+    x = box[0] + box[2] / 2
+    def selected(tick):
+        if pick(tick) != chosen:
+            return False
+        marks = boxes(tick.match(HeroSkillUpgradeUI.选中标记))
+        return (len(marks) == 1 and abs(marks[0][0] + marks[0][2] / 2 - x) < 120
+                or (x < 310 and tick.match(HeroSkillUpgradeUI.首张奖励已选)))
+    if not selected(s.tick):
+        s.tick.click_area(box)
+        yield CONTINUE
+        if not (yield from wait_for(s, selected, timeout)):
+            raise RuntimeError(f'未能确认英杰技能卡「{name}」已选中')
+    if not click_any(s.tick, group, REWARD_CONFIRM):
+        raise RuntimeError('技能确认按钮已消失')
+    yield CONTINUE
+    if not (yield from wait_for(s, lambda tick: not any_hit(tick, group, REWARD_CONFIRM), timeout)):
+        raise RuntimeError(f'未能确认英杰技能卡「{name}」已提交')
 
 
 def select_reward(s, group, area, timeout):
@@ -115,7 +158,10 @@ class SkillHook(HeroHook):
                 yield CONTINUE
                 return Hook.HANDLED
             area = region_box(GROUPS[group].DATA['技能选择区域'])
-            yield from select_reward(s, group, area, self.settings.wait_timeout_ms)
+            if self.settings.skill_priority:
+                yield from select_named_reward(s, group, self.settings.skill_priority, self.settings.wait_timeout_ms)
+            else:
+                yield from select_reward(s, group, area, self.settings.wait_timeout_ms)
             return Hook.HANDLED
         return Hook.NONE
 
@@ -140,6 +186,7 @@ class HeroSkillHandler(DungeonHandler):
         return True
 
     def start(self, s, run):
+        yield from prepare_configured_hero(s, self.navigator, Scene.HERO_SKILL, self.settings)
         if not (yield from self.stage_within_limit(s, run)):
             return self.cleanup
         return (yield from super().start(s, run))

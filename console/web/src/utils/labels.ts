@@ -9,6 +9,7 @@ export interface StateMeta {
 
 export const STATE_META: Record<WorkerState, StateMeta> = {
   idle: { label: '空闲', badgeVariant: 'neutral', tone: 'idle' },
+  maintenance_wait: { label: '维护等待', badgeVariant: 'warning', tone: 'paused' },
   starting: { label: '启动中', badgeVariant: 'success', tone: 'running' },
   running: { label: '运行中', badgeVariant: 'success', tone: 'running' },
   pausing: { label: '暂停中', badgeVariant: 'warning', tone: 'paused' },
@@ -25,6 +26,7 @@ export function deviceStateMeta(device: Device, state = device.worker?.state ?? 
 }
 
 export const QUEUE_STATUS_META: Record<QueueStatus, { label: string; badgeVariant: BadgeVariant }> = {
+  maintenance_wait: { label: '维护等待', badgeVariant: 'warning' },
   pending: { label: '排队中', badgeVariant: 'neutral' },
   running: { label: '运行中', badgeVariant: 'success' },
   paused: { label: '已暂停', badgeVariant: 'warning' },

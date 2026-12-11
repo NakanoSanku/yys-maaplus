@@ -4,7 +4,10 @@
     {
       "name": "console-web",
       "runtimeExecutable": "C:/Users/kaiton/AppData/Local/pi-node/current/node.exe",
-      "runtimeArgs": ["console/web/node_modules/vite/bin/vite.js", "console/web"],
+      "runtimeArgs": [
+        "console/web/node_modules/vite/bin/vite.js",
+        "console/web"
+      ],
       "port": 5173
     }
   ]

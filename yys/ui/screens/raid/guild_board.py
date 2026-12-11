@@ -1,6 +1,7 @@
 """寮突破对手列表。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import GUILD_BREAKTHROUGH_TAB
 
 SCREEN_ID = 'guild_board'
 SCREEN_NAME = '寮突破对手列表'
@@ -14,11 +15,11 @@ RECOVERY_INFO = (339, 565, 26, 26)
 RECOVERY_DISMISS = (380, 454, 15, 15)
 
 class GuildBoardUI(UI):
-    寮突失败 = JTemplateMatch(template=['突破/寮突/寮突失败.png'], roi=(422, 136, 658, 521), threshold=[0.8])
+    寮突失败 = JTemplateMatch(template=['突破/寮突/寮突失败.png'], roi=(646, 136, 434, 521), threshold=[.88])
     寮突 = JTemplateMatch(template=['突破/寮突/寮突.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
     寮突破 = JTemplateMatch(template=['突破/寮突/寮突破.png'], roi=(144, 544, 184, 54), threshold=[0.8])
     寮突位置 = JTemplateMatch(template=['突破/寮突/寮突位置.png'], roi=(1016, 351, 79, 74), threshold=[0.8])
-    寮突一 = JCustomRecognition(roi=(1183, 202, 90, 310), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['突破/寮突/寮突一.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
+    寮突一 = GUILD_BREAKTHROUGH_TAB
     达摩 = JCustomRecognition(roi=(503, 530, 224, 151), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['突破/达摩.png'], 'thresholds': [0.8], 'tolerance': 80, 'samples': 1, 'ratio': 0.7})
     击败无次数 = JTemplateMatch(template=['突破/寮突/击败无次数.png'], roi=(145, 526, 235, 119), threshold=[0.9])
     寮突_已突破 = JTemplateMatch(template=['突破/已突破.png'], roi=(0, 0, 1280, 720), threshold=[0.6])
@@ -58,11 +59,15 @@ DATA = {('寮突', '寮突失败矩阵'): [[663, 128, 755, 236],
 from copy import deepcopy
 from dataclasses import replace
 
+# On a known card the leading edge of the broken-arrow stamp can score below its
+# wider central stroke. The broader board scan needs a stronger match because it
+# also sees medals between these narrow card-corner regions.
+CELL_FAILURE_MARKER = replace(GuildBoardUI.寮突失败, threshold=[.8])
 GUILD_AREAS = tuple((x, y, r-x, b-y) for x, y, r, b in DATA['寮突', '寮突挑战矩阵'])
 GUILD_STATUS_AREAS = tuple((x, y, r-x, b-y) for x, y, r, b in DATA['寮突', '寮突失败矩阵'])
 _cells = {}
 for index, area in enumerate(GUILD_STATUS_AREAS):
-    for status, source in (('defeated', GuildBoardUI.寮突_已突破), ('failed', GuildBoardUI.寮突失败)):
+    for status, source in (('defeated', GuildBoardUI.寮突_已突破), ('failed', CELL_FAILURE_MARKER)):
         marker = deepcopy(source)
         marker.roi = area
         _cells[f'{status}_{index}'] = marker

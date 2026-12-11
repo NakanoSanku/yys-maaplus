@@ -12,9 +12,9 @@ class LbsCreateUI(UI):
     LBS现世_策划鼠 = JTemplateMatch(template=['测试/策划鼠.png'], roi=(1017, 484, 239, 223), threshold=[0.8])
     LBS现世_确定 = JTemplateMatch(template=['测试/确定.png'], roi=(542, 409, 227, 130), threshold=[0.8])
     LBS现世_创建 = JCustomRecognition(roi=(527, 449, 207, 125), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['测试/创建.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
-    测试_策划鼠 = JTemplateMatch(template=['测试/策划鼠.png'], roi=(1017, 484, 239, 223), threshold=[0.8])
-    测试_确定 = JTemplateMatch(template=['测试/确定.png'], roi=(542, 409, 227, 130), threshold=[0.8])
-    测试_创建 = JCustomRecognition(roi=(527, 449, 207, 125), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['测试/创建.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
+    测试_策划鼠 = LBS现世_策划鼠
+    测试_确定 = LBS现世_确定
+    测试_创建 = LBS现世_创建
 
 LOCATORS = LbsCreateUI.locators()
 

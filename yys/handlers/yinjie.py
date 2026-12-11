@@ -2,7 +2,7 @@
 from maaplus import CONTINUE
 
 from ..navigation import Scene, navigation_overlay_suffix
-from ..steps import InputGate, Outcome, StableButton, now, prepare_step, settlement, settlement_blocked, wait_for
+from ..steps import InputGate, Outcome, StableButton, auto_battle_step, now, prepare_step, settlement, settlement_blocked, wait_for
 from ..presets import YINJIE_PRESET_ENTRY, YINJIE_PRESET_PANEL, apply
 from ..ui import click, locator
 from ..ui.screens.guild.guild import GuildTodoUI
@@ -20,6 +20,18 @@ def yinjie_room_open(tick):
     return bool(tick.match(TeamRoomLiveUI.协战队伍) and tick.match(TeamRoomLiveUI.阴界目标))
 
 
+def verified_round(s, read, timeout):
+    previous = None
+    deadline = now(s.tick) + timeout
+    while now(s.tick) < deadline:
+        value = read(s.tick)
+        if value == START_ROUND or (value is not None and value == previous):
+            return value
+        previous = value
+        yield CONTINUE
+    raise TimeoutError('未识别到稳定的阴界之门开始轮数')
+
+
 class YinjieHandler(Handler):
     def start(self, s, run):
         if not self.settings.preset_enabled:
@@ -27,7 +39,9 @@ class YinjieHandler(Handler):
 
         if (pending_round := confirmation_round(s.tick)) is not None:
             if pending_round != START_ROUND:
-                return self.finish(Status.SKIPPED, f'待确认的挑战从第 {pending_round} 轮开始，要求第 {START_ROUND} 轮')
+                pending_round = yield from verified_round(s, confirmation_round, self.settings.wait_timeout_ms)
+                if pending_round != START_ROUND:
+                    return self.finish(Status.SKIPPED, f'待确认的挑战从第 {pending_round} 轮开始，要求第 {START_ROUND} 轮')
             self.explain(s, '接续已提交的阴界之门挑战')
             return (yield from self._complete_challenge(s))
         if yinjie_room_open(s.tick):
@@ -46,9 +60,8 @@ class YinjieHandler(Handler):
                 if not tick.match(GuildTodoUI.阴界之门入口):
                     return self.finish(Status.SKIPPED, '阴阳寮左上未找到可进入的阴界之门')
             raise TimeoutError('未能打开阴界之门挑战窗口') from exc
-        if not (yield from wait_for(s, selected_round, self.settings.wait_timeout_ms)):
-            raise TimeoutError('未识别到阴界之门开始轮数')
-        if (offered_round := selected_round(s.tick)) != START_ROUND:
+        offered_round = yield from verified_round(s, selected_round, self.settings.wait_timeout_ms)
+        if offered_round != START_ROUND:
             return self.finish(Status.SKIPPED, f'游戏显示从第 {offered_round} 轮开始，要求第 {START_ROUND} 轮')
 
         preset = self.settings.preset
@@ -87,9 +100,12 @@ class YinjieHandler(Handler):
         battle_seen = False
         previous_page = None
         prepare = StableButton()
+        automatic = StableButton()
         results = InputGate()
         while True:
             tick = s.tick
+            if battle_seen and now(tick) >= deadline:
+                raise TimeoutError('阴界之门开战后未在时限内结算并返回')
             if not battle_seen:
                 in_room = yinjie_room_open(tick)
                 if in_room and not room_seen:
@@ -120,22 +136,19 @@ class YinjieHandler(Handler):
                     yield CONTINUE
                     continue
 
-            try:
-                result_visible = self._settle_battle(tick, results)
-            except TimeoutError:
-                # The screen still belongs to the challenge. Allow manual dismissal.
-                result_visible = True
-
+            was_in_battle = battle_seen
             page = None
-            if result_visible:
+            if self._settle_battle(tick, results):
                 battle_seen = True
             elif not click(tick, *REWARD_OVERLAY):
-                if (tick.match(locator('battle', '准备_检测在战斗场景'))
+                if (prepare_step(tick, prepare) or auto_battle_step(tick, automatic)
+                        or tick.match(locator('battle', '准备_检测在战斗场景'))
                         or tick.match(locator('battle_prepare', '准备_配置队伍'))):
                     battle_seen = True
-                    prepare_step(tick, prepare)
                 else:
                     page = self.navigator.detect(tick)
+            if battle_seen and not was_in_battle:
+                deadline = now(tick) + self.settings.battle_timeout_ms
             if battle_seen and page in RETURN_SCENES and page is previous_page:
                 return
             previous_page = page
@@ -147,4 +160,4 @@ class YinjieHandler(Handler):
             if not settlement_blocked(tick):
                 gate.click(tick, 'yinjie_result', '邮件发送提示')
             return True
-        return settlement(tick, gate, success=('通用胜利结算',)) is not Outcome.NONE
+        return settlement(tick, gate, success=('通用胜利结算', '通用达摩奖励')) is not Outcome.NONE

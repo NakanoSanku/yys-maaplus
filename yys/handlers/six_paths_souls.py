@@ -1,11 +1,11 @@
 """Equip two saved soul presets without using the game's deployment control."""
-from maaplus import CONTINUE, DONE, script
+from maaplus import DONE, script
 
 from ..logic import explain
 from ..navigation import Scene
 from ..steps import wait_for
 from ..presets import soul_state
-from ..ui import click, locator
+from ..ui import locator
 from ..ui.screens.liudao.liudao_prepare import SixPathsRosterUI
 from ..ui.screens.liudao_jue.jue_entry import ObservedJueEntryUI
 from .common import navigate, press
@@ -61,9 +61,7 @@ def apply_souls(s, presets, navigator, group, access, timeout):
         else:
             yield from s.wait(locator(group, '备战界面'), timeout=timeout)
             if access == 'open_prepare':
-                if not click(s.tick, group, '左上角返回'):
-                    raise RuntimeError('应用御魂后未识别到六道备战返回按钮')
-                yield CONTINUE
+                yield from press(s, group, '左上角返回', timeout)
                 if not (yield from wait_for(s, lambda tick: not tick.match(locator(group, '备战界面')), timeout)):
                     raise TimeoutError('应用御魂后未离开六道备战页')
 

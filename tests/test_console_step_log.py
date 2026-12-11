@@ -47,6 +47,16 @@ def test_initial_start_is_quiet_but_keeps_phase_when_the_first_screen_stalls():
     assert entries[-1]['fields']['phase'] == 'start'
 
 
+def test_same_phase_can_warn_again_after_one_hundred_rounds():
+    task = '业原火'
+    rounds = [('task.progress', {'task': task, 'completed': i, 'target': 101}) for i in range(1, 101)]
+    entries = narrate([('task.phase', {'task': task, 'phase': 'BATTLE'}), 11, tick(task), *rounds,
+                       11, tick(task), 11, tick(task)])
+    waits = [e['fields'] for e in entries if e['event'] == 'task.waiting']
+    assert len(waits) == 2
+    assert waits[-1]['completed'] == 100 and waits[-1]['phase'] == 'BATTLE'
+
+
 def test_wait_and_failure_have_current_evidence_and_one_report_line():
     entries = narrate([
         tick('领取邮箱'),
@@ -262,6 +272,7 @@ def test_resuming_after_a_cut_in_preserves_phase_and_counts_as_one_run():
 def test_console_streams_sampled_diagnostics_and_archives_them_alongside_compact_steps(tmp_path):
     store = DeviceLogStore(EventBroadcaster())
     trace = ConsoleTraceSession(tmp_path / '.maaplus/runs', device_id='d', log_store=store, task_name='探索')
+    trace.archive_developer_log = True
     ensure_log_capture_installed()
     with trace, log_context(device_id='d', task_name='探索', store=store, run_id=trace.run_id):
         logging.getLogger('maaplus.scheduler').info('task requested task=探索')
@@ -325,9 +336,9 @@ def test_failure_keeps_only_a_bounded_window_of_raw_evidence(tmp_path):
     assert all(row['key_log'] for row in rows)
     assert Path(rows[-1]['report_path']) == report
     evidence = [json.loads(raw) for raw in report.with_name('evidence.jsonl').read_text(encoding='utf-8').splitlines()]
-    assert len(evidence) == EVIDENCE_LIMIT
+    assert len(evidence) == EVIDENCE_LIMIT + 1
     assert evidence[0]['point'] == [123, 456]
-    assert evidence[1]['name'] == 'UI.button_21'
+    assert evidence[1]['name'] == 'UI.button_20'
     assert (report.parent / evidence[-1]['debug_path']).read_bytes() == image.read_bytes()
     assert all('locator' not in row for row in evidence)
     assert 'stuck' in report.with_name('traceback.txt').read_text(encoding='utf-8')
@@ -355,7 +366,7 @@ def test_failure_evidence_preserves_last_hit_and_input_before_long_sequence_of_m
             trace.write('recognition', name=f'miss_{number}', hit=False)
         report = trace.failure_report('个人突破', RuntimeError('面板已关闭'), attempts=1)
     rows = [json.loads(line) for line in report.with_name('evidence.jsonl').read_text(encoding='utf-8').splitlines()]
-    assert len(rows) == EVIDENCE_LIMIT
+    assert len(rows) == EVIDENCE_LIMIT + 2
     assert rows[0]['name'] == 'PresetUI.预设组名'
     assert rows[1]['points'] == [[464, 200], [464, 486]]
     assert rows[-1]['name'] == f'miss_{EVIDENCE_LIMIT}'

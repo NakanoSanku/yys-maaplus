@@ -42,3 +42,12 @@ LEGACY = {('副本组队', '层'): '层',
  ('副本组队', '魂土一'): '魂土一',
  ('副本组队', '魂王'): '魂王',
  ('副本组队', '魂王一'): '魂王一'}
+
+# BEGIN SCREEN CUSTOMIZATIONS
+
+from functools import lru_cache
+
+
+@lru_cache(maxsize=16)
+def text_region(roi):
+    return JOCR(roi=roi, threshold=0.76)

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import type {
   Device,
   DeviceInput,
-  LogEntry,
   QueueItem,
   QueuePreset,
   SchedulesState,
@@ -13,19 +12,26 @@ import type {
 import { TaskPickerModal } from '../components/TaskPickerModal';
 import { DeviceConnectCard } from '../components/DeviceConnectCard';
 import type { FailureScreenshotSource } from '../components/FailureScreenshotButton';
-import { LogPanel, type LogFocus } from '../components/LogPanel';
+import { ConnectedLogPanel, type LogFocus } from '../components/LogPanel';
 import { QueueCard, type UpcomingEntry } from '../components/QueueCard';
 import { ScreenPreviewCard } from '../components/ScreenPreviewCard';
+import { QuickActions } from '../components/QuickActions';
+import { PendingJournals } from './PendingJournals';
+import { DailyGoalsCard } from './DailyGoalsCard';
 import { StatusBar } from '../components/StatusBar';
 import { hasTaskCustomization } from '../components/TaskChallengeFields';
 import { TaskCustomizeModal } from '../components/TaskCustomizeModal';
-import type { LogHistoryState } from '../hooks/useConsoleLogs';
+import { AccountSelector } from '../components/AccountSelector';
+import type { ConsoleLogStore } from '../hooks/useConsoleLogs';
 
 const UPCOMING_LIMIT = 2;
 
 export interface HomeViewProps {
+  initialFullscreenDevice?: string;
   devices: Device[];
   selectedDevice: Device | null;
+  queueAccount?: string;
+  onQueueAccountChange?: (deviceId: string, accountId: string) => void;
   tasks: TaskCatalogEntry[];
   presets: QueuePreset[];
   schedules: SchedulesState;
@@ -36,22 +42,28 @@ export interface HomeViewProps {
   busyDeviceId: string | null;
   isPhone: boolean;
   canAdmin: boolean;
-  logs: LogEntry[];
-  logHistory?: LogHistoryState;
+  logStore: ConsoleLogStore;
   logFocus?: LogFocus;
   logRunId: string;
   onShowAllLogRuns: () => void;
   onDeviceConnected: (deviceId?: string) => Promise<void>;
-  onQuickRun: (deviceId: string, taskKey: string, times?: number | null, options?: Record<string, unknown>, autoStart?: boolean) => Promise<boolean | void>;
-  onApplyPresetAndRun: (deviceId: string, presetId: string, autoStart?: boolean) => Promise<boolean | void>;
+  onQuickRun: (deviceId: string, taskKey: string, times?: number | null, options?: Record<string, unknown>, autoStart?: boolean, accountId?: string) => Promise<boolean | void>;
+  onApplyPresetAndRun: (deviceId: string, presetId: string, autoStart?: boolean, accountId?: string) => Promise<boolean | void>;
   onSaveQueueAsPlan: (device: Device) => void;
   onReorderQueue: (deviceId: string, orderedIds: string[]) => Promise<void> | void;
+  onMoveQueueItem?: (deviceId: string, itemId: string, position: number | 'first') => Promise<void> | void;
   onRemoveQueueItem: (deviceId: string, itemId: string) => Promise<void> | void;
   onRetryQueueItem: (deviceId: string, itemId: string, expectedRunId?: string) => Promise<void> | void;
+  onCreateSchedule?: (deviceId: string, item: QueueItem) => void;
+  onRounds?: (deviceId: string, ids: string[], rounds: number) => Promise<void>;
+  onEndLoops?: (deviceId: string) => Promise<void>;
+  onRemaining?: (deviceId: string, item: QueueItem) => Promise<void>;
   onClearQueue: (deviceId: string, onlyFinished: boolean) => Promise<void> | void;
   onUpdateQueueItem: (deviceId: string, itemId: string, patch: QueueEdit) => Promise<void>;
   onSetQueueLoop: (deviceId: string, enabled: boolean) => Promise<void>;
   onScreenAction: (deviceId: string, input?: DeviceInput) => Promise<void>;
+  onContinueManual?: (id: string, run: string) => void;
+  onDismissManual?: (id: string, run: string) => void;
   onOpenLogs: (focus?: LogFocus) => void;
   onOpenFailureImage: (source: FailureScreenshotSource) => void;
   onApproveConfig: (deviceId: string, failedRunId?: string) => void;
@@ -85,8 +97,11 @@ function upcomingFor(
 }
 
 export function HomeView({
+  initialFullscreenDevice,
   devices,
   selectedDevice,
+  queueAccount,
+  onQueueAccountChange,
   tasks,
   presets,
   schedules,
@@ -97,8 +112,7 @@ export function HomeView({
   busyDeviceId,
   isPhone,
   canAdmin,
-  logs,
-  logHistory,
+  logStore,
   logFocus,
   logRunId,
   onShowAllLogRuns,
@@ -107,12 +121,15 @@ export function HomeView({
   onApplyPresetAndRun,
   onSaveQueueAsPlan,
   onReorderQueue,
+  onMoveQueueItem,
   onRemoveQueueItem,
   onRetryQueueItem,
-  onClearQueue,
+  onClearQueue, onCreateSchedule, onRounds, onEndLoops, onRemaining,
   onUpdateQueueItem,
   onSetQueueLoop,
   onScreenAction,
+  onContinueManual,
+  onDismissManual,
   onOpenLogs,
   onOpenFailureImage,
   onApproveConfig,
@@ -123,6 +140,8 @@ export function HomeView({
 }: HomeViewProps) {
   const [customizingTask, setCustomizingTask] = useState<TaskCatalogEntry | null>(null);
   const [allTasksOpen, setAllTasksOpen] = useState(false);
+  const [selectedAccount, setSelectedAccount] = useState({ device: '', id: '' });
+  const [fullscreenDevice, setFullscreenDevice] = useState(initialFullscreenDevice || '');
   const [editingItem, setEditingItem] = useState<QueueItem | null>(null);
   const [upcomingNow, setUpcomingNow] = useState(Date.now);
 
@@ -164,6 +183,8 @@ export function HomeView({
   }
 
   const device = selectedDevice ?? devices[0];
+  const desiredAccount = queueAccount ?? (selectedAccount.device === device.id ? selectedAccount.id : '');
+  const accountId = device.accounts?.[desiredAccount] ? desiredAccount : '';
   const snapshot: WorkerSnapshot = device.worker ?? {
     device_id: device.id,
     state: 'idle',
@@ -192,19 +213,39 @@ export function HomeView({
           onRetryFailed={(itemId, runId) => void onRetryQueueItem(device.id, itemId, runId)}
           onApproveConfig={(runId) => onApproveConfig(device.id, runId)}
           onOpenDeviceSettings={onOpenDeviceSettings}
+          onManualFullscreen={() => setFullscreenDevice(device.id)}
         />
+        {canAdmin && <PendingJournals key={device.id} device={device} isPhone={isPhone} compact />}
+        <DailyGoalsCard key={device.id + '/' + accountId} deviceId={device.id} accountId={accountId}
+          canAdmin={canAdmin} revision={queue.map((item) => item.id + ':' + item.status).join(',')} />
       </div>
 
       <div className="yys-workspace-queue">
+        <AccountSelector accounts={device.accounts} value={accountId} onChange={(id) => {
+          if (onQueueAccountChange) onQueueAccountChange(device.id, id);
+          else setSelectedAccount({ device: device.id, id });
+        }}
+          label="队列运行账号" isPhone={isPhone} disabled={isBusy} />
+        <QuickActions tasks={tasks} presets={presets} isPhone={isPhone} busy={isBusy} canAdmin={canAdmin}
+          run={(task, times) => void (accountId ? onQuickRun(device.id, task, times, undefined, true, accountId) : onQuickRun(device.id, task, times))}
+          apply={(id) => void (accountId ? onApplyPresetAndRun(device.id, id, true, accountId) : onApplyPresetAndRun(device.id, id))} />
         <QueueCard
+          accountNames={Object.fromEntries(Object.values(device.accounts ?? {}).map((profile) => [profile.id, profile.name]))}
           items={queue}
           currentItem={snapshot.current_item}
           tasks={tasks}
           busy={isBusy}
           onReorder={(ids) => void onReorderQueue(device.id, ids)}
+          isPhone={isPhone}
+          onMove={onMoveQueueItem && ((id, position) => void onMoveQueueItem(device.id, id, position))}
           onRemove={(id) => void onRemoveQueueItem(device.id, id)}
           onEdit={setEditingItem}
           onClearAll={() => void onClearQueue(device.id, false)}
+          onClearFinished={() => void onClearQueue(device.id, true)}
+          onCreateSchedule={onCreateSchedule && ((item) => onCreateSchedule(device.id, item))}
+          onRounds={onRounds && ((ids, rounds) => onRounds(device.id, ids, rounds))}
+          onEndLoops={onEndLoops && (() => onEndLoops(device.id))}
+          onRemaining={onRemaining && ((item) => onRemaining(device.id, item))}
           looping={Boolean(device.queue_loop)}
           onLoopChange={(enabled) => void onSetQueueLoop(device.id, enabled)}
           onAddTask={() => setAllTasksOpen(true)}
@@ -225,11 +266,14 @@ export function HomeView({
           isCapturing={isCapturing}
           isPhone={isPhone}
           onScreenAction={onScreenAction}
+          fullscreen={fullscreenDevice === device.id}
+          onFullscreenChange={(open) => setFullscreenDevice(open ? device.id : '')}
+          onContinueManual={(run) => onContinueManual?.(device.id, run)}
+          onDismissManual={(run) => onDismissManual?.(device.id, run)}
         />
-        <LogPanel
+        <ConnectedLogPanel
           deviceId={device.id}
-          entries={logs}
-          history={logHistory}
+          store={logStore}
           focus={logFocus}
           runId={logRunId}
           isPhone={isPhone}
@@ -241,10 +285,15 @@ export function HomeView({
         <TaskCustomizeModal
           task={customizingTask}
           deviceId={device.id}
+          accounts={device.accounts} defaultAccountId={accountId}
           isPhone={isPhone}
           onClose={() => setCustomizingTask(null)}
-          onSave={async (times, options) => {
-            await onQuickRun(device.id, customizingTask.key, times, options, false);
+          onSave={async (times, options, policy) => {
+            const ok = policy?.account_id ? await onQuickRun(device.id, customizingTask.key, times, options, false, policy.account_id)
+              : await onQuickRun(device.id, customizingTask.key, times, options, false);
+            if (ok === false) {
+              throw new Error('任务未能加入队列。请检查任务配置后重试。');
+            }
           }}
         />
       )}
@@ -256,12 +305,14 @@ export function HomeView({
             key={editingItem.id}
             task={editTask}
             deviceId={device.id}
+            accounts={device.accounts}
             isPhone={isPhone}
             initialItem={editingItem}
             onClose={() => setEditingItem(null)}
-            onSave={(times, options) =>
+            onSave={(times, options, policy) =>
               onUpdateQueueItem(device.id, editingItem.id, {
                 task: editingItem.task,
+                ...(Object.keys(device.accounts ?? {}).length ? { account_id: policy?.account_id ?? '' } : {}),
                 times,
                 options: options ?? {},
                 expected_status: 'pending',
@@ -281,13 +332,13 @@ export function HomeView({
           busy={isBusy}
           onClose={() => setAllTasksOpen(false)}
           onAddTask={(task) => {
-            if (hasTaskCustomization(task)) {
+            if (hasTaskCustomization(task) || Object.keys(device.accounts ?? {}).length) {
               setCustomizingTask(task);
               return;
             }
             return onQuickRun(device.id, task.key, 1, undefined, false);
           }}
-          onAddPreset={(preset) => onApplyPresetAndRun(device.id, preset.id, false)}
+          onAddPreset={(preset) => accountId ? onApplyPresetAndRun(device.id, preset.id, false, accountId) : onApplyPresetAndRun(device.id, preset.id, false)}
         />
       )}
     </div>

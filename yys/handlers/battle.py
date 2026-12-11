@@ -35,12 +35,14 @@ class BattleFailed(RuntimeError):
 class BattleRun:
     phase: Phase = Phase.CONFIGURE
     completed: int = 0
+    defeats: int = 0
     since: float = 0
     error: str | None = None
     scripts: dict = field(default_factory=dict)
     yielded: bool = False
     preset_applied: bool = False
     retried_selection: bool = False
+    cleanup_at_home: bool = False
     suspended_seconds_at_preset: float = 0
     prepare: StableButton = field(default_factory=StableButton)
     auto: StableButton = field(default_factory=StableButton)
@@ -95,6 +97,7 @@ class BattleHandler:
             run.retried_selection = False
             if (run.phase in (Phase.CLEANUP, Phase.FAILED_SETTLEMENT) or run.error
                     or run.completed >= self.settings.times):
+                run.cleanup_at_home = True
                 run.enter(Phase.CLEANUP, tick)
             else:
                 run.enter(Phase.CONFIGURE, tick)
@@ -159,6 +162,8 @@ class BattleHandler:
     def _handle_result(self, tick, run):
         outcome = settlement_step(tick, success=self.spec.success, failure=self.spec.failure)
         if outcome is Outcome.FAILURE:
+            if run.phase in (Phase.BATTLE, Phase.STARTING):
+                run.defeats += 1
             run.error = f'{self.spec.name}: 检测到失败结算，停止后续挑战'
             if run.phase not in (Phase.FAILED_SETTLEMENT, Phase.CLEANUP):
                 run.enter(Phase.FAILED_SETTLEMENT, tick)
@@ -271,7 +276,9 @@ class BattleHandler:
         handler = run.scripts.setdefault(
             'off', make_buff_script(self.settings.buffs, False, self.settings.wait_timeout_ms)
         )
-        if handler(tick) is not DONE or not self.spec.on_page(tick):
+        if handler(tick) is not DONE:
+            return CONTINUE
+        if not self.spec.on_page(tick) and not (run.cleanup_at_home and tick.match(locator('courtyard', '庭院灯笼_加成'))):
             return CONTINUE
         run.enter(Phase.FINISHED, tick)
         if run.error:

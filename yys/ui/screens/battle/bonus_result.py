@@ -1,6 +1,7 @@
 """加成结算页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import RESULT_BONUS_PANEL
 
 SCREEN_ID = 'bonus_result'
 SCREEN_NAME = '加成结算页'
@@ -10,14 +11,14 @@ FIXTURES = ()
 
 class BonusResultUI(UI):
     imageTemplates_加成结算 = JTemplateMatch(template=['结算/加成结算.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
-    colorPatterns_加成结算通用 = JCustomRecognition(roi=(115, 606, 365, 93), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#f6e43d', 'points': [[0, 4, '#f7e731'], [0, 9, '#f1d110'], [0, 1, '#f8ee3d'], [0, 6, '#f7e721'], [88, -10, '#d3c8b2'], [88, -5, '#d7c7b2'], [89, -7, '#d7c7b2'], [88, -4, '#d7c7b2'], [90, -7, '#d7c7b2']], 'tolerance': 15})
+    colorPatterns_加成结算通用 = RESULT_BONUS_PANEL
     colorPatterns_加成结算 = JCustomRecognition(roi=(122, 612, 344, 89), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#f2d816', 'points': [[0, 10, '#df9e02'], [5, 0, '#f8f22b'], [1, 8, '#e29903'], [1, 5, '#f7e721'], [5, 5, '#f7e720'], [4, 6, '#f7e720'], [6, 3, '#f1d924'], [3, 12, '#c7c131'], [0, 9, '#de9300'], [1, 4, '#f7e721']], 'tolerance': 15})
-    settlements_加成结算_图色 = JCustomRecognition(roi=(122, 612, 344, 89), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#f2d816', 'points': [[0, 10, '#df9e02'], [5, 0, '#f8f22b'], [1, 8, '#e29903'], [1, 5, '#f7e721'], [5, 5, '#f7e720'], [4, 6, '#f7e720'], [6, 3, '#f1d924'], [3, 12, '#c7c131'], [0, 9, '#de9300'], [1, 4, '#f7e721']], 'tolerance': 15})
+    settlements_加成结算_图色 = colorPatterns_加成结算
     settlements_探查结算 = JTemplateMatch(template=['结算/通用达摩奖励.png'], roi=(305, 351, 558, 331), threshold=[0.8])
     settlements_寮突加成结算 = JTemplateMatch(template=['结算/加成结算.png'], roi=(155, 643, 246, 42), threshold=[0.8])
-    settlements_个突加成结算 = JCustomRecognition(roi=(115, 606, 365, 93), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#f6e43d', 'points': [[0, 4, '#f7e731'], [0, 9, '#f1d110'], [0, 1, '#f8ee3d'], [0, 6, '#f7e721'], [88, -10, '#d3c8b2'], [88, -5, '#d7c7b2'], [89, -7, '#d7c7b2'], [88, -4, '#d7c7b2'], [90, -7, '#d7c7b2']], 'tolerance': 15})
+    settlements_个突加成结算 = RESULT_BONUS_PANEL
     settlements_觉醒副本结算 = JTemplateMatch(template=['结算/副本胜利.png'], roi=(20, 31, 464, 656), threshold=[0.8])
-    settlements_加成结算 = JTemplateMatch(template=['结算/加成结算.png'], roi=(155, 643, 246, 42), threshold=[0.8])
+    settlements_加成结算 = settlements_寮突加成结算
 
 LOCATORS = BonusResultUI.locators()
 

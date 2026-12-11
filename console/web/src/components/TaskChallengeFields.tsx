@@ -1,3 +1,4 @@
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector';
 import { VStack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
@@ -340,6 +341,7 @@ export function hasTaskCustomization(task?: TaskCatalogEntry) {
 }
 
 export function defaultMultiChoiceOptions(task: TaskCatalogEntry): Record<string, string[]> {
+  if (task.key === 'weekly_shop') return {};
   return Object.fromEntries(Object.entries(task.challenge_options ?? {}).flatMap(([key, field]) =>
     field.kind === 'multiple' ? [[key, Object.values(field.groups).flat()] as const] : []));
 }
@@ -483,6 +485,10 @@ export function TaskChallengeFields({
       {fields.filter(([, field]) => matchesCondition(field, selected, defaults) ?? field.visible_when?.show_when_unset).map(([key, field]) => {
         const { label, description } = field;
         const inherited = defaults?.[key];
+        if (!allowDefault && key === 'enabled') {
+          return <CheckboxInput key={key} label={label} value={Boolean(selected[key] ?? inherited)}
+            isDisabled={disabled} onChange={(enabled) => onChange({ ...selected, [key]: enabled })} />;
+        }
         if (task?.key === 'roster_catalog' && key === 'group') {
           const defaultGroup = selected.mode === undefined && typeof inherited === 'string' ? inherited : undefined;
           return <RosterGroupField key={key} value={String(selected.group ?? '')} defaultGroup={defaultGroup} deviceId={deviceId}

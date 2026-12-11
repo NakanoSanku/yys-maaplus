@@ -17,6 +17,11 @@ def validate_adb_path(value: str, root: Path) -> str:
     # The installed PATH adb is trusted; HTTP clients cannot select other programs.
     if value == 'adb':
         return value
+    candidate = Path(value)
+    if candidate.is_absolute() and candidate.name.lower() == 'adb.exe' and candidate.is_file():
+        from ..emulators import installed_adbs
+        if candidate.resolve() in installed_adbs():
+            return str(candidate.resolve())
     path = within_project(root / value, root)
     if path.name.lower() not in ('adb', 'adb.exe'):
         raise ValueError('adb_path must select adb or a project-local adb.exe')

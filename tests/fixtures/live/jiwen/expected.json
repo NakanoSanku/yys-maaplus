@@ -1,0 +1,12 @@
+{
+  "capture-e1a918a1330430b6.png": {
+    "source": "ea8cda4284d941d7a533a1b7b8412ecf/images/frame-2-recent-467d660203063a33b9345735085acd959546010185f5e0a4819c6ee7fdc3d20d.png",
+    "review": "好友的吉闻列表，顶部标题与右侧祝福操作可见。",
+    "locators": {
+      "jiwen/吉闻标题": {
+        "hit": true
+      }
+    },
+    "scene": "JIWEN"
+  }
+}

@@ -884,6 +884,7 @@ def test_strategy_logs_follow_the_configured_or_automatic_board_lifetime(configu
         # An unrelated decision in between would allow the narrator to repeat the first message.
         trace.write('logic.step', task='个人突破', message='已核对对手')
     handler._decide(tick, run, [Cell.DEFEATED] * 9)
+    assert handler._decide(tick, run, fresh).action is Action.WAIT
     handler._decide(tick, run, fresh)
     # A confirmed manual refresh also resets the board-specific failure counters.
     run.failures[2] = 3

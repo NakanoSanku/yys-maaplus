@@ -509,7 +509,7 @@ def test_copy_credits_one_level_when_success_appears_then_waits_for_map(fake_clo
         handler(Tick(device, device.screenshot(), first.context))
         assert run.round.level == 4
     handler(Tick(device, device.screenshot(), first.context))
-    assert run.round.level == 5 and run.round.island_exit_pending
+    assert run.round.level == 4 and run.round.island_exit_pending
     for _ in range(2):
         handler(Tick(device, device.screenshot(), first.context))
     assert run.round.level == 5 and not run.round.island_exit_pending

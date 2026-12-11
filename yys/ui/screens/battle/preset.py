@@ -8,7 +8,7 @@ SCREEN_ID = 'preset'
 SCREEN_NAME = '阵容预设面板'
 SCENARIO = 'battle'
 SCENARIO_NAME = '公共战斗与结算'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/preset/expected.json',)
 
 class PresetUI(UI):
     出战 = JCustomRecognition(roi=(250, 250, 800, 450), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['阵容预设/出战.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
@@ -50,6 +50,10 @@ FIXTURES += ('tests/fixtures/live/preset_switch/expected.json',
 
 # The chapter map opens a taller panel, further left and lower on the screen.
 class ExplorationPresetUI(UI):
+    预设轨道底角 = JTemplateMatch(
+        template=['阵容预设/预设轨道底角.png', '阵容预设/突破轨道底角.png', '阵容预设/探索轨道底角.png', '阵容预设/地鬼轨道底角.png'],
+        roi=(850, 410, 330, 168), threshold=[0.91],
+    )
     探索预设组名 = replace(PresetUI.预设组名, roi=(365, 225, 109, 377))
     探索预设队名 = replace(PresetUI.预设队名, roi=(515, 223, 237, 374))
     探索选中队伍边框 = replace(PresetUI.选中队伍边框, roi=(477, 215, 49, 390))
@@ -154,6 +158,8 @@ class RosterPresetUI(UI):
         roi=(515, 129, 43, 497), threshold=[0.93, 0.93],
     )
     式神录队伍行文字 = JOCR(roi=(574, 133, 306, 490), expected=['.+'])
+    式神录空式神槽 = JTemplateMatch(template=['live/roster_empty_member_slot.png'], roi=(606, 185, 409, 437), threshold=[.94])
+    式神录缺魂文字 = JOCR(roi=(520, 135, 497, 487), expected=['御魂不全'], threshold=.82)
     式神录御魂快捷更换 = JTemplateMatch(
         template=['阵容预设/式神录换装图标.png'], roi=(967, 140, 50, 491), threshold=[0.88],
     )

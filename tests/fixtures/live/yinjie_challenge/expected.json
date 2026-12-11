@@ -1,0 +1,12 @@
+{
+  "capture-b0060851a9b15c99.png": {
+    "source": "77eb81ed42a046fdb0b0fb548d14beca/failures/20261204T124543698325Z-寮突/images/frame-1-recent-8ae74f0697b9cf9074f6de4c4629167f88a641dcef13f36b27b0c6c56b3e545d.png",
+    "review": "阴界之门挑战面板可见，前景为从第36轮开始的确认框。",
+    "locators": {
+      "yinjie_challenge/标题": {
+        "hit": true
+      }
+    },
+    "scene": "YINJIE_CHALLENGE"
+  }
+}

@@ -400,6 +400,23 @@ def test_bond_verifies_focused_text_then_uses_the_shifted_submit_button(native, 
     assert device.finished
 
 
+def test_bond_reads_the_real_central_editor_when_the_keyboard_is_hidden(native):
+    import numpy as np
+    from PIL import Image
+    from maaplus import Tick
+    from yys.handlers.bond import central_greeting_empty, greeting_editor, greeting_saved
+
+    crop = Path('tests/fixtures/live/jiwen_blessing/central-empty-caret.png')
+    expected = json.loads(crop.with_name('expected.json').read_text(encoding='utf-8'))[crop.name]
+    with Image.open(GIFT_BLOCKED) as source, Image.open(crop) as field:
+        frame = source.convert('RGB')
+        frame.paste(field, tuple(expected['crop'][:2]))
+    tick = Tick(native, np.asarray(frame)[:, :, ::-1].copy())
+    assert greeting_editor(tick)
+    assert central_greeting_empty(tick)
+    assert not greeting_saved(tick, '春风有信，花开有期')
+
+
 @pytest.mark.parametrize('outside_works', [True, False])
 def test_bond_cleans_up_the_focused_dialog_after_empty_input(native, fake_clock, jiwen_header, outside_works):
     from maaplus import App, DONE, script

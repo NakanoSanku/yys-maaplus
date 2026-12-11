@@ -1,6 +1,7 @@
 """插画启用确认弹窗。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import RIGHT_CONFIRM_BUTTON
 
 SCREEN_ID = 'illustration_enable'
 SCREEN_NAME = '插画启用确认弹窗'
@@ -9,7 +10,7 @@ SCENARIO_NAME = '日常领取与社交'
 FIXTURES = ()
 
 class IllustrationEnableUI(UI):
-    确定启用 = JTemplateMatch(template=['公用/通用确定按钮.png'], roi=(632, 110, 255, 574), threshold=[0.8])
+    确定启用 = RIGHT_CONFIRM_BUTTON
 
 LOCATORS = IllustrationEnableUI.locators()
 

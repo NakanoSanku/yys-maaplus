@@ -10,7 +10,7 @@ FIXTURES = ()
 
 class PurchaseLimitDialogUI(UI):
     活动_限购界面 = JTemplateMatch(template=['活动/限购界面.png'], roi=(254, 162, 742, 155), threshold=[0.8])
-    活动二_限购界面 = JTemplateMatch(template=['活动/限购界面.png'], roi=(254, 162, 742, 155), threshold=[0.8])
+    活动二_限购界面 = 活动_限购界面
 
 LOCATORS = PurchaseLimitDialogUI.locators()
 

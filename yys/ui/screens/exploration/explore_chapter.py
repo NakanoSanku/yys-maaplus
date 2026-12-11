@@ -1,6 +1,7 @@
 """探索章节入口页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import EXPLORE_CHAPTER_BUTTON
 
 SCREEN_ID = 'explore_chapter'
 SCREEN_NAME = '探索章节入口页'
@@ -10,7 +11,7 @@ FIXTURES = ('tests/fixtures/live/chapter_entry/expected.json',)
 
 class ExploreChapterUI(UI):
     探索章节展开 = JTemplateMatch(template=['探索/探索章节展开.png'], roi=(1206, 98, 69, 61), threshold=[0.85])
-    探索按钮 = JTemplateMatch(template=['探索/探索按钮.png'], roi=(819, 397, 441, 318), threshold=[0.8])
+    探索按钮 = EXPLORE_CHAPTER_BUTTON
 
 LOCATORS = ExploreChapterUI.locators()
 

@@ -307,5 +307,15 @@
       216,
       105
     ]
+  },
+  "capture-348ceee2d6400170.png": {
+    "source": "b03f86cce3404e509bb298782b630e51/failures/20261204T012403011444Z-放置结界卡/images/frame-1-last-input-1e696e15da67ad7d7e07da22eee92deeeb2d434746a9f21134a27241a580cab7.png",
+    "review": "结界卡左侧卡片列表，右侧已配置卡片及圆环。",
+    "locators": {
+      "barrier_cards/标题": {
+        "hit": true
+      }
+    },
+    "scene": "BARRIER_CARDS"
   }
 }

@@ -53,6 +53,7 @@ class BattleResult:
     next_challenge: tuple[Tick, ChallengeButton] | None = None
     phase: Phase = Phase.START
     entry_timed_out: bool = False
+    recovered_to_home: bool = False
     selection: dict[str, str | int | bool] = field(default_factory=dict)
 
 
@@ -85,6 +86,7 @@ def fight(s, settings, *, page, start, success, max_misses=6,
     while True:
         s.tick.state['battle_phase'] = phase.name
         if s.tick.state.pop('recovered_to_home', False):
+            result.recovered_to_home = True
             result.reason = '战斗期间断线重启返回庭院，本场结果未知'
             return result
         paused_at = s.tick.state.pop('network_resumed_from', None)
@@ -95,6 +97,8 @@ def fight(s, settings, *, page, start, success, max_misses=6,
         waiting = phase is Phase.STARTING and entry_timeout_ms > 0
         limit = (entry_timeout_ms if waiting else
                  settings.wait_timeout_ms if phase is Phase.RESULT else settings.battle_timeout_ms)
+        if member and phase is Phase.START:
+            limit = settings.teammate_wait_seconds * 1000
         expired = now(s.tick) - started > limit
         if expired and not waiting:
             raise TimeoutError(f'Battle {phase.name} timed out')
@@ -395,6 +399,7 @@ class DungeonHandler(CountedHandler):
         return self.finish_run(run)
 
     def finish_run(self, run):
-        return self.finish(Status.FAILED if run.failed else Status.COMPLETED, run.reason,
+        status = Status.FAILED if run.failed else (Status.COMPLETED if run.completed else Status.SKIPPED)
+        return self.finish(status, run.reason,
                            completed=run.completed, attacks=run.attacks, challenge_clicks=run.clicks,
                            target=self.settings.times)

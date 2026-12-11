@@ -92,7 +92,7 @@ export interface WebhookDraft {
 
 export const EMPTY_WEBHOOK_DRAFT: WebhookDraft = { preset: 'custom', url: '', headers: '' };
 
-const ALLOWED_PLACEHOLDERS = new Set(['title', 'content', 'status', 'task', 'device', 'time']);
+const ALLOWED_PLACEHOLDERS = new Set(['title', 'content', 'status', 'task', 'device', 'time', 'error_category', 'stuck_class', 'scene', 'phase', 'image_base64', 'severity']);
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const CLOCK_TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
 
@@ -227,7 +227,7 @@ export function WebhookFields({
         />
         <Selector
           label="内容类型"
-          options={['application/json', 'application/x-www-form-urlencoded', 'text/plain']}
+          options={['application/json', 'application/x-www-form-urlencoded', 'text/plain', 'multipart/form-data']}
           value={template.content_type}
           presentation={presentation}
           width="100%"
@@ -237,7 +237,7 @@ export function WebhookFields({
       </div>
       <TextArea
         label={isGet ? '查询串模板' : '消息模板'}
-        description={[templateHint, '占位符 {title}、{content}、{status}、{task}、{device}、{time}。'].filter(Boolean).join(' ')}
+        description={[templateHint, '占位符 {title}、{content}、{status}、{task}、{device}、{time}、{error_category}、{stuck_class}、{scene}、{phase}、{image_base64}、{severity}。'].filter(Boolean).join(' ')}
         rows={4}
         width="100%"
         value={template.body_template}

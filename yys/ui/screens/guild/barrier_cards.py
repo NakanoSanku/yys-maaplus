@@ -66,5 +66,23 @@ class BarrierCardsUI(UI):
         r'[0-9]+小时\s*[0-9]+分|[0-9]+分(?:钟)?\s*[0-9]+秒|[0-9]{1,2}\s*[:：]\s*[0-5][0-9]\s*[:：]\s*[0-5][0-9]'])
 
 LOCATORS = BarrierCardsUI.locators()
+class BarrierAccessUI(UI):
+    权限 = JOCR(roi=(487, 541, 600, 117), expected=['好友', '邀请'], threshold=0.78)
+    选中 = JTemplateMatch(template=['live/own_barrier_public_checked.png'], roi=(495, 540, 540, 123), threshold=[0.95])
+
+LOCATORS.update(BarrierAccessUI.locators())
 LEGACY = {}
 CLICK_AREAS = {'公开选项': (589, 588, 49, 46)}
+
+
+class BarrierSynthesisUI(UI):
+    合成页签 = JOCR(roi=(1020, 90, 253, 547), expected=['^(?:合成|卡片合成)$'], threshold=.84)
+    合成标题 = JOCR(roi=(435, 10, 447, 160), expected=['^(?:结界卡合成|合成结界卡)$'], threshold=.84)
+    材料列表 = JOCR(roi=(83, 132, 498, 485), expected=['.+'], threshold=.82)
+    已选材料 = JOCR(roi=(572, 158, 609, 342), expected=['.+'], threshold=.82)
+    合成数量 = JOCR(roi=(565, 92, 623, 478), expected=[r'已选.{0,3}[0-3]\s*/\s*3'], threshold=.82)
+    提交合成 = JOCR(roi=(724, 455, 452, 210), expected=['^(?:合成|开始合成)$'], threshold=.85)
+    合成成功 = JOCR(roi=(353, 116, 590, 240), expected=['^(?:合成成功|合成结果)$'], threshold=.85)
+    领取合成结果 = JOCR(roi=(403, 370, 495, 272), expected=['^(?:领取|收下|确定)$'], threshold=.86)
+
+LOCATORS.update(BarrierSynthesisUI.locators())

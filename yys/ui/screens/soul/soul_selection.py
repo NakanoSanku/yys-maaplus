@@ -25,5 +25,7 @@ class SoulSelectionUI(SoulSelectionUI):
     虚无大蛇开启 = JOCR(roi=(310, 420, 680, 176), expected=['^虚无大蛇开启$'], threshold=0.9, only_rec=True)
     御魂页标题 = JTemplateMatch(template=['副本/业原火/御魂页标题.png'], roi=(144, 10, 87, 54), threshold=[0.91])
     业原火页签 = JOCR(roi=(25, 260, 42, 115), expected=['^业原火$'], threshold=0.9)
+    日轮卡片 = JTemplateMatch(template=['live/solo_sun_card.png'], roi=(874, 119, 76, 217), threshold=[.87])
+    魂海卡片 = JTemplateMatch(template=['live/solo_sea_card.png'], roi=(1151, 92, 103, 246), threshold=[.87])
 
 LOCATORS = SoulSelectionUI.locators()

@@ -1,11 +1,16 @@
 import { useId, type ReactNode } from 'react';
 import { Card } from '@astryxdesign/core/Card';
 import { CheckboxList, CheckboxListItem } from '@astryxdesign/core/CheckboxList';
+import { AdvancedPreferences } from './AdvancedPreferences';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from '@astryxdesign/core/Layout';
+import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Section } from '@astryxdesign/core/Section';
 import { Selector } from '@astryxdesign/core/Selector';
 import { HStack, VStack } from '@astryxdesign/core/Stack';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import type { ChallengeField } from '../api/types';
+import { TaskMultiChoiceField } from '../components/TaskMultiChoiceField';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { Sparkles } from 'lucide-react';
@@ -39,7 +44,7 @@ function boolVal(obj: Record<string, unknown> | undefined, key: string, fallback
 }
 
 export function TaskPreferencesForm({
-  deviceName,
+  deviceName, shopField,
   settings,
   battleDefaults,
   barrierCardTypes,
@@ -52,6 +57,7 @@ export function TaskPreferencesForm({
   onSave,
 }: {
   deviceName?: string;
+  shopField?: ChallengeField;
   settings?: ConfigView['settings'];
   battleDefaults?: ReactNode;
   barrierCardTypes?: string[];
@@ -66,6 +72,16 @@ export function TaskPreferencesForm({
   const id = useId();
   const fosterSec = settings?.foster;
   const guardSec = settings?.guards;
+  const humanSec = settings?.humanization;
+  const humanLevel = strVal(humanSec, 'level', 'off');
+  const fatigueMinutes = typeof humanSec?.fatigue_after_minutes === 'number' ? humanSec.fatigue_after_minutes : 90;
+  const shop = settings?.weekly_shop;
+  const groups = shopField?.kind === 'multiple' ? Object.entries(shopField.groups) : [];
+  const pages = typeof shop?.shelf === 'string' && shop.shelf !== 'profile_pages' ? [shop.shelf]
+    : (Array.isArray(shop?.pages) ? shop.pages : groups.map(([page]) => page));
+  const products = Array.isArray(shop?.products) ? shop.products : ['all'];
+  const selectedProducts = groups.filter(([page]) => pages.includes(page)).flatMap(([, choices]) =>
+    choices.filter((choice) => products.includes('all') || products.includes(choice)));
   const guards = [
     {
       key: 'auto_login',
@@ -116,6 +132,22 @@ export function TaskPreferencesForm({
                 {settings && (
                   <>
                     {battleDefaults}
+                    <Section variant="transparent" padding={4} dividers={['bottom']}>
+                      <VStack gap={3}>
+                        <TextInput label="羁绊祝福语" width="100%" value={strVal(settings.bond, 'blessing_text', '春风有信，花开有期')}
+                          isDisabled={disabled} onChange={(value) => onChange('bond', 'blessing_text', value)} />
+                        {shopField?.kind === 'multiple' && <details className="yys-settings-disclosure">
+                          <summary>每周商店默认商品</summary>
+                          <TaskMultiChoiceField field={shopField} value={selectedProducts}
+                            isPhone={isPhone} disabled={disabled} onChange={(value) => {
+                              onChange('weekly_shop', 'shelf', 'profile_pages');
+                              onChange('weekly_shop', 'pages', groups.filter(([, choices]) =>
+                                choices.some((choice) => value.includes(choice))).map(([page]) => page));
+                              onChange('weekly_shop', 'products', value);
+                            }} />
+                        </details>}
+                      </VStack>
+                    </Section>
                     <Section variant="transparent" padding={4} dividers={['bottom']} role="region" aria-labelledby={`${id}-barrier`}>
                       <VStack gap={3}>
                         <PanelHeader title="寄养与结界" level={2} id={`${id}-barrier`} />
@@ -153,10 +185,14 @@ export function TaskPreferencesForm({
                         </FormLayout>
                       </VStack>
                     </Section>
+                    <AdvancedPreferences settings={settings} isPhone={isPhone} disabled={disabled} onChange={onChange}/>
                     <Section variant="transparent" padding={4} role="region" aria-labelledby={`${id}-guards`}>
                       <VStack gap={3}>
                         <PanelHeader title="守卫与恢复" level={2} id={`${id}-guards`} />
                         <FormLayout>
+                          <Selector label="收到游戏邀请" width="100%" value={strVal(guardSec, 'invitations', 'refuse')}
+                            options={[{ value: 'refuse', label: '拒绝邀请' }, { value: 'accept', label: '接受邀请' }, { value: 'jade_only', label: '仅接受勾玉奖励邀请' }, { value: 'jade_and_stamina', label: '接受勾玉和体力邀请' }]}
+                            presentation={isPhone ? 'bottom-sheet' : undefined} isDisabled={disabled} onChange={(val) => onChange('guards', 'invitations', val)} />
                           <CheckboxList
                             label="自动处理"
                             isLabelHidden
@@ -179,6 +215,24 @@ export function TaskPreferencesForm({
                               />
                             ))}
                           </CheckboxList>
+                        </FormLayout>
+                      </VStack>
+                    </Section>
+                    <Section variant="transparent" padding={4} role="region" aria-labelledby={`${id}-humanization`}>
+                      <VStack gap={3}>
+                        <PanelHeader title="拟人化输入" level={2} id={`${id}-humanization`} />
+                        <FormLayout>
+                          <Selector label="拟人化强度" width="100%" value={humanLevel}
+                            description="轻微和标准模式会让点击集中在按钮中部、移动越远越慢，并给滑动加入细微抖动。"
+                            options={[{ value: 'off', label: '关闭' }, { value: 'subtle', label: '轻微' }, { value: 'standard', label: '标准' }]}
+                            presentation={isPhone ? 'bottom-sheet' : undefined} isDisabled={disabled}
+                            onChange={(val) => onChange('humanization', 'level', val)} />
+                          {humanLevel !== 'off' && (
+                            <NumberInput label="疲劳节律起始" units="分钟" isIntegerOnly min={0} max={720} isWheelEnabled={false}
+                              description="连续运行超过这段时间后放慢操作节奏，并在任务之间偶尔停顿 3 至 12 秒。填 0 关闭。"
+                              value={fatigueMinutes} isDisabled={disabled}
+                              onChange={(value) => { if (value != null && value >= 0 && value <= 720) onChange('humanization', 'fatigue_after_minutes', value); }} />
+                          )}
                         </FormLayout>
                       </VStack>
                     </Section>

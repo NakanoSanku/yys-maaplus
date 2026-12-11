@@ -1,6 +1,7 @@
 """庭院事务任务列表。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import GILT_BACK_ARROW
 
 SCREEN_ID = 'agency'
 SCREEN_NAME = '庭院事务任务列表'
@@ -13,8 +14,8 @@ class AgencyUI(UI):
     日常已点击 = JCustomRecognition(roi=(1104, 95, 161, 128), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#f7c792', 'points': [[46, 5, '#fbc791'], [52, 19, '#ad6d4a'], [62, 11, '#dda26e'], [27, 1, '#fac389'], [30, 45, '#f9bf81'], [47, 37, '#f9bf81'], [63, 43, '#fac185'], [18, 15, '#ebb078'], [9, 23, '#fac891']], 'tolerance': 15})
     一键完成 = JCustomRecognition(roi=(1045, 535, 221, 184), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#e1672b', 'points': [[34, 20, '#f99c4a'], [71, 11, '#fff8e8'], [58, 30, '#fa9f4c'], [22, 2, '#fff8e8'], [53, 37, '#fda756'], [47, 18, '#eacbbb'], [64, 15, '#ac4332'], [67, 10, '#bc6655'], [0, 20, '#f69342']], 'tolerance': 15})
     庭院事务欧皇红叉 = JCustomRecognition(roi=(924, 47, 180, 138), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#e3b8bd', 'points': [[12, 21, '#e1a3ad'], [19, 7, '#e9d4d1'], [27, 24, '#e4c9c9'], [5, 15, '#ba3e5e'], [26, 19, '#a13978'], [28, 15, '#933274'], [22, 2, '#e3bec1'], [8, 22, '#e7cfcf'], [18, 24, '#ad2b5a']], 'tolerance': 15})
-    庭院事务完成 = JTemplateMatch(template=['一键每日/完成.png'], roi=(938, 126, 180, 100), threshold=[0.85])
-    返回 = JCustomRecognition(roi=(1, 2, 91, 92), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#b38960', 'points': [[30, 24, '#b47c47'], [11, 32, '#a5774c'], [3, 25, '#a4784d'], [5, 19, '#ba8149'], [18, 9, '#f2de9e'], [16, 10, '#f3e09f'], [12, 24, '#be8445'], [26, 7, '#ce9458'], [31, 10, '#b07a48']], 'tolerance': 15})
+    庭院事务完成 = JTemplateMatch(template=['一键每日/完成.png'], roi=(938, 114, 180, 551), threshold=[0.85])
+    返回 = GILT_BACK_ARROW
 
 LOCATORS = AgencyUI.locators()
 
@@ -31,5 +32,12 @@ LEGACY = {('庭院事务', '一键完成'): '一键完成',
 class AgencyUI(AgencyUI):
     agency_rows = JOCR(roi=(380, 110, 730, 555), expected=['.*'], threshold=0.9)
     事务已完成 = JTemplateMatch(template=['live/agency_completed_stamp.png'], roi=(966, 114, 144, 551), threshold=[0.9])
+    事务清单标题 = JTemplateMatch(template=['live/agency_list_title.png'], roi=(258, 34, 199, 66), threshold=[0.93])
+    领取清单标题 = JTemplateMatch(template=['live/agency_reward_title.png'], roi=(293, 14, 284, 72), threshold=[0.93])
+    永久勾玉卡 = JOCR(roi=(376, 112, 185, 513), expected=['^永久勾玉卡$'], threshold=.86)
+    免费单项完成 = JTemplateMatch(template=['live/calibrated/courtyard_sweep/jade_claim.png'],
+                               roi=(959, 129, 161, 526), threshold=[.92])
+    五勾玉回执 = JTemplateMatch(template=['live/calibrated/courtyard_sweep/jade_receipt.png'],
+                              roi=(586, 305, 112, 113), threshold=[.92])
 
 LOCATORS = AgencyUI.locators()

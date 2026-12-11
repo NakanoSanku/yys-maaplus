@@ -6,14 +6,14 @@ SCREEN_ID = 'failure_result'
 SCREEN_NAME = '战斗失败结算页'
 SCENARIO = 'battle'
 SCENARIO_NAME = '公共战斗与结算'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/failure_result/expected.json',)
 
 class FailureResultUI(UI):
     imageTemplates_失败结算通用 = JTemplateMatch(template=['结算/失败结算通用.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
-    imageTemplates_失败结算 = JTemplateMatch(template=['结算/失败结算.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
+    imageTemplates_失败结算 = JTemplateMatch(template=['突破/再次挑战按钮.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
     settlements_失败结算通用 = JCustomRecognition(roi=(693, 376, 131, 73), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['结算/失败结算通用.png'], 'thresholds': [0.8], 'tolerance': 30, 'samples': 1, 'ratio': 0.7})
-    settlements_settleFail = JTemplateMatch(template=['结算/失败结算.png'], roi=(316, 450, 207, 161), threshold=[0.8])
-    失败结算 = JTemplateMatch(template=['结算/失败结算.png'], roi=(316, 450, 207, 161), threshold=[0.8])
+    settlements_settleFail = JTemplateMatch(template=['突破/再次挑战按钮.png'], roi=(316, 450, 207, 161), threshold=[0.8])
+    失败结算 = settlements_settleFail
 
 LOCATORS = FailureResultUI.locators()
 

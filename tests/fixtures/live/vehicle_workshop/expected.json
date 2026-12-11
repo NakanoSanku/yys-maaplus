@@ -1,0 +1,12 @@
+{
+  "capture-1d981ed71b3bd21e.png": {
+    "source": "649574441bac4ad0a7722115bcdf3ec1/failures/20261205T051909627204Z-寮突/images/frame-2-recent-84c8ee0fca117fba1b57f92e7f2071ace5d6cfc64a19e60538f68e3e3352ebba.png",
+    "review": "呱太工坊标题、招财灯笼的当前和升级后效果可见。",
+    "locators": {
+      "vehicle_workshop/标题": {
+        "hit": true
+      }
+    },
+    "scene": "VEHICLE_WORKSHOP"
+  }
+}

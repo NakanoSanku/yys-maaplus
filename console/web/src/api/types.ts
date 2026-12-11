@@ -1,4 +1,7 @@
+export interface GameMaintenance { reason: string; expected_at: string; next_probe_at: string; attempts: number }
+
 export type WorkerState =
+  | 'maintenance_wait'
   | 'idle'
   | 'starting'
   | 'running'
@@ -7,7 +10,7 @@ export type WorkerState =
   | 'stopping'
   | 'error';
 
-export type BackupCategory = 'devices' | 'presets' | 'schedules' | 'ui' | 'notifications' | 'task_configs';
+export type BackupCategory = 'devices' | 'presets' | 'schedules' | 'ui' | 'notifications' | 'task_configs' | 'account_state';
 export type BackupMode = 'merge' | 'replace';
 
 export interface BackupCategoryChanges {
@@ -23,13 +26,15 @@ export interface BackupImportResult {
   dry_run: boolean;
   mode: BackupMode;
   secrets_included: boolean;
-  categories: Record<BackupCategory, BackupCategoryChanges>;
+  categories: Record<Exclude<BackupCategory, 'account_state'>, BackupCategoryChanges> & { account_state?: BackupCategoryChanges };
   warnings: string[];
   conflicts: string[];
   backup_dir?: string | null;
+  requires_webhook_confirmation?: boolean;
 }
 
 export type QueueStatus =
+  | 'maintenance_wait'
   | 'pending'
   | 'running'
   | 'paused'
@@ -56,6 +61,8 @@ export type ChallengeField = {
 );
 
 export interface TaskCatalogEntry {
+  accepts_stamina_cost?: boolean;
+  default_stamina_cost?: number;
   key: string;
   name: string;
   scene: string;
@@ -73,6 +80,8 @@ export interface TaskCatalogEntry {
   supports_team_preset?: boolean;
   team_preset_count?: 2;
   supports_queue_remaining?: boolean;
+  supports_cut_in?: boolean;
+  default_cut_in?: boolean;
   /** Device maintenance run from Settings; not offered as a queue or schedule task. */
   internal?: boolean;
   challenge_options?: Record<string, ChallengeField>;
@@ -84,7 +93,23 @@ export interface RosterCatalog {
   groups: Array<{ name: string; teams: string[]; updated_at?: string }>;
 }
 
+export interface RosterAudit {
+  updated_at: string;
+  errors: number;
+  warnings: number;
+  rows: Array<{
+    task: string;
+    origin: 'config' | 'plan' | 'schedule';
+    source: string;
+    reference: string;
+    level: 'ok' | 'warning' | 'error';
+    updated_at: string;
+    issues: Array<{ code: string; level: 'warning' | 'error'; message: string }>;
+  }>;
+}
+
 export interface QueueEdit {
+  account_id?: string;
   task: string;
   times: number | null;
   options?: Record<string, unknown>;
@@ -92,12 +117,14 @@ export interface QueueEdit {
 }
 
 export interface QueueItem {
+  account_id?: string;
   id: string;
   task: string;
   task_name: string;
   times: number | null;
   options: Record<string, unknown>;
   status: QueueStatus;
+  game_maintenance?: GameMaintenance;
   completed: number;
   progress_target?: number | null;
   confirmed_challenge?: Record<string, string | number | boolean> | null;
@@ -114,6 +141,10 @@ export interface QueueItem {
   attempt_id?: string;
   run_id?: string;
   archived?: boolean;
+  device_id?: string;
+  device_name?: string;
+  queue_item_id?: string;
+  failure_group?: string;
   /** Plan (组合方案) this item belongs to, and which round of it. */
   group_id?: string;
   group_name?: string;
@@ -153,6 +184,7 @@ export interface WorkerSnapshot {
   connection?: 'connected' | 'disconnected';
   device_id: string;
   state: WorkerState;
+  game_maintenance?: GameMaintenance;
   last_error: string;
   current_item: QueueItem | null;
   current_phase?: string | null;
@@ -169,12 +201,26 @@ export interface ManualQueueHold {
 }
 
 
+export interface GameAccount {
+  id: string;
+  name: string;
+  channel: string;
+  login_id: string;
+  server: string;
+  role: string;
+  config_file: string;
+  daily_runtime_limit_minutes?: number;
+}
+
 export interface Device {
+  current_account_id?: string;
+  accounts?: Record<string, GameAccount>;
   id: string;
   name: string;
   serial: string;
   adb_path: string;
   config_file: string;
+  daily_runtime_limit_minutes?: number;
   enabled: boolean;
   safe_mode: boolean;
   identity: string;
@@ -199,12 +245,18 @@ export interface DiscoveredAliasGroup {
 }
 
 export interface PresetItemSpec {
+  account_id?: string;
+  only_if?: 'tickets_full' | 'previous_success' | 'previous_failed';
+  stamina_cost?: number;
   task: string;
   times?: number | null;
   options?: Record<string, unknown>;
 }
 
 export interface QueuePreset {
+  max_stamina_budget?: number | null;
+  on_no_stamina?: 'stop' | 'skip_stamina_tasks' | 'refill_from_stamina_box' | null;
+  on_task_failed?: 'stop' | 'continue' | null;
   id: string;
   name: string;
   items: PresetItemSpec[];
@@ -214,7 +266,8 @@ export interface QueuePreset {
   description?: string;
 }
 
-export type SavePresetRequest = Pick<QueuePreset, 'name' | 'items'> & Partial<Pick<QueuePreset, 'id' | 'rounds' | 'rest' | 'description'>>;
+export type SavePresetRequest = Pick<QueuePreset, 'name' | 'items'> & Partial<Pick<QueuePreset,
+  'id' | 'rounds' | 'rest' | 'description' | 'max_stamina_budget' | 'on_no_stamina' | 'on_task_failed'>>;
 
 export type ScheduleKind = 'daily' | 'interval' | 'once';
 
@@ -224,7 +277,26 @@ export interface ScheduleRetry {
   next_at: string;
 }
 
+export interface PendingJournal {
+  journal: string;
+  entry: string;
+  revision: string;
+  details: Record<string, unknown>;
+}
+
+export interface GuildWeek {
+  device_id: string; account_id: string; kirin_at: string; boss_at: string; feast_at: string;
+  feast_weekdays: number[]; raid_at: string; daily_at: string; block_minutes: number;
+}
+
 export interface ScheduleRule {
+  priority?: number;
+  priority_is_default?: boolean;
+  window_end_hhmm?: string;
+  deadline_minutes?: number | null;
+  drain_minutes?: number;
+  jitter_minutes?: number;
+  account_id?: string;
   id: string;
   name: string;
   device_id: string;
@@ -251,7 +323,7 @@ export interface ScheduleRule {
   last_error: string;
 }
 
-export type SaveScheduleRequest = Partial<Omit<ScheduleRule, 'retry'>> & Pick<ScheduleRule, 'device_id'>;
+export type SaveScheduleRequest = Partial<Omit<ScheduleRule, 'retry' | 'priority' | 'priority_is_default'>> & Pick<ScheduleRule, 'device_id'> & {priority?: number | null};
 
 export interface MissedScheduleEvent {
   kind: string;
@@ -263,6 +335,7 @@ export interface MissedScheduleEvent {
 }
 
 export interface SchedulesState {
+  conflicts?: {device_id:string;first_rule_id:string;second_rule_id:string;at:string;suggestion:string}[];
   rules: ScheduleRule[];
   missed: MissedScheduleEvent[];
 }
@@ -295,6 +368,7 @@ export interface SafetyWarning {
 }
 
 export interface ConfigView {
+  migration?: { source_version: number; target_version: number; removed: string[] } | null;
   path: string;
   exists: boolean;
   raw_toml: string;
@@ -303,12 +377,22 @@ export interface ConfigView {
   has_backup: boolean;
 }
 
+export interface EmulatorInstance {
+  vendor: string;
+  index: number;
+  name: string;
+  address: string;
+  aliases?: string[];
+  running: boolean;
+}
+
 export interface SaveConfigResponse {
   saved: boolean;
   requires_confirmation: boolean;
   warnings: SafetyWarning[];
   path: string;
   backup_path: string;
+  hot_reload?: boolean;
   raw_toml?: string;
   settings?: Record<string, Record<string, unknown>>;
 }
@@ -344,7 +428,7 @@ export interface TipOverride {
 export interface UiConfig {
   guide_enabled: boolean;
   tips_enabled: boolean;
-  quick_actions: QuickActionConfig[];
+  quick_actions: (QuickActionConfig | { preset_id: string; label: string })[];
   guide_try_task: GuideSuggestedTask;
   guide_try_secondary: GuideSuggestedTask | null;
   guide_steps: GuideStepOverride[];
@@ -375,6 +459,7 @@ export interface SkipResult {
 }
 
 export interface ConsoleSnapshot {
+  server_boot_id?: string;
   tasks: TaskCatalogEntry[];
   devices: Device[];
   presets: QueuePreset[];
@@ -414,9 +499,9 @@ export interface LanInfo {
   session_count: number;
 }
 
-export type PushProvider = 'wxpusher' | 'pushplus' | 'webhook';
+export type PushProvider = 'wxpusher' | 'pushplus' | 'webhook' | 'feishu' | 'dingtalk' | 'telegram' | 'bark';
 export type WebhookMethod = 'POST' | 'GET';
-export type WebhookContentType = 'application/json' | 'application/x-www-form-urlencoded' | 'text/plain';
+export type WebhookContentType = 'application/json' | 'application/x-www-form-urlencoded' | 'text/plain' | 'multipart/form-data';
 
 export interface WebhookTemplate {
   method: WebhookMethod;
@@ -431,8 +516,17 @@ export interface QuietHours {
 }
 
 export interface NotificationSettings extends Partial<WebhookTemplate> {
+  vault_locked?: boolean;
+  vault_warning?: string;
+  channels?: Record<string, NotificationSettings>;
+  has_signing_secret?: boolean;
+  signing_secret?: string;
+  severities?: string[];
+  lan_deep_links?: boolean;
+  daily_digest_at?: string;
   enabled: boolean;
   provider: PushProvider;
+  on_preview?: boolean;
   on_success: boolean;
   on_failure: boolean;
   task_keys: string[] | null;
@@ -449,7 +543,7 @@ export type NotificationChanges = Omit<NotificationSettings, 'has_token' | 'url_
   headers?: Record<string, string>;
 };
 
-export type DeviceConfig = Omit<Device, 'worker' | 'queue_length' | 'pending_count' | 'next_schedule_at'>;
+export type DeviceConfig = Omit<Device, 'worker' | 'queue_length' | 'pending_count' | 'next_schedule_at'> & { hot_reload?: boolean };
 
 export interface CleanupPolicy {
   images_days: number;

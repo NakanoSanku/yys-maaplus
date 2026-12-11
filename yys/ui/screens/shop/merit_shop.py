@@ -9,6 +9,8 @@ SCENARIO_NAME = '商店'
 FIXTURES = ()
 
 class MeritShopUI(UI):
+    顶栏功勋图标 = JTemplateMatch(template=['live/wallet_merit_shop_merit.png'], roi=(894, 12, 36, 34), threshold=[0.87])
+    顶栏功勋数值 = JOCR(roi=(946, 8, 98, 40), only_rec=True, expected=[r'[0-9]'], threshold=0.72)
     功勋_功勋礼包 = JCustomRecognition(roi=(276, 124, 652, 494), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['一键每日/每周商店/功勋_功勋礼包.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.4})
     功勋_奉为达摩 = JCustomRecognition(roi=(276, 124, 652, 494), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['一键每日/每周商店/功勋_奉为达摩.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.4})
     功勋_经验手札 = JCustomRecognition(roi=(276, 124, 652, 494), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['一键每日/每周商店/功勋_经验手札.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.4})

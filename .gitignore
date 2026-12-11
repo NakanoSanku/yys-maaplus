@@ -6,6 +6,8 @@
 .python-bin/
 .tmp/
 .pytest-tmp/
+console/web/test-results/
+console/web/playwright-report/
 .pytest_cache/
 __pycache__/
 *.py[cod]

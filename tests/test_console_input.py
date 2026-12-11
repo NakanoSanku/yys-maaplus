@@ -453,3 +453,19 @@ def test_adb_scales_using_oriented_override_size(tmp_path, gesture, expected):
         ['adb', '-s', 'sim-one', 'shell', 'dumpsys', 'window', 'displays'],
         ['adb', '-s', 'sim-one', 'shell', 'input', *expected],
     ]
+
+
+def test_idle_gestures_reuse_display_size_until_device_changes(tmp_path):
+    device = DeviceConfig(id='d1', name='测试模拟器', serial='fake-a')
+    commands = []
+    def runner(command, **_):
+        commands.append(command)
+        output = 'Physical size: 1280x720' if command[-2:] == ['wm', 'size'] else ''
+        return SimpleNamespace(returncode=0, stdout=output, stderr='')
+    gesture = TapInput((640, 360))
+    adb_idle_input(device, tmp_path, gesture, runner=runner)
+    adb_idle_input(device, tmp_path, gesture, runner=runner)
+    assert [cmd[4] for cmd in commands] == ['wm', 'dumpsys', 'input', 'input']
+    device.serial = 'fake-b'
+    adb_idle_input(device, tmp_path, gesture, runner=runner)
+    assert [cmd[4] for cmd in commands[-3:]] == ['wm', 'dumpsys', 'input']

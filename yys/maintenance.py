@@ -17,6 +17,7 @@ alone. Every path is resolved and checked to stay inside `.maaplus/` before dele
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 import json
 import math
@@ -24,11 +25,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import time
 from typing import Any, Callable
 
 _BAK_LOG = re.compile(r'^maafw\.bak\..+\.log$')
 _RUN_ID = re.compile(r'^[0-9a-f]{32}$')
+_ROLLBACK_DIR = re.compile(r'backup-before-import-\d{8}T\d{6}\.\d{6}')
+_LEASE = re.compile(r'(?:discovery|[A-Za-z0-9._-]{1,24}-[0-9a-f]{16})\.lock')
 GB = 1024 ** 3
 
 
@@ -66,6 +70,7 @@ class CleanupResult:
     images_removed: int = 0
     runs_removed: int = 0
     logs_removed: int = 0
+    artifacts_removed: int = 0
     runs_bytes_after: int = 0
     finished_at: str = ''
     errors: list[str] = field(default_factory=list)
@@ -168,7 +173,7 @@ class _Run:
 
 def run_cleanup(maaplus_dir: Path, policy: CleanupPolicy | None = None, *, dry_run: bool = False,
                 now: float | None = None, remove_tree: Callable[[Path], None] = shutil.rmtree,
-                remove_file: Callable[[Path], None] = os.remove) -> CleanupResult:
+                remove_file: Callable[[Path], None] = os.remove, lease_dir: Path | None = None) -> CleanupResult:
     policy = policy or CleanupPolicy()
     now = time.time() if now is None else now
     root = maaplus_dir.resolve()
@@ -202,9 +207,9 @@ def run_cleanup(maaplus_dir: Path, policy: CleanupPolicy | None = None, *, dry_r
                     runs.append(_Run(entry, mtime, images_bytes, total_bytes))
             else:
                 try:
-                    if entry.is_dir(follow_symlinks=False):
+                    if not entry.is_symlink() and entry.is_dir():
                         protected_bytes += _tree_size(entry)
-                    elif entry.is_file(follow_symlinks=False):
+                    elif not entry.is_symlink() and entry.is_file():
                         protected_bytes += entry.stat().st_size
                 except OSError:
                     pass
@@ -271,8 +276,119 @@ def run_cleanup(maaplus_dir: Path, policy: CleanupPolicy | None = None, *, dry_r
             result.freed_bytes += size
             result.logs_removed += 1
 
+    def expired(path, days, *, base=root):
+        if path.is_symlink() or not _inside(path, base):
+            return
+        try:
+            if path.is_dir():
+                size, stamp = _scan_tree(path)
+            else:
+                stat = path.stat()
+                size, stamp = stat.st_size, stat.st_mtime
+            if stamp >= min(protect_after, now - days * 86400):
+                return
+            if path.is_dir():
+                if not drop_tree(path, size, '清理过期诊断资料'):
+                    return
+            else:
+                result.actions.append(f'删除过期资料 {path.relative_to(base)} ({_display_size(size)})')
+                if not dry_run:
+                    remove_file(path)
+                result.freed_bytes += size
+            result.artifacts_removed += 1
+        except (FileNotFoundError, PermissionError):
+            return
+
+    def expired_lease(path, base):
+        if not _LEASE.fullmatch(path.name) or path.is_symlink() or not _inside(path, base):
+            return
+        with _lease_lock(path) as idle:
+            if idle and os.name != 'nt':
+                expired(path, policy.run_days, base=base)
+        if idle and os.name == 'nt':
+            # Windows won't unlink an open lock. If another lease races in, its handle prevents deletion.
+            expired(path, policy.run_days, base=base)
+
+    for category, age in (('captures', policy.images_days), ('feedback', policy.run_days),
+                          ('skips', 3)):
+        directory = root / category
+        if directory.is_dir() and not directory.is_symlink() and _inside(directory, root):
+            for path in directory.iterdir():
+                expired(path, age)
+    for path in root.glob('runs/*/skips/*'):
+        expired(path, 3)
+    console = root / 'console'
+    for path in console.glob('history.db*.corrupt-*'):
+        if path.is_file():
+            expired(path, policy.run_days)
+    from .console.audit_log import AUDIT_DAY
+    audit_directory = console / 'audit'
+    if audit_directory.is_dir() and not audit_directory.is_symlink() and _inside(audit_directory, root):
+        for path in audit_directory.glob('*.jsonl'):
+            if path.is_file() and AUDIT_DAY.fullmatch(path.name):
+                expired(path, 90)
+    for path in console.glob('backup-before-import-*'):
+        if _ROLLBACK_DIR.fullmatch(path.name):
+            expired(path, policy.run_days)
+    for path in (root / 'plugin-notifications').glob('*.jsonl*'):
+        if path.is_file() and re.fullmatch(r'[a-z][a-z0-9_-]{0,47}\.jsonl(?:\.previous)?', path.name):
+            expired(path, policy.run_days)
+    for path in root.glob('native*/debug/*'):
+        if path.is_dir() or path.suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp', '.json'):
+            expired(path, policy.native_days)
+
+    for directory in (root / 'leases', lease_dir):
+        if directory is not None and directory.is_dir() and not directory.is_symlink():
+            base = directory.resolve()
+            for path in base.glob('*.lock'):
+                expired_lease(path, base)
+
+    if (console / 'history.db').is_file():
+        from .console.history_index import trim_queue_history
+
+        try:
+            before = _history_bytes(console)
+            removed = trim_queue_history(root.parent, min(protect_after, now - policy.run_days * 86400), dry_run=dry_run)
+            if removed:
+                result.actions.append(f'清理 {removed} 条过期执行历史')
+            if not dry_run:
+                result.freed_bytes += max(0, before - _history_bytes(console))
+        except (sqlite3.Error, OSError) as error:
+            result.errors.append(f'执行历史暂时无法清理（{type(error).__name__}）')
+
     result.finished_at = time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(now))
     return result
+
+
+@contextmanager
+def _lease_lock(path):
+    try:
+        lease = path.open('r+b')
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(lease.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lease.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lease.close()
+            raise
+    except OSError:
+        yield False
+    else:
+        with lease:
+            yield True
+
+
+def _history_bytes(console):
+    total = 0
+    for name in ('history.db', 'history.db-wal'):
+        try:
+            total += (console / name).stat().st_size
+        except FileNotFoundError:
+            continue
+    return total
 
 
 def storage_usage(maaplus_dir: Path) -> dict[str, int]:
@@ -283,8 +399,9 @@ def storage_usage(maaplus_dir: Path) -> dict[str, int]:
     for native in root.glob('native*'):
         if (native / 'debug').is_dir():
             usage['native'] += _tree_size(native / 'debug')
-    if (root / 'captures').is_dir():
-        usage['captures'] = _tree_size(root / 'captures')
+    for name in ('captures', 'feedback', 'leases', 'skips'):
+        if (root / name).is_dir():
+            usage[name] = _tree_size(root / name)
     return usage
 
 

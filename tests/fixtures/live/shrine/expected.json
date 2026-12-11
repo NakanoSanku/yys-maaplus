@@ -1,0 +1,74 @@
+{
+  "capture-c05b1b34a48e970d.png": {
+    "source": "01722fa390c64873b9eaa96b417230c6/images/frame-4-last-frame-1f138817a77c639f774fef923f3c0c4c03ddadf022af9a7108cb235b17f1d02c.png",
+    "review": "神社吊牌上排从左到右为集体任务、道馆、首领退治、阴阳寮宴会；右侧第二标签是祈愿。",
+    "locators": {
+      "shrine/首领退治入口": {
+        "hit": true,
+        "box": [
+          677,
+          179,
+          160,
+          127
+        ]
+      },
+      "shrine/阴阳寮宴会入口": {
+        "hit": true,
+        "box": [
+          917,
+          178,
+          170,
+          129
+        ]
+      },
+      "shrine/祈愿页签": {
+        "hit": true,
+        "box": [
+          1180,
+          251,
+          47,
+          79
+        ]
+      }
+    },
+    "scene": "SHRINE"
+  },
+  "capture-wave4-shrine.png": {
+    "source": "Gemini ADB 2026-12-09 MuMu YYS-001 live_shrine.png",
+    "scene": "SHRINE",
+    "review": "神社下排第三张卡是功勋商店。图案及卡牌标题都可匹配，神社页签独立位于右侧。",
+    "locators": {
+      "shrine/功勋商店牌题": {
+        "hit": true,
+        "box": [
+          703,
+          430,
+          105,
+          27
+        ]
+      },
+      "shrine/功勋商店卡片": {
+        "hit": true,
+        "box": [
+          685,
+          470,
+          134,
+          79
+        ]
+      },
+      "shrine/功勋商店标题": {
+        "hit": true,
+        "text": "功勋商店"
+      },
+      "shrine/神社页签": {
+        "hit": true,
+        "box": [
+          1181,
+          418,
+          34,
+          37
+        ]
+      }
+    }
+  }
+}

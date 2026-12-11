@@ -110,6 +110,7 @@ class Run:
     def advance(self, now):
         self.index += 1
         self.gate.reset()
+        self.selected_domain = None
         self.defeated_reads = self.scan_reads = 0
         self.battle_started = self.challenge_at = self.exit_at = None
         self.victory_seen = self.withdrawing = False
@@ -159,14 +160,17 @@ class Screens:
             r.attacks += 1
             self.enter('BATTLE')
         if result is Outcome.FAILURE:
-            r.failed = True
-            self.finish('failure / challenge period ended')
+            if r.exit_at is None:
+                r.failed = True
+                self.finish('failure / challenge period ended')
+            return True
+        if result is Outcome.BLOCKED:
             return True
         if result in (Outcome.SUCCESS, Outcome.INTERMEDIATE):
             r.victory_seen = True
             r.battle_started = None
             return True
-        if r.victory_seen and not r.failed and (self.map() or self.report()) and not self.hit('获得奖励'):
+        if (r.victory_seen or r.exit_at is not None) and not r.failed and (self.map() or self.report()) and not self.hit('获得奖励'):
             # A victory followed by the map is success, even if the reward frame was skipped.
             if r.target.kind == '蛇魔':
                 r.snake_completed += 1
@@ -231,6 +235,7 @@ class Screens:
         if self.report():
             self.enter('SELECT')
         elif self.map():
+            r.selected_domain = None
             self.press('战报')
 
     def select(self):
@@ -244,12 +249,11 @@ class Screens:
             r.sealed.add(target.domain)
             r.advance(now(self.tick))
             return
-        if target.domain and r.selected_domain != target.domain:
+        domain = target.domain or current
+        if domain and r.selected_domain != domain:
             # 当前 marks the avatar's actual region, not the selected report tab.
-            if r.current_domain == target.domain:
-                r.selected_domain = target.domain
-            elif self.report_area(('domain', target.domain), REPORT_DOMAINS[target.domain], 3):
-                r.selected_domain = target.domain
+            if self.report_area(('domain', domain), REPORT_DOMAINS[domain], 3):
+                r.selected_domain = domain
                 r.scan_reads = 0
             return
         snake_defeated = bool(self.tick.match(getattr(ReportUI, 'defeated_蛇魔小怪')))
@@ -318,8 +322,8 @@ class Screens:
                 r.exit_at = now(self.tick)
             return
         if r.exit_at is not None:
-            if now(self.tick) - r.exit_at > 60000:
-                r.advance(now(self.tick))
+            if now(self.tick) - r.exit_at > self.settings.wait_timeout_ms:
+                raise TimeoutError('狭间暗域限时撤退后未确认返回地图或战报')
             return
         if prepare(self.tick, r.gate):
             return
@@ -336,7 +340,8 @@ class Screens:
         if self.hit('庭院加成') and not self.hit('战报'):
             return True
         if self.report():
-            self.press('战报红叉图色')
+            if self.press('战报红叉图色'):
+                self.r.selected_domain = None
         elif self.map():
             self.press('返回庭院图色')
         return False

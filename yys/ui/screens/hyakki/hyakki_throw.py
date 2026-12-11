@@ -23,6 +23,9 @@ LEGACY = {('准备', '百鬼无豆'): '百鬼无豆'}
 FIXTURES += ('tests/fixtures/live/hyakki/expected.json',)
 
 class HyakkiHUDUI(UI):
+    飞行加成 = JOCR(roi=(80, 78, 1130, 212), expected=['冻结', '冰冻', '好友概率', '概率(?:提升|UP)', '豆子获取'], threshold=0.75)
+    概率加成中 = JOCR(roi=(10, 0, 490, 107), expected=['^(?:概率(?:提升|UP)|概率加成中)$'], threshold=0.8)
+    高价值目标 = JOCR(roi=(100, 250, 1120, 315), expected=['^(?:押中|鬼王|SP|SSR)$'], threshold=0.82)
     百鬼豆袋 = JTemplateMatch(template=['live/hyakki_bean_icon.png'], roi=(58, 630, 70, 61), threshold=[0.9])
     百鬼豆数 = JOCR(roi=(117, 642, 54, 34), expected=[r'^[0-9]{1,3}$'], threshold=0.85, only_rec=True)
     百鬼倒计时 = JOCR(roi=(603, 5, 80, 57), expected=[r'^[0-9]{1,2}$'], threshold=0.7, only_rec=True)
@@ -32,7 +35,7 @@ class HyakkiHUDUI(UI):
 LOCATORS.update(HyakkiHUDUI.locators())
 
 # The knob follows the drag continuously. Interior targets sit inside each numbered interval.
-BEAN_SLIDER_TARGETS = (228, 280, 315, 350, 385, 420, 455, 490, 525, 560, 620)
+BEAN_SLIDER_TARGETS = (0, 228, 280, 315, 350, 385, 420, 455, 490, 525, 576)
 
 @lru_cache(maxsize=48)
 def bean_count_marker(point):

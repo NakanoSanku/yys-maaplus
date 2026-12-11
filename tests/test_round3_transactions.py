@@ -1369,3 +1369,40 @@ def test_bounty_checks_first_page_for_rewards_after_final_attack_from_second_pag
     assert [name for name, _ in device.actions[3:]] == [
         'challenge', 'reward', 'fragment_return', 'explore', 'courtyard', 'claim', 'receipt', 'more', 'last_view',
     ]
+
+
+@pytest.mark.parametrize('balance', ['0', '15'])
+def test_grocery_insufficient_budget_skips_before_spend(fake_clock, tmp_path, balance):
+    # Shelf stock is two. The same displayed coin price can afford either zero or one.
+    frames = purchase_frames()
+    wallet, price = (id(locator('shop_purchase_dialog', name)) for name in ('钱包数字', '付款数字'))
+    frames[1].hits.update({id(locator('shop_purchase_dialog', '钱包金币')): (902, 12, 25, 27),
+                           wallet: {'text': balance, 'box': (931, 15, 31, 23)}})
+    frames[2].hits[price] = {'text': '10', 'box': (640, 498, 24, 28)}
+    frames[2].next_click = 'grocery'
+    settings = Settings()
+    journal = Journal('shop', tmp_path)
+    handler = WeeklyShopHandler(replace(settings.weekly_shop, pages=('特殊',)), create_navigator(settings), journal)
+    device = FakeDevice(frames, 'page', fake_clock)
+    with App.from_runtime(device, navigator=handler.navigator) as app:
+        app.task('杂货预算', handler).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert handler.result.details['products'][0]['status'] == 'insufficient_funds'
+    assert not journal.read()
+    assert ('all', (1046, 126, 103, 130)) in device.actions
+    assert all(frame != 'buy' for frame, _ in device.actions)
+
+
+def test_bounty_cooperation_uses_players_row_and_tolerates_column_jitter():
+    from maaplus import ExecutionContext, Tick
+    from yys.handlers.bounty import BountyCard, CARD_COLUMNS, already_skipped, owned_cards
+    x = CARD_COLUMNS[0]
+    def card(own, friend):
+        rows = [{'text': value, 'box': (x - 18, y, 36, 21)} for y, value in ((452, own), (503, friend))]
+        device = FakeDevice([Frame('board', {id(locator('bounty_list', '委托进度')): {'results': rows}})], 'board')
+        return owned_cards(Tick(device, device.screenshot(), ExecutionContext('悬赏')))
+    player, = card('7/12', '0/8')
+    assert player.identity == x and not card('12/12', '0/8')
+    shifted = BountyCard(player.identity + 1, player.area)
+    assert already_skipped({(0, player.identity)}, 0, shifted)
+    assert not already_skipped({(0, player.identity)}, 1, shifted)

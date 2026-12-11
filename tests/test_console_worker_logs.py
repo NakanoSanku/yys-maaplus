@@ -99,7 +99,8 @@ def test_worker_reuses_bundle_between_queue_starts_and_reloads_an_edit(tmp_path,
         adb = bootstrap.shutil.which(settings.device.adb_path) or settings.device.adb_path
         return controller, serial, adb
 
-    def build_app(settings, *, serial, debug_images, trace, resource_loader, connection_loader):
+    def build_app(settings, *, serial, debug_images, trace, resource_loader, connection_loader, workspace_dir):
+        assert workspace_dir == tmp_path
         runtime = _FakeRuntime(trace=trace)
         runtime.resource = resource_loader()
         used.append(runtime.resource)
@@ -361,7 +362,7 @@ def test_worker_stop_leaves_pending_and_skip_advances(tmp_path, monkeypatch):
             run = tmp_path / '.maaplus/runs' / row['run_id']
             records = [json.loads(line) for line in (run / 'run.jsonl').read_text(encoding='utf-8').splitlines()]
             assert [r['event'] for r in records if r['event'] in ('task.failed', 'task.cancelled', 'task.skipped')] == [event]
-            assert list((run / 'failures').glob('*/summary.md')) == ([report] if event == 'task.skipped' else [])
+            assert list((run / 'skips').glob('*/summary.md')) == ([report] if event == 'task.skipped' else [])
 
         failure = svc.enqueue('d1', task='solo', times=5)
         svc.start_device('d1')

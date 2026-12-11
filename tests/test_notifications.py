@@ -63,6 +63,7 @@ def test_config_is_write_only_and_test_uses_saved_credentials(tmp_path, monkeypa
         assert client.get(path).json() == {
             'enabled': False, 'provider': 'wxpusher', 'on_success': True, 'on_failure': True,
             'on_preview': True, 'task_keys': None, 'uid': '', 'has_token': False,
+            'quiet_hours': {'enabled': False, 'start': '23:00', 'end': '08:00'},
         }
         assert client.post(path + '/test').status_code == 400
         assert client.put(path, json={'enabled': True, 'token': 'first-secret'}).status_code == 400

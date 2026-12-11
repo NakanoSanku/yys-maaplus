@@ -1,6 +1,7 @@
 """英杰经验加成提醒弹窗。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import DONT_REMIND_CHECKBOX
 
 SCREEN_ID = 'hero_boost_reminder'
 SCREEN_NAME = '英杰经验加成提醒弹窗'
@@ -10,7 +11,7 @@ FIXTURES = ()
 
 class HeroBoostReminderUI(UI):
     开始挑战 = JTemplateMatch(template=['副本/英杰试炼/经验本/开始挑战.png'], roi=(615, 376, 247, 130), threshold=[0.8])
-    未勾选 = JTemplateMatch(template=['公用/通用不再提醒未勾选.png'], roi=(503, 334, 121, 58), threshold=[0.8])
+    未勾选 = DONT_REMIND_CHECKBOX
     已勾选 = JTemplateMatch(template=['公用/通用不再提醒已勾选.png'], roi=(503, 334, 121, 58), threshold=[0.8])
 
 LOCATORS = HeroBoostReminderUI.locators()

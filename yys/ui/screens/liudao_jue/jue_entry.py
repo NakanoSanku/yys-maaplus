@@ -1,6 +1,7 @@
 """孔雀国·试炼入口。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import SIX_PATHS_GOD_UPGRADE
 
 SCREEN_ID = 'jue_entry'
 SCREEN_NAME = '孔雀国·试炼入口'
@@ -12,7 +13,7 @@ class JueEntryUI(UI):
     开启 = JTemplateMatch(template=['六道觉/开启.png'], roi=(1053, 529, 220, 186), threshold=[0.8])
     二次开启 = JTemplateMatch(template=['六道觉/二次开启.png'], roi=(1053, 529, 220, 186), threshold=[0.8])
     继续 = JTemplateMatch(template=['六道觉/继续.png'], roi=(1053, 529, 220, 186), threshold=[0.8])
-    御神升级 = JTemplateMatch(template=['六道觉/御神升级.png'], roi=(355, 539, 185, 102), threshold=[0.8])
+    御神升级 = SIX_PATHS_GOD_UPGRADE
 
 LOCATORS = JueEntryUI.locators()
 

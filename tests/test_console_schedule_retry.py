@@ -388,3 +388,17 @@ def test_a_legacy_rule_without_retry_settings_loads_with_defaults(tmp_path):
         assert (rule['retry_limit'], rule['retry_delay_minutes'], rule['retry']) == (0, 5, None)
     finally:
         svc.close()
+
+def test_scheduled_retry_keeps_its_original_account_after_active_account_changes(console):
+    from yys.persistence import Journal, device_state_root
+    svc, now = console
+    profiles = {key: {'id': key, 'name': key, 'channel': '本机', 'login_id': key,
+                      'server': '测试', 'role': key, 'config_file': 'config.toml'} for key in ('a', 'b')}
+    svc.update_device('d1', {'accounts': profiles, 'confirm_account_switch': True})
+    fire(svc, now, svc.upsert_schedule({**RULE, 'account_id': 'a'}))
+    assert finish(svc, 'failed').account_id == 'a'
+    root = device_state_root(svc.workspace_dir, svc._ensure_device('d1').identity)
+    Journal('active_account', root).write({'id': 'b'})
+    now[0] += timedelta(minutes=10)
+    svc.scheduler.tick()
+    assert [row['account_id'] for row in pending(svc)] == ['a']

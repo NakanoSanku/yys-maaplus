@@ -1037,8 +1037,9 @@ def test_worker_receives_dungeon_choices_from_queue_plan_and_schedule(tmp_path, 
         with TestClient(create_app(service=service), base_url='http://127.0.0.1') as client:
             catalog = {task['key']: task for task in client.get('/api/tasks').json()['tasks']}
             assert catalog['awakening']['supports_team_preset'] and catalog['hero_skill']['supports_team_preset']
-            assert not catalog['team'].get('supports_team_preset')
-            assert catalog['team']['challenge_options']['dungeon']['values'] == ['魂十', '魂土', '魂王', '虚无']
+            assert catalog['team']['supports_team_preset']
+            from yys.dungeon_choices import BOUNTY_ROUTES, INVESTIGATION_STOP_TARGETS, QILING_TARGETS, TEAM_DUNGEONS
+            assert catalog['team']['challenge_options']['dungeon']['values'] == list(TEAM_DUNGEONS)
             assert catalog['team']['challenge_options']['teammate_wait_seconds']['values'] == [15, 30, 60, 90, 120]
             assert catalog['awakening']['challenge_options']['difficulty']['values'] == list(range(11))
             assert catalog['awakening']['challenge_options']['difficulty']['value_labels']['0'] == '沿用当前层数'
@@ -1063,16 +1064,16 @@ def test_worker_receives_dungeon_choices_from_queue_plan_and_schedule(tmp_path, 
             assert catalog['digui']['challenge_options']['start_wait_seconds']['values'] == [0, 5, 10, 15, 30, 60]
             assert '红叶的羁绊' in catalog['secret']['challenge_options']['dungeon']['values']
             assert '本期竞速' in catalog['secret']['challenge_options']['dungeon']['values']
-            assert catalog['secret']['challenge_options']['floor']['values'] == list(range(11))
-            assert catalog['qiling']['challenge_options']['target']['values'] == ['镇墓兽', '火灵', '茨球', '小黑']
+            assert catalog['secret']['challenge_options']['floor']['values'] == list(range(12))
+            assert catalog['qiling']['challenge_options']['target']['values'] == list(QILING_TARGETS)
             assert catalog['investigation']['challenge_options']['search_mode']['values'] == ['current', 'normal', 'fivefold']
-            assert catalog['investigation']['challenge_options']['stop_target']['values'] == ['none', '镇墓兽', '火灵', '茨球', '小黑']
+            assert catalog['investigation']['challenge_options']['stop_target']['values'] == list(INVESTIGATION_STOP_TARGETS)
             assert catalog['investigation']['times_label'] == '目标探查胜场'
             assert catalog['hyakki']['challenge_options']['ghost_position']['values'] == ['random', 'left', 'center', 'right']
             assert catalog['hyakki']['challenge_options']['beans_per_throw']['values'] == list(range(11))
             assert catalog['hyakki']['times_label'] == '目标百鬼局数'
             assert catalog['bounty']['challenge_options']['mode']['values'] == ['fight', 'claim_only', 'fight_owned']
-            assert catalog['bounty']['challenge_options']['route']['values'] == ['auto', 'fragment', 'secret']
+            assert catalog['bounty']['challenge_options']['route']['values'] == list(BOUNTY_ROUTES)
             exp_mode = catalog['hero_experience']['challenge_options']['experience_mode']
             assert exp_mode['values'] == ['normal', 'fivefold', 'current']
             assert exp_mode['value_labels']['fivefold'] == '五倍（每场 5 勾玉）'
@@ -1097,18 +1098,18 @@ def test_worker_receives_dungeon_choices_from_queue_plan_and_schedule(tmp_path, 
             assert client.post(path, json={'task': 'exploration', 'options': {'difficulty_mode': 'extreme'}}).status_code == 400
             for options in ({'fodder': 'other'}, {'fodder_limit': True}, {'fodder_limit': 0}, {'fodder_limit': 51}):
                 assert client.post(path, json={'task': 'exploration', 'options': options}).status_code == 400
-            assert client.post(path, json={'task': 'solo', 'options': {'soul_stage': '虚无'}}).status_code == 400
-            assert client.post(path, json={'task': 'qiling', 'options': {'target': '狐火'}}).status_code == 400
+            assert '虚无' in catalog['solo']['challenge_options']['soul_stage']['values']
+            assert client.post(path, json={'task': 'qiling', 'options': {'target': '未知契灵'}}).status_code == 400
             for mode in (True, 5, 'boosted'):
                 assert client.post(path, json={'task': 'investigation', 'options': {'search_mode': mode}}).status_code == 400
-            for target in (False, '狐火'):
+            for target in (False, '未知契灵'):
                 assert client.post(path, json={'task': 'investigation', 'options': {'stop_target': target}}).status_code == 400
             for position in (False, 'outside'):
                 assert client.post(path, json={'task': 'hyakki', 'options': {'ghost_position': position}}).status_code == 400
             for count in (True, '10', -1, 11):
                 assert client.post(path, json={'task': 'hyakki', 'options': {'beans_per_throw': count}}).status_code == 400
             assert client.post(path, json={'task': 'bounty', 'options': {'mode': True}}).status_code == 400
-            assert client.post(path, json={'task': 'bounty', 'options': {'route': 'exploration'}}).status_code == 400
+            assert client.post(path, json={'task': 'bounty', 'options': {'route': 'unknown-route'}}).status_code == 400
             assert client.post(path, json={'task': 'hero_experience', 'options': {'experience_mode': 5}}).status_code == 400
             assert client.post(path, json={'task': 'hero_skill', 'options': {'stage_limit': True}}).status_code == 400
             assert client.post(path, json={'task': 'hero_skill', 'options': {'stage': 4}}).status_code == 400
@@ -1118,7 +1119,7 @@ def test_worker_receives_dungeon_choices_from_queue_plan_and_schedule(tmp_path, 
             for options in ({'extreme': 0}, {'extreme': 'true'}, {'extreme': True, 'normal_level': 4},
                             {'start_wait_seconds': True}, {'start_wait_seconds': 6}):
                 assert client.post(path, json={'task': 'digui', 'options': options}).status_code == 400
-            for options in ({'dungeon': '未知秘闻'}, {'floor': 11}, {'floor': True}):
+            for options in ({'dungeon': '未知秘闻'}, {'floor': 12}, {'floor': True}):
                 assert client.post(path, json={'task': 'secret', 'options': options}).status_code == 400
             for limit in (True, '1', 0, 11):
                 assert client.post(path, json={'task': 'liudao_jue', 'options': {'low_rating_limit': limit}}).status_code == 400
@@ -1152,6 +1153,7 @@ def test_worker_receives_dungeon_choices_from_queue_plan_and_schedule(tmp_path, 
         service._handle_schedule_trigger(ScheduleRule.from_dict(rule), 'solo-schedule-test')
         service.enqueue('d1', task='solo', times=1)
         service.enqueue('d1', task='solo', times=1, options={'soul_stage': '当前挑战页'})
+        service.enqueue('d1', task='solo', times=1, options={'soul_stage': '虚无'})
         service.enqueue('d1', task='qiling', times=1, options={'target': '火灵'})
         contract = service.upsert_schedule({'device_id': 'd1', 'target_type': 'task', 'target_key': 'qiling',
                                             'times': 1, 'options': {'target': '小黑'}, 'auto_start': False})
@@ -1228,7 +1230,7 @@ def test_worker_receives_dungeon_choices_from_queue_plan_and_schedule(tmp_path, 
                             ('sougenbi', '嗔之阵'), ('exploration', 14, 'hard', 'material', 24),
                             ('exploration', 1, 'normal', 'off', 50), ('exploration', 28, 'current', 'saved', 50),
                             ('solo', '神罚'), ('solo', '第7层'),
-                            ('solo', '当前挑战页'), ('qiling', '火灵'), ('qiling', '小黑'),
+                            ('solo', '当前挑战页'), ('solo', '虚无'), ('qiling', '火灵'), ('qiling', '小黑'),
                             ('investigation', 'normal', '镇墓兽'), ('investigation', 'current', 'none'),
                             ('investigation', 'normal', '火灵'), ('investigation', 'fivefold', '小黑'),
                             ('hyakki', 'left', 5), ('hyakki', 'random', 0), ('hyakki', 'center', 10), ('hyakki', 'right', 1),
@@ -1241,5 +1243,30 @@ def test_worker_receives_dungeon_choices_from_queue_plan_and_schedule(tmp_path, 
                             ('liudao', 3), ('liudao', 6), ('liudao_jue', 1),
                             ('team', '魂土', 15), ('team', '虚无', 30),
                             ('awakening', '雷麒麟', 8), ('spirit', '暗孔雀', 1)]
+    finally:
+        service.close()
+def test_finished_queue_rolls_into_paged_history_and_keeps_remaining_count(tmp_path):
+    from yys.console.models import QueueItem
+    from tests.test_console_lan_auth import _make_service
+    service = _make_service(tmp_path)
+    try:
+        service.add_device({'id': 'first', 'serial': 'fake-first'})
+        service.add_device({'id': 'second', 'serial': 'fake-second'})
+        with service._lock:
+            service._queues['first'] = [QueueItem(id=f'old-{i}', task='solo', task_name='单人副本', times=7,
+                status='failed', completed=3, progress_target=7, attempt_id=f'old-attempt-{i}', error='等待 32 秒超时',
+                finished_at=f'2026-12-08T00:00:{i:02d}+08:00') for i in range(21)]
+            assert service._archive_old_queue_items_locked('first')
+            service._save_queues_locked()
+        with TestClient(create_app(service)) as client:
+            assert client.get('/api/devices').json()['devices'][0]['queue_length'] == 0
+            record, = client.get('/api/history', params={'queue_only': True, 'device_id': 'first', 'task': 'solo',
+                                                         'reason': '等待 … 秒超时'}).json()['items']
+            assert record['queue_item_id'] == 'old-0'
+            route = '/api/devices/first/queue/old-0/remaining'
+            first = client.post(route, json={'result_id': record['attempt_id']}).json()['item']
+            assert first['times'] == 4
+            assert client.post(route, json={'result_id': record['attempt_id']}).json()['item']['id'] == first['id']
+            assert client.post(route.replace('first', 'second'), json={'result_id': record['attempt_id']}).status_code == 404
     finally:
         service.close()

@@ -2,49 +2,26 @@
 
 旧配置按组号和队号定位。命名配置用画面中的组名和队名定位。
 """
-import re
 from dataclasses import replace
 from functools import lru_cache, partial
-from unicodedata import normalize
 import numpy as np
 from maaplus import CONTINUE, DONE, script
 from .logic import explain, preset_observed
 from .persistence import Journal, ROSTER_CATALOG_JOURNAL
+from .preset_layout import (
+    APPLY_REGIONS as APPLY_REGIONS, CONTRACT_PRESET_ENTRY as CONTRACT_PRESET_ENTRY,
+    DIGUI_PRESET_ENTRY as DIGUI_PRESET_ENTRY, EXPLORATION_PRESET_ENTRY, GROUP_REGIONS,
+    HERO_EXPERIENCE_PRESET_ENTRY as HERO_EXPERIENCE_PRESET_ENTRY, HERO_SKILL_PRESET_ENTRY as HERO_SKILL_PRESET_ENTRY,
+    INVESTIGATION_PRESET_ENTRY as INVESTIGATION_PRESET_ENTRY,
+    PRESET_ENTRIES, PRESET_PANELS, RAID_PRESET_ENTRY, TEAM_REGIONS, YINJIE_PRESET_ENTRY, YINJIE_PRESET_PANEL,
+    _ANNOTATED_PRESET as _ANNOTATED_PRESET, _COMPOUND_PRESET as _COMPOUND_PRESET,
+    _catalog_compound_match, _catalog_group_order, _compound_team, _group_scroll_direction,
+    _numbered_picker_layout, _preset_matches, _preset_text_rows, _row_pixels, _text_band_roi, offset,
+)
 from .settings import preset_name
-from .ui import click, click_any, locator
+from .ui import click, click_any as click_any, locator
 from .ui.screens.raid.guild_board import RECOVERY_POPUP
-from .steps import boxes, now, ocr_rows, region_box, stable, stable_row, wait_for
-
-
-PRESET_ENTRIES = ('觉醒御魂预设', '个突寮突预设', '御灵预设', '地鬼预设', '探查契灵预设', '活动预设')
-EXPLORATION_PRESET_ENTRY = ('explore_map', '队伍预设')
-RAID_PRESET_ENTRY = ('raid_target_dialog', '个突寮突预设')
-DIGUI_PRESET_ENTRY = ('digui_challenge', '地鬼预设')
-YINJIE_PRESET_ENTRY = ('yinjie_challenge', '队伍预设')
-YINJIE_PRESET_PANEL = '阴界预设边框'
-INVESTIGATION_PRESET_ENTRY = ('qiling_challenge', '探查契灵预设')
-CONTRACT_PRESET_ENTRY = ('qiling_challenge', '结契队伍预设')
-HERO_EXPERIENCE_PRESET_ENTRY = ('hero_experience_challenge', '队伍预设')
-HERO_SKILL_PRESET_ENTRY = ('hero_skill_challenge', '队伍预设')
-PRESET_PANELS = {
-    RAID_PRESET_ENTRY: '突破',
-    DIGUI_PRESET_ENTRY: '地鬼',
-    YINJIE_PRESET_ENTRY: '阴界',
-    INVESTIGATION_PRESET_ENTRY: '探查',
-    CONTRACT_PRESET_ENTRY: '结契',
-    HERO_EXPERIENCE_PRESET_ENTRY: '英杰',
-    HERO_SKILL_PRESET_ENTRY: '英杰',
-}
-GROUP_REGIONS = ((417,167,515,206), (418,218,512,253), (417,267,512,308),
-                 (416,318,510,355), (416,369,512,405), (417,420,510,457),
-                 (417,469,514,507), (418,512,510,532))
-TEAM_REGIONS = ((548,168,792,241), (554,263,793,339), (552,359,787,434), (548,454,778,478))
-APPLY_REGIONS = ((880,176,893,187), (880,272,893,282), (880,368,894,379), (880,464,893,475))
-
-
-def offset(region, anchor):
-    x, y, width, height = region_box(region)
-    return x + anchor[0] - 924, y + anchor[1] - 182, width, height
+from .steps import boxes, now, ocr_rows, region_box as region_box, stable, stable_row, wait_for
 
 
 def panel(tick):
@@ -64,47 +41,11 @@ def preset_area(s, area):
     yield CONTINUE
 
 
-_ANNOTATED_PRESET = re.compile(r'^\s*\d*\s*【([^】]+)】[^【/／]+$')
-_COMPOUND_PRESET = re.compile(r'^\s*\d*\s*【([^】]+)】\s*[/1iIlL|]?\s*【([^】]+)】\s*$')
-
-
-def _compound_team(text):
-    parts = _COMPOUND_PRESET.fullmatch(normalize('NFKC', text))
-    return tuple(preset_name(part) for part in parts.groups()) if parts else None
-
-
-def _preset_text_rows(labels):
-    # Some OCR frames split a long title into several blocks on the same line.
-    rows = []
-    for text, (x, y, width, height) in sorted(labels, key=lambda item: item[1][0]):
-        for index, (previous, (left, top, span, tall)) in enumerate(rows):
-            if abs(y + height / 2 - top - tall / 2) <= 9 and 0 <= x - left - span <= 28:
-                bottom = max(top + tall, y + height)
-                top = min(top, y)
-                rows[index] = (f'{previous} {text}', (left, top, x + width - left, bottom - top))
-                break
-        else:
-            rows.append((text, (x, y, width, height)))
-    return rows
-
-
-def _preset_matches(labels, name):
-    matching = [box for text, box in labels if preset_name(text) == name]
-    if not matching:
-        # A single bracketed name can also carry a note such as a skill-lock setting.
-        matching = [box for text, box in labels
-                    if (label := _ANNOTATED_PRESET.fullmatch(text)) and preset_name(label[1]) == name]
-    return matching
-
-
 @lru_cache(maxsize=256)
 def _preset_text_band(key, row_top, row_bottom):
     marker = locator('preset', key)
-    x, y, width, height = marker.roi
-    top = max(y, row_top)
-    bottom = min(y + height, row_bottom)
-    if bottom - top >= 14:
-        return replace(marker, roi=(x, top, width, bottom - top), only_rec=True)
+    if roi := _text_band_roi(marker.roi, row_top, row_bottom):
+        return replace(marker, roi=roi, only_rec=True)
 
 
 def preset_label(tick, key, name, *, row_marker=None, hints=(), compound=None):
@@ -168,39 +109,20 @@ def _saved_preset_groups():
 
 
 def catalog_compound_team(group, team):
-    # A slash can read as 1 in another layout. Require a single catalog entry
-    # for both complete bracketed names before considering this OCR variant.
     signature = _compound_team(team)
-    if not signature or not all(signature):
-        return None
-    matching = [item for item in _saved_preset_groups() if isinstance(item, dict)
-                and isinstance(item.get('name'), str) and preset_name(item['name']) == preset_name(group)]
-    if len(matching) != 1 or not isinstance(teams := matching[0].get('teams'), list):
-        return None
-    matches = [name for name in teams if isinstance(name, str) and _compound_team(name) == signature]
-    return signature if len(matches) == 1 else None
+    if signature and all(signature):
+        return _catalog_compound_match(_saved_preset_groups(), group, signature)
 
 
 def saved_preset_group_order():
-    groups = _saved_preset_groups()
-    names = tuple(preset_name(group['name']) for group in groups
-                  if isinstance(group, dict) and isinstance(group.get('name'), str))
-    return names if len(set(names)) == len(groups) and all(names) else ()
+    return _catalog_group_order(_saved_preset_groups())
 
 
 def preset_group_scroll_direction(tick, key, target, group_order):
     ranks = {name: index for index, name in enumerate(group_order)}
     if target not in ranks:
         return None
-    rows = sorted(ocr_rows(tick.match(locator('preset', key))), key=lambda row: row[1][1])
-    visible = [rank for text, _ in rows if (rank := ranks.get(preset_name(text))) is not None]
-    # Only use a direction when at least two observed groups agree with the saved order.
-    if len(visible) < 2 or visible != sorted(set(visible)):
-        return None
-    if visible[-1] < ranks[target]:
-        return False  # The target is below the visible groups.
-    if visible[0] > ranks[target]:
-        return True
+    return _group_scroll_direction(ocr_rows(tick.match(locator('preset', key))), ranks, target)
 
 
 def find_preset_label(s, key, name, *, scrolls, panel_key='预设滑块', row_marker=None, verify_team_top=False,
@@ -228,9 +150,7 @@ def find_preset_label(s, key, name, *, scrolls, panel_key='预设滑块', row_ma
             yield CONTINUE
 
     def row_pixels(tick):
-        frame = tick.image
-        if isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[2] >= 2:
-            return frame[y:y + height:3, x:x + width:3, 1].tobytes()
+        return _row_pixels(tick.image, x, y, width, height)
 
     def scroll(toward_top, before):
         s.tick.swipe([top, bottom] if toward_top else [bottom, top], duration=650)
@@ -348,20 +268,14 @@ def preset_anchor(s):
 
 def numbered_teams_at_top(tick, anchor):
     x, y, _, _ = offset(TEAM_REGIONS[0], anchor)
-    marker = replace(locator('preset', '首队编号'), roi=(x + 12, y - 5, 34, 34))
+    marker = replace(locator('preset', '首队编号'), roi=(x + 12, y - 5, 34, 34), threshold=[0.85])
     badge = tick.match(marker)
     return bool(badge and badge.box and abs(badge.box[0] - (x + 23)) <= 2 and abs(badge.box[1] - (y + 2)) <= 2)
 
 
 def choose_standard_numbered_team(s, group, team, corner, *, prefix=''):
     panel_marker = locator('preset', YINJIE_PRESET_PANEL if prefix else '紧凑预设边框')
-    # The scrollbar moves, and incomplete teams can hide the deploy button.
-    # The left-side Yinjie picker has the same row spacing, with a different corner crop.
-    dx, dy = corner[0] - 923, corner[1] - (510 if prefix else 512)
-    anchor = (924 + dx, 182 + dy)
-    group_area = offset(GROUP_REGIONS[group], anchor)
-    team_area = offset(TEAM_REGIONS[team], anchor)
-    shortcut = '第四队御魂按钮' if team == 3 and not prefix else prefix + '御魂快捷更换'
+    dx, dy, anchor, group_area, team_area, shortcut = _numbered_picker_layout(corner, group, team, prefix)
 
     def group_selected(tick):
         return (tick.match(panel_marker).box == corner
@@ -418,50 +332,53 @@ def choose_numbered_preset(s, value, *, verify_prefix=''):
         if not corner:
             raise RuntimeError('未确认阴界之门预设面板边框')
         return (yield from choose_standard_numbered_team(s, group, team, corner, prefix=verify_prefix))
-    anchor = yield from preset_anchor(s)
     corner_marker = locator('preset', '紧凑预设边框')
-    if not verify_prefix and (abs(anchor[0] - 924) <= 3 or s.tick.match(corner_marker)):
+    if not verify_prefix:
         corner = yield from stable(s, corner_marker, 2500)
         if not corner:
             raise RuntimeError('未确认紧凑预设面板边框')
         return (yield from choose_standard_numbered_team(s, group, team, corner))
-    dx, dy = anchor[0] - 924, anchor[1] - 182
+    panel_marker = locator('preset', '预设轨道底角')
+    corner = yield from stable(s, panel_marker, 2500)
+    if corner is None:
+        raise RuntimeError(f'未确认{verify_prefix}预设面板静态边框')
+    dx, dy = corner[0] - 926, corner[1] - 448
+    anchor = (924 + dx, 182 + dy)
     s.tick.swipe([(466 + dx, 230 + dy), (466 + dx, min(710, 680 + dy))], duration=450)
     yield CONTINUE
     yield from s.sleep(1200)
-    anchor = yield from preset_anchor(s)
+    if s.tick.match(panel_marker).box != corner:
+        raise RuntimeError('预设分组列表滑动后面板已改变')
     group_area = offset(GROUP_REGIONS[group], anchor)
     group_marker = verify_prefix + '选中小组边框'
-    if not verify_prefix or not preset_row_marker(s.tick, group_marker, group_area):
+    if not preset_row_marker(s.tick, group_marker, group_area):
         yield from preset_area(s, group_area)
         yield from s.sleep(600)
 
     team_marker = verify_prefix + '选中队伍边框'
     soul_marker = verify_prefix + '御魂快捷更换'
     team_area = offset(TEAM_REGIONS[team], anchor)
-    panel_marker = locator('preset', '预设滑块')
     top_row = None
 
     def group_visible(tick):
-        return tick.match(panel_marker).box == anchor and preset_row_marker(tick, group_marker, group_area)
+        return tick.match(panel_marker).box == corner and preset_row_marker(tick, group_marker, group_area)
 
     def ready_row(tick):
         if group_visible(tick) and numbered_teams_at_top(tick, anchor):
             if shortcut := preset_row_marker(tick, soul_marker, team_area):
                 return shortcut, bool(preset_row_marker(tick, team_marker, team_area))
 
-    if verify_prefix:
-        if not preset_row_marker(s.tick, group_marker, group_area):
-            raise RuntimeError(f'没有确认{verify_prefix}预设的第 {group + 1} 组')
-        observe_preset(s.tick, f'已选中第 {group + 1} 组')
+    if not group_visible(s.tick):
+        raise RuntimeError(f'没有确认{verify_prefix}预设的第 {group + 1} 组')
+    observe_preset(s.tick, f'已选中第 {group + 1} 组')
 
-        # The first badge anchors the rows, including when another team is selected.
-        if row := ready_row(s.tick):
-            yield CONTINUE
-            if ready_row(s.tick) == row:
-                top_row = row
-            elif not (yield from wait_for(s, group_visible, 600)):
-                raise RuntimeError(f'未能重新确认{verify_prefix}预设的第 {group + 1} 组')
+    # The first badge anchors the rows, including when another team is selected.
+    if row := ready_row(s.tick):
+        yield CONTINUE
+        if ready_row(s.tick) == row:
+            top_row = row
+        elif not (yield from wait_for(s, group_visible, 600)):
+            raise RuntimeError(f'未能重新确认{verify_prefix}预设的第 {group + 1} 组')
 
     # Reset the team list before using row positions. The panel can open scrolled
     # to the previously deployed team in the middle of the group.
@@ -469,17 +386,13 @@ def choose_numbered_preset(s, value, *, verify_prefix=''):
         s.tick.swipe([(735 + dx, 208 + dy), (735 + dx, min(709, 690 + dy))], duration=500)
         yield CONTINUE
         yield from s.sleep(800)
-        anchor = yield from preset_anchor(s)
-        team_area = offset(TEAM_REGIONS[team], anchor)
-    if not verify_prefix:
-        yield from preset_area(s, team_area)
-        yield from s.sleep(400)
-        return offset(APPLY_REGIONS[team], (yield from preset_anchor(s)))
+        if not (yield from wait_for(s, lambda tick: group_visible(tick) and numbered_teams_at_top(tick, anchor), 1800)):
+            raise RuntimeError('预设队伍列表滑动后未确认分组及首队编号')
 
     def selected_soul(tick):
         if top_row is not None:
             return top_row[0] if ready_row(tick) == (top_row[0], True) else None
-        if preset_row_marker(tick, team_marker, team_area):
+        if group_visible(tick) and numbered_teams_at_top(tick, anchor) and preset_row_marker(tick, team_marker, team_area):
             return preset_row_marker(tick, soul_marker, team_area)
 
     if top_row is None:
@@ -606,7 +519,7 @@ def open_raid_preset(s, panel_open):
         raise TimeoutError('点击后未打开队伍预设面板')
 
 
-def apply(s, value, *, entry=None):
+def apply(s, value, *, entry=None, entry_marker=None):
     panel_key = YINJIE_PRESET_PANEL if entry == YINJIE_PRESET_ENTRY else '预设滑块'
     panel_marker = locator('preset', panel_key)
 
@@ -616,12 +529,19 @@ def apply(s, value, *, entry=None):
     if entry == RAID_PRESET_ENTRY:
         yield from open_raid_preset(s, panel_open)
     elif not panel_open(s.tick):
-        if entry is not None:
+        if entry_marker is not None:
+            if not (yield from wait_for(s, lambda tick: tick.match(entry_marker))):
+                raise TimeoutError('未识别到活动包声明的预设入口')
+            s.tick.match(entry_marker).click()
+        elif entry is not None:
             if not (yield from wait_for(s, lambda tick: tick.match(locator(*entry)))):
                 raise TimeoutError(f'未识别到 {entry[0]}/{entry[1]}')
             click(s.tick, *entry)
-        elif not click_any(s.tick, '预设阵容', PRESET_ENTRIES):
-            raise RuntimeError('未识别到队伍预设入口')
+        else:
+            key = next((k for k in PRESET_ENTRIES if s.tick.match(locator('预设阵容', k))), None)
+            if key is None or not click(s.tick, '预设阵容', key):
+                raise RuntimeError('未识别到队伍预设入口')
+            entry = next((candidate for candidate in PRESET_PANELS if candidate[1] == key), None)
         yield CONTINUE
         if not (yield from wait_for(s, panel_open)):
             raise TimeoutError('点击后未打开队伍预设面板')
@@ -638,9 +558,7 @@ def apply(s, value, *, entry=None):
     if '/' in value:
         soul = yield from choose_named_preset(s, value, prefix=prefix, panel_key=panel_key)
     else:
-        verify_row = entry == EXPLORATION_PRESET_ENTRY or (entry in PRESET_PANELS and entry != RAID_PRESET_ENTRY)
-        verify_prefix = prefix if verify_row else ''
-        soul = yield from choose_numbered_preset(s, value, verify_prefix=verify_prefix)
+        soul = yield from choose_numbered_preset(s, value, verify_prefix=prefix)
     yield from apply_preset_souls(s, soul, value, panel_key=panel_key)
     if exploration:
         yield from close_exploration_preset(s)
@@ -659,7 +577,7 @@ def apply(s, value, *, entry=None):
     return True
 
 
-def optional_step(tick, config, *, entry=None):
+def optional_step(tick, config, *, entry=None, entry_marker=None):
     if not getattr(config, 'preset_enabled', False):
         return True
     if tick.state.get('recovered_to_home'):
@@ -670,7 +588,10 @@ def optional_step(tick, config, *, entry=None):
     if 'script' not in state:
         @script
         def run(s):
-            yield from apply(s, config.preset, entry=entry)
+            if entry_marker is None:
+                yield from apply(s, config.preset, entry=entry)
+            else:
+                yield from apply(s, config.preset, entry_marker=entry_marker)
             return DONE
         state['script'] = run
     if state['script'](tick) is DONE:

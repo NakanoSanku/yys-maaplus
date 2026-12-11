@@ -123,6 +123,9 @@ class AwakeningHandler(BattleHandler):
             return CONTINUE
         kirin = self.settings.kirin
         difficulty = self.settings.difficulty or run.current_floor
+        if difficulty is None:
+            run.enter(Phase.CONFIGURE, tick)
+            return CONTINUE
         label = FLOORS[difficulty - 1]
         if not kirin_selected(tick, kirin) or not selected_floor(tick, label):
             return self._retry_challenge_selection(tick, run, f'{kirin} · {difficulty} 层',
@@ -161,10 +164,17 @@ class AwakeningHandler(BattleHandler):
         if floor_is_selected(session.tick):
             return
         if read_floor(session.tick) is None:
-            for _ in range(2):
+            for attempt in range(2):
                 if not active_tab(session.tick):
                     raise RuntimeError(f'滑动前未确认觉醒「{kirin}」选中')
-                scroll_floors(session.tick, toward_top=difficulty <= 6)
+                rows = ocr_rows(session.tick.match(AwakeningChallengeUI.层数列表))
+                visible = sorted(FLOORS.index(text) + 1 for text, _ in rows if text in FLOORS)
+                if visible:
+                    toward_top = difficulty < visible[len(visible) // 2]
+                else:
+                    # Probe in both directions when OCR has no usable floor numbers.
+                    toward_top = attempt == 0
+                scroll_floors(session.tick, toward_top=toward_top)
                 yield CONTINUE
                 if (yield from wait_for_scrolled_floor(session, read_floor, label)):
                     break

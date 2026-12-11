@@ -58,7 +58,7 @@ class SougenbiHandler(BattleHandler):
             if not run.saw_empty_tickets:
                 run.saw_empty_tickets = True
                 return CONTINUE
-            run.result = HandlerResult(Status.SKIPPED, f'业原火「{formation}」挑战券已用完', {
+            run.result = HandlerResult(Status.COMPLETED if run.completed else Status.SKIPPED, f'业原火「{formation}」挑战券已用完', {
                 'completed': run.completed, 'target': self.settings.times, 'ticket_stock': {formation: 0},
             })
             run.enter(Phase.CLEANUP if run.buffs_active else Phase.FINISHED, tick)
@@ -114,7 +114,9 @@ class SougenbiHandler(BattleHandler):
 
     def _starting(self, tick, run):
         if self.spec.on_page(tick) and tick.match(locator('sougenbi_challenge', '挑战券不足')):
-            run.error = f'业原火「{self.settings.formation}」挑战券不足'
+            run.result = HandlerResult(Status.COMPLETED if run.completed else Status.SKIPPED,
+                                       f'业原火「{self.settings.formation}」挑战券不足',
+                                       {'completed': run.completed, 'target': self.settings.times})
             run.enter(Phase.CLEANUP, tick)
             return CONTINUE
         return super()._starting(tick, run)

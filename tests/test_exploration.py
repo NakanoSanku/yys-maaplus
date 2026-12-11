@@ -610,6 +610,27 @@ def test_exploration_keeps_the_stop_reason_from_a_single_full_ticket_frame(fake_
         assert device.current == 'next-chapter'
 
 
+@pytest.mark.parametrize(('reading', 'stop'), [('27/30', True), ('26/30', False), ('27/50', False)])
+def test_verified_ticket_threshold_at_chapter_list_uses_two_independent_reads(fake_clock, reading, stop):
+    from yys.ui.screens.courtyard.explore import ExploreUI, amount_after_wallet_icon
+    settings = Settings()
+    config = replace(settings.exploration, stop_when_tickets_full=True, ticket_trigger_threshold=27)
+    icon_box = (688, 14, 25, 30)
+    first = chapter_list() | {id(ExploreUI.顶栏突破券图标): icon_box,
+                              id(amount_after_wallet_icon(icon_box)): {'text': reading}}
+    dev = FakeDevice([Frame('list', first, 'chapter'), Frame('chapter', chapter_preview())], 'list', fake_clock)
+    handler = ExplorationHandler(find_task('exploration'), config, create_navigator(settings))
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    for _ in range(9):
+        if handler(Tick(dev, dev.screenshot(), context)) is DONE or dev.actions:
+            break
+    if stop:
+        assert not dev.actions and dev.captures >= 2
+        assert handler.result.details['tickets_full'] and '27' in handler.result.reason
+    else:
+        assert dev.actions and handler.result is None
+
+
 @pytest.mark.parametrize('outcome', (Outcome.SUCCESS, Outcome.FAILURE))
 def test_exploration_observes_a_full_ticket_return_from_a_small_monster(fake_clock, outcome):
     defaults = Settings()
@@ -665,3 +686,20 @@ def test_exploration_finishes_requested_chapters_without_battle_or_entry_caps(fa
         assert handler.last_run.entries == chapters
         assert handler.last_run.reason == ''
         assert device.current == f'c{chapters-1}_main'
+
+def test_plan_stamina_limit_counts_small_monsters_within_unfinished_chapter(fake_clock):
+    settings = Settings()
+    handler = ExplorationHandler(find_task('exploration'), replace(settings.exploration, times=9),
+                                 create_navigator(settings))
+    handler.budget_battle_limit = 2
+    run = ExploreRun(phase=Phase.RESULT, completed=0, victories=1, outcome=Outcome.SUCCESS,
+                     progress=BattleProgress(monster=Monster.SMALL))
+    context = ExecutionContext('探索', started_monotonic=fake_clock[0])
+    context.state['battle'] = run
+    device = FakeDevice([Frame('map', evidence(('探索', '探索界面'), ('探索', '式神录'), ('探索', '小怪')))], 'map', fake_clock)
+    tick = Tick(device, device.screenshot(), context)
+    handler(tick)
+    assert run.phase is Phase.EXIT and run.exit_reason is ExitReason.STAMINA_BUDGET
+    assert (run.victories, run.completed) == (2, 0)
+    assert not device.actions
+    assert handler._finish(tick, run) is DONE and handler.result.details['stamina_battles'] == 2

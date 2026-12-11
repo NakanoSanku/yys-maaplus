@@ -6,9 +6,10 @@ from dataclasses import asdict, dataclass
 from functools import lru_cache
 from typing import Any
 
+from ..decisions import KIRIN_WINDOW_LABEL
 from ..settings import BARRIER_CARD_TYPES, Settings
 from ..tasks import (
-    ACTIVITY_KEYS, ALL_TASKS, DUAL_TEAM_PRESET_KEYS, INTERNAL_TASK_KEYS, NON_BATTLE_ONCE_KEYS, REMAINING_QUEUE_KEYS,
+    ACTIVITY_KEYS, ALL_TASKS, CUT_IN_KEYS, DEFAULT_CUT_IN_KEYS, DUAL_TEAM_PRESET_KEYS, INTERNAL_TASK_KEYS, NON_BATTLE_ONCE_KEYS, REMAINING_QUEUE_KEYS,
     TASK_CHALLENGE_OPTIONS, TASK_DEVICE_OPTIONS, TEAM_PRESET_KEYS,
 )
 
@@ -27,6 +28,54 @@ class TaskInfo:
 
 
 TASK_INFO: dict[str, TaskInfo] = {
+    'stamina_box': TaskInfo('领取自己结界中积存的体力。', '已核对领取回执或食盒为空。', '庭院或自己的结界。', '须先核对食盒。', False),
+    'account_switch': TaskInfo('切换已登录的游戏账号并核对区服和角色。', '在庭院连续核对目标身份时完成。', '任一可返回庭院的场景或账号选择页。', '使用设备上已登记的登录资料。', False),
+    'barrier_synth': TaskInfo('按已选策略核对三张结界卡并合成。', '每日合成上限、材料不足或上次提交待核对。', '庭院或结界卡管理。', '每次提交先登记材料。', False),
+    'bet': TaskInfo('为指定场次、阵营与金币档位提交竞猜。', '已收取回执、场次已参与或此前结果待核对。', '庭院或竞猜界面。', '须在设备配置明确开启。', False),
+    'event_tower': TaskInfo(
+        '从第一层升至目标楼层，按门票、体力和二阶段首领的预算连续挑战。',
+        '达到目标次数或可用预算时结束。可对单场战斗设定退战时限。',
+        '本期活动入口、爬塔页或挑战页。',
+        '可为爬层、门票、体力和首领分别指定预设，也可使用已批准的本期活动包。', False),
+    'true_orochi': TaskInfo(
+        '单人或双人挑战真·八岐大蛇，各层核对大名单、锁阵和标记。',
+        '十层结算、挑战失败或本周两次机会已用完。',
+        '探索页或真·八岐大蛇入口。', '单人和双人各有独立的大名单。', False),
+    'yokai_seal': TaskInfo(
+        '通过队伍列表加入或匹配妖气封印、经验妖怪、金币妖怪、年兽和石距。',
+        '达到目标胜场、战败或等候超时。', '组队列表或所选妖怪的队伍页。',
+        '妖气封印可指定完整式神名，入队前会核对同一行显示的目标。', False),
+    'six_paths_realms': TaskInfo(
+        '在香行域、净佛刹或错季森选择试炼式神、岛屿和奖励，挑战所选副本的首领。',
+        '首领结算或试炼失败。', '六道之门或所选试炼的入口。',
+        '可为当前副本指定试炼式神与技能优先级。', False),
+    'guild_boss': TaskInfo('周六核对铁鼠、年兽挑战和退治奖励。', '核对选定首领的结算与领奖回执。',
+                          '阴阳寮神社。', '周六 10:00–23:00。', False),
+    'guild_feast': TaskInfo('按黑蛋、蓝蛋、体力和经验优先级享用料理。', '宴会结束、完成单次检查或达到停留时限。',
+                           '阴阳寮宴会厅。', '可调整优先级与停留时间。', False),
+    'guild_daily': TaskInfo('按配置发布 SSR/SP 祈愿、赠予多余碎片并捐献。', '核对启用项目的回执。',
+                           '阴阳寮。', '赠片保留库存，捐献逐项设置每日上限。', False),
+    'delegation': TaskInfo('从探索领取已完成的委派，可按优先表与体力上限派遣推荐或满星式神。',
+                           '领取完成并达到派遣上限，或没有匹配的委派。', '庭院、探索或式神委派列表。',
+                           '默认只领奖。派遣须在本机配置中开启。', False),
+    'experience_box': TaskInfo('前往自己的结界领取经验酒壶。', '取出经验或确认当前无法取出。',
+                               '庭院、阴阳寮或自己的结界。', '也可以在放置结界卡时顺手领取。', False),
+    'soul_cleanup': TaskInfo('预检御魂或按配置喂食、奉纳、弃置。', '处理达到上限或库存中没有符合条件的御魂。',
+                             '庭院、御魂整理页或御魂容量提示。', '默认只预检，执行前需在本机批准资源操作。', False),
+    'shrine_return': TaskInfo('核对未锁定的一级 R 卡返魂预览。', '取消预览并确认选中数归零。',
+                               '庭院、召唤屋或神龛。', '预览一张 R 卡，UR、SP 和 SSR 受硬保护。', False),
+    'courtyard_sweep': TaskInfo('领取已核对的免费勾玉卡事务，或检查宠物小屋与后院。', '完成已启用的项目并返回庭院。',
+                                 '庭院、日常事务页或宠物小屋与后院。', '领取与宠物只读检查可在设备配置中独立开启。', False),
+    'flower': TaskInfo('检查今日、本周、本月和等级奖励，按偏好选择花札礼盒。', '领取完成或各页没有待领奖励。',
+                       '庭院或花合战。', '任务页签和今日进度已用仓库实拍识别。', False),
+    'kirin': TaskInfo('按星期核对麒麟，可应用当日队伍预设并标记指定目标。', '确认狩猎结算后返回庭院。',
+                      '庭院、阴阳寮或狩猎战。', f'{KIRIN_WINDOW_LABEL} 开放。', False),
+    'demon_encounter': TaskInfo('探索四次、领取达摩，可加入极逢魔与普通逢魔的首领集结。', '确认四次探索、奖励以及配置的首领战结算。',
+                                '庭院、町中或现世逢魔。', '现世逢魔 17:00–23:00 开放。双首领模式会核对剩余次数，可分别配置每周预设。', False),
+    'otherworld_demon': TaskInfo('核对彼世逢魔的剩余挑战次数和资源，支持队伍预设及开战前锁定阵容。',
+                                '达到当日或本次挑战上限、次数用尽、资源不足或未能核对开战条件时返回庭院。',
+                                '庭院、町中、逢魔大厅或彼世逢魔。', '全天开放。在设备配置中开启后可运行。',
+                                False, '本次挑战上限'),
     'solo': TaskInfo(
         summary='可选八岐大蛇第1～10层、悲鸣或神罚，也可沿用当前单人挑战页。',
         stop_when='达到设定成功次数或失败结算后结束；等待超时、识别到体力不足或御魂满时中止。',
@@ -116,24 +165,24 @@ TASK_INFO: dict[str, TaskInfo] = {
         verified=False,
     ),
     'shop': TaskInfo(
-        summary='进入礼包屋，识别到免费领取按钮时领取每日礼包。',
+        summary='领取每日免费礼包，并按配置扫描礼包屋其他页签。',
         stop_when='确认领取结果或当前无可领取礼包后返回庭院。',
         start_screen='庭院、商店礼包货架或每日礼包弹窗。',
-        notes='实机已从免费领取按钮取得奖励回执，并在关闭后确认已领取印章。',
-        verified=False,
+        notes='每日礼包已有实机回执。其他页签按免费标价、商品名称与领取回执核对。',
+        verified=True,
     ),
     'weekly_shop': TaskInfo(
-        summary='购买商品清单中勾选的商品，仅前往有勾选项的货架，消耗对应的金币、勋章、友情点或功勋。',
+        summary='购买清单中勾选的商品，支持杂货、功勋、荣誉与魅力货架。秘魂屋和神秘商店按折扣筛选。',
         stop_when='处理完商品清单后返回庭院。购买结果不明时停止并保留待核对记录。',
-        start_screen='庭院、杂货铺或功勋商店界面。',
-        notes='按日期、货架和商品登记购买结果。当天已有购买记录或结果待核对的商品会跳过。',
+        start_screen='庭院、杂货铺、阴阳寮神社或指定商店。',
+        notes='每笔按日期、货架和商品登记。扩展货架用回放验证，免费刷新限周三、周六，每日每个货架一次。',
         verified=True,
     ),
     'foster': TaskInfo(
-        summary='可仅核对倒计时、仅预览候选，或在有空位时按范围和策略找到好友结界卡并放入。',
+        summary='先核对寄养倒计时，有空位时按范围和策略选择好友结界卡。',
         stop_when='核对已有或刚放入的寄养倒计时后返回。无可用卡时跳过。上次放入待核对时，本次先查已有寄养或可寄养空位。',
         start_screen='庭院、自己的式神育成页、好友列表或寄养倒计时。',
-        notes='候选预览和寄养结果均保留卡种、收益及扫描行数。续签时间由核对倒计时和实际寄养更新。MuMu 已实测放入太鼓76和斗鱼126。',
+        notes='寄养结果记录卡种、收益及扫描行数。续签时间由核对倒计时和实际寄养更新。MuMu 已实测放入太鼓76和斗鱼126。',
         verified=True,
     ),
     'barrier_card': TaskInfo(
@@ -141,7 +190,7 @@ TASK_INFO: dict[str, TaskInfo] = {
         stop_when='先领取到期奖励，确认卡槽清空后再放置新卡。已有生效卡时只核对倒计时。所选卡种均缺货时跳过。',
         start_screen='庭院或自己的结界卡配置页。',
         notes='结果保留本次检查的库存。激活会消耗一张选中的结界卡。自动邀请按游戏内当前设置处理。启用推送后会收到缺货提示。',
-        verified=False,
+        verified=True,
     ),
     'bounty': TaskInfo(
         summary='可选仅领奖、挑战勾玉悬赏或挑战已接委托。挑战模式可指定路线和入战等待时限。',
@@ -159,10 +208,10 @@ TASK_INFO: dict[str, TaskInfo] = {
         verified=True,
     ),
     'team': TaskInfo(
-        summary='可仅核对现有御魂房间，或由玩家邀请指定队友后挑战并结算。',
-        stop_when='核对模式读取权限、御魂关卡和队友位后结束。挑战模式达到目标胜场、战败或等候到期时结束。',
-        start_screen='核对模式从已打开的御魂组队房间启动。挑战模式使用「不公开（仅邀请）」房间，由玩家邀请指定队友或接受邀请。开启自动建房的队长可从庭院启动。',
-        notes='运行区会显示等待指定邀请、核对房间权限和等候指定队友。已实测四种御魂关卡的建房和退队。核对模式保留当前房间画面。',
+        summary='队长可创建仅邀请房间挑战御魂、永生之海、日轮之陨或觉醒。队员可手动接邀，或按可信好友名单自动接邀。',
+        stop_when='达到目标胜场、战败或等候队友到期。',
+        start_screen='自动建房的队长可从庭院启动，也可从仅邀请房间开始。打手可在游戏内等候邀请。',
+        notes='可为两个角色分别配置阵容预设和绿标。曾实测四种御魂关卡的建房和退队。魂王、魂海四层和日轮三层的双角色连刷已通过离线回放。',
         verified=False,
     ),
     'digui': TaskInfo(
@@ -182,10 +231,10 @@ TASK_INFO: dict[str, TaskInfo] = {
         times_label='目标秘闻胜场',
     ),
     'qiling': TaskInfo(
-        summary='单人可指定平安京的镇墓兽、火灵、茨球或小黑，选择探查、仅结契已有目标，或仅核对地图数量。组队沿用设备角色，可单独设置等候时限。',
+        summary='单人可按优先级在平安京和逢魔之原探查、结契已有目标或核对数量。组队可分别配置队长、打手的阵容预设和绿标。',
         stop_when='达到结契目标、探查达到上限且地图暂无目标、战败或组队等候到期时结束。建房遇式盘余量提示时返回探索。',
-        start_screen='单人可从庭院进入。组队使用「不公开（仅邀请）」房间，由玩家手动邀请指定队友或接受其邀请。',
-        notes='单人可设置探查场次上限。运行区显示探查入战与结算，结果分别显示探查和结契进度。队列、组合方案和定时计划可覆盖设备的探查上限或组队等候时限。MuMu 已确认六只镇墓兽的单人捕获，组队出战和结算待验证。',
+        start_screen='单人可从庭院进入。队长可从结契页求援建房，打手可在游戏内等候指定队长的邀请。',
+        notes='组队可手动接邀或按完整可信昵称自动接邀。队列、组合方案和定时计划可覆盖设备的探查上限或组队等候时限。MuMu 已确认六只镇墓兽的单人捕获。队长与打手的两轮结算经过离线回放。',
         verified=True,
     ),
     'hero_experience': TaskInfo(
@@ -261,9 +310,9 @@ TASK_INFO: dict[str, TaskInfo] = {
     ),
     'dojo': TaskInfo(
         summary='可核对今日道馆剩余次数，或在已开启的挑战页按目标胜场和进攻上限执行。',
-        stop_when='核对后可停留在道馆总览或返回庭院。出战时达到胜场或进攻上限、见到馆主或结算后退回总览时结束。',
-        start_screen='核对次数可从庭院启动。出战前手动进入阴阳寮 → 神社 → 道馆的挑战页。',
-        notes='MuMu 已确认神社道馆入口和今日挑战次数。胜败计数、进攻上限和馆主停止已有离线回归，战斗待实测。',
+        stop_when='到达道馆总览时等待选择目标。出战时达到胜场或进攻上限，或核对馆主结算后结束。',
+        start_screen='可从庭院进入道馆总览，也可从选定目标后的道馆挑战页启动。',
+        notes='馆主挑战须在设备配置中开启，可单独设置预设并先预览挑战页。',
         verified=False,
         times_label='目标道馆胜场',
     ),
@@ -275,10 +324,10 @@ TASK_INFO: dict[str, TaskInfo] = {
         verified=False,
     ),
     'monthly': TaskInfo(
-        summary='可选择挑战并结算或仅预览。常规挑战支持阵容预设和定时退战。源氏秘造挑战可核对全部或指定位置的首领。',
-        stop_when='达到成功次数、战败或挑战重试用尽时结束；御魂满报错，限购提示停止且不购买。定时退战后仍可能继续下一战，直到达到设定次数。',
-        start_screen='源氏秘造挑战的预览可从庭院启动。其他活动先打开对应挑战页并填写完整标题。',
-        notes='源氏秘造挑战仅预览可返回庭院。当前活动的实际挑战和结算待验证。',
+        summary='按填写的活动页标题核对挑战入口，支持阵容预设、锁阵和定时退战。',
+        stop_when='达到设定局数、战败或挑战重试用尽时结束。定时退战计入局数，御魂满或出现购买提示时停止。',
+        start_screen='先打开本期活动挑战页，并在任务设置中填写完整标题。',
+        notes='本期活动的实际挑战和结算待开放期验证。',
         verified=False,
     ),
 }
@@ -299,6 +348,7 @@ def get_task_info(task_key: str) -> dict[str, Any]:
 
 @lru_cache(maxsize=1)
 def _task_catalog() -> tuple[dict[str, Any], ...]:
+    from .plans import OBSERVED_BATTLE_COST, STAMINA_COST_OPTIONS
     defaults = Settings()
     catalog: list[dict[str, Any]] = []
     for spec in ALL_TASKS:
@@ -317,6 +367,11 @@ def _task_catalog() -> tuple[dict[str, Any], ...]:
             'start_hint': spec.scene.value,
             'enabled_by_default': spec.enabled_by_default,
             'takes_times': takes_times,
+            'supports_cut_in': spec.key in CUT_IN_KEYS,
+            'live_verified': spec.live_verified,
+            'accepts_stamina_cost': spec.key in STAMINA_COST_OPTIONS,
+            **({'default_stamina_cost': OBSERVED_BATTLE_COST[spec.key]} if spec.key in OBSERVED_BATTLE_COST else {}),
+            'default_cut_in': spec.key in DEFAULT_CUT_IN_KEYS,
             'category': category,
             **({'card_types': list(BARRIER_CARD_TYPES)} if spec.key == 'barrier_card' else {}),
             **({'challenge_options': TASK_CHALLENGE_OPTIONS[spec.key]} if spec.key in TASK_CHALLENGE_OPTIONS else {}),

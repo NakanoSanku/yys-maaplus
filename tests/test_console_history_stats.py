@@ -1,3 +1,4 @@
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import os
 
@@ -155,27 +156,15 @@ def test_history_stats_validates_and_uses_existing_read_permissions(tmp_path, mo
         assert client.get(url, params={'device_id': 'missing'}).status_code == 404
 
 
-def test_queue_history_cache_reuses_json_and_invalidates_by_mtime_or_size(tmp_path, monkeypatch):
+def test_queue_history_migrates_legacy_once_and_preserves_entries(tmp_path):
+    import sqlite3
     path = tmp_path / '.maaplus/console/history.json'
     write_json(path, {'items': [{'id': 'a', 'result': {'reason': 'x'}}]})
-    reads = []
-    original = history.read_json
-    monkeypatch.setattr(history, 'read_json', lambda *args: reads.append(args[0]) or original(*args))
     first = history.load_queue_history(tmp_path)
     first[0]['result']['reason'] = 'caller mutation'
     assert history.load_queue_history(tmp_path)[0]['result']['reason'] == 'x'
-    assert reads == [path]
-
-    stat = path.stat()
-    write_json(path, {'items': [{'id': 'b', 'result': {'reason': 'y'}}]})
-    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
-    assert history.load_queue_history(tmp_path)[0]['id'] == 'b'
-    changed = path.stat()
-    assert changed.st_size == stat.st_size
-    write_json(path, {'items': [{'id': 'longer-id'}]})
-    os.utime(path, ns=(changed.st_atime_ns, changed.st_mtime_ns))
-    assert history.load_queue_history(tmp_path)[0]['id'] == 'longer-id'
-    assert reads == [path] * 3
-
+    history.append_queue_history(tmp_path, {'id': 'b'})
     path.unlink()
-    assert history.load_queue_history(tmp_path) == []
+    assert [r['id'] for r in history.load_queue_history(tmp_path)] == ['b', 'a']
+    with closing(sqlite3.connect(path.with_suffix('.db'))) as db:
+        assert db.execute('PRAGMA journal_mode').fetchone() == ('wal',)

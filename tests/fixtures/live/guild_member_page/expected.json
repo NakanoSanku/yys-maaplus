@@ -1,0 +1,24 @@
+{
+  "member-column-headers-20261210.png": {
+    "scene": null,
+    "crop": [
+      517,
+      94,
+      513,
+      36
+    ],
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave5-guild-information.png, cropped header only",
+    "review": "寮信息成员表左起三栏的表头为阴阳师、斗技积分、本周寮勋。",
+    "locators": {
+      "guild_info/成员列标题": {
+        "hit": true,
+        "box": [
+          517,
+          94,
+          513,
+          36
+        ]
+      }
+    }
+  }
+}

@@ -11,8 +11,8 @@ FIXTURES = ()
 class LbsRoomUI(UI):
     LBS现世_现世组队 = JCustomRecognition(roi=(1043, 533, 216, 175), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['测试/现世组队.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
     LBS现世_点击挑战 = JTemplateMatch(template=['测试/点击挑战.png'], roi=(1011, 528, 269, 192), threshold=[0.8])
-    测试_现世组队 = JCustomRecognition(roi=(1043, 533, 216, 175), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['测试/现世组队.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
-    测试_点击挑战 = JTemplateMatch(template=['测试/点击挑战.png'], roi=(1011, 528, 269, 192), threshold=[0.8])
+    测试_现世组队 = LBS现世_现世组队
+    测试_点击挑战 = LBS现世_点击挑战
 
 LOCATORS = LbsRoomUI.locators()
 

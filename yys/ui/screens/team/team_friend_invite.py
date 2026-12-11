@@ -22,3 +22,13 @@ LEGACY = {('副本组队', '最近好友位1'): '最近好友位1',
  ('副本组队', '组队邀请'): '组队邀请'}
 
 CLICK_AREAS = {'最近好友位1': (513, 192, 112, 71), '最近好友位2': (797, 194, 118, 65)}
+
+# BEGIN SCREEN CUSTOMIZATIONS
+
+class RecentFriendsUI(UI):
+    昵称 = JOCR(roi=(338, 167, 599, 110), threshold=0.83)
+    好友名单 = JOCR(roi=(335, 145, 615, 376), threshold=.84)
+    邀请页签 = JOCR(roi=(325, 65, 627, 77), expected=['^(?:最近|好友|寮友)$'], threshold=.84)
+
+
+LOCATORS.update(RecentFriendsUI.locators())

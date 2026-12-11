@@ -37,6 +37,9 @@ _LOCATION_TAGS = (616, 254, 149, 343)
 LOCATION_ROW_LABELS = (634, 254, 1020, 597)
 
 class BountyTargetUI(UI):
+    探索地点 = JOCR(roi=_LOCATION_TAGS, expected=['^(?:探索|探索章节|探索副本)$'], threshold=0.8)
+    御魂地点 = JOCR(roi=_LOCATION_TAGS, expected=['^(?:御魂|御魂副本)$'], threshold=0.8)
+    觉醒地点 = JOCR(roi=_LOCATION_TAGS, expected=['^(?:觉醒|觉醒副本)$'], threshold=0.8)
     悬赏目标 = JTemplateMatch(template=['live/bounty_target_title.png'], roi=(610, 138, 169, 81), threshold=[0.87])
     关闭目标 = JTemplateMatch(template=['live/bounty_target_close.png'], roi=(1170, 95, 74, 75), threshold=[0.82])
     式神碎片地点 = replace(BountyLocationsUI.式神碎片, roi=_LOCATION_TAGS)

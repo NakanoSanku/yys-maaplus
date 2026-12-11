@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from yys.console import backup
+from yys.backup_crypto import decrypt
 from yys.console.api import create_app
 from yys.console.models import DeviceConfig, QueueItem, ScheduleRule, read_json, write_json
 from yys.console.service import ConsoleService
@@ -125,7 +126,7 @@ def test_export_uses_configuration_snapshot_and_removes_runtime(tmp_path):
         assert manifest['files'] == {name: sha256(value).hexdigest() for name, value in files.items()}
         assert files['task_configs/a.toml'] == TOML
         assert json.loads(files['devices.json']) == [device('a', adb_path='adb', enabled=True, safe_mode=False, queue_loop=False)]
-        assert json.loads(files['presets.json'])[0]['name'] == '测试方案'
+        assert '测试方案' in {p['name'] for p in json.loads(files['presets.json'])}
         rules = json.loads(files['schedules.json'])
         assert [r['id'] for r in rules] == ['s']
         assert {'last_run_at', 'next_run_at', 'missed_reason', 'last_error', 'retry_revision'}.isdisjoint(rules[0])
@@ -146,7 +147,11 @@ def test_push_export_redaction(console, settings):
     manifest, files = zip_content(client.get('/api/backup/export').content)
     assert manifest['secrets_included'] is False
     assert {'token', 'uid', 'url', 'headers'}.isdisjoint(json.loads(files['notifications.json']))
-    manifest, files = zip_content(client.get('/api/backup/export?include_secrets=true').content)
+    assert client.get('/api/backup/export?include_secrets=true').status_code == 400
+    password = 'offline-test-password'
+    protected = client.post('/api/backup/export', json={'include_secrets': True, 'password': password})
+    assert protected.status_code == 200 and '.yysbak' in protected.headers['content-disposition']
+    manifest, files = zip_content(decrypt(protected.content, password))
     assert manifest['secrets_included'] is True
     assert json.loads(files['notifications.json']) == svc.notifications.config_snapshot().storage_values()
 
@@ -177,9 +182,10 @@ def test_merge_replace_and_category_selection(console):
     assert svc._devices['a'].name == 'a' and svc._presets['p'].rounds == 1
     assert svc.get_ui_config()['tips_enabled'] is True
 
+    removed_presets = len(set(svc._presets) - {row['id'] for row in files['presets.json']})
     result = upload(client, files, mode='replace', categories=['devices', 'presets', 'schedules'])
     assert result['categories']['devices']['overwritten'] == 2 and result['categories']['devices']['removed'] == 1
-    assert result['categories']['presets']['removed'] == 1 and result['categories']['schedules']['removed'] == 1
+    assert result['categories']['presets']['removed'] == removed_presets and result['categories']['schedules']['removed'] == 1
     assert svc._devices['a'].name == '新名称' and set(svc.pool.all_snapshots()) == {'a', 'b'}
     assert svc._presets['p'].rounds == 4 and svc.list_schedules()['rules'] == []
     assert svc.get_queue('a') == queue
@@ -348,23 +354,28 @@ def test_backup_is_for_local_admin_only(tmp_path):
 
 
 def test_export_import_round_trip_to_fresh_workspace(tmp_path):
+    from base64 import b64encode
+
+    password = 'offline-test-password'
     payloads = {'devices.json': [device('a', safe_mode=True, adb_path='synthetic/tools/adb.exe')],
                 'presets.json': [preset('plan', rounds=3, rest=True)],
                 'schedules.json': [schedule('rule', target_type='preset', target_key='plan', retry_limit=2)],
                 'ui-config.json': {'tips_enabled': False}, 'task_configs/a.toml': TOML,
                 'notifications.json': {'provider': 'wxpusher', 'enabled': True, 'uid': 'SYNTHETIC_ID',
                                        'token': 'SYNTHETIC_TK'}}
+    exported = b''
     for name, source in (('first', make_zip(payloads, with_secrets=True)), ('migrated', None)):
         service = make_service(tmp_path / name)
         with TestClient(create_app(service, owns_service=True)) as client:
-            response = client.post('/api/backup/import', headers=ZIP_HEADERS, content=source or exported)
+            response = (client.post('/api/backup/import', headers=ZIP_HEADERS, content=source) if source else
+                        client.post('/api/backup/import', json={'archive': b64encode(exported).decode(), 'password': password}))
             assert response.status_code == 200 and all(not row['skipped'] for row in response.json()['categories'].values())
             assert service.scheduler.get_rule('rule').next_run_at
-            next_archive = client.get('/api/backup/export?include_secrets=true').content
+            next_archive = client.post('/api/backup/export', json={'include_secrets': True, 'password': password}).content
             if source:
                 exported = next_archive
             else:
-                assert zip_content(exported)[1] == zip_content(next_archive)[1]
+                assert zip_content(decrypt(exported, password))[1] == zip_content(decrypt(next_archive, password))[1]
                 assert service.pool.get('a').status_snapshot()['state'] == 'idle'
                 assert not service.get_queue('a') and service.notifications.config_snapshot().enabled
                 assert Path(service.get_config(device_id='a')['path']).is_relative_to(tmp_path / 'migrated')

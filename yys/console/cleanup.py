@@ -24,6 +24,7 @@ class CleanupManager:
         self._path = self._maaplus / 'console/cleanup.json'
         self._on_finished = on_finished
         self._clock = clock
+        self._usage_cache = None
         self._run_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._stop = threading.Event()
@@ -46,13 +47,17 @@ class CleanupManager:
     def status(self) -> dict[str, Any]:
         with self._state_lock:
             raw = self._load()
+            instant = time.monotonic()
+            if self._usage_cache is None or instant - self._usage_cache[0] >= 60:
+                self._usage_cache = instant, storage_usage(self._maaplus) if self._maaplus.is_dir() else {}
+            usage = dict(self._usage_cache[1])
         return {
             'enabled': bool(raw.get('enabled', True)),
             'policy': asdict(self._policy(raw)),
             'defaults': asdict(CleanupPolicy()),
             'last_result': raw.get('last_result'),
             'running': self._run_lock.locked(),
-            'usage': storage_usage(self._maaplus) if self._maaplus.is_dir() else {},
+            'usage': usage,
         }
 
     def save_settings(self, payload: Any) -> dict[str, Any]:
@@ -80,6 +85,7 @@ class CleanupManager:
             if not dry_run:
                 with self._state_lock:
                     raw = self._load()
+                    self._usage_cache = None
                     raw['last_result'] = {k: v for k, v in result.items() if k != 'actions'}
                     write_json(self._path, raw)
                 if self._on_finished is not None:

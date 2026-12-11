@@ -1,6 +1,7 @@
 """图鉴大厅。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import GALLERY_SCROLL_HANDLE
 
 SCREEN_ID = 'gallery'
 SCREEN_NAME = '图鉴大厅'
@@ -11,7 +12,7 @@ FIXTURES = ()
 class GalleryUI(UI):
     图鉴_引导 = JCustomRecognition(roi=(675, 679, 105, 40), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#ffec9d', 'points': [[9, 10, '#495596'], [6, 16, '#485392'], [4, 16, '#485495'], [8, 5, '#d7c379'], [2, 0, '#6f76a1'], [1, 11, '#515d9c'], [9, 9, '#495596'], [5, 11, '#4c5797'], [0, 1, '#ffeb9c']], 'tolerance': 15})
     分享蓝票_图鉴首领 = JCustomRecognition(roi=(760, 650, 60, 55), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#d34048', 'points': [[10, 5, '#d63c4a'], [-20, 27, '#c6515a'], [-27, 33, '#cea488']], 'tolerance': 15})
-    分享蓝票_式神绘卷 = JCustomRecognition(roi=(1130, 610, 75, 75), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#d6cab8', 'points': [[9, -10, '#c6925d'], [28, -25, '#bf544f'], [23, 18, '#e2ddc9']], 'tolerance': 15})
+    分享蓝票_式神绘卷 = GALLERY_SCROLL_HANDLE
     分享蓝票_图鉴返回 = JCustomRecognition(roi=(18, 18, 52, 44), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#efd390', 'points': [[-12, 10, '#f7e9ac'], [0, 22, '#efd28c'], [10, 10, '#ac713c'], [-21, -2, '#ab6f3d']], 'tolerance': 15})
 
 LOCATORS = GalleryUI.locators()

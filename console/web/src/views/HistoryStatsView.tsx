@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
@@ -16,6 +18,8 @@ import { consoleApi } from '../api/client';
 import type { HistoryStats, HistoryStatsDays, HistoryTaskStats } from '../api/types';
 import { InlineError, LoadingState, PanelHeader } from '../components/Panel';
 import { taskProgressUnit } from '../utils/labels';
+import { DungeonRoiPanel } from './DungeonRoiPanel';
+import type { Device } from '../api/types';
 
 const RANGE_OPTIONS = [
   { days: 1, label: '今天' },
@@ -66,6 +70,7 @@ function DailyBars({ daily, metric }: {
   daily: HistoryStats['daily'];
   metric: 'runs' | 'duration_seconds';
 }) {
+  const [selected, setSelected] = useState<HistoryStats['daily'][number]>();
   const isCount = metric === 'runs';
   const label = isCount ? '运行次数' : '运行时长';
   const format = (value: number) => isCount ? `${numberFormat.format(value)} 次` : formatSeconds(value);
@@ -86,7 +91,9 @@ function DailyBars({ daily, metric }: {
           const caption = `${day.date} · ${format(day[metric])}`;
           return (
             <li key={day.date} title={caption} aria-label={caption}>
+              <button type="button" aria-label={caption} onClick={() => setSelected(day)}>
               <span aria-hidden="true" style={{ blockSize: `${max ? (day[metric] / max) * 100 : 0}%` }} />
+              </button>
             </li>
           );
         })}
@@ -95,6 +102,10 @@ function DailyBars({ daily, metric }: {
         style={showEveryDate ? columns : undefined} aria-hidden="true">
         {dates.map(({ date }) => <time key={date} dateTime={date}>{date.slice(5)}</time>)}
       </div>
+      {selected && <Dialog isOpen onOpenChange={(open) => { if (!open) setSelected(undefined); }} width={320}>
+        <Layout height="auto" header={<DialogHeader title={selected.date} onOpenChange={() => setSelected(undefined)} />}
+          content={<LayoutContent padding={4}><Text>运行 {selected.runs} 次 · 耗时 {formatSeconds(selected.duration_seconds)}</Text></LayoutContent>} />
+      </Dialog>}
     </figure>
   );
 }
@@ -145,8 +156,11 @@ function TaskStatsTable({ rows, isPhone }: { rows: HistoryTaskStats[]; isPhone: 
 
 type Failure = HistoryStats['failures'][number];
 
-export function HistoryStatsView({ deviceId, isPhone, onShowFailures }: {
+import { AnomalyMap } from './RunInspection';
+
+export function HistoryStatsView({ deviceId, accounts, isPhone, onShowFailures }: {
   deviceId?: string;
+  accounts?: Device['accounts'];
   isPhone: boolean;
   onShowFailures: (failure: Failure) => void;
 }) {
@@ -155,11 +169,11 @@ export function HistoryStatsView({ deviceId, isPhone, onShowFailures }: {
   const [reply, setReply] = useState<{ key: string; stats?: HistoryStats }>();
   const key = `${deviceId}/${days}/${refresh}`;
   const currentReply = reply?.key === key ? reply : undefined;
-  const loading = Boolean(deviceId && !currentReply);
+  const loading = deviceId !== undefined && !currentReply;
   const stats = currentReply?.stats;
 
   useEffect(() => {
-    if (!deviceId) return;
+    if (deviceId === undefined) return;
     const request = new AbortController();
     void consoleApi.getHistoryStats(days, deviceId, request.signal).then((data) => {
       if (!request.signal.aborted) setReply({ key, stats: data });
@@ -172,7 +186,7 @@ export function HistoryStatsView({ deviceId, isPhone, onShowFailures }: {
   const reload = () => setRefresh((value) => value + 1);
   return (
     <VStack gap={4}>
-      {deviceId && (
+      {deviceId !== undefined && (
         <div className="yys-stats-toolbar">
           <SegmentedControl label="统计范围" value={String(days)} size={isPhone ? 'lg' : 'md'}
             onChange={(value) => { setDays(Number(value) as HistoryStatsDays); reload(); }}>
@@ -182,7 +196,9 @@ export function HistoryStatsView({ deviceId, isPhone, onShowFailures }: {
             icon={<RefreshCw size={16} />} isDisabled={loading} onClick={reload} />
         </div>
       )}
-      {!deviceId ? (
+      {deviceId !== undefined && <DungeonRoiPanel key={deviceId} deviceId={deviceId} days={days} refresh={refresh}
+        accounts={accounts} isPhone={isPhone} />}
+      {deviceId === undefined ? (
         <Card><EmptyState icon={<BarChart3 size={22} aria-hidden="true" />} title="暂无模拟器"
           description="添加模拟器后可查看它的挂机统计。" isCompact /></Card>
       ) : loading ? (
@@ -232,6 +248,7 @@ export function HistoryStatsView({ deviceId, isPhone, onShowFailures }: {
           </section>
         </>
       )}
+      {deviceId !== undefined && <AnomalyMap deviceId={deviceId} days={days} refresh={refresh} />}
     </VStack>
   );
 }

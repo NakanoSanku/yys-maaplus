@@ -9,6 +9,7 @@ SCENARIO_NAME = '阴阳寮与结界'
 FIXTURES = ('tests/fixtures/live/barrier_cards/expected.json',)
 
 class BarrierInviteEditUI(UI):
+    好友昵称 = JOCR(roi=(324, 147, 624, 377), threshold=0.82)
     人数标题 = JTemplateMatch(template=['live/own_barrier_invite_count_label.png'], roi=(654, 99, 219, 49), threshold=[0.94])
     人数 = JOCR(roi=(862, 104, 67, 34), expected=[r'^\d{1,2}\s*/\s*30$'])
     完成 = JTemplateMatch(template=['live/own_barrier_invite_edit_done.png'], roi=(559, 529, 164, 76), threshold=[0.94])

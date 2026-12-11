@@ -1,13 +1,15 @@
 """Read-only native recognition and deliberately single-step navigation."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
 import json
 from pathlib import Path
 import time
+from typing import TYPE_CHECKING, Literal, overload
 
 import numpy as np
 from PIL import Image
@@ -21,6 +23,9 @@ from .navigation import Scene, create_navigator, navigation_overlays
 from .settings import Settings
 from .ui import GROUPS, SCREENS, locator
 from .ui.live import LiveUI
+
+if TYPE_CHECKING:
+    from .task_runtime import TaskRuntime
 
 
 class ImageController(CustomController):
@@ -49,9 +54,19 @@ class ImageController(CustomController):
     key_up = forbidden
 
 
+@overload
+def image_runtime(*, native_dir=None, resource_loader=load_resource,
+                  compact: Literal[True]) -> AbstractContextManager[TaskRuntime]: ...
+
+
+@overload
+def image_runtime(*, native_dir=None, resource_loader=load_resource,
+                  compact: bool = False) -> AbstractContextManager[Runtime]: ...
+
+
 @contextmanager
-def image_runtime(*, native_dir=None, resource_loader=load_resource):
-    Toolkit.init_option(str(native_dir or ROOT / '.maaplus/native-inspect'), {'save_on_error': True})
+def image_runtime(*, native_dir=None, resource_loader=load_resource, compact: bool = False) -> Iterator[Runtime]:
+    Toolkit.init_option(str(native_dir or ROOT / '.maaplus/native-inspect'), {'save_on_error': False})
     controller = ImageController()
     if not controller.post_connection().wait().succeeded:
         raise RuntimeError('Memory controller connection failed')
@@ -59,7 +74,11 @@ def image_runtime(*, native_dir=None, resource_loader=load_resource):
     tasker = Tasker()
     if not tasker.bind(resource, controller):
         raise RuntimeError('Memory resource binding failed')
-    runtime = Runtime(tasker=tasker, controller=controller, resource=resource)
+    if compact:
+        from .task_runtime import TaskRuntime
+        runtime = TaskRuntime(tasker=tasker, controller=controller, resource=resource, trace=None, debug=None)
+    else:
+        runtime = Runtime(tasker=tasker, controller=controller, resource=resource)
     try:
         yield runtime
     finally:
@@ -83,6 +102,7 @@ def _inspection_image(png):
 
 def check_manual_resume(capture, *, resource_loader=load_resource) -> ManualResumeCheck:
     """Read fresh screenshots with a controller that cannot send game input."""
+    from .game_login import LoginVerificationRequired, require_login_verification
     from .handlers.mail import mailbox_handoff_reason
 
     frame = capture()
@@ -94,6 +114,10 @@ def check_manual_resume(capture, *, resource_loader=load_resource) -> ManualResu
             if image is None:
                 return ManualResumeCheck('画面比例无法识别，请将游戏切回横屏再核对')
             tick = Tick(runtime, image)
+            try:
+                require_login_verification(tick, 'auto')
+            except LoginVerificationRequired as error:
+                return ManualResumeCheck(str(error))
             if any(navigation_overlays(tick)):
                 return ManualResumeCheck('游戏仍显示回执或加载画面，请等页面恢复后再核对')
             scene = navigator.detect(tick)
@@ -145,11 +169,21 @@ def inspect_tick(tick, settings, group=None, detect_scene=False):
     return results
 
 
-def validate_live_settings(settings, spec, times):
-    if settings.device.serial != '127.0.0.1:16384':
-        raise ValueError('--live-check requires the authorized 127.0.0.1:16384 address')
+def validate_live_settings(settings, spec, times, *, workspace=None):
+    from .console.safety import LIVE_CHECK_FORBIDDEN, active_emulator_power, active_safety_warnings
+
+    serial = settings.device.serial.strip()
+    allowed = settings.device.live_check_serials or (serial,)
+    if not serial or serial not in allowed:
+        raise ValueError('--live-check 需要在 device.serial 指定设备，且地址须在配置的 live_check_serials 白名单内')
     if times is None or times < 1:
         raise ValueError('--live-check 必须显式指定正整数 --times')
+    dangerous = [warning['key'] for warning in active_safety_warnings(settings, spec.key)
+                 if warning['key'] in LIVE_CHECK_FORBIDDEN]
+    if workspace is not None:
+        dangerous.extend(active_emulator_power(workspace))
+    if dangerous:
+        raise ValueError('--live-check 要求关闭高风险配置：' + '、'.join(dangerous))
     guards = settings.guards
     from .tasks import ACTIVITY_KEYS, TEAM_PRESET_KEYS
     if spec.key in ACTIVITY_KEYS or spec.key == 'liudao':

@@ -1,6 +1,7 @@
 """创建队伍弹窗。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import LOWER_CENTER_CONFIRM_BUTTON
 
 SCREEN_ID = 'team_create_dialog'
 SCREEN_NAME = '创建队伍弹窗'
@@ -12,7 +13,7 @@ class TeamCreateDialogUI(UI):
     创建队伍 = JTemplateMatch(template=['副本/副本组队/创建队伍.png'], roi=(949, 566, 245, 134), threshold=[0.8])
     权限已勾选 = JTemplateMatch(template=['副本/副本组队/权限已勾选.png'], roi=(719, 479, 155, 60), threshold=[0.8])
     权限未勾选 = JTemplateMatch(template=['副本/副本组队/权限未勾选.png'], roi=(719, 479, 155, 60), threshold=[0.8])
-    组队确认 = JTemplateMatch(template=['公用/通用确定按钮.png'], roi=(391, 378, 489, 125), threshold=[0.8])
+    组队确认 = LOWER_CENTER_CONFIRM_BUTTON
 
 LOCATORS = TeamCreateDialogUI.locators()
 

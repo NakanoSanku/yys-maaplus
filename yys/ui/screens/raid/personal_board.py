@@ -1,6 +1,7 @@
 """个人突破九宫格。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import GUILD_BREAKTHROUGH_TAB
 
 SCREEN_ID = 'personal_board'
 SCREEN_NAME = '个人突破九宫格'
@@ -9,6 +10,8 @@ SCENARIO_NAME = '个人与寮突破'
 FIXTURES = ('tests/fixtures/live/personal/expected.json',)
 
 class PersonalBoardUI(UI):
+    顶栏突破券图标 = JTemplateMatch(template=['live/wallet_personal_tickets.png'], roi=(1094, 11, 37, 39), threshold=[0.87])
+    顶栏突破券数值 = JOCR(roi=(1140, 10, 94, 39), only_rec=True, expected=[r'[0-9]'], threshold=0.72)
     jb55 = JTemplateMatch(template=['突破/个人突破/55级.png'], roi=(154, 167, 707, 305), threshold=[0.8])
     jb56 = JTemplateMatch(template=['突破/个人突破/56级.png'], roi=(154, 167, 707, 305), threshold=[0.8])
     jb57 = JTemplateMatch(template=['突破/个人突破/57级.png'], roi=(154, 167, 707, 305), threshold=[0.8])
@@ -23,7 +26,7 @@ class PersonalBoardUI(UI):
     进入突破界面_个人突破 = JTemplateMatch(template=['突破/个人突破/个人突破.png'], roi=(789, 555, 156, 81), threshold=[0.8])
     个人突破一 = JTemplateMatch(template=['突破/个人突破/个人突破一.png'], roi=(1183, 202, 90, 310), threshold=[0.9])
     寮突 = JTemplateMatch(template=['突破/寮突/寮突.png'], roi=(1183, 202, 90, 310), threshold=[0.8])
-    进入突破界面_寮突一 = JCustomRecognition(roi=(1183, 202, 90, 310), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['突破/寮突/寮突一.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
+    进入突破界面_寮突一 = GUILD_BREAKTHROUGH_TAB
 
 LOCATORS = PersonalBoardUI.locators()
 
@@ -57,13 +60,13 @@ DATA = {('个人突破', '个人突破矩阵'): [[250, 144, 470, 270],
 
 from copy import deepcopy
 from dataclasses import replace
-from .guild_board import GuildBoardUI, RAID_COUNT_PATTERN
+from .guild_board import CELL_FAILURE_MARKER, RAID_COUNT_PATTERN
 
 PERSONAL_AREAS = tuple((x, y, r-x, b-y) for x, y, r, b in DATA['个人突破', '个人突破矩阵'])
 _cells = {}
 for index, area in enumerate(PERSONAL_AREAS):
     # Same failure stamp, separately scoped to each personal cell; live positive unverified.
-    for status, source in (('defeated', PersonalBoardUI.个突_已突破), ('failed', GuildBoardUI.寮突失败)):
+    for status, source in (('defeated', PersonalBoardUI.个突_已突破), ('failed', CELL_FAILURE_MARKER)):
         marker = deepcopy(source)
         marker.roi = area
         _cells[f'{status}_{index}'] = marker

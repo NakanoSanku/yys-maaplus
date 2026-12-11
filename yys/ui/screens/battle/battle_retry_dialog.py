@@ -1,6 +1,7 @@
 """战斗重试提示。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import CENTER_CONFIRM_BUTTON
 
 SCREEN_ID = 'battle_retry_dialog'
 SCREEN_NAME = '战斗重试提示'
@@ -11,7 +12,7 @@ FIXTURES = ()
 class BattleRetryDialogUI(UI):
     突破卡住 = JTemplateMatch(template=['突破/突破卡住.png'], roi=(1064, 484, 100, 69), threshold=[0.9])
     不再提醒 = JTemplateMatch(template=['突破/不再提醒.png'], roi=(511, 318, 94, 76), threshold=[0.8])
-    确定按钮 = JTemplateMatch(template=['公用/通用确定按钮.png'], roi=(415, 226, 461, 304), threshold=[0.8])
+    确定按钮 = CENTER_CONFIRM_BUTTON
     再次挑战按钮 = JTemplateMatch(template=['突破/再次挑战按钮.png'], roi=(330, 430, 180, 170), threshold=[0.8])
 
 LOCATORS = BattleRetryDialogUI.locators()

@@ -278,7 +278,8 @@ def test_due_cut_in_is_queued_despite_a_transient_windows_file_lock(console, mon
     scenario = Scenario()
     svc = start_exploration(console, scenario)
     queue_path = svc.workspace_dir / '.maaplus/console/queues.json'
-    replace_file = models.os.replace
+    from yys import atomic_io
+    replace_file = atomic_io.os.replace
     failed = False
 
     def replace_after_lock(source, target):
@@ -290,7 +291,7 @@ def test_due_cut_in_is_queued_despite_a_transient_windows_file_lock(console, mon
             raise error
         return replace_file(source, target)
 
-    monkeypatch.setattr(models.os, 'replace', replace_after_lock)
+    monkeypatch.setattr(atomic_io.os, 'replace', replace_after_lock)
     try:
         svc._handle_schedule_trigger(FOSTER, 'locked-queue@1')
         assert failed and by_task(svc)['foster']['status'] == 'pending'
@@ -565,7 +566,8 @@ def test_a_schedule_without_cut_in_still_waits_at_the_end_of_the_queue(console):
     assert scenario.order == ['exploration'] * 6 + ['mail', 'spirit']
 
 
-def test_yinjie_cuts_in_at_a_boundary_and_keeps_the_host_paused_until_return(console):
+@pytest.mark.parametrize('confirmed', [False, True], ids=['unconfirmed', 'confirmed'])
+def test_yinjie_cuts_in_at_a_boundary_and_keeps_the_host_paused_until_return(console, confirmed):
     class YinjieScenario(Scenario):
         def register(self, app, settings, overrides=None):
             tasks = super().register(app, settings, overrides)
@@ -588,12 +590,15 @@ def test_yinjie_cuts_in_at_a_boundary_and_keeps_the_host_paused_until_return(con
     in_battle, returned = threading.Event(), threading.Event()
     scenario = YinjieScenario()
     svc = console(scenario)
-    saved = svc.save_config(device_id='d1', patch={'yinjie': {'preset_enabled': True, 'preset': '1-1'}},
-                            confirmed=True)
+    saved = svc.save_config(device_id='d1', patch={
+        'yinjie': {'preset_enabled': True, 'preset': '1-1'},
+        'guards': {'confirmed_unverified_cut_ins': ['yinjie'] if confirmed else []},
+    }, confirmed=True)
     assert saved['saved']
     svc.enqueue('d1', task='exploration', times=6)
     svc.enqueue('d1', task='mail', times=1)
     svc.start_device('d1')
+    settled_before_yinjie = 2 if confirmed else 6
     try:
         assert scenario.reached_round_two.wait(timeout=5.0)
         scheduled = rule('yinjie', cut_in=True, times=1)
@@ -601,19 +606,25 @@ def test_yinjie_cuts_in_at_a_boundary_and_keeps_the_host_paused_until_return(con
         svc._handle_schedule_trigger(scheduled, 'yinjie@1')
         scenario.go_on.set()
         assert in_battle.wait(timeout=5.0)
-        assert scenario.order == ['exploration'] * 2 + ['yinjie challenge']
-        assert by_task(svc)['exploration']['completed'] == 2
-        assert by_task(svc)['exploration']['status'] == 'paused'
+        assert scenario.order == ['exploration'] * settled_before_yinjie + ['yinjie challenge']
+        assert by_task(svc)['exploration']['completed'] == settled_before_yinjie
+        assert by_task(svc)['exploration']['status'] == ('paused' if confirmed else 'done')
         assert by_task(svc)['yinjie']['status'] == 'running'
-        assert svc.pool.get('d1').status_snapshot()['current_item']['task'] == 'yinjie'
-        assert svc.pool.get('d1')._interrupt['handle'].task.timeout is None
+        worker = svc.pool.get('d1')
+        assert worker.status_snapshot()['current_item']['task'] == 'yinjie'
+        if confirmed:
+            assert worker._interrupt['handle'].task.timeout is None
+        else:
+            assert worker._interrupt is None
     finally:
         scenario.go_on.set()
         returned.set()
     assert idle(svc)
-    assert scenario.order == ['exploration'] * 2 + ['yinjie challenge', 'yinjie return'] + ['exploration'] * 4 + ['mail']
+    assert scenario.order == (['exploration'] * settled_before_yinjie + ['yinjie challenge', 'yinjie return']
+                              + ['exploration'] * (6 - settled_before_yinjie) + ['mail'])
     items = by_task(svc)
-    assert items['yinjie']['status'] == 'done' and items['yinjie']['run_id'] == items['exploration']['run_id']
+    assert items['yinjie']['status'] == 'done'
+    assert (items['yinjie']['run_id'] == items['exploration']['run_id']) is confirmed
 
 
 def test_cut_in_that_requires_the_current_task_to_finish_waits_at_the_front(console):

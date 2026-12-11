@@ -10,7 +10,7 @@ FIXTURES = ()
 
 class LiudaoDoubleChestUI(UI):
     双倍宝箱取消 = JTemplateMatch(template=['六道椒图/消耗.png'], roi=(563, 228, 68, 35), threshold=[0.7])
-    双倍宝箱使用 = JTemplateMatch(template=['六道椒图/消耗.png'], roi=(563, 228, 68, 35), threshold=[0.7])
+    双倍宝箱使用 = 双倍宝箱取消
 
 LOCATORS = LiudaoDoubleChestUI.locators()
 

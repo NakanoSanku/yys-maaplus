@@ -1,0 +1,12 @@
+{
+  "capture-db1da45db3113a9b.png": {
+    "source": "d56f9d3a23f44297aa56a6105344c00b/failures/20261204T133218260154Z-寮突/images/frame-1-last-input-f404db076a5ec968275611f9b3f8e7b1e6f4e476a2bc81e548d9c0a9d10338e5.png",
+    "review": "战斗结算黑底达摩奖励，两件金币色筛选边框奖品。",
+    "locators": {
+      "daruma_result/imageTemplates_通用达摩奖励": {
+        "hit": true
+      }
+    },
+    "scene": null
+  }
+}

@@ -1,6 +1,12 @@
 """御灵挑战页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import (
+    FIRST_SELECTED_CHALLENGE_TAB,
+    FOURTH_SELECTED_CHALLENGE_TAB,
+    SECOND_SELECTED_CHALLENGE_TAB,
+    THIRD_SELECTED_CHALLENGE_TAB,
+)
 
 SCREEN_ID = 'spirit_challenge'
 SCREEN_NAME = '御灵挑战页'
@@ -10,9 +16,9 @@ FIXTURES = ('tests/fixtures/live/spirit/expected.json',)
 
 class SpiritChallengeUI(UI):
     御灵挑战按钮 = JTemplateMatch(template=['副本/御灵/御灵挑战按钮.png'], roi=(910, 520, 362, 194), threshold=[0.8])
-    选择御灵一层 = JTemplateMatch(template=['副本/御灵/御灵挑战按钮.png'], roi=(910, 520, 362, 194), threshold=[0.8])
-    选择御灵二层 = JTemplateMatch(template=['副本/御灵/御灵挑战按钮.png'], roi=(910, 520, 362, 194), threshold=[0.8])
-    选择御灵三层 = JTemplateMatch(template=['副本/御灵/御灵挑战按钮.png'], roi=(910, 520, 362, 194), threshold=[0.8])
+    选择御灵一层 = 御灵挑战按钮
+    选择御灵二层 = 御灵挑战按钮
+    选择御灵三层 = 御灵挑战按钮
     御灵一层_已选择 = JCustomRecognition(roi=(78, 98, 167, 78), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#99371b', 'points': [[12, 23, '#8c2d17'], [15, 22, '#923924'], [30, 26, '#7b2b16'], [1, 0, '#99371c'], [4, 27, '#8f3117'], [22, 23, '#a55d4d'], [21, 22, '#aa6452'], [15, 16, '#f3e4d5'], [30, 18, '#802717']], 'tolerance': 15})
     御灵二层_已选择 = JCustomRecognition(roi=(76, 215, 153, 84), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#99371b', 'points': [[12, 23, '#8c2d17'], [15, 22, '#923924'], [30, 26, '#7b2b16'], [1, 0, '#99371c'], [4, 27, '#8f3117'], [22, 23, '#a55d4d'], [21, 22, '#aa6452'], [15, 16, '#f3e4d5'], [30, 18, '#802717']], 'tolerance': 15})
     御灵三层_已选择 = JCustomRecognition(roi=(79, 333, 173, 90), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#99371b', 'points': [[12, 23, '#8c2d17'], [15, 22, '#923924'], [30, 26, '#7b2b16'], [1, 0, '#99371c'], [4, 27, '#8f3117'], [22, 23, '#a55d4d'], [21, 22, '#aa6452'], [15, 16, '#f3e4d5'], [30, 18, '#802717']], 'tolerance': 15})
@@ -52,10 +58,10 @@ SPIRIT_CHALLENGE_BUTTONS = ('挑战按钮常用位置', '御灵挑战按钮')
 # Hand-reviewed screenshot/OCR definitions. Kept by the importer.
 class SpiritChallengeUI(SpiritChallengeUI):
     挑战按钮常用位置 = replace(SpiritChallengeUI.御灵挑战按钮, roi=(1035, 573, 128, 115))
-    暗神龙已选 = JCustomRecognition(**selected_challenge_tab_params(0))
-    暗白藏主已选 = JCustomRecognition(**selected_challenge_tab_params(1))
-    暗黑豹已选 = JCustomRecognition(**selected_challenge_tab_params(2))
-    暗孔雀已选 = JCustomRecognition(**selected_challenge_tab_params(3))
+    暗神龙已选 = FIRST_SELECTED_CHALLENGE_TAB
+    暗白藏主已选 = SECOND_SELECTED_CHALLENGE_TAB
+    暗黑豹已选 = THIRD_SELECTED_CHALLENGE_TAB
+    暗孔雀已选 = FOURTH_SELECTED_CHALLENGE_TAB
     二层选中底纹 = JCustomRecognition(
         roi=(185, 249, 20, 10), custom_recognition='LegacyMultiColor',
         custom_recognition_param={'first': '#862918', 'points': [(4, 0, '#862918'), (0, 3, '#862918'),

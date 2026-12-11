@@ -1,21 +1,25 @@
 """通用达摩奖励页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import (
+    DARUMA_RESULT_BANNER,
+    DARUMA_REWARD_BANNER,
+)
 
 SCREEN_ID = 'daruma_result'
 SCREEN_NAME = '通用达摩奖励页'
 SCENARIO = 'battle'
 SCENARIO_NAME = '公共战斗与结算'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/daruma_result/expected.json',)
 
 class DarumaResultUI(UI):
     imageTemplates_通用达摩奖励 = JTemplateMatch(template=['结算/通用达摩奖励.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
     imageTemplates_达摩奖励 = JTemplateMatch(template=['结算/达摩奖励.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
-    settlements_经验本达摩奖励 = JTemplateMatch(template=['结算/通用达摩奖励.png'], roi=(478, 540, 126, 111), threshold=[0.8])
-    settlements_通用达摩奖励 = JTemplateMatch(template=['结算/通用达摩奖励.png'], roi=(478, 540, 126, 111), threshold=[0.8])
+    settlements_经验本达摩奖励 = DARUMA_REWARD_BANNER
+    settlements_通用达摩奖励 = DARUMA_REWARD_BANNER
     settlements_寮突达摩结算 = JTemplateMatch(template=['结算/通用达摩奖励.png'], roi=(461, 521, 151, 146), threshold=[0.8])
-    settlements_个突达摩结算 = JTemplateMatch(template=['结算/通用达摩奖励.png'], roi=(472, 554, 145, 101), threshold=[0.8])
-    settlements_契灵达摩结算 = JTemplateMatch(template=['结算/通用达摩奖励.png'], roi=(472, 554, 145, 101), threshold=[0.8])
+    settlements_个突达摩结算 = DARUMA_RESULT_BANNER
+    settlements_契灵达摩结算 = DARUMA_RESULT_BANNER
     settlements_单人副本结算 = JTemplateMatch(template=['结算/数据统计.png'], roi=(20, 21, 435, 646), threshold=[0.8])
     settlements_settleReward = JTemplateMatch(template=['结算/达摩奖励.png'], roi=(389, 335, 481, 355), threshold=[0.8])
 

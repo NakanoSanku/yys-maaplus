@@ -7,6 +7,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import gzip
 import json
 from pathlib import Path
 import re
@@ -19,10 +20,6 @@ from .models import queue_outcome, read_json, write_json
 
 _FAILURE_IMAGE_SUFFIXES = frozenset(('.png', '.jpg', '.jpeg', '.webp'))
 _FAILURE_IMAGE_ROLES = ('last-frame', 'last-input', 'defeat', 'last-hit')
-_HISTORY_LOCK = threading.Lock()
-_QUEUE_HISTORY_CACHE_LOCK = threading.Lock()
-_QUEUE_HISTORY_CACHE: dict[Path, tuple[tuple[int, int], list[dict[str, Any]]]] = {}
-_QUEUE_HISTORY_CACHE_MAX = 8
 MAX_EVENT_BYTES = 1024 * 1024        # raw Maa notifications can contain much larger payloads
 _TRACE_FIELDS = frozenset(('schema', 'run_id', 'sequence', 'timestamp', 'ts', 'event', 'task', 'level', 'message', 'key_log'))
 
@@ -80,6 +77,8 @@ def _failure_images(workspace_dir: Path, run_id: str, report_id: str,
     if directory is None or not report_id or report_id in ('.', '..') or any(c in report_id for c in '/\\:\0'):
         return
     report = directory / 'failures' / report_id
+    if not report.is_dir():
+        report = directory / 'skips' / report_id
     manifest = report / 'summary.json'
     if manifest.resolve() != manifest or not manifest.is_file():
         return
@@ -211,9 +210,15 @@ def load_archived_run_logs(workspace_dir: Path, device_id: str, run_id: str) -> 
     if directory is None:
         return []
     archive = directory / DEVELOPER_LOG_FILE
+    if not archive.exists():
+        archive = directory / 'developer-log.json'
     if archive.resolve() == archive:
         with suppress(OSError, ValueError):
-            saved = read_json(archive, [])
+            if archive.suffix == '.gz':
+                with gzip.open(archive, 'rt', encoding='utf-8') as handle:
+                    saved = json.load(handle)
+            else:
+                saved = read_json(archive, [])
             if isinstance(saved, list):
                 structured = [entry for entry in saved[-MAX_ARCHIVED_LOGS:]
                               if isinstance(entry, dict) and entry.get('device_id') == device_id
@@ -262,6 +267,8 @@ def _parse_run_jsonl_uncached(path: Path) -> dict[str, Any]:
                     info['task'] = task
                 elif task != info['task']:
                     continue
+            if event_name == 'logic.step' and evt.get('soul_capacity_paused') is True:
+                info['soul_capacity_paused'] = True
             if ts:
                 info['finished_at'] = ts
             if evt.get('completed') is not None:
@@ -281,11 +288,9 @@ def _parse_run_jsonl_uncached(path: Path) -> dict[str, Any]:
 
 
 def _collect_failures(run_dir: Path, report_dir: Path | None = None) -> list[dict[str, Any]]:
-    failures_dir = run_dir / 'failures'
-    if not failures_dir.is_dir():
-        return []
     reports: list[dict[str, Any]] = []
-    report_dirs = sorted(p for p in failures_dir.iterdir() if p.is_dir() and p.resolve().is_relative_to(run_dir.resolve()))
+    report_dirs = sorted(p for name in ('failures', 'skips') if (run_dir / name).is_dir()
+                         for p in (run_dir / name).iterdir() if p.is_dir() and p.resolve().is_relative_to(run_dir.resolve()))
     for entry in report_dirs:
         if report_dir is not None and entry != report_dir:
             continue
@@ -325,163 +330,145 @@ def _collect_failures(run_dir: Path, report_dir: Path | None = None) -> list[dic
     return reports
 
 
-def load_queue_history(workspace_dir: Path) -> list[dict[str, Any]]:
-    """Reuse the parsed archive while its file metadata matches."""
-    path = workspace_dir / '.maaplus/console/history.json'
-    with _QUEUE_HISTORY_CACHE_LOCK:
-        try:
-            stat = path.stat()
-        except FileNotFoundError:
-            _QUEUE_HISTORY_CACHE.pop(path, None)
-            return []
-        signature = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
-        cached = _QUEUE_HISTORY_CACHE.get(path)
-        if cached is None or cached[0] != signature:
-            raw = read_json(path, {'items': []})
-            if not isinstance(raw, dict):
-                raise ValueError('执行记录文件格式无效')
-            rows = raw.get('items')
-            if rows is not None and not isinstance(rows, list):
-                raise ValueError('执行记录文件格式无效')
-            items = [item for item in (rows or []) if isinstance(item, dict)]
-            if cached is None and len(_QUEUE_HISTORY_CACHE) >= _QUEUE_HISTORY_CACHE_MAX:
-                _QUEUE_HISTORY_CACHE.pop(next(iter(_QUEUE_HISTORY_CACHE)))
-            _QUEUE_HISTORY_CACHE[path] = (signature, items)
+def load_queue_history(workspace_dir, *, device_id='', since=None, run_id=None):
+    from .history_index import queues
+    return queues(workspace_dir, device=device_id, since=since, run_id=run_id)
+
+
+def append_queue_history(workspace_dir, entry):
+    from .history_index import connection, put
+    with connection(workspace_dir) as db:
+        put(db, 'queue', entry)
+
+
+def _queue_summary(q_item, runs_root, shared_count, include_failures):
+    report_path = str(q_item.get('report_path') or '')
+    failure_reports: list[dict[str, Any]] = []
+    run_dir = None
+    report_dir = None
+    queue_run_id = str(q_item.get('run_id') or '')
+    if queue_run_id and Path(queue_run_id).name == queue_run_id:
+        candidate = (runs_root / queue_run_id).resolve()
+        if candidate.parent == runs_root and candidate.is_dir():
+            run_dir = candidate
+    if report_path:
+        path = Path(report_path).resolve()
+        if path.name == 'summary.md':
+            path = path.parent
+        candidate = path.parent.parent if path.parent.name in ('failures', 'skips') else path
+        if path.is_dir() and candidate.parent == runs_root and run_dir in (None, candidate):
+            run_dir = candidate
+            report_dir = path if path != run_dir else None
+    if run_dir:
+        if include_failures and (report_dir or q_item.get('status') == 'failed'):
+            failure_reports = _collect_failures(run_dir, report_dir)
+            if not report_dir:
+                # Older queues have only a run_id. Cut-in tasks share it with the foreground task.
+                own = [f for f in failure_reports if f['summary'].get('task') == q_item.get('task_name')]
+                if own or len(failure_reports) != 1 or shared_count > 1:
+                    failure_reports = own
+                if failure_reports and not report_path:
+                    summary = Path(failure_reports[-1]['report_dir']) / 'summary.md'
+                    if summary.is_file():
+                        report_path = str(summary)
+    started_at = str(q_item.get('started_at') or '')
+    finished_at = str(q_item.get('finished_at') or '')
+    result = q_item.get('result')
+    reason = result.get('reason', '') if isinstance(result, dict) else ''
+    return {
+        'id': q_item.get('id') or '',
+        'source': 'queue',
+        'run_id': run_dir.name if run_dir else '',
+        'device_id': q_item.get('device_id') or '',
+        'device_name': q_item.get('device_name') or '',
+        'task': q_item.get('task') or '',
+        'task_name': q_item.get('task_name') or q_item.get('task') or '',
+        'outcome': queue_outcome(q_item.get('status') or '', result),
+        'completed': q_item.get('completed') or 0,
+        'times': q_item.get('times'),
+        'result': result,
+        'error': q_item.get('error') or '',
+        'reason': q_item.get('error') or reason,
+        'report_path': report_path,
+        'schedule_id': q_item.get('schedule_id') or '',
+        'started_at': started_at,
+        'finished_at': finished_at,
+        'duration_seconds': _duration_seconds(started_at, finished_at),
+        'timestamp': finished_at or started_at or q_item.get('created_at') or '',
+        'failures': failure_reports,
+    }
+
+
+def _run_summary(run_dir):
+    if not (run_dir / 'run.jsonl').resolve().is_relative_to(run_dir.resolve()):
+        return None
+    parsed = _parse_run_jsonl(run_dir / 'run.jsonl')
+    if parsed.get('soul_capacity_paused'):
+        return None
+    failures = _collect_failures(run_dir)
+    if failures and parsed['outcome'] in ('unknown', 'recorded'):
+        parsed['outcome'] = 'skipped' if all(f['summary'].get('status') == 'skipped' for f in failures) else 'failed'
+    anomalies = []
+    device_id = ''
+    profile = run_dir / 'profile.json'
+    if profile.is_file() and profile.resolve().parent == run_dir.resolve():
+        with suppress(OSError, ValueError, AttributeError):
+            report = read_json(profile, {})
+            rows = report.get('anomalies')
+            anomalies = rows if isinstance(rows, list) else []
+            owner = report.get('device_id')
+            if isinstance(owner, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,80}', owner):
+                device_id = owner
+    mtime_iso = datetime.fromtimestamp(run_dir.stat().st_mtime, tz=timezone.utc).astimezone().isoformat(timespec='seconds')
+    return {
+        'id': f'run-{run_dir.name}',
+        'source': 'run_dir',
+        'anomalies': anomalies,
+        'run_id': run_dir.name,
+        'device_id': device_id,
+        'device_name': '',
+        'task': parsed['task'] or run_dir.name,
+        'task_name': parsed['task'] or run_dir.name,
+        'outcome': parsed['outcome'],
+        'completed': parsed['counts'].get('completed', 0),
+        'times': None,
+        'result': None,
+        'error': parsed['error'],
+        'reason': parsed['reason'],
+        'report_path': failures[0]['report_dir'] if failures else '',
+        'schedule_id': '',
+        'started_at': parsed['started_at'],
+        'finished_at': parsed['finished_at'],
+        'duration_seconds': _duration_seconds(parsed['started_at'], parsed['finished_at']),
+        'timestamp': parsed['finished_at'] or parsed['started_at'] or mtime_iso,
+        'failures': failures,
+    }
+
+
+def refresh_run_index(run_dir):
+    """Update an already-discovered trace when its final event and evidence have landed."""
+    from .history_index import connection, put
+    run_dir = Path(run_dir).resolve()
+    if run_dir.parent.name != 'runs' or run_dir.parent.parent.name != '.maaplus':
+        return
+    entry = _run_summary(run_dir)
+    with connection(run_dir.parents[2]) as db:
+        if entry:
+            put(db, 'run_dir', entry)
         else:
-            items = cached[1]
-    return deepcopy(items)
+            db.execute("DELETE FROM records WHERE source='run_dir' AND run_id=?", (run_dir.name,))
 
 
-def append_queue_history(workspace_dir: Path, entry: dict[str, Any], *, max_items: int = 500) -> None:
-    path = workspace_dir / '.maaplus/console/history.json'
-    with _HISTORY_LOCK:
-        items = load_queue_history(workspace_dir)
-        for index, item in enumerate(items):
-            if item.get('id') == entry.get('id'):
-                if item == entry and len(items) <= max_items:
-                    return
-                items[index] = entry
-                break
-        else:
-            items.insert(0, entry)
-        trimmed = items[:max_items]
-        write_json(path, {'items': trimmed})
-        with _QUEUE_HISTORY_CACHE_LOCK:
-            try:
-                stat = path.stat()
-            except OSError:
-                _QUEUE_HISTORY_CACHE.pop(path, None)
-            else:
-                if path not in _QUEUE_HISTORY_CACHE and len(_QUEUE_HISTORY_CACHE) >= _QUEUE_HISTORY_CACHE_MAX:
-                    _QUEUE_HISTORY_CACHE.pop(next(iter(_QUEUE_HISTORY_CACHE)))
-                _QUEUE_HISTORY_CACHE[path] = ((stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size), deepcopy(trimmed))
+def initialize_history_index(workspace_dir):
+    from .history_index import connection, seed_runs
+    with connection(workspace_dir, verify=True) as db:
+        seed_runs(db, _runs_root(workspace_dir), _run_summary)
 
 
-def scan_run_history(workspace_dir: Path, *, limit: int | None = 100,
-                     include_failures: bool = True, task: str = '', device_id: str = '') -> list[dict[str, Any]]:
-    """Combine persisted console queue runs with `.maaplus/runs/` trace reports."""
-    records: list[dict[str, Any]] = []
-    seen_run_dirs: set[str] = set()
-    queue_history = load_queue_history(workspace_dir)
-    run_counts = Counter(item.get('run_id') for item in queue_history)
+def scan_run_history(workspace_dir, *, limit=100, offset=0, include_failures=True, task='', device_id=''):
+    from .history_index import connection, seed_runs, select
     runs_root = _runs_root(workspace_dir)
-
-    for q_item in queue_history:
-        report_path = str(q_item.get('report_path') or '')
-        failure_reports: list[dict[str, Any]] = []
-        run_dir = None
-        report_dir = None
-        queue_run_id = str(q_item.get('run_id') or '')
-        if queue_run_id and Path(queue_run_id).name == queue_run_id:
-            candidate = (runs_root / queue_run_id).resolve()
-            if candidate.parent == runs_root and candidate.is_dir():
-                run_dir = candidate
-        if report_path:
-            path = Path(report_path).resolve()
-            if path.name == 'summary.md':
-                path = path.parent
-            candidate = path.parent.parent if path.parent.name == 'failures' else path
-            if path.is_dir() and candidate.parent == runs_root and run_dir in (None, candidate):
-                run_dir = candidate
-                report_dir = path if path != run_dir else None
-        if run_dir:
-            seen_run_dirs.add(str(run_dir))
-            if include_failures and (report_dir or q_item.get('status') == 'failed'):
-                failure_reports = _collect_failures(run_dir, report_dir)
-                if not report_dir:
-                    # Older queues have only a run_id. Cut-in tasks share it with the foreground task.
-                    own = [f for f in failure_reports if f['summary'].get('task') == q_item.get('task_name')]
-                    if own or len(failure_reports) != 1 or run_counts[queue_run_id] > 1:
-                        failure_reports = own
-                    if failure_reports and not report_path:
-                        summary = Path(failure_reports[-1]['report_dir']) / 'summary.md'
-                        if summary.is_file():
-                            report_path = str(summary)
-        started_at = str(q_item.get('started_at') or '')
-        finished_at = str(q_item.get('finished_at') or '')
-        result = q_item.get('result')
-        reason = result.get('reason', '') if isinstance(result, dict) else ''
-        records.append({
-            'id': q_item.get('id') or '',
-            'source': 'queue',
-            'run_id': run_dir.name if run_dir else '',
-            'device_id': q_item.get('device_id') or '',
-            'device_name': q_item.get('device_name') or '',
-            'task': q_item.get('task') or '',
-            'task_name': q_item.get('task_name') or q_item.get('task') or '',
-            'outcome': queue_outcome(q_item.get('status') or '', result),
-            'completed': q_item.get('completed') or 0,
-            'times': q_item.get('times'),
-            'result': result,
-            'error': q_item.get('error') or '',
-            'reason': q_item.get('error') or reason,
-            'report_path': report_path,
-            'schedule_id': q_item.get('schedule_id') or '',
-            'started_at': started_at,
-            'finished_at': finished_at,
-            'duration_seconds': _duration_seconds(started_at, finished_at),
-            'timestamp': finished_at or started_at or q_item.get('created_at') or '',
-            'failures': failure_reports,
-        })
-
-    if runs_root.is_dir():
-        for run_dir in sorted(runs_root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
-            if not run_dir.is_dir() or not run_dir.resolve().is_relative_to(runs_root):
-                continue
-            if not (run_dir / 'run.jsonl').resolve().is_relative_to(run_dir.resolve()):
-                continue
-            resolved = str(run_dir.resolve())
-            if resolved in seen_run_dirs:
-                continue
-            seen_run_dirs.add(resolved)
-            parsed = _parse_run_jsonl(run_dir / 'run.jsonl')
-            failures = _collect_failures(run_dir) if include_failures else []
-            if failures and parsed['outcome'] in ('unknown', 'recorded'):
-                parsed['outcome'] = 'failed'
-            mtime_iso = datetime.fromtimestamp(run_dir.stat().st_mtime, tz=timezone.utc).astimezone().isoformat(timespec='seconds')
-            records.append({
-                'id': f'run-{run_dir.name}',
-                'source': 'run_dir',
-                'run_id': run_dir.name,
-                'device_id': '',
-                'device_name': '',
-                'task': parsed['task'] or run_dir.name,
-                'task_name': parsed['task'] or run_dir.name,
-                'outcome': parsed['outcome'],
-                'completed': parsed['counts'].get('completed', 0),
-                'times': None,
-                'result': None,
-                'error': parsed['error'],
-                'reason': parsed['reason'],
-                'report_path': failures[0]['report_dir'] if failures else '',
-                'schedule_id': '',
-                'started_at': parsed['started_at'],
-                'finished_at': parsed['finished_at'],
-                'duration_seconds': _duration_seconds(parsed['started_at'], parsed['finished_at']),
-                'timestamp': parsed['finished_at'] or parsed['started_at'] or mtime_iso,
-                'failures': failures,
-            })
-
+    task_names = ()
     if task:
         from ..tasks import TASK_NAME_ALIASES, find_task
         try:
@@ -489,16 +476,14 @@ def scan_run_history(workspace_dir: Path, *, limit: int | None = 100,
             task_names = {spec.key, spec.name} | {alias for alias, key in TASK_NAME_ALIASES.items() if key == spec.key}
         except ValueError:
             task_names = {task}
-        records = [item for item in records if item['task'] in task_names]
-    if device_id and device_id != 'all':
-        # Unassigned CLI traces remain visible, as in the existing detail view.
-        records = [item for item in records if not item['device_id'] or item['device_id'] == device_id]
-
-    def timestamp(item):
-        try:
-            return datetime.fromisoformat(str(item.get('timestamp') or '')).timestamp()
-        except (ValueError, OverflowError, OSError):
-            return float('-inf')
-    records.sort(key=timestamp, reverse=True)
-    return records[:limit]
-
+    with connection(workspace_dir) as db:
+        seed_runs(db, runs_root, _run_summary)
+        rows = select(db, task_names, device_id, limit, offset)
+    records = []
+    for source, record, count in rows:
+        if source == 'queue':
+            record = _queue_summary(record, runs_root, count, include_failures)
+        elif not include_failures:
+            record['failures'] = []
+        records.append(record)
+    return records

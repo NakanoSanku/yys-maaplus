@@ -11,16 +11,22 @@ from datetime import datetime
 import math
 from typing import Any
 
+from ..notification_channels import classify_failure
+from ..game_login import LOGIN_VERIFICATION
 from ..notifications import TaskNotice, missing_barrier_card_types
 from .models import MAX_SCHEDULE_RETRIES, MAX_SCHEDULE_RETRY_DELAY_MINUTES, QueueItem
 
-COUNTDOWN_TASKS = ('foster', 'barrier_card', 'guild')
+COUNTDOWN_TASKS = ('foster', 'barrier_card', 'guild', 'personal', 'delegation')
 # 阴阳寮突破 outcomes whose next attempt time is known without a countdown reading.
 GUILD_WAIT_OUTCOMES = ('no_targets', 'cooldown_unread', 'evening', 'scan_limit')
 
 
 def can_retry_schedule_failure(item: QueueItem) -> bool:
+    details = (item.result or {}).get('details') or {}
+    # Resource recoveries stay in their own queue plan. A separate timer has no claim on its budget.
     return bool(item.schedule_id and item.status == 'failed' and not item.manual_input_required
+                and not details.get('resource_stop') and item.budget_battle_limit is None and item.budget_stamina_limit is None
+                and not (item.cleanup_attempted and item.task == 'soul_cleanup')
                 and item.error not in ('stopped by user', 'skipped by user'))
 
 
@@ -84,13 +90,17 @@ def completion_notice(entry: dict[str, Any]) -> TaskNotice | None:
         return None
     goal_met = entry['status'] == 'done' and details.get('goal_met') is True
     previewed = entry['status'] == 'done' and details.get('previewed') is True
+    login_handoff = details.get('classification') == LOGIN_VERIFICATION
     return TaskNotice(task_name=entry['task_name'], status=entry['status'], finished_at=entry['finished_at'],
                       task_key=entry['task'], previewed=previewed,
                       completed=None if previewed else entry['completed'],
                       target=None if goal_met or previewed else entry['progress_target'],
                       device_name=entry['device_name'], run_id=entry['run_id'], missing_card_types=missing_cards,
-                      reason=result.get('reason', '') if goal_met or previewed else '',
-                      device_id=entry.get('device_id', ''))
+                      reason=result.get('reason', '') if goal_met or previewed or login_handoff else '',
+                      device_id=entry.get('device_id', ''),
+                      error_category=('账号登录待验证' if login_handoff else classify_failure(entry.get('error') or result.get('reason')))
+                      if entry['status'] == 'failed' else '',
+                      login_verification_image=details.get('login_verification_image') is True if login_handoff else None)
 
 
 def countdown_due(entry: dict[str, Any]) -> float | None:
@@ -101,6 +111,12 @@ def countdown_due(entry: dict[str, Any]) -> float | None:
     due = details.get('next_due')
     if type(due) not in (int, float) or not math.isfinite(due) or due <= 0:
         return None
+    if entry['task'] == 'personal':
+        return due if details.get('personal_renewal') == 'cooldown' else None
+    if entry['task'] == 'delegation' and not details.get('mission'):
+        return None
+    if entry['task'] == 'foster' and entry['status'] == 'skipped' and details.get('retry_source') == 'no_usable_cards':
+        return due
     if entry['task'] == 'guild':
         renewal = details.get('guild_renewal')
         if renewal in GUILD_WAIT_OUTCOMES:

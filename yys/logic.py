@@ -68,6 +68,10 @@ def scene_observed(tick, scene):
     _write(tick, 'navigation.scene', scene=scene)
 
 
+def profile_anomaly(tick, kind, scene):
+    _write(tick, 'profile.anomaly', kind=kind, scene=scene)
+
+
 def preset_observed(tick, step):
     _write(tick, 'preset.observed', step=step)
 

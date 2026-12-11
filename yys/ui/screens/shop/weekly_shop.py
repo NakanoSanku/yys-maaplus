@@ -1,6 +1,7 @@
 """杂货铺商品列表。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import MAP_RETURN_ARROW
 
 SCREEN_ID = 'weekly_shop'
 SCREEN_NAME = '杂货铺商品列表'
@@ -20,7 +21,7 @@ class WeeklyShopUI(UI):
     式神挑战券 = JCustomRecognition(roi=(144, 94, 902, 496), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['一键每日/每周商店/式神挑战券.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
     item_100体力 = JCustomRecognition(roi=(144, 94, 902, 496), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['一键每日/每周商店/100体力.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
     奉为达摩 = JCustomRecognition(roi=(147, 77, 871, 491), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['一键每日/每周商店/奉为达摩.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
-    一键返回 = JTemplateMatch(template=['公用/返回庭院.png'], roi=(15, 3, 242, 90), threshold=[0.7])
+    一键返回 = MAP_RETURN_ARROW
 
 LOCATORS = WeeklyShopUI.locators()
 

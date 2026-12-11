@@ -72,7 +72,8 @@ def test_hero_skill_cap_checks_current_stage_before_preparing_and_after_a_win(st
         explore(),
     ]
     device, handler = run_task(spec.key, frames, fake_clock, settings=settings, times=2,
-                               initial='allowed' if starts_at_limit else 'above')
+                               initial='allowed' if starts_at_limit else 'above',
+                               status=Status.COMPLETED if starts_at_limit else Status.SKIPPED)
     assert handler.result.details['attacks'] == handler.completed == int(starts_at_limit)
     assert handler.result.reason == '当前第 4 关，已超过设定的最高第 3 关'
     assert handler.last_run.confirmed_challenge == ({'stage': 3} if starts_at_limit else None)
@@ -257,12 +258,14 @@ def test_secret_preset_verifies_each_unlocked_preparation(fake_clock, monkeypatc
     selection = evidence(('secret_selection', '进入秘闻'), ('秘闻副本', '返回二'))
     confirmations = []
 
-    def equip(s, value):
+    def equip(s, value, timeout):
+        assert timeout == settings.secret.wait_timeout_ms
         assert value == preset and s.tick.match(locator('secret_challenge', '秘闻式神录'))
         yield from ()
         return resolved
 
-    def deploy(s, value):
+    def deploy(s, value, timeout):
+        assert timeout == settings.secret.wait_timeout_ms
         assert value == resolved and s.tick.match(locator('preset', '备战预设灯笼'))
         confirmations.append(s.tick.state['battle_attacks'])
         assert s.tick.click_area((61, 650, 5, 5))
@@ -450,7 +453,7 @@ def test_dungeon_waits_for_a_stable_return_before_counting_the_next_battle(key, 
     ]
     first, _, cleared, restarted, *_ = sorted(device.acted)
     assert first == 2
-    assert restarted - cleared == (3 if button_moves else 2)
+    assert restarted - cleared == (4 if key == 'secret' else 3 if button_moves else 2)
     assert device.current == 'explore'
 
 
@@ -1434,7 +1437,7 @@ def test_qiling_leaves_fivefold_search_when_cards_run_out(fake_clock, stock_visi
 def test_entry_routes_from_explore(key, group, entry, fake_clock):
     spec = find_task(key)
     page = {**evidence((group, spec.locked[0]), (group, spec.challenges[0])), **page_label(key)}
-    middle = '进入秘闻' if key == 'secret' else '鬼兵演武副本'
+    middle = {'secret': '进入秘闻', 'hero_experience': '鬼兵演武副本', 'hero_skill': '传承试炼副本'}[key]
     frames = [Frame('explore', evidence(('加成管理', '探索主界面加成'), (group, entry)), 'select'),
               Frame('select', evidence((group, middle), (group, '选择秘闻' if key == 'secret' else middle)), 'selected'),
               Frame('selected', evidence((group, middle)), 'page') if key == 'secret' else Frame('selected', page, 'battle'),

@@ -64,9 +64,11 @@ def test_every_generated_locator_is_named_and_resource_exists():
     from maa.pipeline import JTemplateMatch, JCustomRecognition
     from maaplus import locator_name
     root = Path(__file__).resolve().parents[1]
-    report = json.loads((root/'docs/MIGRATION_REPORT.json').read_text(encoding='utf-8'))
-    assert len(GROUPS) == report['config_files'] == 44
-    assert sum(len(m.LOCATORS) for m in GROUPS.values()) == report['locators']
+    contract = json.loads((root/'tests/fixtures/ui_contract.json').read_text(encoding='utf-8'))
+    contract = contract['groups']
+    assert set(GROUPS) == set(contract) and len(contract) == 44
+    for name, group in GROUPS.items():
+        assert set(group.LOCATORS) == set(contract[name]['locators'])
     for module in GROUPS.values():
         for loc in module.LOCATORS.values():
             assert locator_name(loc)

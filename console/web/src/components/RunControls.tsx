@@ -9,6 +9,7 @@ export interface RunControlsProps {
   isPhone?: boolean;
   onStart: () => void;
   onContinueManual: (runId: string) => void;
+  onDismissManual?: (runId: string) => void;
   onPause: () => void;
   onResume: () => void;
   onStop?: () => void;
@@ -23,6 +24,7 @@ export function RunControls({
   isPhone = false,
   onStart,
   onContinueManual,
+  onDismissManual,
   onPause,
   onResume,
   onStop,
@@ -57,7 +59,8 @@ export function RunControls({
             tooltip={disabledDeviceMessage}
             onClick={() => onContinueManual(manualHold.run_id)}
           />
-          {stop}
+          {onDismissManual && <Button label="放弃挂起" variant="destructive" size="sm" icon={<Square size={16} />}
+            isIconOnly={isPhone} isDisabled={busy || !isIdle} onClick={() => onDismissManual(manualHold.run_id)} />}
         </>
       ) : canPause || canResume ? (
         <>

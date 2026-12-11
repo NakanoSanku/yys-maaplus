@@ -49,6 +49,7 @@ FIXTURES = ('tests/fixtures/live/foster/expected.json',)
 
 # Hand-reviewed screenshot/OCR definitions. Kept by the importer.
 class FosterCountdownUI(FosterCountdownUI):
-    foster_time = JOCR(roi=(450, 380, 370, 85), expected=['.*'], threshold=0.85)
+    # The portrait's level and experience digits sit immediately above this line.
+    foster_time = JOCR(roi=(450, 396, 370, 51), expected=['.*'], threshold=0.85)
 
 LOCATORS = FosterCountdownUI.locators()

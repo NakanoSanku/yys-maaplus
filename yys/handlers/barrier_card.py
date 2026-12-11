@@ -10,11 +10,31 @@ from ..decisions import steady_box
 from ..navigation import Scene
 from ..persistence import Journal
 from ..settings import BARRIER_CARD_TYPES
-from ..steps import boxes, now, require_transition
+from ..steps import boxes, InputGate, now, ocr_rows, require_transition, stable_reading, wait_for
 from ..ui import click, locator
+from ..ui.skin_calibration import calibrated_label_box
 
 
 CARDS = 'barrier_cards'
+ACCESS_LABELS = {'friends': ('仅好友', '仅好友寄养', '好友寄养'), 'invite_only': ('仅邀请', '仅受邀好友', '邀请寄养')}
+
+
+def access_option(tick, visibility):
+    rows = ocr_rows(tick.match(locator(CARDS, '权限')))
+    labels = ACCESS_LABELS[visibility]
+    choices = []
+    for text, box in rows:
+        text = re.sub(r'\s+', '', text)
+        if text.removeprefix('结界寄养：').removeprefix('结界寄养:') in labels:
+            choices.append((text, box))
+    if len(choices) != 1:
+        return None, False
+    text, box = choices[0]
+    x, y, _, h = box
+    selected = text.startswith('结界寄养') or any(
+        0 <= x - (cx + cw / 2) <= 85 and abs(y + h / 2 - (cy + ch / 2)) <= 24
+        for cx, cy, cw, ch in boxes(tick.match(locator(CARDS, '选中'))))
+    return box, selected
 HOURLY_BONUSES = {
     '太鼓': ('勾玉', 'jade_per_hour'),
     '斗鱼': ('体力', 'stamina_per_hour'),
@@ -181,6 +201,29 @@ class BarrierCardRun(HandlerRun):
     card_stock: dict[str, int | None] = field(default_factory=dict)
 
 
+def collect_box(s, navigator, entry, title, claim):
+    if not seen(s.tick, 'barrier', entry):
+        return False
+    yield from require_transition(s, 'barrier', entry, lambda tick: seen(tick, 'stamina_box', title))
+    collected = False
+    if seen(s.tick, 'stamina_box', claim):
+        if not click(s.tick, 'stamina_box', claim):
+            raise RuntimeError(f'{entry}领取点击未受理')
+        yield CONTINUE
+        def collected_state(tick):
+            if not seen(tick, 'stamina_box', claim):
+                if seen(tick, 'stamina_box', title):
+                    return 'empty'
+                if navigator.detect(tick) is Scene.BARRIER:
+                    return 'barrier'
+        if not (yield from stable_reading(s, collected_state, 4000)):
+            raise TimeoutError(f'{entry}取出后未确认，停止重复领取')
+        collected = True
+    if seen(s.tick, 'stamina_box', title):
+        yield from require_transition(s, 'stamina_box', '关闭', lambda tick: navigator.detect(tick) is Scene.BARRIER)
+    return collected
+
+
 class BarrierCardHandler(Handler):
     run_type = BarrierCardRun
 
@@ -190,30 +233,41 @@ class BarrierCardHandler(Handler):
         self.clock = clock
 
     def start(self, s, run):
+        if self.settings.collect_stamina or self.settings.collect_experience:
+            yield from navigate(s, self.navigator, Scene.BARRIER, timeout=self.settings.wait_timeout_ms)
+            for enabled, entry, title, claim in (
+                (self.settings.collect_stamina, '体力盒', '食盒标题', '体力盒领取'),
+                (self.settings.collect_experience, '经验酒壶', '酒壶标题', '酒壶领取'),
+            ):
+                if enabled:
+                    yield from collect_box(s, self.navigator, entry, title, claim)
+            yield from navigate(s, self.navigator, Scene.BARRIER_CARDS, timeout=self.settings.wait_timeout_ms)
         state = yield from wait_stable(s, card_slot, '结界卡状态')
         pending = self.journal.read().get('state') == 'pending'
         if state == 'active':
             if pending:
                 self.journal.write({'state': 'active'})
             details = yield from self.read_countdown(s)
-            yield from navigate(s, self.navigator, Scene.COURTYARD)
+            yield from navigate(s, self.navigator, Scene.COURTYARD, timeout=self.settings.wait_timeout_ms)
             return self.finish(Status.SKIPPED, '已经有生效的结界卡', **details)
         if pending:
             raise RuntimeError('上次结界卡激活结果待核对，请检查自己的结界卡')
         if state == 'expired':
             return self.claim_expired_reward
         if state == 'preview':
-            yield from navigate(s, self.navigator, Scene.BARRIER)
-            yield from navigate(s, self.navigator, Scene.BARRIER_CARDS)
+            yield from navigate(s, self.navigator, Scene.BARRIER, timeout=self.settings.wait_timeout_ms)
+            yield from navigate(s, self.navigator, Scene.BARRIER_CARDS, timeout=self.settings.wait_timeout_ms)
             if (yield from wait_stable(s, card_slot, '空结界卡槽')) != 'empty':
                 raise RuntimeError('重新打开结界后卡槽仍未空出')
         return self.choose_card
 
     def claim_expired_reward(self, s, run):
-        yield from navigate(s, self.navigator, Scene.BARRIER)
+        yield from navigate(s, self.navigator, Scene.BARRIER, timeout=self.settings.wait_timeout_ms)
 
         def reward(tick):
-            if self.navigator.detect(tick) is not Scene.BARRIER or not seen(tick, 'barrier', '结界卡入口'):
+            if self.navigator.detect(tick) is not Scene.BARRIER or not (
+                    seen(tick, 'barrier', '结界卡入口') or seen(tick, 'barrier', '结界卡文字')
+                    or calibrated_label_box(tick, '结界卡')):
                 return None
             return tick.match(locator('barrier', '结界卡奖励')) or None
 
@@ -224,7 +278,7 @@ class BarrierCardHandler(Handler):
         if not hit.click(resolver=point.center):
             raise RuntimeError('未能点击到期结界卡奖励')
         yield CONTINUE
-        yield from navigate(s, self.navigator, Scene.BARRIER_CARDS)
+        yield from navigate(s, self.navigator, Scene.BARRIER_CARDS, timeout=self.settings.wait_timeout_ms)
         yield from wait_stable(s, lambda tick: True if card_slot(tick) == 'empty' else None,
                                '领取后的空结界卡槽', timeout=8_000)
         self.journal.write({'state': 'empty'})
@@ -243,7 +297,7 @@ class BarrierCardHandler(Handler):
             run.card = choice
             return self.preview_card
 
-        yield from navigate(s, self.navigator, Scene.COURTYARD)
+        yield from navigate(s, self.navigator, Scene.COURTYARD, timeout=self.settings.wait_timeout_ms)
         missing = list(run.card_stock)
         return self.finish(Status.SKIPPED, f'所选卡种均无库存（{"、".join(missing)}）',
                            missing_card_types=missing, card_stock=run.card_stock)
@@ -280,7 +334,8 @@ class BarrierCardHandler(Handler):
                 top = (quantity is not None and 0 < quantity <= MAX_STOCK_FOR_TOP_MARKER
                        and seen(tick, CARDS, '库存滑块到顶') and seen(tick, CARDS, '库存首行对齐'))
                 return InventoryReading(quantity, '星级降序', boxes(descending), first(tick) if top else None)
-            return InventoryReading(quantity, '星级升序', boxes(tick.match(locator(CARDS, '星级升序'))))
+            ascending = tick.match(locator(CARDS, '星级升序'))
+            return InventoryReading(quantity, '星级升序', boxes(ascending)) if ascending else None
 
         control_stable = False
         confirmed_first = None
@@ -288,13 +343,12 @@ class BarrierCardHandler(Handler):
 
         def stock_agrees(previous, current):
             nonlocal control_stable, confirmed_first, confirmed_quantity
-            if (previous.quantity == 0) != (current.quantity == 0):
+            if previous.control != current.control or (previous.quantity == 0) != (current.quantity == 0):
                 return False
             if previous.quantity == current.quantity and (current.quantity or 0) <= 10_000:
                 confirmed_quantity = current.quantity
             # The next control can be checked on the two frames that confirm stock.
-            control_stable = (current.control == previous.control
-                              and steady_box(previous.positions, current.positions) is not None)
+            control_stable = steady_box(previous.positions, current.positions) is not None
             if previous.first_row and current.first_row and same_inventory_row(previous.first_row, current.first_row):
                 confirmed_first = current.first_row[0]
             return True
@@ -330,14 +384,55 @@ class BarrierCardHandler(Handler):
         return self.verify_public
 
     def verify_public(self, s, run):
-        yield from require_transition(s, CARDS, '公开选项', is_public, timeout=4_000)
+        mode = self.settings.visibility
+        if mode == 'public':
+            yield from require_transition(s, CARDS, '公开选项', is_public, timeout=4_000)
+        else:
+            gate = InputGate()
+            def configured(tick):
+                box, selected = access_option(tick, mode)
+                if box and not selected:
+                    gate.target(tick, ('寄养权限', mode), box, limit=2)
+                return selected
+            if not (yield from wait_for(s, configured, 8000)):
+                raise TimeoutError('未能核对选中的结界寄养权限')
+            if mode == 'invite_only':
+                yield from self.configure_friends(s)
         return self.activate
+
+    def configure_friends(self, s):
+        names = self.settings.invite_friends
+        yield from require_transition(s, CARDS, '自动邀请', lambda tick: seen(tick, 'barrier_invites', '标题'))
+        yield from require_transition(s, 'barrier_invites', '编辑', lambda tick: seen(tick, 'barrier_invite_edit', '人数标题'))
+        def count(tick):
+            return read_number(tick, 'barrier_invite_edit', '人数', r'^(\d{1,2})/30$')
+        initial = yield from wait_stable(s, count, '已选邀请人数')
+        if initial == 0:
+            for i, name in enumerate(names):
+                def nickname(tick):
+                    matches = [box for text, box in ocr_rows(tick.match(locator('barrier_invite_edit', '好友昵称')))
+                               if text == name]
+                    return matches[0] if len(matches) == 1 else None
+                box = yield from wait_stable(s, nickname, f'可信好友「{name}」')
+                if not s.tick.click_area(box):
+                    raise RuntimeError('选择邀请好友失败')
+                yield CONTINUE
+                if not (yield from wait_for(s, lambda tick: count(tick) == i + 1, 4000)):
+                    raise TimeoutError('勾选好友后人数未增加')
+        elif initial != len(names):
+            raise RuntimeError('原有自动邀请名单与本次指定人数不同，请核对名单')
+        yield from require_transition(s, 'barrier_invite_edit', '完成', lambda tick: seen(tick, 'barrier_invites', '标题'))
+        def names_verified(tick):
+            visible = [text for text, _ in ocr_rows(tick.match(locator('barrier_invites', '名单昵称')))]
+            return True if all(visible.count(name) == 1 for name in names) else None
+        yield from wait_stable(s, names_verified, '自动邀请名单中的完整昵称')
+        yield from require_transition(s, 'barrier_invites', '关闭', lambda tick: self.navigator.detect(tick) is Scene.BARRIER_CARDS)
 
     def activate(self, s, run):
         if (self.navigator.detect(s.tick) is not Scene.BARRIER_CARDS
                 or card_slot(s.tick) != 'preview'
                 or read_card(s.tick, '卡槽', run.card.card_type) != run.card
-                or not is_public(s.tick)):
+                or not (is_public(s.tick) if self.settings.visibility == 'public' else access_option(s.tick, self.settings.visibility)[1])):
             raise RuntimeError('激活前的结界卡或寄养权限已变化')
         self.journal.write({'state': 'pending', **run.card.details()})
         if not click(s.tick, CARDS, '可激活'):
@@ -357,8 +452,10 @@ class BarrierCardHandler(Handler):
         yield from wait_stable(s, confirmed, '结界卡激活回执', timeout=12_000)
         self.journal.write({'state': 'active'})
         details = yield from self.read_countdown(s, max_seconds=run.card.hours * 3600)
-        yield from navigate(s, self.navigator, Scene.COURTYARD)
-        return self.finish(reason=f'已公开激活{run.card.describe()}', public=True, card_stock=run.card_stock,
+        yield from navigate(s, self.navigator, Scene.COURTYARD, timeout=self.settings.wait_timeout_ms)
+        public = self.settings.visibility == 'public'
+        label = {'public': '公开', 'friends': '仅好友', 'invite_only': '定向邀请'}[self.settings.visibility]
+        return self.finish(reason=f'已{label}激活{run.card.describe()}', public=public, card_stock=run.card_stock,
                            **run.card.details(), **details)
 
     def read_countdown(self, s, *, max_seconds=None):

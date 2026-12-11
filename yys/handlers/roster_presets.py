@@ -81,7 +81,7 @@ def prepared_team_matcher(preview):
     references = np.stack(cores).reshape(len(cores), -1)
 
     def matches(actual):
-        assigned = set()
+        assignments = {0}
         for y in (315, 396, 479, 560, 643):
             windows = sliding_window_view(gray_portrait(actual, 1191, y, 42), (24, 24))
             normalized = normalize_portraits(windows)
@@ -91,9 +91,9 @@ def prepared_team_matcher(preview):
                 scores[index] = (normalized * cores[index]).sum(axis=(-2, -1)).max()
             candidates = np.flatnonzero((scores.reshape(len(preview), len(sizes)) >= 0.80).any(axis=1))
             # Each slot must match one distinct portrait, regardless of order.
-            if candidates.size != 1 or candidates[0] in assigned:
+            assignments = {mask | (1 << int(i)) for mask in assignments for i in candidates if not mask & (1 << int(i))}
+            if not assignments:
                 return False
-            assigned.add(candidates[0])
         return True
 
     return matches
@@ -166,17 +166,20 @@ def numbered_roster_group(s, number):
     else:
         at_top = False
     if not at_top:
-        gestures = (probe, top, top, probe, top)
+        gestures = (probe, *(top for _ in range(12)))
         if not roster_group_at(rows, 1):
             gestures = (top, *gestures)
+        saw_motion = False
         for points in gestures:
             current = yield from scroll_rows(s, read, points)
             moved = list_displacement(rows, current)
-            rows = current
-            # A long drag stopped well short of its travel after moving the same rows down.
-            # An unchanged screenshot by itself could also mean the gesture was ignored.
-            if points == top and moved is not None and 7 <= moved < 390 and roster_group_at(rows, 1):
+            # A stable aligned first row after a further upward reset confirms the endpoint.
+            if (points == top and saw_motion and roster_group_at(current, 1)
+                    and moved == 0 and same_rows(rows, current)):
+                rows = current
                 break
+            saw_motion |= bool(current and rows and (moved not in (None, 0) or current.keys().isdisjoint(rows)))
+            rows = current
         else:
             raise RuntimeError('式神录未确认预设分组已回到顶部')
     target = roster_group_at(rows, number)
@@ -235,10 +238,11 @@ def numbered_roster_team(s, number):
     # Tie the recognized name to the verified slot and its actionable gear button.
     soul = yield from stable_row(s, button, 2500)
     labels = ocr_rows(s.tick.match(locator('preset', '式神录预设队名'))) if soul else ()
-    teams = [preset_name(text) for text, box in labels if abs(box[1] - soul[1]) <= 19]
-    if len(teams) != 1 or not teams[0]:
+    row = sorted((box[0], text) for text, box in labels if abs(box[1] - soul[1]) <= 19)
+    team = preset_name(''.join(text for _, text in row))
+    if not team:
         raise RuntimeError(f'式神录未识别到第 {number} 队及同排御魂按钮')
-    return teams[0], soul
+    return team, soul
 
 
 def equip_roster_team(s, value):
@@ -265,7 +269,7 @@ def ready_team_label(s, team, badge, *, compound=None):
     label = yield from find_preset_label(s, '备战预设队名', team, scrolls=10, panel_key=READY,
                                          row_marker=badge, compound=compound)
     # Leave room for the crossed swords and the portrait row below the name.
-    if not badge or label[1] <= 530:
+    if label[1] <= 530:
         return label
     if not s.tick.swipe([(533, 587), (533, 437)], duration=520):
         raise RuntimeError(f'秘闻备战无法滚动到「{team}」的完整队伍行')
@@ -283,12 +287,12 @@ def ready_team_label(s, team, badge, *, compound=None):
     return label
 
 
-def deploy_ready_preset(s, preset):
+def deploy_ready_preset(s, preset, timeout=30_000):
     group, team, badge = preset.group, preset.team, preset.ready_badge
     compound = catalog_compound_team(group, team) if '/' in preset.reference else None
     slider = locator('preset', READY)
-    yield from press(s, 'preset', '备战预设灯笼')
-    yield from s.wait(slider)
+    yield from press(s, 'preset', '备战预设灯笼', timeout)
+    yield from s.wait(slider, timeout=timeout)
     yield from select_preset_group(s, group, prefix='备战', panel_key=READY, group_order=preset.group_order)
     label = yield from ready_team_label(s, team, badge, compound=compound)
     label = yield from select_preset_team(s, team, prefix='备战', panel_key=READY, row_marker=badge,
@@ -297,12 +301,12 @@ def deploy_ready_preset(s, preset):
     already_deployed = bool(preset_row_marker(s.tick, deployed_marker, label))
     portraits = ()
     if not already_deployed:
-        yield from press(s, 'preset', '备战预设出战')
+        yield from press(s, 'preset', '备战预设出战', timeout)
         if not (yield from wait_for(s, lambda tick: not tick.match(slider))):
             raise TimeoutError('秘闻出战后备战预设面板未关闭')
 
-        yield from press(s, 'preset', '备战预设灯笼')
-        yield from s.wait(slider)
+        yield from press(s, 'preset', '备战预设灯笼', timeout)
+        yield from s.wait(slider, timeout=timeout)
         yield from select_preset_group(s, group, prefix='备战', panel_key=READY, group_order=preset.group_order)
         label = yield from ready_team_label(s, team, badge, compound=compound)
         selected = preset_row_marker(s.tick, '备战选中队伍边框', label)
@@ -320,11 +324,11 @@ def deploy_ready_preset(s, preset):
         raise TimeoutError('确认秘闻出战后备战预设面板未关闭')
     if portraits:
         match_team = prepared_team_matcher(portraits)
-        yield from press(s, 'preset', '备战调整御魂')
-        yield from s.wait(locator('preset', '备战御魂页'))
+        yield from press(s, 'preset', '备战调整御魂', timeout)
+        yield from s.wait(locator('preset', '备战御魂页'), timeout=timeout)
         matches = yield from wait_for(s, lambda tick: match_team(tick.image), 4000)
-        yield from press(s, 'preset', '备战御魂返回')
-        yield from s.wait(locator('preset', '备战预设灯笼'))
+        yield from press(s, 'preset', '备战御魂返回', timeout)
+        yield from s.wait(locator('preset', '备战预设灯笼'), timeout=timeout)
         if not matches:
             raise RuntimeError(f'秘闻实际出战式神与「{team}」不一致')
     source = '实际出战式神' if portraits else '出战标记'

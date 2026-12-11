@@ -1,0 +1,242 @@
+{
+  "capture-soul-picker.png": {
+    "scene": "SOUL_SELECTION",
+    "locators": {
+      "soul_selection/御魂选择界面": {
+        "hit": true
+      },
+      "soul_selection/魂海卡片": {
+        "hit": true
+      },
+      "soul_selection/日轮卡片": {
+        "hit": true
+      },
+      "solo_challenge/魂海副本标题": {
+        "hit": false
+      },
+      "solo_challenge/日轮副本标题": {
+        "hit": false
+      },
+      "solo_challenge/魂海已选": {
+        "hit": false
+      },
+      "solo_challenge/日轮已选": {
+        "hit": false
+      },
+      "solo_challenge/指定魂本单人挑战": {
+        "hit": false
+      },
+      "solo_challenge/魂海日轮阵容上锁": {
+        "hit": false
+      },
+      "solo_challenge/魂海日轮阵容解锁": {
+        "hit": false
+      }
+    },
+    "review": "2026-12-09 实机 MuMu 1280×720。逐帧核对御魂副本卡片、页签与单人挑战按钮。",
+    "source": "adb/2026-12-09/MuMu-1280x720/live-soul-picker.png",
+    "sha256": "97cdb5be151849048c666de5be08623856b5fcb30f5194352627eb1c27d08725"
+  },
+  "capture-sea-4.png": {
+    "scene": "SOUL_SELECTION",
+    "locators": {
+      "soul_selection/御魂选择界面": {
+        "hit": false
+      },
+      "soul_selection/魂海卡片": {
+        "hit": false
+      },
+      "soul_selection/日轮卡片": {
+        "hit": false
+      },
+      "solo_challenge/魂海副本标题": {
+        "hit": true
+      },
+      "solo_challenge/日轮副本标题": {
+        "hit": false
+      },
+      "solo_challenge/魂海已选": {
+        "hit": true
+      },
+      "solo_challenge/日轮已选": {
+        "hit": false
+      },
+      "solo_challenge/指定魂本单人挑战": {
+        "hit": true
+      },
+      "solo_challenge/魂海日轮阵容上锁": {
+        "hit": false
+      },
+      "solo_challenge/魂海日轮阵容解锁": {
+        "hit": true
+      }
+    },
+    "review": "2026-12-09 实机 MuMu 1280×720。逐帧核对御魂副本卡片、页签与单人挑战按钮。",
+    "source": "adb/2026-12-09/MuMu-1280x720/live-sea-default.png",
+    "sha256": "0cfe669e4902f1079eef6f6085ce3b83896b8da661524a9bc9706562e54c2333"
+  },
+  "capture-sun-3.png": {
+    "scene": "SOUL_SELECTION",
+    "locators": {
+      "soul_selection/御魂选择界面": {
+        "hit": false
+      },
+      "soul_selection/魂海卡片": {
+        "hit": false
+      },
+      "soul_selection/日轮卡片": {
+        "hit": false
+      },
+      "solo_challenge/魂海副本标题": {
+        "hit": false
+      },
+      "solo_challenge/日轮副本标题": {
+        "hit": true
+      },
+      "solo_challenge/魂海已选": {
+        "hit": false
+      },
+      "solo_challenge/日轮已选": {
+        "hit": true
+      },
+      "solo_challenge/指定魂本单人挑战": {
+        "hit": true
+      },
+      "solo_challenge/魂海日轮阵容上锁": {
+        "hit": false
+      },
+      "solo_challenge/魂海日轮阵容解锁": {
+        "hit": true
+      }
+    },
+    "review": "2026-12-09 实机 MuMu 1280×720。逐帧核对御魂副本卡片、页签与单人挑战按钮。",
+    "source": "adb/2026-12-09/MuMu-1280x720/live-sun-3.png",
+    "sha256": "3015f6689773f9b94b6f9a47ab7a79761d606a36a99c3e91df5f667764e29685"
+  },
+  "sea-1-rows.png": {
+    "scene": null,
+    "crop": [
+      88,
+      91,
+      144,
+      382
+    ],
+    "locators": {
+      "solo_challenge/魂海日轮层数列表": {
+        "hit": true
+      },
+      "solo_challenge/选中层数色带": {
+        "hit": true
+      }
+    },
+    "review": "2026-12-09 逐层实拍原像素。包含完整层数列表与本次的红色选中条。"
+  },
+  "sea-2-rows.png": {
+    "scene": null,
+    "crop": [
+      88,
+      91,
+      144,
+      382
+    ],
+    "locators": {
+      "solo_challenge/魂海日轮层数列表": {
+        "hit": true
+      },
+      "solo_challenge/选中层数色带": {
+        "hit": true
+      }
+    },
+    "review": "2026-12-09 逐层实拍原像素。包含完整层数列表与本次的红色选中条。"
+  },
+  "sea-3-rows.png": {
+    "scene": null,
+    "crop": [
+      88,
+      91,
+      144,
+      382
+    ],
+    "locators": {
+      "solo_challenge/魂海日轮层数列表": {
+        "hit": true
+      },
+      "solo_challenge/选中层数色带": {
+        "hit": true
+      }
+    },
+    "review": "2026-12-09 逐层实拍原像素。包含完整层数列表与本次的红色选中条。"
+  },
+  "sun-1-rows.png": {
+    "scene": null,
+    "crop": [
+      88,
+      91,
+      144,
+      382
+    ],
+    "locators": {
+      "solo_challenge/魂海日轮层数列表": {
+        "hit": true
+      },
+      "solo_challenge/选中层数色带": {
+        "hit": true
+      }
+    },
+    "review": "2026-12-09 逐层实拍原像素。包含完整层数列表与本次的红色选中条。"
+  },
+  "sun-2-rows.png": {
+    "scene": null,
+    "crop": [
+      88,
+      91,
+      144,
+      382
+    ],
+    "locators": {
+      "solo_challenge/魂海日轮层数列表": {
+        "hit": true
+      },
+      "solo_challenge/选中层数色带": {
+        "hit": true
+      }
+    },
+    "review": "2026-12-09 逐层实拍原像素。包含完整层数列表与本次的红色选中条。"
+  },
+  "sun-eclipse-rows.png": {
+    "scene": null,
+    "crop": [
+      88,
+      91,
+      144,
+      382
+    ],
+    "locators": {
+      "solo_challenge/魂海日轮层数列表": {
+        "hit": true
+      },
+      "solo_challenge/选中层数色带": {
+        "hit": true
+      }
+    },
+    "review": "2026-12-09 逐层实拍原像素。包含完整层数列表与本次的红色选中条。"
+  },
+  "sun-formation-locked.png": {
+    "scene": null,
+    "crop": [
+      681,
+      644,
+      70,
+      58
+    ],
+    "locators": {
+      "solo_challenge/魂海日轮阵容上锁": {
+        "hit": true
+      },
+      "solo_challenge/魂海日轮阵容解锁": {
+        "hit": false
+      }
+    },
+    "review": "2026-12-09 日轮三层临时开启阵容锁。随后恢复原解锁状态。"
+  }
+}

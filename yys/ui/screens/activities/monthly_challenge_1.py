@@ -26,3 +26,22 @@ def title_marker(label, *, task_key):
     return type(f'Round5_{task_key}_UI', (UI,), {
         'title': JOCR(roi=(0, 0, 1280, 300), expected=[f'^{re.escape(label or "__title_required__")}$'], threshold=0.85)
     }).title
+
+
+def declarative_markers(event):
+    """Compile literals and give each native recognition its approved image bytes."""
+    from base64 import b64encode
+    import re
+    markers = {}
+    for name, value in event.markers.items():
+        if value.text:
+            marker = JOCR(roi=value.roi, expected=[f'^{re.escape(value.text)}$'], threshold=value.threshold)
+        else:
+            marker = JCustomRecognition(roi=value.roi, custom_recognition='EventTemplate',
+                                        custom_recognition_param={
+                                            'name': f'events/{event.digest}/{value.template}',
+                                            'png': b64encode(event.images[value.template]).decode('ascii'),
+                                            'threshold': value.threshold,
+                                        })
+        markers[name] = marker
+    return type('Event_' + event.digest, (UI,), markers).locators()

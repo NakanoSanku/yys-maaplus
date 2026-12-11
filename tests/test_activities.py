@@ -173,7 +173,7 @@ def test_count_policy_all_combinations():
     for key in MANUAL_KEYS:
         handler = manual_handler(key)
         for active, victory, final, failed, summon in product((False, True), repeat=5):
-            run = Run(active=active, victory_seen=victory, result_seen=final, failed=failed)
+            run = handler.run_type(active=active, victory_seen=victory, result_seen=final, failed=failed)
             screen = handler.make_screens(None, run)
             if not active:
                 assert not screen.results()
@@ -329,7 +329,8 @@ def test_dark_fake_app_single_timed_target_and_home(fake_clock, ending):
         x1, y1, x2, y2 = DOMAINS['孔雀']
         report[id(locator('狭间暗域', '当前图色'))] = (x1, y1, x2-x1, y2-y1)
         return [Frame('start', e('战报', '进攻中图色'), 'report'),
-                Frame('report', report, 'challenge'),
+                Frame('report', report, 'selected-report'),
+                Frame('selected-report', report, 'challenge'),
                 Frame('challenge', e('挑战', '狭间阵容上锁'), 'settlement' if ending == 'immediate_defeat' else 'battle'),
                 Frame('battle', e('检测在战斗场景'), after_captures=(3, 'settlement')),
                 Frame('settlement', result('胜利结算' if ending == 'victory' else '失败结算通用'), 'map'),
@@ -514,6 +515,79 @@ def test_dojo_missing_settlement_does_not_start_another_battle(fake_clock):
     device, handler = drive('dojo', frames, fake_clock, times=3, expect_failure='道馆战斗返回后未确认结算')
     assert handler.last_run.attacks == 1 and handler.completed == 0
     assert [frame for frame, _ in device.actions] == ['start']
+
+
+def test_dojo_opt_in_enters_real_shrine_card_route_and_stops_at_overview(fake_clock):
+    card = (477, 178, 62, 31)
+    shrine = evidence(('shrine', '功勋商店标题'), ('每周商店', '一键返回')) | {
+        id(locator('shrine', '道馆卡片')): card,
+    }
+    frames = [Frame('shrine', shrine, 'overview'), Frame('overview', dojo_overview(2))]
+    device, handler = drive('dojo', lambda _: frames, fake_clock, enter_from_shrine=True, expect_skip=True)
+    assert device.actions == [('shrine', card)]
+    assert handler.result.details['remaining'] == 2
+
+
+def test_dojo_master_uses_separate_preset_and_journals_one_verified_attack(fake_clock, tmp_path, monkeypatch):
+    from yys.persistence import Journal, journal_scope
+
+    applied = []
+
+    def preset(tick, config, *, entry):
+        applied.append((config.preset, entry))
+        return True
+
+    monkeypatch.setattr('yys.handlers.dojo.optional_step', preset)
+
+    def frames(handler):
+        normal = page(handler) | evidence(('dojo_challenge', '队伍预设'))
+        boss = normal | evidence(('dojo_challenge', '馆主'))
+        return [Frame('normal', normal, 'normal-win'), Frame('normal-win', result('reward'), 'master'),
+                Frame('master', boss, 'master-win'), Frame('master-win', result('reward'), 'overview'),
+                Frame('overview', dojo_overview(0))]
+
+    with journal_scope(tmp_path):
+        device, handler = drive('dojo', frames, fake_clock, times=3, preset_enabled=True, preset='1-1',
+                                challenge_master=True, master_dry_run=False, master_preset='2-3')
+        ledger = Journal('dojo').read()
+    assert applied == [('1-1', ('dojo_challenge', '队伍预设')), ('2-3', ('dojo_challenge', '队伍预设'))]
+    assert handler.result.details == {'completed': 2, 'attacks': 2, 'boss': '馆主', 'preset': '2-3'}
+    assert [name for name, _ in device.actions] == ['normal', 'normal-win', 'master', 'master-win']
+    assert ledger['last_completed']['won'] and 'pending' not in ledger
+
+
+def test_dojo_master_preview_and_interrupted_challenge_refuse_repeat(fake_clock, tmp_path):
+    from yys.pending_journals import list_pending
+    from yys.persistence import journal_scope
+
+    def frames(handler):
+        return [Frame('master', page(handler) | evidence(('dojo_challenge', '馆主')), 'waiting'),
+                Frame('waiting', {})]
+
+    with journal_scope(tmp_path):
+        preview, _ = drive('dojo', frames, fake_clock, challenge_master=True, expect_skip=True)
+        assert not preview.actions and not list_pending(tmp_path)
+        _, handler = drive('dojo', frames, fake_clock, challenge_master=True, master_dry_run=False,
+                           wait_timeout_ms=3000, expect_failure='ENTER did not advance')
+        assert handler.last_run.attacks == 0
+        intent, = list_pending(tmp_path)
+        assert intent['journal'] == 'dojo' and intent['details']['boss'] == '馆主'
+        replay, _ = drive('dojo', frames, fake_clock, challenge_master=True, master_dry_run=False,
+                          expect_result_failure='上次馆主挑战结果待核对')
+        assert not replay.actions
+
+
+def test_duel_waiting_after_confirmed_match_holds_on_unidentified_preparation(fake_clock):
+    def frames(handler):
+        return [Frame('lobby', page(handler), 'matched'),
+                Frame('matched', evidence(('duel_matching', '匹配成功')), after_captures=(2, 'unknown')),
+                Frame('unknown', {})]
+
+    device, handler = drive('duel', frames, fake_clock, wait_timeout_ms=3000,
+                            expect_result_failure='已确认斗技匹配')
+    assert handler.result.details['manual_input_required']
+    assert [name for name, _ in device.actions] == ['lobby']
+    assert device.current == 'unknown'
 
 
 def test_lbs_no_remaining_attempts_finishes_without_an_attack(fake_clock):
@@ -790,7 +864,7 @@ def test_hyakki_waits_for_stable_bean_slider_and_retries_a_missed_drag(fake_cloc
 
     device, handler = drive('hyakki', frames, fake_clock, beans_per_throw=10)
     assert handler.completed == handler.last_run.attacks == 1
-    drag = ((402, 657), (620, 657))
+    drag = ((402, 657), (576, 657))
     assert device.actions[2:5] == [('before', drag), ('unchanged', drag), ('confirmed', region_box(THROW))]
     assert [scene for scene, _ in device.actions] == ['entry', 'bet', 'before', 'unchanged', 'confirmed', 'done']
     assert handler.last_run.confirmed_challenge['beans_per_throw'] == 10
@@ -852,8 +926,8 @@ def test_new_defaults_and_explicit_live_gates(tmp_path):
             validate_live_settings(changed, find_task(key), 1)
         object.__setattr__(changed, 'explicit_keys', frozenset({f'{key}.{field}', 'liudao_jue.double_chest', 'liudao_jue.summon_shop'}))
         validate_live_settings(changed, find_task(key), 1)
-    with pytest.raises(ValueError):
-        find_task('对弈竞猜')
+    assert find_task('对弈竞猜').key == 'bet'
+    assert defaults.bet.enabled is False
 
 
 def test_generated_locator_keys_used_by_new_steps_exist():
@@ -1315,6 +1389,7 @@ def test_activity_preset_finishes_off_page_before_starting_battle(key, entry, fa
 @pytest.mark.parametrize('key', ['monthly', 'dojo', 'ultra', 'lbs'])
 def test_missed_challenges_stop_after_source_limit(key, fake_clock):
     d, h = drive(key, lambda h: [Frame('page', page(h))], fake_clock,
+                 expect_skip=key in ('dojo', 'ultra'),
                  **({'mark': False} if key == 'lbs' else {}))
     assert h.completed == 0 and len(d.actions) == h.policy.attempts
     assert 'bounded' in h.last_run.reason
@@ -1415,7 +1490,7 @@ def test_actual_toml_opt_in_is_preserved(tmp_path):
 def test_shared_settings_do_not_enable_unported_options():
     defaults = Settings()
     with pytest.raises(ValueError, match='preset'):
-        replace(defaults, duel=replace(defaults.duel, preset_enabled=True))
+        replace(defaults, hyakki=replace(defaults.hyakki, preset_enabled=True))
     with pytest.raises(ValueError, match='marking'):
         replace(defaults, investigation=replace(defaults.investigation, mark=True))
 

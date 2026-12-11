@@ -10,9 +10,9 @@ FIXTURES = ()
 
 class QilingFriendInviteUI(UI):
     好友 = JTemplateMatch(template=['副本/契灵/邀请.png'], roi=(695, 532, 161, 91), threshold=[0.8])
-    跨区 = JTemplateMatch(template=['副本/契灵/邀请.png'], roi=(695, 532, 161, 91), threshold=[0.8])
+    跨区 = 好友
     最近组队 = JTemplateMatch(template=['副本/契灵/最近组队.png'], roi=(344, 146, 583, 389), threshold=[0.8])
-    邀请 = JTemplateMatch(template=['副本/契灵/邀请.png'], roi=(695, 532, 161, 91), threshold=[0.8])
+    邀请 = 好友
 
 LOCATORS = QilingFriendInviteUI.locators()
 

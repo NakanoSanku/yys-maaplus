@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from maaplus import CONTINUE, DONE
 
 from ..decisions import qiling_map
+from ..contract_regions import ContractRegion
 from ..dungeon_choices import INVESTIGATION_MODES, INVESTIGATION_NO_TARGET
 from ..logic import explain
 from ..steps import InputGate, now
@@ -30,6 +31,7 @@ def observed_search_mode(tick):
 
 @dataclass
 class InvestigationRun(Run):
+    region: ContractRegion = field(default_factory=ContractRegion)
     mode_gate: InputGate = field(default_factory=InputGate)
     observed_mode: str | None = None
     no_search_cards: bool = False
@@ -47,6 +49,10 @@ class InvestigationScreens(Screens):
 
     def advance(self):
         r = self.r
+        target = self.settings.stop_target
+        if target != INVESTIGATION_NO_TARGET and self.tick.match(QilingMapUI.地域页标题):
+            r.region.select(self.tick, '平安京' if qiling_map(target)[0] else '逢魔之原', map_visible=False)
+            return CONTINUE
         self.previous_target_count, r.target_count = r.target_count, None
         self.previous_map_return, r.map_return_seen = r.map_return_seen, False
         seconds = self.settings.start_wait_seconds
@@ -101,7 +107,10 @@ class InvestigationScreens(Screens):
         if target == INVESTIGATION_NO_TARGET:
             return True
         r = self.r
-        _, index = qiling_map(target)
+        in_heian, index = qiling_map(target)
+        if ((not in_heian or r.region.current or r.region.submitted or r.region.observed(self.tick))
+                and not r.region.select(self.tick, '平安京' if in_heian else '逢魔之原', map_visible=True)):
+            return False
         count = r.target_count = confirmed_target_count(self.tick, index)
         previous = self.previous_target_count
         if count == 0 and r.completed < self.settings.times:

@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field, asdict
 from enum import Enum, auto
-from maaplus import CONTINUE, DONE, NavigationState, script
+from maaplus import CONTINUE, DONE, NavigationError, NavigationState, script
 from ..navigation import navigation_overlay_suffix
 from ..steps import clear_navigation_overlays, now
 from ..ui import click, locator
@@ -78,9 +78,8 @@ class Handler:
         self.result = run.result
         return DONE
 
-    @staticmethod
-    def _phase_step(run):
-        @script
+    def _phase_step(self, run):
+        @script(default_timeout=self.settings.wait_timeout_ms)
         def execute(s):
             transition = yield from run.phase(s, run)
             if isinstance(transition, HandlerResult):
@@ -114,15 +113,19 @@ class CountedHandler(Handler):
 REWARD_OVERLAY = ('领取邮箱', '获得奖励')
 
 
-def navigate(s, navigator, target, timeout=30_000):
+def navigate(s, navigator, target, timeout=30_000, *, dismiss=None):
     started = now(s.tick)
     while True:
         # A reward popup left over a page hides the entries the navigator needs (live 2026-11-15:
         # the mail reward stayed over the courtyard and the next task timed out).
         tick = s.tick
-        cleared_overlay = clear_navigation_overlays(tick) or click(tick, *REWARD_OVERLAY)
-        if not cleared_overlay and navigator.ensure(target, tick) is NavigationState.READY:
-            return
+        cleared_overlay = clear_navigation_overlays(tick) or click(tick, *REWARD_OVERLAY) or (dismiss and dismiss(tick))
+        if not cleared_overlay:
+            state = navigator.ensure(target, tick)
+            if state is NavigationState.READY:
+                return
+            if state is NavigationState.FAILED:
+                raise NavigationError(f'无法导航到「{target.value}」{navigation_overlay_suffix(tick)}')
         if now(tick) - started > timeout:
             raise TimeoutError(f'Navigation to {target.name} timed out{navigation_overlay_suffix(tick)}')
         yield CONTINUE

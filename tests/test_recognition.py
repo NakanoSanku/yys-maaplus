@@ -205,7 +205,7 @@ class MemoryController(CustomController):
 
 @pytest.fixture(scope='module')
 def native_runtime():
-    Toolkit.init_option(str(RESOURCE.parent/'.maaplus/native-tests'), {'save_on_error':True})
+    Toolkit.init_option(str(RESOURCE.parent/'.maaplus/native-tests'), {'save_on_error':False})
     controller=MemoryController()
     assert controller.post_connection().wait().succeeded
     resource=load_resource()
@@ -231,7 +231,7 @@ def test_queue_resource_cache_reloads_if_a_bundle_file_changes(tmp_path, monkeyp
     replacement = cache()
     assert replacement is not original
     assert cache() is replacement
-    assert bootstrap.QueueResourceCache(tmp_path)() is not replacement
+    assert bootstrap.QueueResourceCache(tmp_path)() is replacement
 
 
 @pytest.mark.native

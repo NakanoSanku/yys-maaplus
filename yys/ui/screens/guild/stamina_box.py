@@ -14,3 +14,13 @@ class StaminaBoxUI(UI):
 LOCATORS = StaminaBoxUI.locators()
 
 LEGACY = {('寄养', '体力盒领取'): '体力盒领取'}
+
+# BEGIN SCREEN CUSTOMIZATIONS
+
+class StaminaBoxUI(StaminaBoxUI):
+    食盒标题 = JOCR(roi=(360, 36, 560, 192), expected=['^体力食盒$'], threshold=0.79)
+    酒壶标题 = JOCR(roi=(360, 36, 560, 192), expected=['^经验酒壶$'], threshold=0.79)
+    酒壶领取 = JOCR(roi=(460, 416, 385, 215), expected=['^取出$', '^领取$'], threshold=0.85)
+    关闭 = JTemplateMatch(template=['live/own_barrier_invite_close.png'], roi=(810, 26, 365, 238), threshold=[0.9])
+
+LOCATORS = StaminaBoxUI.locators()

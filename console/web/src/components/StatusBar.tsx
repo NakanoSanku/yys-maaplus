@@ -6,6 +6,7 @@ import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Image, RotateCcw, ScrollText, ShieldCheck } from 'lucide-react';
 import type { Device, QueueItem, TaskCatalogEntry, WorkerSnapshot } from '../api/types';
 import { failureScreenshotSource, type FailureScreenshotSource } from './FailureScreenshotButton';
+import { accountLabel } from './AccountSelector';
 import { InlineError } from './Panel';
 import { describeChallengeOptions, describeConfirmedChallenge, describeRunOptions } from './TaskChallengeFields';
 import {
@@ -31,6 +32,7 @@ export interface StatusBarProps {
   onRetryFailed?: (itemId: string, runId: string) => void;
   onApproveConfig?: (runId?: string) => void;
   onOpenDeviceSettings?: () => void;
+  onManualFullscreen?: () => void;
 }
 
 const DISMISSED_ERROR_STORAGE_KEY = 'yys-console-dismissed-error';
@@ -91,6 +93,7 @@ export function StatusBar({
   onRetryFailed,
   onApproveConfig,
   onOpenDeviceSettings,
+  onManualFullscreen,
 }: StatusBarProps) {
   const [dismissedErrors, setDismissedErrors] = useState(readDismissedErrors);
 
@@ -150,7 +153,7 @@ export function StatusBar({
   const needsApproval = isConfirmationError(rawError);
   const connectionError = !errorRunId && isDeviceConnectionError(rawError);
   const errorText = formatTaskError(rawError, errorTask).replace(/^\w+(?:Error|Exception):\s*/, '');
-  const hasReadableError = /\p{Script=Han}/u.test(errorText) && !/[\\/\r\n]/.test(errorText) && errorText.length <= 120;
+  const hasReadableError = /\p{Script=Han}/u.test(errorText) && !/[\\\r\n]/.test(errorText) && errorText.length <= 120;
   const errorSummary = hasReadableError ? errorText : '请检查模拟器和游戏画面后重试。';
   const failureShot = failedItem
     ? failureScreenshotSource(device.id, errorRunId, failedItem.report_path)
@@ -161,6 +164,7 @@ export function StatusBar({
       <div className="yys-status-row">
         <div className="yys-status-main">
           <Badge label={meta.label} variant={meta.badgeVariant} />
+          {accountLabel(device, currentItem?.account_id) && <Badge label={accountLabel(device, currentItem?.account_id)} variant="neutral" />}
           {device.safe_mode && <Badge label="试运行" variant="warning" />}
 
           <span className="yys-status-detail">
@@ -205,6 +209,8 @@ export function StatusBar({
         />
       )}
 
+      {snapshot.state === 'maintenance_wait' && snapshot.game_maintenance && <Banner status="warning" title={snapshot.game_maintenance.reason || '游戏维护中'}
+        description={`预计开服 ${new Date(snapshot.game_maintenance.expected_at).toLocaleString('zh-CN')} · 下次探测 ${new Date(snapshot.game_maintenance.next_probe_at).toLocaleString('zh-CN')}`} collapsible={false} />}
       {manualHold && (
         <Banner
           status="warning"
@@ -214,6 +220,7 @@ export function StatusBar({
           title={`${manualHold.task_name}需要手动处理`}
           description={manualHold.reason}
         >
+          {onManualFullscreen && <Button label="去全屏处理" variant="secondary" size="sm" onClick={onManualFullscreen} />}
         </Banner>
       )}
 
@@ -234,7 +241,7 @@ export function StatusBar({
                     size="sm"
                     icon={<ShieldCheck size={14} />}
                     isDisabled={busy}
-                    onClick={() => onApproveConfig(failedItem?.run_id)}
+                    onClick={() => onApproveConfig(failedItem?.run_id || errorRunId)}
                   />
                 )}
                 {!needsApproval && failedItem && errorRunId && onRetryFailed && (

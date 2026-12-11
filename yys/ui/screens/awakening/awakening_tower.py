@@ -10,10 +10,10 @@ FIXTURES = ('tests/fixtures/live/awakening_tower/expected.json',)
 
 class AwakeningTowerUI(UI):
     觉醒之塔 = JTemplateMatch(template=['副本/觉醒副本/觉醒之塔.png'], roi=(125, 0, 265, 90), threshold=[0.8])
-    选择火麒麟 = JTemplateMatch(template=['副本/觉醒副本/觉醒之塔.png'], roi=(125, 0, 265, 90), threshold=[0.8])
-    选择风麒麟 = JTemplateMatch(template=['副本/觉醒副本/觉醒之塔.png'], roi=(125, 0, 265, 90), threshold=[0.8])
-    选择水麒麟 = JTemplateMatch(template=['副本/觉醒副本/觉醒之塔.png'], roi=(125, 0, 265, 90), threshold=[0.8])
-    选择雷麒麟 = JTemplateMatch(template=['副本/觉醒副本/觉醒之塔.png'], roi=(125, 0, 265, 90), threshold=[0.8])
+    选择火麒麟 = 觉醒之塔
+    选择风麒麟 = 觉醒之塔
+    选择水麒麟 = 觉醒之塔
+    选择雷麒麟 = 觉醒之塔
 
 LOCATORS = AwakeningTowerUI.locators()
 

@@ -209,6 +209,30 @@ def _finish_with_timer(svc, device_id, due, *, status='done', verified=True):
     return item
 
 
+def test_delegation_completion_rearms_and_queues_collection_at_the_confirmed_time(tmp_path, now_box):
+    svc = _service(tmp_path, now_box)
+    try:
+        svc.add_device({'id': 'dev1', 'serial': 'emulator-5554'})
+        svc.enqueue('dev1', task='delegation')
+        item = svc._pop_next_pending('dev1')
+        due = now_box['dt'] + timedelta(hours=2)
+        item.status = 'done'
+        item.result = {'status':'completed', 'details':{'mission':'回程', 'next_due':due.timestamp(),
+                                                        'readings':['02:00:00', '01:59:59']}}
+        svc._handle_item_finished('dev1', item)
+        rule, = svc.list_schedules()['rules']
+        assert rule['target_key'] == 'delegation' and datetime.fromisoformat(rule['next_run_at']) == due
+        svc.start_device = lambda device_id: None
+        now_box['dt'] = due - timedelta(seconds=1)
+        assert svc.scheduler.tick() == []
+        now_box['dt'] = due
+        assert svc.scheduler.tick() == [rule['id']]
+        upcoming = svc._pop_next_pending('dev1')
+        assert upcoming.task == 'delegation' and upcoming.schedule_id == rule['id']
+    finally:
+        svc.close()
+
+
 @pytest.mark.parametrize('kind', ['daily', 'interval', 'once'])
 def test_editing_task_options_preserves_the_due_time_and_queues_the_new_options(tmp_path, now_box, kind):
     svc = _service(tmp_path, now_box)

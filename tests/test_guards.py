@@ -112,7 +112,7 @@ def test_restart_uses_only_native_controller_jobs(fake_clock):
     settings = Settings(guards=replace(GuardSettings(), network_timeout_ms=500))
     settings = replace(settings, device=replace(settings.device, package='com.tencent.tmgp.yys.zqb'))
     device = FakeDevice([Frame('network', evidence(('监听游戏异常','正在连接'))),
-                         Frame('login', evidence(('监听游戏异常','游戏登录界面')), 'home'),
+                         Frame('login', evidence(('监听游戏异常','游戏登录界面'), ('login', '进入游戏')), 'home'),
                          Frame('home', evidence(('庭院灯笼','加成')))], 'network', fake_clock)
     guard, context = RecoveryGuard(settings), ExecutionContext('network')
     results = []
@@ -203,3 +203,38 @@ def test_popup_guard_closes_signin_before_other_rewards():
     assert device.actions == [('signin', cross)]
     assert popup_guard(Tick(device, device.screenshot(), context)) is GuardResult.HANDLED
     assert [name for name, _ in device.actions] == ['signin', 'reward']
+
+
+def test_default_five_minute_kick_delay_preserves_three_minute_task_timeout(fake_clock, monkeypatch):
+    import maaplus.scheduler
+    monkeypatch.setattr(maaplus.scheduler, 'monotonic', lambda: fake_clock[0])
+    settings = Settings(guards=GuardSettings(auto_confirm_kicked=True))
+    frames = [Frame('kicked', evidence(('监听游戏异常', '账号被顶')), 'home'),
+              Frame('home', evidence(('庭院灯笼', '加成')))]
+    device = FakeDevice(frames, 'kicked', fake_clock, max_captures=650)
+    started = fake_clock[0]
+    with App.from_runtime(device) as app:
+        register_guards(app, settings)
+        handle = app.task('每日任务', lambda tick: DONE, timeout=settings.mail.timeout_ms)
+        handle.submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert fake_clock[0] - started >= settings.guards.kick_delay_ms / 1000
+    assert [name for name, _ in device.actions] == ['kicked']
+
+
+def test_fatal_guard_closes_only_tracked_buffs_via_courtyard(fake_clock, monkeypatch):
+    from yys import steps
+    from yys.ui import locator
+    monkeypatch.setattr(steps, 'sleep', lambda delay: None)
+    label = {id(locator('加成管理', '御魂加成')): (356, 134, 90, 25)}
+    panel_on = label | {id(steps.BuffRowsUI.ON_0): steps.ROWS[0][2]}
+    panel_off = label | {id(steps.BuffRowsUI.OFF_0): steps.ROWS[0][2]}
+    device = FakeDevice([
+        Frame('full', evidence(('单人挑战', '御魂满'), ('单人挑战', '知道了')), 'home'),
+        Frame('home', evidence(('庭院灯笼', '加成')), 'on'), Frame('on', panel_on, 'off'),
+        Frame('off', panel_off, 'closed'), Frame('closed', evidence(('庭院灯笼', '加成'))),
+    ], 'full', fake_clock)
+    device.active_buffs = {'御魂加成'}
+    result = fatal_guard(Tick(device, device.screenshot(), ExecutionContext('御魂')))
+    assert result is GuardResult.ABORT and not device.active_buffs
+    assert [name for name, _ in device.actions] == ['full', 'home', 'on', 'off']

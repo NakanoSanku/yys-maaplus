@@ -1,0 +1,18 @@
+{
+  "capture-750da04faf07d8b3.png": {
+    "source": ".tmp/yinjie-guild-in-battle.png",
+    "review": "阴界之门组队房间，本人位于第一栏，两个队友栏空，右下挑战。",
+    "locators": {
+      "team_room/组队界面": {
+        "hit": true
+      },
+      "team_room/组队挑战新版": {
+        "hit": true
+      },
+      "team_room/第二队友空位": {
+        "hit": true
+      }
+    },
+    "scene": "TEAM_ROOM"
+  }
+}

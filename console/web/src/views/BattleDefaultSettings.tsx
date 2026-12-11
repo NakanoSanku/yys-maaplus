@@ -1,6 +1,7 @@
 import { useId, useMemo } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
+import { CheckboxList, CheckboxListItem } from '@astryxdesign/core/CheckboxList';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Section } from '@astryxdesign/core/Section';
 import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector';
@@ -40,7 +41,7 @@ export function battleDefaultsPatch(task: string, values: Record<string, unknown
   if (task === 'qiling' && (next.mode === 'leader' || next.mode === 'member') && next.target_policy !== undefined) {
     next.target_policy = 'search';
   }
-  return Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== stored?.[key]));
+  return Object.fromEntries(Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(stored?.[key])));
 }
 
 export interface BattleDefaultSettingsProps {
@@ -233,6 +234,11 @@ export function BattleDefaultSettings({
                   onChange={onChange}
                 />
               </div>
+              {Array.isArray(values.buffs) && <CheckboxList label="本任务加成" density="compact" isDisabled={disabled} value={values.buffs}
+                onChange={(buffs) => onChange({ ...values, buffs })}>
+                {['觉醒加成', '御魂加成', '经验加成', '金币加成', '金币经验加成', '封魔加成'].map((label) =>
+                  <CheckboxListItem key={label} value={label} label={label} />)}
+              </CheckboxList>}
             </FormLayout>
           </VStack>
         </Card>

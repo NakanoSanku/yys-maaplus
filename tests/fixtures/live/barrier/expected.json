@@ -1,0 +1,51 @@
+{
+  "capture-99daf222fb48de71.png": {
+    "source": "b03f86cce3404e509bb298782b630e51/failures/20261204T012403011444Z-放置结界卡/images/frame-2-recent-a950bba0a50679d69b20d9bb2a5801c50c9294f436d49f975f725831233d3747.png",
+    "review": "放置结界卡失败现场的自家结界。下方食盒右侧的两只蓝色酒瓶，顶部黄色满标不用于匹配。",
+    "locators": {
+      "barrier/经验酒壶": {
+        "hit": true,
+        "box": [
+          896,
+          435,
+          39,
+          49
+        ]
+      }
+    },
+    "scene": "BARRIER"
+  },
+  "capture-wave4-barrier-beach.png": {
+    "source": "Gemini ADB 2026-12-09 MuMu YYS-001 live_barrier.png",
+    "scene": "BARRIER",
+    "review": "粉鲤海滩结界。结界卡牌在右边、式神育成牌在中间，两张牌均可用竖排文字核对。",
+    "locators": {
+      "barrier/结界卡入口": {
+        "hit": true,
+        "box": [
+          891,
+          302,
+          29,
+          83
+        ]
+      },
+      "barrier/式神育成界面": {
+        "hit": true,
+        "box": [
+          601,
+          301,
+          25,
+          84
+        ]
+      },
+      "barrier/结界卡文字": {
+        "hit": true,
+        "text": "結界卡"
+      },
+      "barrier/式神育成文字": {
+        "hit": true,
+        "text": "式神育成"
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
 """月之海·岛屿选择地图。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import SIX_PATHS_BACK_ARROW
 
 SCREEN_ID = 'liudao_map'
 SCREEN_NAME = '月之海·岛屿选择地图'
@@ -23,7 +24,7 @@ class LiudaoMapUI(UI):
     退出 = JTemplateMatch(template=['六道椒图/退出.png'], roi=(6, 3, 68, 71), threshold=[0.8])
     唤息 = JTemplateMatch(template=['六道椒图/唤息.png'], roi=(1099, 579, 113, 121), threshold=[0.8])
     唤息一 = JTemplateMatch(template=['六道椒图/唤息一.png'], roi=(1099, 579, 113, 121), threshold=[0.8])
-    左上角返回 = JTemplateMatch(template=['六道觉/左上角返回.png'], roi=(0, 6, 79, 73), threshold=[0.8])
+    左上角返回 = SIX_PATHS_BACK_ARROW
     场景加载 = JTemplateMatch(template=['live/liudao_transition_loading.png'], roi=(603, 325, 74, 70), threshold=[0.86])
 
 LOCATORS = LiudaoMapUI.locators()

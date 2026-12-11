@@ -8,7 +8,7 @@ from yys.console.service import ConsoleService
 from yys.settings import parse_toml
 from yys.tasks import ALL_TASKS, find_task
 
-REMOVED = ('daily', 'scroll', 'flower', 'signin', 'courtyard_bonus', 'golden', 'event_phase2', 'illustration')
+REMOVED = ('daily', 'scroll', 'signin', 'courtyard_bonus', 'golden', 'event_phase2', 'illustration')
 
 
 def service(tmp_path):
@@ -39,14 +39,14 @@ def test_saved_queues_presets_and_schedules_drop_removed_tasks(tmp_path):
         'queues': {'d1': [
             {'id': 'q1', 'task': 'signin', 'task_name': '每日一签', 'status': 'pending'},
             {'id': 'q2', 'task': 'mail', 'task_name': '领取邮箱', 'status': 'pending'},
-            {'id': 'q3', 'task': 'flower', 'task_name': '花合战', 'status': 'done'},
+            {'id': 'q3', 'task': 'golden', 'task_name': '金币', 'status': 'done'},
             {'id': 'q4', 'task': 'illustration', 'task_name': '插画', 'status': 'pending'},
         ]},
         'presets': [
             {'id': 'plan-daily', 'name': '一键日常', 'items': [{'task': 'mail'}]},
             {'id': 'plan-scroll', 'name': '一键绘卷', 'items': [{'task': 'exploration'}]},
             {'id': 'mine', 'name': '早上', 'items': [
-                {'task': 'signin'}, {'task': 'mail'}, {'task': 'flower'}, {'task': 'illustration'},
+                {'task': 'signin'}, {'task': 'mail'}, {'task': 'golden'}, {'task': 'illustration'},
             ]},
             {'id': 'gone', 'name': '只签到', 'items': [{'task': 'signin'}]},
         ],
@@ -64,7 +64,7 @@ def test_saved_queues_presets_and_schedules_drop_removed_tasks(tmp_path):
     try:
         assert [q['task'] for q in svc.get_queue('d1')] == ['mail']
         assert svc.get_queue('d1')[0]['task_name'] == '一键领取邮箱奖励'
-        assert {p['id']: [i['task'] for i in p['items']] for p in svc.list_presets()} == {'mine': ['mail']}
+        assert {p['id']: [i['task'] for i in p['items']] for p in svc.list_presets() if p['id'] != 'daily-collection'} == {'mine': ['mail']}
         assert [r['id'] for r in svc.list_schedules()['rules']] == ['r-ok']
         assert all(row['key'] not in REMOVED for row in svc.list_tasks())
     finally:
@@ -75,10 +75,13 @@ def test_saved_queues_presets_and_schedules_drop_removed_tasks(tmp_path):
     assert [r['id'] for r in read_json(console / 'schedules.json', {})['rules']] == ['r-ok']
 
 
-def test_a_fresh_console_seeds_no_built_in_plans(tmp_path):
+def test_a_fresh_console_seeds_the_supported_player_profiles(tmp_path):
     svc = service(tmp_path)
     try:
-        assert svc.list_presets() == []
+        from yys.profiles import profiles
+        seeded = svc.list_presets()
+        assert {row['id'] for row in seeded} == {p['plan']['id'] for p in profiles()} | {'daily-collection'}
+        assert all(item['task'] not in REMOVED for row in seeded for item in row['items'])
     finally:
         svc.close()
 

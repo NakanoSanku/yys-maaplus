@@ -1,6 +1,7 @@
 """孔雀国·岛屿选择地图。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import SIX_PATHS_BACK_ARROW
 
 SCREEN_ID = 'jue_map'
 SCREEN_NAME = '孔雀国·岛屿选择地图'
@@ -19,7 +20,7 @@ class JueMapUI(UI):
     绽放岛屿_图色 = JCustomRecognition(roi=(26, 234, 1236, 339), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#ffffff', 'points': [[2, 2, '#cadedd'], [-6, 5, '#ffffff'], [-5, 8, '#258e93'], [-1, 8, '#abcdcf'], [-8, 13, '#ffffff'], [-4, 13, '#cfddde'], [0, 17, '#f8fbfb'], [5, 17, '#ffffff'], [10, 18, '#ffffff'], [9, 19, '#fefefe']], 'tolerance': 20})
     唤息_图色 = JCustomRecognition(roi=(1066, 567, 159, 144), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#fbf3cb', 'points': [[7, 4, '#bcb68b'], [17, 4, '#ded9b3'], [28, 2, '#f9f0c7'], [36, 33, '#f7efc7'], [31, 18, '#f4efc6'], [2, 16, '#f8f4cd'], [-1, 27, '#f3edc8'], [7, 40, '#f5edc6'], [24, 39, '#f9f2cb'], [8, 41, '#f5edc6']], 'tolerance': 15})
     岛屿选择界面 = JTemplateMatch(template=['六道觉/岛屿选择界面.png'], roi=(1111, 664, 87, 47), threshold=[0.8])
-    左上角返回 = JTemplateMatch(template=['六道觉/左上角返回.png'], roi=(0, 6, 79, 73), threshold=[0.8])
+    左上角返回 = SIX_PATHS_BACK_ARROW
 
 LOCATORS = JueMapUI.locators()
 

@@ -5,10 +5,14 @@ import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
+import { Selector } from '@astryxdesign/core/Selector';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import type { PresetItemSpec, TaskCatalogEntry } from '../api/types';
+import type { Device, PresetItemSpec, TaskCatalogEntry } from '../api/types';
+import { AccountSelector } from './AccountSelector';
+import { accountResource } from '../hooks/useDeviceResource';
 import { readBarrierCardPriority } from './BarrierCardPriorityField';
 import {
   challengeValidationError,
@@ -21,14 +25,18 @@ import { InlineError } from './Panel';
 import { formatActionableError, taskProgressUnit } from '../utils/labels';
 
 const QUICK_COUNTS = [1, 5, 10, 30, 50];
+export const STEP_CONDITIONS = { tickets_full: '探索突破券已满', previous_success: '上一步成功', previous_failed: '上一步失败' };
+type StepPolicy = Pick<PresetItemSpec, 'account_id' | 'only_if' | 'stamina_cost'>;
 
 export interface TaskCustomizeModalProps {
   task: TaskCatalogEntry;
   deviceId: string;
   isPhone: boolean;
   onClose: () => void;
-  onSave: (times: number | null, options?: Record<string, unknown>) => Promise<void> | void;
-  initialItem?: Pick<PresetItemSpec, 'times' | 'options'>;
+  onSave: (times: number | null, options?: Record<string, unknown>, policy?: StepPolicy) => Promise<void> | void;
+  initialItem?: Pick<PresetItemSpec, 'times' | 'options'> & StepPolicy;
+  accounts?: Device['accounts'];
+  defaultAccountId?: string;
   destination?: 'queue' | 'plan';
 }
 
@@ -39,11 +47,18 @@ export function TaskCustomizeModal({
   onClose,
   onSave,
   initialItem,
+  accounts,
+  defaultAccountId = '',
   destination = 'queue',
 }: TaskCustomizeModalProps) {
   const isEdit = Boolean(initialItem);
   const submitLabel = isEdit ? '保存修改' : destination === 'plan' ? '添加到方案' : '加入队列';
-  const deviceDefaults = useDeviceTaskDefaults(deviceId);
+  const [accountId, setAccountId] = useState(initialItem?.account_id ?? defaultAccountId);
+  const [condition, setCondition] = useState<PresetItemSpec['only_if']>(initialItem?.only_if);
+  const [cost, setCost] = useState(initialItem?.stamina_cost?.toString() ?? '');
+  const costInvalid = cost !== '' && (!/^\d+$/.test(cost) || Number(cost) < 1 || Number(cost) > 999);
+  const resource = accountResource(deviceId, accountId);
+  const deviceDefaults = useDeviceTaskDefaults(resource);
   const taskDefaults = deviceDefaults?.[task.key];
   const [timesMode, setTimesMode] = useState<'default' | 'custom'>(
     () => (initialItem?.times != null ? 'custom' : 'default'),
@@ -65,7 +80,7 @@ export function TaskCustomizeModal({
     || (!invalidTimes && Number.isSafeInteger(customTimes) && customTimes >= 1);
 
   const handleSubmit = async () => {
-    if (submitting || !validTimes || settingsError) return;
+    if (submitting || !validTimes || settingsError || costInvalid) return;
     setSubmitting(true);
     setError('');
     try {
@@ -75,7 +90,13 @@ export function TaskCustomizeModal({
       const options = readTaskRunOptions(task, challengeOptions, cardPriority,
         destination === 'plan' ? undefined : taskDefaults, initialItem?.options);
       const finalOptions = Object.keys(options).length > 0 ? options : undefined;
-      await onSave(times, finalOptions);
+      const policy: StepPolicy = {
+        ...(accountId ? { account_id: accountId } : {}),
+        ...(destination === 'plan' && condition ? { only_if: condition } : {}),
+        ...(destination === 'plan' && cost ? { stamina_cost: Number(cost) } : {}),
+      };
+      if (Object.keys(policy).length) await onSave(times, finalOptions, policy);
+      else await onSave(times, finalOptions);
       onClose();
     } catch (err) {
       setError(formatActionableError(err, `${submitLabel}失败`));
@@ -108,6 +129,17 @@ export function TaskCustomizeModal({
           <LayoutContent padding={4} label="任务参数">
             <FormLayout>
               {error ? <InlineError title={error} /> : settingsError && <InlineError title="请检查任务参数" description={settingsError} />}
+              <AccountSelector accounts={accounts} value={accountId} onChange={setAccountId} isPhone={isPhone}
+                disabled={submitting} inherited={destination === 'plan' ? '沿用方案运行账号' : '沿用设备账号'} />
+              {destination === 'plan' && <>
+                <Selector label="执行条件" value={condition ?? ''} width="100%"
+                  options={[{ value: '', label: '每次执行' }, ...Object.entries(STEP_CONDITIONS).map(([value, label]) => ({ value, label }))]}
+                  presentation={isPhone ? 'bottom-sheet' : undefined} isDisabled={submitting}
+                  onChange={(value) => setCondition(value ? value as PresetItemSpec['only_if'] : undefined)} />
+                {task.accepts_stamina_cost && <TextInput label="每场体力" placeholder={task.default_stamina_cost != null ? `默认 ${task.default_stamina_cost} 体力` : '按关卡识别'} value={cost}
+                  onChange={setCost} isDisabled={submitting} inputMode="numeric" width="100%"
+                  status={costInvalid ? { type: 'error', message: '请输入 1 至 999 的整数' } : undefined} />}
+              </>}
 
               {needsCount && (
                 <VStack gap={2}>
@@ -147,7 +179,7 @@ export function TaskCustomizeModal({
               )}
 
               <TaskRunOptionsFields
-                deviceId={deviceId}
+                deviceId={resource}
                 isPhone={isPhone}
                 task={task}
                 options={challengeOptions}
@@ -169,7 +201,7 @@ export function TaskCustomizeModal({
                 label={submitLabel}
                 variant="primary"
                 isLoading={submitting}
-                isDisabled={!validTimes || Boolean(settingsError)}
+                isDisabled={!validTimes || Boolean(settingsError) || costInvalid}
                 onClick={() => void handleSubmit()}
               />
             </div>

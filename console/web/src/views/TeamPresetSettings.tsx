@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -12,7 +13,8 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { ChevronDown, ChevronUp, Clock, Layers, LayoutList, RefreshCw, RotateCcw, Search } from 'lucide-react';
-import type { ConfigView, Device, TaskCatalogEntry } from '../api/types';
+import { consoleApi } from '../api/client';
+import type { ConfigView, Device, RosterAudit, TaskCatalogEntry } from '../api/types';
 import { PanelHeader } from '../components/Panel';
 import { DualTeamPresetFields, teamPresetError, TeamPresetField, type TeamPresetValue } from '../components/TaskChallengeFields';
 import { useDeviceRosterCatalog } from '../hooks/useDeviceRosterCatalog';
@@ -48,6 +50,7 @@ function formatPresetDisplay(value: string): string {
 }
 
 export interface TeamPresetSettingsProps {
+  accountId?: string;
   device: Device | null;
   tasks: TaskCatalogEntry[];
   settings?: ConfigView['settings'];
@@ -61,7 +64,7 @@ export interface TeamPresetSettingsProps {
   dirtySummary?: string;
   onChange: (taskKey: string, value: TeamPresetValue) => void;
   onResetTask: (taskKey: string) => void;
-  onRunRosterSync: (deviceId: string) => Promise<void>;
+  onRunRosterSync: (deviceId: string, accountId?: string) => Promise<void>;
 }
 
 export function TeamPresetSettings({
@@ -78,13 +81,28 @@ export function TeamPresetSettings({
   dirtySummary,
   onChange,
   onResetTask,
-  onRunRosterSync,
+  onRunRosterSync, accountId,
 }: TeamPresetSettingsProps) {
-  const { catalog, status } = useDeviceRosterCatalog(device?.id);
+  const { catalog, status } = useDeviceRosterCatalog(device?.id, accountId);
   const [expandedTask, setExpandedTask] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<PresetFilter>('all');
   const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [audit, setAudit] = useState<RosterAudit | null>(null);
+  const [auditError, setAuditError] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const deviceId = device?.id;
+  useEffect(() => {
+    setAudit(null);
+    setAuditError(false);
+    setAuditOpen(false);
+    if (!deviceId) return;
+    const controller = new AbortController();
+    consoleApi.getRosterAudit(deviceId, controller.signal, accountId).then((report) => {
+      if (!controller.signal.aborted) setAudit(report);
+    }).catch(() => { if (!controller.signal.aborted) setAuditError(true); });
+    return () => controller.abort();
+  }, [deviceId, accountId, catalog?.updated_at, settings]);
 
   const presetTasks = useMemo(
     () => tasks.filter((task) => task.supports_team_preset && !task.internal),
@@ -223,6 +241,34 @@ export function TeamPresetSettings({
                 </Section>
               )}
 
+              {device && (auditError || (audit && audit.rows.length > 0)) && (
+                <Section variant="transparent" padding={4} dividers={['bottom']} role="region" aria-label="战前阵容体检">
+                  <VStack gap={3}>
+                    {auditError ? <Banner status="warning" title="暂时无法读取阵容体检" /> : audit && (
+                      <>
+                        <Banner status={audit.errors ? 'error' : audit.warnings ? 'warning' : 'success'}
+                          title={audit.errors ? `阵容体检发现 ${audit.errors} 条异常引用` : audit.warnings ? `阵容体检有 ${audit.warnings} 条提醒` : '阵容体检通过'}
+                          description={`已核对 ${audit.rows.length} 条预设引用`}
+                          endContent={(audit.errors > 0 || audit.warnings > 0) && (
+                            <Button size="sm" variant="secondary" label={auditOpen ? '收起详情' : '查看详情'}
+                              aria-expanded={auditOpen} onClick={() => setAuditOpen(!auditOpen)} />
+                          )} />
+                        {auditOpen && audit.rows.filter((row) => row.issues.length > 0).map((row) => (
+                          <div key={`${row.origin}-${row.source}-${row.task}-${row.reference}`}>
+                            <HStack gap={2} align="center" wrap="wrap">
+                              <Token size="sm" color={row.level === 'error' ? 'red' : 'orange'} label={row.level === 'error' ? '异常' : '提醒'} />
+                              <strong>{formatPresetDisplay(row.reference)}</strong>
+                            </HStack>
+                            <Text type="supporting" display="block">{row.origin === 'plan' ? '方案 · ' : row.origin === 'schedule' ? '定时 · ' : ''}{row.source} · {tasks.find((task) => task.key === row.task)?.name ?? row.task}</Text>
+                            {row.issues.map((issue) => <Text key={issue.code} display="block">{issue.message}</Text>)}
+                          </div>
+                        ))}
+                      </>
+                    )}
+                  </VStack>
+                </Section>
+              )}
+
               {device && directoryOpen && groups.length > 0 && (
                 <Section variant="transparent" padding={4} dividers={['bottom']} role="region" aria-label="已同步队伍目录">
                   <VStack gap={3}>
@@ -268,7 +314,7 @@ export function TeamPresetSettings({
                   </Section>
                 ) : (
                   <>
-                    <Section variant="transparent" padding={4} dividers={['bottom']}>
+                    <Section className="yys-sticky-search" variant="transparent" padding={4} dividers={['bottom']}>
                       <div className="yys-team-toolbar">
                         <div className="yys-team-search">
                           <TextInput

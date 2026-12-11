@@ -35,7 +35,19 @@
       "blessing_dialog/上移赠言深色像素": {"hit": false}
     }
   },
+  "central-empty-caret.png": {
+    "scene": null,
+    "crop": [444, 315, 391, 90],
+    "source": "2026-12-10 MuMu 吉闻输入失败复验",
+    "review": "硬件键盘模式下输入框留在中央。青色插入光标出现，占位文字消失，赠言仍为空。",
+    "locators": {
+      "blessing_dialog/中央赠言光标": {"hit": true},
+      "blessing_dialog/中央赠言深色像素": {"hit": false},
+      "blessing_dialog/赠言占位": {"hit": false}
+    }
+  },
   "gift-navigation-blocked.png": {
+    "visible_underlays": ["JIWEN"],
     "scene": "JIWEN_BLESSING_DIALOG",
     "review": "2026-12-05 19:25，领取每日免费礼包导航失败报告 frame-4（436c42ceb95b4c28bb8bcb3287320b3f）。吉闻页标题仍可见，前景弹窗的粉叉与后方两个返回叉分开。",
     "locators": {

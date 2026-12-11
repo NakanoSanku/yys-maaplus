@@ -11,11 +11,6 @@ FIXTURES = ('tests/fixtures/live/sougenbi/expected.json',)
 class SougenbiChallengeUI(UI):
     业原火解锁 = JTemplateMatch(template=['副本/业原火/业原火解锁.png'], roi=(684, 647, 60, 69), threshold=[0.8])
     业原火上锁 = JTemplateMatch(template=['副本/业原火/业原火上锁.png'], roi=(684, 647, 60, 69), threshold=[0.8])
-    业原火式神录 = JTemplateMatch(template=['副本/业原火/业原火式神录.png'], roi=(822, 557, 85, 82), threshold=[0.8])
-    选择贪之阵 = JTemplateMatch(template=['副本/业原火/业原火式神录.png'], roi=(822, 557, 85, 82), threshold=[0.8])
-    选择嗔之阵 = JTemplateMatch(template=['副本/业原火/业原火式神录.png'], roi=(822, 557, 85, 82), threshold=[0.8])
-    选择痴之阵 = JTemplateMatch(template=['副本/业原火/业原火式神录.png'], roi=(822, 557, 85, 82), threshold=[0.8])
-    业原火挑战 = JTemplateMatch(template=['副本/业原火/业原火式神录.png'], roi=(822, 557, 85, 82), threshold=[0.8])
     业原火返回 = JTemplateMatch(template=['副本/业原火/业原火返回.png'], roi=(0, 0, 233, 100), threshold=[0.8])
 
 LOCATORS = SougenbiChallengeUI.locators()
@@ -61,21 +56,11 @@ class SougenbiChallengeUI(SougenbiChallengeUI):
     sougenbi_title = JTemplateMatch(
         template=['live/sougenbi_title.png'], roi=(920, 90, 210, 90), threshold=[0.9]
     )
-    业原火式神录 = JTemplateMatch(
-        template=['live/sougenbi_title.png'], roi=(920, 90, 210, 90), threshold=[0.9]
-    )
-    选择贪之阵 = JTemplateMatch(
-        template=['live/sougenbi_title.png'], roi=(920, 90, 210, 90), threshold=[0.9]
-    )
-    选择嗔之阵 = JTemplateMatch(
-        template=['live/sougenbi_title.png'], roi=(920, 90, 210, 90), threshold=[0.9]
-    )
-    选择痴之阵 = JTemplateMatch(
-        template=['live/sougenbi_title.png'], roi=(920, 90, 210, 90), threshold=[0.9]
-    )
-    业原火挑战 = JTemplateMatch(
-        template=['live/sougenbi_title.png'], roi=(920, 90, 210, 90), threshold=[0.9]
-    )
+    业原火式神录 = sougenbi_title
+    选择贪之阵 = sougenbi_title
+    选择嗔之阵 = sougenbi_title
+    选择痴之阵 = sougenbi_title
+    业原火挑战 = sougenbi_title
 
 setattr(SougenbiChallengeUI, LEGACY['业原火', '业原火式神录'], SougenbiChallengeUI.业原火式神录)
 

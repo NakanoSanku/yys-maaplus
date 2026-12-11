@@ -1,13 +1,9 @@
-from contextlib import contextmanager
 from datetime import datetime, timezone
-from email.message import Message
 from io import BytesIO
 import json
 from threading import Event
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlsplit
-from urllib.request import HTTPHandler, build_opener
-from urllib.response import addinfourl
 
 from fastapi.testclient import TestClient
 import pytest
@@ -30,19 +26,15 @@ def transport(monkeypatch):
         status = 204
         failure = None
 
-        @contextmanager
-        def open(self, request, *, timeout):
+        def send(self, request, *, timeout, allow_private):
             assert timeout == notifications.SEND_TIMEOUT
             self.requests.append(request)
             if self.failure:
                 raise self.failure
-            yield self
-
-        def getcode(self):
             return self.status
 
     offline = OfflineTransport()
-    monkeypatch.setattr(notifications, 'build_opener', lambda *_: offline)
+    monkeypatch.setattr(notifications.webhook_transport, 'send', offline.send)
     return offline
 
 
@@ -127,24 +119,13 @@ def test_status_alone_determines_webhook_acceptance(transport, status):
 @pytest.mark.parametrize('location', [
     'http://another.local/redirect-secret', 'http://ntfy.local:8080/redirect-secret',
 ])
-def test_redirect_does_not_repeat_request_or_expose_location(monkeypatch, location):
-    requests = []
-
-    class RedirectingHandler(HTTPHandler):
-        def http_open(self, request):
-            requests.append(request)
-            headers = Message()
-            headers['Location'] = location
-            result = addinfourl(BytesIO(b'response-secret'), headers, request.full_url, 302)
-            result.msg = 'reply-secret'
-            return result
-
-    monkeypatch.setattr(notifications, 'build_opener', lambda *handlers: build_opener(*handlers, RedirectingHandler()))
+def test_redirect_does_not_repeat_request_or_expose_location(transport, location):
+    transport.failure = HTTPError(WEBHOOK_URL, 302, location, {'Location': location}, BytesIO())
     config = PushConfig(provider='webhook', url=WEBHOOK_URL, method='GET', body_template='text={content}',
                         headers={'Authorization': 'Bearer header-secret'})
     with pytest.raises(PushError, match='HTTP 302') as caught:
         send_push(config, '标题', '正文')
-    assert len(requests) == 1
+    assert len(transport.requests) == 1
     assert 'secret' not in str(caught.value)
 
 
@@ -227,7 +208,6 @@ def test_webhook_transport_errors_are_redacted_in_log_and_test_response(tmp_path
     (QuietHours(True), '23:30:00', 'test', False),
     (QuietHours(True, '13:00', '14:00'), '13:00:00', 'done', True),
     (QuietHours(True, '13:00', '14:00'), '14:00:00', 'done', False),
-    (QuietHours(True, '13:00', '13:00'), '13:00:00', 'done', False),
 ])
 def test_quiet_hours_pure_classification(hours, time, status, suppressed):
     assert quiet_hours_suppress(hours, status, datetime.fromisoformat(f'2026-12-07T{time}')) is suppressed

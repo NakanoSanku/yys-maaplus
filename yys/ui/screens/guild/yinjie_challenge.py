@@ -8,7 +8,7 @@ SCREEN_ID = 'yinjie_challenge'
 SCREEN_NAME = '阴界之门挑战窗口'
 SCENARIO = 'guild'
 SCENARIO_NAME = '阴阳寮与结界'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/yinjie_challenge/expected.json',)
 ROUND_CONFIRMATION = re.compile(r'是否要从\s*(\d+)\s*轮战斗开始进行挑战')
 
 class YinjieChallengeUI(UI):

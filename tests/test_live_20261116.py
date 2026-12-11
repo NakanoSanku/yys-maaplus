@@ -17,7 +17,7 @@ def _foster_frames(first_entry):
     confirm[id(OCR.cancel)] = (350, 500, 80, 30)
     confirm[id(locator('寄养', '结界卡确认'))] = (800, 500, 80, 30)
     own_panel = evidence(('寄养', '寄养界面'), ('寄养', '已寄养'))
-    own_barrier = evidence(('寄养', '结界换肤'), ('寄养', '一键返回'))
+    own_barrier = evidence(('寄养', '结界换肤'), ('寄养', '一键返回'), ('barrier', '式神育成界面'))
     guild = evidence(('寄养', '进入结界'), ('庭院事务', '阴阳寮返回'))
     countdown = evidence(('寄养', '剩余时间')) | {
         id(locator('foster_countdown', 'foster_time')): {'text': '剩余时间5小时32分48秒'},

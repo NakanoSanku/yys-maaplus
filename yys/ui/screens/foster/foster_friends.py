@@ -45,6 +45,8 @@ def selected_border(center):
                                                                    [0, 14, '#6129f5']]})
 
 class FosterListUI(UI):
+    好友昵称 = JOCR(roi=(332, 171, 207, 416), expected=[r'\S+'], threshold=0.80)
+    列表卡星级 = JOCR(roi=(515, 171, 107, 416), expected=[r'^[一二三四五六1-6]星$'], threshold=0.88)
     列表标题 = JTemplateMatch(template=['live/foster_list_heading.png'], roi=(721, 102, 305, 44), threshold=[0.90])
     # The loading overlay dims the whole panel but its text and old card still match templates.
     列表已就绪 = JCustomRecognition(roi=(661, 114, 38, 15), custom_recognition='LegacyMultiColor',

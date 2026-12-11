@@ -1,0 +1,40 @@
+{
+  "capture-bb9b3b5f31646ca5.png": {
+    "source": "40a6710e27614ab8b534dc4fc5af0d98/failures/20261202T083509459668Z-六道椒图/images/frame-1-last-input-7812f88f99d924b6bc3fbaf56e3b6a2b15babe28b948f6f6c5774134ff089159.png",
+    "review": "月之海已进入试炼，右侧有节点路线、下方是备战与唤息。标题也会出现在进行中的试炼；此帧不能识别成可开始新试炼的入口。",
+    "locators": {
+      "liudao_entry/月之海标题": {
+        "hit": true,
+        "box": [
+          105,
+          22,
+          92,
+          36
+        ]
+      }
+    },
+    "scene": null
+  },
+  "capture-6cf06c0d8e808959.png": {
+    "source": ".tmp/liudao-20261203-stall.png",
+    "review": "月之海初始试炼入口，详情标记、左上标题和开启按钮同时可见。",
+    "locators": {
+      "liudao_entry/月之海标题": {
+        "hit": true,
+        "box": [
+          105,
+          22,
+          92,
+          36
+        ]
+      },
+      "liudao_entry/六道玩法详情": {
+        "hit": true
+      },
+      "liudao_entry/椒图开启": {
+        "hit": true
+      }
+    },
+    "scene": "LIUDAO"
+  }
+}

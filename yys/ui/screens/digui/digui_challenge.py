@@ -1,5 +1,7 @@
 """地域鬼王挑战详情页。"""
-from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
+from dataclasses import asdict
+
+from maa.pipeline import JOCR, JAnd, JCustomRecognition, JTemplateMatch
 from maaplus import UI
 
 SCREEN_ID = 'digui_challenge'
@@ -37,7 +39,15 @@ DATA = {('地域鬼王', '挑战按钮点击区域'): [1104, 505, 1207, 583], ('
 FIXTURES = ('tests/fixtures/live/digui_preset/expected.json', 'tests/fixtures/live/digui_level/expected.json')
 
 class DiguiChallengeUI(DiguiChallengeUI):
-    地点标题 = JOCR(roi=(113, 32, 450, 74), expected=[r'.+'], threshold=0.3, only_rec=True)
+    挑战词条 = JOCR(roi=(80, 245, 640, 312), expected=['^.*(?:条件|怪物|敌方|反伤|反弹|魅妖|免疫|速度|减伤|御魂|无法).+$'], threshold=0.79)
+    收藏 = JOCR(roi=(60, 38, 1135, 600), expected=['^(?:收藏|添加收藏)$'], threshold=0.85)
+    已收藏 = JOCR(roi=(60, 38, 1135, 600), expected=['^(?:已收藏|取消收藏)$'], threshold=0.85)
+    地点标题 = JAnd(all_of=[
+        {'recognition': {'type': 'TemplateMatch', 'param': asdict(DiguiChallengeUI.地鬼挑战按钮)}},
+        {'recognition': {'type': 'OCR', 'param': asdict(JOCR(
+            roi=(113, 32, 450, 74), expected=[r'^[\u3400-\u9fff·]{2,18}[!！]?$'],
+            threshold=.45, only_rec=True))}},
+    ], box_index=1)
     难度等级 = JOCR(roi=(319, 188, 54, 44), expected=[r'^[0-9]{1,2}$'], threshold=0.3, only_rec=True)
     难度加号 = JTemplateMatch(template=['副本/地域鬼王/难度加号.png'], roi=(412, 167, 80, 76), threshold=[0.9])
     难度减号 = JTemplateMatch(template=['副本/地域鬼王/难度减号.png'], roi=(203, 167, 80, 76), threshold=[0.9])

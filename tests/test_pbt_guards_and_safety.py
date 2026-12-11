@@ -234,7 +234,8 @@ def test_pbt_bug_06_illustration_guard_ticks_at_most_once_per_appearance(appeara
 )
 def test_pbt_bug_07_bounty_checkmark_and_invitation_policy(policy, jade, real_popup):
     """[Bug #7 / 2f1ffe2] Legacy bounty checkmark never triggers fatal_guard; real invitation follows policy."""
-    pairs = [('结算', 'guards/悬赏封印'), ('悬赏协作', '悬赏封印接受'), ('悬赏协作', '悬赏封印拒绝')]
+    # Accept and reject are input areas guarded by the same visual marker as the popup.
+    pairs = [('结算', 'guards/悬赏封印')]
     if real_popup:
         pairs.append(('悬赏协作', '悬赏封印'))
     if jade:
@@ -333,10 +334,11 @@ def test_pbt_bug_47_frontend_backend_cut_in_and_options_parity():
     """[Bug #47 / 5b6ed80] Frontend SchedulesView cut-in keys and Settings defaults match backend exactly."""
     root = Path(__file__).resolve().parents[1]
     sched_tsx = (root / 'console/web/src/views/SchedulesView.tsx').read_text(encoding='utf-8')
-    for key in CUT_IN_KEYS:
-        assert f"'{key}'" in sched_tsx or f'"{key}"' in sched_tsx
-    for key in DEFAULT_CUT_IN_KEYS:
-        assert f"'{key}'" in sched_tsx or f'"{key}"' in sched_tsx
+    from yys.console.task_info import task_catalog
+    assert '?.supports_cut_in' in sched_tsx and '?.default_cut_in' in sched_tsx
+    tasks = task_catalog()
+    assert {item['key'] for item in tasks if item['supports_cut_in']} == CUT_IN_KEYS
+    assert {item['key'] for item in tasks if item['default_cut_in']} == DEFAULT_CUT_IN_KEYS
     defaults = Settings()
     assert defaults.device.interval_ms == 300
     assert defaults.guards.restart_on_disconnect is True

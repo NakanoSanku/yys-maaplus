@@ -1,6 +1,7 @@
 """商店日常礼包页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
+from ...shared_locators import GILT_BACK_ARROW
 
 SCREEN_ID = 'shop_gifts'
 SCREEN_NAME = '商店日常礼包页'
@@ -13,7 +14,7 @@ class ShopGiftsUI(UI):
     商店日常 = JTemplateMatch(template=['一键每日/商店/日常.png'], roi=(1119, 68, 146, 559), threshold=[0.85])
     免费礼包 = JTemplateMatch(template=['一键每日/商店/登录礼包.png'], roi=(146, 113, 207, 247), threshold=[0.85])
     每日礼包 = JTemplateMatch(template=['一键每日/商店/每日礼包.png'], roi=(265, 119, 122, 62), threshold=[0.8])
-    返回 = JCustomRecognition(roi=(1, 2, 91, 92), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#b38960', 'points': [[30, 24, '#b47c47'], [11, 32, '#a5774c'], [3, 25, '#a4784d'], [5, 19, '#ba8149'], [18, 9, '#f2de9e'], [16, 10, '#f3e09f'], [12, 24, '#be8445'], [26, 7, '#ce9458'], [31, 10, '#b07a48']], 'tolerance': 15})
+    返回 = GILT_BACK_ARROW
 
 LOCATORS = ShopGiftsUI.locators()
 

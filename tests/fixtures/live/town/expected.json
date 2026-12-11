@@ -1,0 +1,52 @@
+{
+  "capture-wave4-town-sakura.png": {
+    "source": "Gemini ADB 2026-12-09 MuMu YYS-001 live_town.png",
+    "scene": "TOWN",
+    "review": "樱夜町中。庭院白路标在画面右侧，秘卷书童与达摩武场居中，百鬼夜行与斗技活动灯笼在上侧。左上仍显示庭院同款加成。",
+    "locators": {
+      "town/庭院路标": {
+        "hit": true,
+        "box": [
+          1005,
+          218,
+          91,
+          86
+        ]
+      },
+      "town/秘卷书童": {
+        "hit": true,
+        "box": [
+          686,
+          256,
+          110,
+          30
+        ]
+      },
+      "town/达摩武场": {
+        "hit": true,
+        "box": [
+          489,
+          326,
+          107,
+          28
+        ]
+      },
+      "town/百鬼夜行招牌": {
+        "hit": true,
+        "box": [
+          889,
+          158,
+          29,
+          74
+        ]
+      },
+      "town/斗技灯笼": {
+        "hit": true,
+        "text": "斗技"
+      },
+      "庭院灯笼/加成": {
+        "hit": true
+      }
+    }
+  }
+}

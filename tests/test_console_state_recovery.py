@@ -67,7 +67,7 @@ def test_unreadable_records_are_dropped_one_by_one(tmp_path):
     try:
         assert [device['id'] for device in svc.list_devices()] == ['dev1']
         assert [item['id'] for item in svc.get_queue('dev1')] == ['kept']
-        assert [preset['id'] for preset in svc.list_presets()] == ['p1']
+        assert [preset['id'] for preset in svc.list_presets()] == ['p1', 'daily-collection']
         assert svc._plan_runs == {}
         assert [saved['id'] for saved in svc.list_schedules()['rules']] == ['good']
         # The record without an entry is dropped; the bare one is written to history and settled.

@@ -12,10 +12,10 @@ class BattlePrepareUI(UI):
     个人突破_配置队伍 = JTemplateMatch(template=['公用/配置队伍.png'], roi=(697, 681, 78, 36), threshold=[0.8])
     准备 = JCustomRecognition(roi=(673, 299, 607, 421), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['准备和挑战/准备.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
     准备一 = JCustomRecognition(roi=(673, 299, 607, 421), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['准备和挑战/准备一.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
-    准备_配置队伍 = JTemplateMatch(template=['公用/配置队伍.png'], roi=(697, 681, 78, 36), threshold=[0.8])
+    准备_配置队伍 = 个人突破_配置队伍
     单人挑战_配置队伍 = JTemplateMatch(template=['公用/配置队伍.png'], roi=(496, 666, 290, 54), threshold=[0.8])
     道馆准备 = JCustomRecognition(roi=(1062, 510, 213, 207), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['突破/道馆/道馆准备.png'], 'thresholds': [0.8], 'tolerance': 5, 'samples': 1, 'ratio': 0.7})
-    探索_配置队伍 = JTemplateMatch(template=['公用/配置队伍.png'], roi=(697, 681, 78, 36), threshold=[0.8])
+    探索_配置队伍 = 个人突破_配置队伍
 
 LOCATORS = BattlePrepareUI.locators()
 

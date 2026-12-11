@@ -7,7 +7,7 @@ SCREEN_ID = 'vehicle_library'
 SCREEN_NAME = '载具库'
 SCENARIO = 'courtyard'
 SCENARIO_NAME = '庭院与入口'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/vehicle_library/expected.json',)
 
 class VehicleLibraryUI(UI):
     标题 = JTemplateMatch(template=['live/vehicle_library_title.png'], roi=(145, 12, 115, 50), threshold=[0.92])

@@ -89,7 +89,7 @@ class GuildHandler(RaidHandler):
                 and not tick.match(locator(self.spec.group, self.attack_key))):
             cells, _ = self._read_board(tick)
             if (run.target is not None and run.target < len(cells)
-                    and cells[run.target] in (Cell.DEFEATED, Cell.FAILED)):
+                    and cells[run.target] in (Cell.DEFEATED, Cell.FAILED, Cell.UNAVAILABLE)):
                 explain(tick, f'寮突第 {run.target + 1} 格已被击破或不可进攻，重新选敌', target=run.target + 1)
                 run.target = None
                 run.reason = ''

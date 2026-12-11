@@ -102,7 +102,7 @@ class JueRun(Run):
 
 GROUP = '六道觉'
 REWARDS = ('六道轰雷一', '六道轰雷二', '六道轰雷三', '力量强化', '魅力强化', '舞技强化')
-POWER = tuple(f'力量强化{i}' for i in range(1, 6)) + ('力量强化0',)
+POWER = tuple(f'力量强化{level}' for level in range(6))
 
 
 CoinUI = JueShopUI  # Backward-compatible fixture import.
@@ -187,7 +187,7 @@ class Screens:
     def abandoned(self):
         r = self.r
         if self.hit('放弃弹窗'):
-            if self.press('放弃前行确认'):
+            if self.press('放弃前行确认') and not r.abandoned:
                 r.abandoned = True
                 r.boss_started = None
                 record_low(self.run)
@@ -269,8 +269,10 @@ class Screens:
                 r.thunder = bool(self.hit('备战_六道轰雷'))
                 if self.press('备战界面'):
                     r.prep_detail = True
+                    r.prep_reads = 0
+                    r.prep_value = None
                 return self.owned('skills')
-            level = next((i for i, key in enumerate(POWER, 1) if self.hit(key)), None)
+            level = next((i for i, key in enumerate(POWER) if self.hit(key)), None)
             # Do not turn a failed recognition into Lv.0 (or Lv.6) before giving up/buying.
             if level is None:
                 return self.owned('skills')
@@ -472,7 +474,7 @@ class Screens:
         r = self.r
         if self.run.phase == 'give_up':
             if self.hit('确定按钮'):
-                if self.press('确定按钮'):
+                if self.press('确定按钮') and not r.abandoned:
                     r.abandoned = True
                     record_low(self.run)
                     self.run.give_ups += 1

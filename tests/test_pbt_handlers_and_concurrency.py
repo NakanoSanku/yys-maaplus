@@ -209,7 +209,7 @@ def test_pbt_bug_76_foster_parse_remaining_strict_and_garbage_safe(hours, minute
     """[Bug #76 / f9b4cd3] parse_remaining extracts 0..6h H小时M分 ignoring trailing seconds/digits; rejects >6h or garbage."""
     text_in = f'剩余时间:{hours}小时{minutes}分钟{garbage}'
     total_minutes = hours * 60 + minutes
-    if total_minutes <= 360:
+    if total_minutes < 360 or (total_minutes == 360 and '秒' not in garbage):
         assert foster.parse_remaining(text_in) == total_minutes
         assert foster.delay_seconds((total_minutes, total_minutes)) == min(360, total_minutes + 1) * 60
     else:
@@ -392,7 +392,7 @@ def test_pbt_bug_89_preset_references_and_ocr_name_normalization(g1, t1, g2, t2,
 def test_pbt_bug_90_failure_image_store_dedup_role_pin_and_immutability(tmp_path, extra_nav_frames):
     """[Bug #90 / 2096f8d, a336dd3] Defeat frame survives subsequent navigation frames and buffer mutation."""
     out_dir = tmp_path / f'fail_{extra_nav_frames}'
-    trace = SimpleNamespace(assets_dir=out_dir, run_id='deadbeef', reporting_task='御灵', write=lambda *a, **k: None)
+    trace = SimpleNamespace(assets_dir=out_dir, failure_image_format='png', run_id='deadbeef', reporting_task='御灵', write=lambda *a, **k: None)
     store = FailureFrames(trace)
     defeat_buf = np.full((16, 16, 3), (10, 20, 200), dtype=np.uint8)
     expected_pixel = defeat_buf[0, 0].copy()

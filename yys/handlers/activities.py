@@ -11,6 +11,7 @@ from ..ui.titles import title_marker
 
 PRESET_ENTRIES = {
     '探查': INVESTIGATION_PRESET_ENTRY,
+    '斗技': ('duel_match', '阵容预设'),
     '活动': ('monthly_challenge_1', '活动预设'),
     '活动二': ('monthly_challenge_1', '活动预设'),
 }
@@ -113,14 +114,15 @@ class Screens:
             return False  # orphan rewards cannot become a newly completed battle
         if self.observe_settlement():
             return True
-        if not (r.result_seen or r.victory_seen):
+        planned_exit = r.timed_exit and r.withdrawal is Withdrawal.RESULT
+        if not (r.result_seen or r.victory_seen or planned_exit):
             return False
         returned, counted = self.result_return()
         if not returned:
             return False
         self.tick.state.pop('battle_ended_offline', None)
         r.completed += int(counted)
-        r.terminal_loss = r.failed and not self.continue_on_failure and not r.timed_exit
+        r.terminal_loss = r.failed and not self.continue_on_failure and not planned_exit
         r.next_battle(now(self.tick))
         r.waiting_summon = r.summon_intent = False
         if r.terminal_loss:
@@ -151,7 +153,8 @@ class Screens:
         return self.page(), self.count_result()
 
     def count_result(self):
-        return not self.r.failed and (self.r.victory_seen or self.r.result_seen)
+        return ((self.r.timed_exit and self.r.withdrawal is Withdrawal.RESULT)
+                or (not self.r.failed and (self.r.victory_seen or self.r.result_seen)))
 
     def battle(self):
         r = self.r
@@ -231,7 +234,7 @@ class Screens:
                 self.phase('PRESET')
                 self.preset()
             return True
-        if self.spec.locked and not r.locked:
+        if self.spec.locked and getattr(self.settings, 'lock_team', True) and not r.locked:
             if any(self.hit(k) for k in self.spec.locked):
                 r.locked = True
             else:
@@ -308,8 +311,19 @@ class ManualHandler:
         if r.since is None:
             r.since = now(tick)
         resumed(r, tick)
+        if tick.state.pop('recovered_to_home', False):
+            tick.state.pop('preset_application', None)
+            tick.state.pop('battle_ended_offline', None)
+            if r.phase != 'LEAVE':
+                r.next_battle(now(tick))
+                r.since = now(tick)
+                r.locked = r.preset_applied = r.reminder_ticked = False
+                r.summon_intent = r.waiting_summon = False
         timeout = self.phase_timeout(r)
-        if timeout is not None and now(tick) - r.since > timeout:
+        since = r.since
+        if r.phase == 'PRESET':
+            since = max(since, tick.state.get('preset_application', {}).get('last_confirmed_at', since))
+        if timeout is not None and now(tick) - since > timeout:
             raise TimeoutError(f'{self.spec.name}: {r.phase} did not advance')
         screen = self.make_screens(tick, r)
         if r.phase == 'LEAVE':
@@ -318,6 +332,10 @@ class ManualHandler:
             if r.terminal_loss:
                 raise RuntimeError(r.reason)
             return DONE
-        if screen.overlays():
+        if r.phase == 'RESULT' and screen.results():
+            if r.phase == 'PAGE':
+                screen.overlays()
+            return CONTINUE
+        if screen.overlays() or r.phase == 'RESULT':
             return CONTINUE
         return screen.advance()

@@ -10,7 +10,7 @@ FIXTURES = ()
 
 class NetworkDialogUI(UI):
     悬赏协作_正在连接 = JTemplateMatch(template=['公用/正在连接.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
-    监听游戏异常_正在连接 = JTemplateMatch(template=['游戏弹窗处理/正在连接.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
+    监听游戏异常_正在连接 = JTemplateMatch(template=['公用/正在连接.png'], roi=(0, 0, 1280, 720), threshold=[0.9])
 
 LOCATORS = NetworkDialogUI.locators()
 
@@ -20,7 +20,7 @@ LEGACY = {('悬赏协作', '正在连接'): '悬赏协作_正在连接', ('监�
 
 class NetworkDialogUI(NetworkDialogUI):
     # The loading notice stays in the center even over battle settlement.
-    监听游戏异常_正在连接 = JTemplateMatch(template=['游戏弹窗处理/正在连接.png'],
+    监听游戏异常_正在连接 = JTemplateMatch(template=['公用/正在连接.png'],
                                        roi=(478, 296, 348, 128), threshold=[0.9])
 
 LOCATORS = NetworkDialogUI.locators()

@@ -1,6 +1,7 @@
 """组合方案: saved presets whose tasks are queued one by one, round after round."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import random
 from types import SimpleNamespace
@@ -259,6 +260,7 @@ def test_editing_a_plan_preserves_its_identity_and_in_progress_rounds(tmp_path, 
 
 def test_deleting_a_plan_keeps_linked_schedules_and_active_queue_valid(tmp_path, monkeypatch):
     svc = service(tmp_path, monkeypatch, [])
+    initial = svc.list_presets()
     try:
         with pytest.raises(ValueError, match='至少一项任务'):
             svc.save_preset('空方案', [])
@@ -270,11 +272,11 @@ def test_deleting_a_plan_keeps_linked_schedules_and_active_queue_valid(tmp_path,
         })
         with pytest.raises(ValueError, match='每日例行.*引用了这个方案'):
             svc.delete_preset(preset['id'])
-        assert svc.list_presets() == [preset]
+        assert [row for row in svc.list_presets() if row not in initial] == [preset]
         assert svc.list_schedules()['rules'] == [rule]
         svc.delete_schedule(rule['id'])
         svc.delete_preset(preset['id'])
-        assert svc.list_presets() == []
+        assert svc.list_presets() == initial
         assert svc.get_queue('d1') == [item]
     finally:
         svc.close()
@@ -304,11 +306,9 @@ def test_renaming_a_plan_syncs_auto_named_schedules_and_keeps_custom_names(tmp_p
         assert names[custom['id']] == '每日例行'
 
         # Simulate an already-stale saved auto-name loaded on restart.
-        svc.scheduler.upsert_rule(
-            svc.scheduler._rules[auto_daily['id']].__class__(
-                **{**svc.scheduler._rules[auto_daily['id']].to_dict(), 'name': '08:00 历史旧名'}
-            )
-        )
+        stored_rule = svc.scheduler.get_rule(auto_daily['id'])
+        assert stored_rule is not None
+        svc.scheduler.upsert_rule(replace(stored_rule, name='08:00 历史旧名'))
     finally:
         svc.close()
 

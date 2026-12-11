@@ -49,7 +49,7 @@ class AgencyHandler(Handler):
         def ready_to_settle(tick):
             return not close_signin_card(tick) and (tick.match(complete) or agency_reward_visible(tick))
 
-        if not (yield from wait_for(s, ready_to_settle, 5_000)):
+        if not (yield from wait_for(s, ready_to_settle, min(5000, self.settings.wait_timeout_ms))):
             run.outcome = self.finish(Status.SKIPPED, '没有可完成的事务')
             return self.return_home
         if not agency_reward_visible(s.tick):
@@ -62,6 +62,8 @@ class AgencyHandler(Handler):
     def settlement(self, s, run):
         started = now(s.tick)
         cancels = 0
+        cancel_after = started
+        settled_scene = None
         reward = False
         receipt = False
         while now(s.tick) - started <= self.settings.wait_timeout_ms:
@@ -76,11 +78,14 @@ class AgencyHandler(Handler):
                 reward = receipt = True
                 yield CONTINUE
                 continue
-            if cancels < MAX_CANCELS and click(s.tick, 'agency_confirm', '一键完成取消'):
-                cancels += 1
-                started = now(s.tick)
-                if cancels == 1:
-                    self.explain(s, '已取消一键完成确认框')
+            if s.tick.match(locator('agency_confirm', '一键完成取消')):
+                settled_scene = None
+                if now(s.tick) >= cancel_after and cancels < MAX_CANCELS and click(s.tick, 'agency_confirm', '一键完成取消'):
+                    cancels += 1
+                    started = now(s.tick)
+                    cancel_after = started + 1500
+                    if cancels == 1:
+                        self.explain(s, '已取消一键完成确认框')
                 yield CONTINUE
                 continue
             if step(s.tick, success=('通用达摩奖励',), failure=()) is not Outcome.NONE:
@@ -102,10 +107,16 @@ class AgencyHandler(Handler):
             if handled:
                 yield CONTINUE
                 continue
-            if (not run.submitted or receipt) and detect_scene_among(
-                self.navigator, s.tick, (Scene.COURTYARD_AGENCY, Scene.COURTYARD),
-            ):
+            scene = detect_scene_among(self.navigator, s.tick, (Scene.COURTYARD_AGENCY, Scene.COURTYARD))
+            if scene and (not run.submitted or receipt):
                 break
+            cleared = scene is Scene.COURTYARD or (scene is Scene.COURTYARD_AGENCY
+                      and s.tick.match(locator('agency', '日常已点击'))
+                      and (s.tick.match(locator('agency', '一键完成')) or reward or (not cancels and now(s.tick) - started >= 2500))
+                      and not s.tick.match(locator('agency', '庭院事务完成')))
+            if cleared and settled_scene is scene:
+                break
+            settled_scene = scene if cleared else None
             yield CONTINUE
         else:
             if receipt:
@@ -113,8 +124,9 @@ class AgencyHandler(Handler):
             raise TimeoutError('庭院事务处理后未确认领取结果')
         evidence = {'receipt': AGENCY_RECEIPT} if receipt else {}
         if run.submitted:
-            run.outcome = self.finish(Status.COMPLETED,
-                                      '一键完成已执行' + (f'，确认框取消 {cancels} 次' if cancels else ''),
+            cancelled = bool(cancels and not reward)
+            run.outcome = self.finish(Status.SKIPPED if cancelled else Status.COMPLETED,
+                                      'experience extraction cancelled' if cancelled else '一键完成已执行',
                                       reward_seen=reward, cancels=cancels, **evidence)
         else:
             run.outcome = self.finish(Status.SKIPPED if cancels else Status.COMPLETED,

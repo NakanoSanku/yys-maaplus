@@ -1,5 +1,7 @@
 """英杰技能升级选择页。"""
-from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
+from dataclasses import asdict
+
+from maa.pipeline import JOCR, JAnd, JCustomRecognition, JOr, JTemplateMatch
 from maaplus import UI
 
 SCREEN_ID = 'hero_skill_upgrade'
@@ -28,6 +30,14 @@ DATA = {('英杰技能本', '技能选择区域'): [88, 426, 278, 576]}
 # BEGIN SCREEN CUSTOMIZATIONS
 
 class HeroSkillUpgradeUI(HeroSkillUpgradeUI):
+    技能卡名称 = JAnd(all_of=[
+        {'recognition': {'type': 'Or', 'param': asdict(JOr(any_of=[
+            {'recognition': {'type': 'TemplateMatch', 'param': asdict(marker)}}
+            for marker in (HeroSkillUpgradeUI.技能确定, HeroSkillUpgradeUI.梦墟确定)
+        ]))}},
+        {'recognition': {'type': 'OCR', 'param': asdict(JOCR(roi=(42, 125, 1200, 427), threshold=.81))}},
+    ], box_index=1)
+    选中标记 = JOCR(roi=(42, 122, 1200, 478), expected=['^(?:已选|已选择|已选中)$'], threshold=0.8)
     # The four-card reward sheet uses a gold outline to acknowledge the first card tap.
     首张奖励未选 = JCustomRecognition(
         roi=(45, 256, 7, 9), custom_recognition='LegacyMultiColor',

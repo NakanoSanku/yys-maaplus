@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import os
+import os
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -15,6 +16,33 @@ from yys.console.cleanup import CleanupManager, FIRST_RUN_DELAY_SECONDS
 from yys.console.models import write_json
 from yys.console.service import ConsoleService
 from yys.maintenance import GB, CleanupPolicy, run_cleanup
+
+
+def test_cleanup_reaps_only_expired_unheld_leases_and_trims_history(tmp_path):
+    from yys.console.history_index import connection, put, queues
+    from yys.maintenance import _lease_lock
+
+    leases = tmp_path / 'runtime' / 'leases'
+    leases.mkdir(parents=True)
+    stale = leases / 'device-old-aaaaaaaaaaaaaaaa.lock'
+    active = leases / 'device-busy-bbbbbbbbbbbbbbbb.lock'
+    for lease in (stale, active):
+        lease.write_bytes(b'0')
+        os.utime(lease, (NOW - 75 * 86400,) * 2)
+    private = tmp_path / '.maaplus/configs/user.corrupt-keep'
+    private.parent.mkdir(parents=True)
+    private.write_bytes(b'keep')
+    os.utime(private, (NOW - 75 * 86400,) * 2)
+    with connection(tmp_path) as db:
+        for key, timestamp in [('old', NOW - 60 * 86400), ('new', NOW - 3600)]:
+            put(db, 'queue', {'id': key, 'finished_at': datetime.fromtimestamp(timestamp, timezone.utc).isoformat()})
+    with _lease_lock(active) as held:
+        assert held
+        preview = run_cleanup(tmp_path / '.maaplus', now=NOW, lease_dir=leases, dry_run=True)
+        assert stale.exists() and any('1 条过期执行历史' in action for action in preview.actions)
+        result = run_cleanup(tmp_path / '.maaplus', now=NOW, lease_dir=leases)
+        assert not result.errors and not stale.exists() and active.exists()
+    assert private.exists() and [attempt['id'] for attempt in queues(tmp_path)] == ['new']
 
 NOW = 2_000_000_000.0
 DAY = 86400
@@ -106,7 +134,7 @@ def test_dry_run_deletes_nothing_and_unknown_paths_are_ignored(tmp_path: Path) -
     result = run_cleanup(maaplus, CleanupPolicy(), now=NOW, dry_run=True)
     assert run.exists() and result.runs_removed == 1 and result.freed_bytes > 0
     run_cleanup(maaplus, CleanupPolicy(), now=NOW)
-    assert stray.exists() and (captures / 'c.png').exists()
+    assert stray.exists() and not (captures / 'c.png').exists()
 
 
 def test_native_rotated_logs_keep_newest_and_never_the_live_log(tmp_path: Path) -> None:
@@ -215,7 +243,7 @@ def test_clean_cli_dry_run_reports_and_keeps_files(tmp_path: Path, monkeypatch, 
     import time
     run = _make_run(tmp_path / '.maaplus', _rid(1), 5)
     _touch_tree(run, time.time() - 5 * DAY)  # the CLI uses the real clock
-    monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
+    monkeypatch.chdir(tmp_path)
     assert cli.main(['clean', '--dry-run']) == 0
     out = capsys.readouterr().out
     assert '[演练]' in out and '可以腾出' in out

@@ -1,0 +1,79 @@
+{
+  "capture-wave5-six-card-lobby.png": {
+    "scene": "YOKAI_SEAL",
+    "source": "Gemini ADB 2026-12-10 MuMu YYS-001 w5_yokai_seal.png",
+    "review": "大厅有六张卡。经验妖怪、金币妖怪和石距副本均为 2/2。愤怒石距未到开放日，守护与碎片暂无可用。",
+    "locators": {
+      "yokai_seal/妖气探索标题": {
+        "hit": true
+      },
+      "yokai_seal/返回": {
+        "hit": true
+      },
+      "yokai_seal/经验妖怪": {
+        "hit": true
+      },
+      "yokai_seal/金币妖怪": {
+        "hit": true
+      },
+      "yokai_seal/石距副本": {
+        "hit": true
+      },
+      "yokai_seal/愤怒的石距": {
+        "hit": true
+      },
+      "yokai_seal/守护历练": {
+        "hit": true
+      },
+      "yokai_seal/式神碎片": {
+        "hit": true
+      },
+      "yokai_seal/经验妖怪余次": {
+        "hit": true
+      },
+      "yokai_seal/金币妖怪余次": {
+        "hit": true
+      },
+      "yokai_seal/石距副本余次": {
+        "hit": true
+      },
+      "yokai_seal/愤怒的石距余次": {
+        "hit": true
+      },
+      "yokai_seal/守护历练状态": {
+        "hit": true
+      },
+      "yokai_seal/式神碎片状态": {
+        "hit": true
+      },
+      "yokai_seal/规则面板": {
+        "hit": false
+      },
+      "yokai_seal/队伍列表": {
+        "hit": false
+      },
+      "yokai_seal/操作": {
+        "hit": false
+      }
+    }
+  },
+  "capture-wave5-experience-rules.png": {
+    "scene": null,
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave5-yokai-rules.png",
+    "review": "点击经验妖怪卡片的感叹号显示玩法说明。旧组队列表未显示，六卡大厅被遮挡。",
+    "locators": {
+      "yokai_seal/规则面板": {
+        "hit": true
+      },
+      "yokai_seal/妖气探索标题": {
+        "hit": false
+      },
+      "yokai_seal/队伍列表": {
+        "hit": false
+      },
+      "yokai_seal/操作": {
+        "hit": false
+      }
+    }
+  }
+}

@@ -21,7 +21,8 @@ class LegacyGroup:
 
 
 def build_groups():
-    source = Path(__file__).resolve().parents[2] / 'resource/legacy_ui_data.json'
+    from ..assets import resource_directory
+    source = resource_directory() / 'legacy_ui_data.json'
     raw = json.loads(source.read_text(encoding='utf-8'))
     groups = {name: LegacyGroup(DATA=data) for name, data in raw.items()}
     owners = {}

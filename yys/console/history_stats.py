@@ -47,6 +47,11 @@ def _normalize_reason(reason: str, run_id: str) -> str:
     return ' '.join(reason.split()).strip(' ,，:：;；-—|…')
 
 
+def failure_group(record):
+    result = record.get('result') or {}
+    return _normalize_reason(_text(record.get('error')) or _text(result.get('reason')), _text(record.get('run_id')))
+
+
 def _fast_median(values: list[float]) -> float:
     ordered = sorted(values)
     mid = len(ordered) // 2

@@ -24,6 +24,7 @@ import type {
   QueueItem,
   QueuePreset,
   RosterCatalog,
+  RosterAudit,
   SaveConfigResponse,
   ScheduleRule,
   SaveScheduleRequest,
@@ -44,7 +45,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(url: string, init?: RequestInit): Promise<Response> {
+export async function request(url: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(url, {
     credentials: 'same-origin',
     ...init,
@@ -76,6 +77,15 @@ export async function requestJson<T>(url: string, init?: RequestInit): Promise<T
 }
 
 export const consoleApi = {
+  pendingJournals: (deviceId: string, accountId: string, signal?: AbortSignal) =>
+    requestJson<{ items: import('./types').PendingJournal[] }>(`/api/devices/${encodeURIComponent(deviceId)}/journals/pending?account_id=${encodeURIComponent(accountId)}`, { signal }),
+  resolveJournal: (deviceId: string, row: import('./types').PendingJournal & { account_id: string }, outcome: 'confirmed' | 'cleared') =>
+    requestJson(`/api/devices/${encodeURIComponent(deviceId)}/journals/pending?account_id=${encodeURIComponent(row.account_id)}`, { method: 'POST',
+      body: JSON.stringify({ journal: row.journal, entry: row.entry, revision: row.revision, outcome, confirm: true }) }),
+  configureGuildWeek: (week: import('./types').GuildWeek, apply: boolean) =>
+    requestJson<{rules: import('./types').ScheduleRule[]; applied: boolean}>('/api/schedules/guild-week', {method: 'POST', body: JSON.stringify({...week, apply})}),
+  readMetrics: (signal?: AbortSignal) => request('/metrics', {signal, cache:'no-store'}).then((response) => response.text()),
+
   getAuthStatus: () => requestJson<AuthStatus>('/api/auth/status'),
 
   pair: (token: string) =>
@@ -90,20 +100,33 @@ export const consoleApi = {
 
   getSnapshot: (signal?: AbortSignal) => requestJson<ConsoleSnapshot>('/api/snapshot', { signal }),
 
-  exportBackup: async (includeSecrets: boolean) => {
-    const suffix = includeSecrets ? '?include_secrets=true' : '';
-    const response = await request(`/api/backup/export${suffix}`, { cache: 'no-store' });
-    const filename = /filename="(yys-maaplus-backup-[\d-]+\.zip)"/.exec(
+  exportBackup: async (includeSecrets: boolean, password?: string) => {
+    const response = await request('/api/backup/export', password ? { cache: 'no-store', method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ include_secrets: includeSecrets, password }) }
+      : { cache: 'no-store' });
+    const filename = /filename="(yys-maaplus-backup-[\d-]+\.(?:zip|yysbak))"/.exec(
       response.headers.get('Content-Disposition') ?? '',
-    )?.[1] ?? 'yys-maaplus-backup.zip';
+    )?.[1] ?? (password ? 'yys-maaplus-backup.yysbak' : 'yys-maaplus-backup.zip');
     return { archive: await response.blob(), filename };
   },
 
-  importBackup: (file: File, options: { dryRun: boolean; mode: BackupMode; categories?: BackupCategory[] },
+  importBackup: async (file: File, options: { dryRun: boolean; mode: BackupMode; categories?: BackupCategory[];
+      password?: string; confirmWebhook?: boolean },
     signal?: AbortSignal) => {
     const params = new URLSearchParams({ dry_run: String(options.dryRun), mode: options.mode });
     if (options.categories?.length === 0) params.set('categories', '');
     for (const category of options.categories ?? []) params.append('categories', category);
+    if (options.confirmWebhook) params.set('confirm_webhook', 'true');
+    if (options.password) {
+      const archive = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('无法读取备份文件'));
+        reader.onload = () => resolve(String(reader.result).split(',', 2)[1] ?? '');
+        reader.readAsDataURL(file);
+      });
+      return requestJson<BackupImportResult>(`/api/backup/import?${params}`, { method: 'POST', signal,
+        body: JSON.stringify({ archive, password: options.password }) });
+    }
     return requestJson<BackupImportResult>(`/api/backup/import?${params}`, {
       method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file, signal,
     });
@@ -140,12 +163,21 @@ export const consoleApi = {
       enabled: boolean;
       safe_mode: boolean;
       identity: string;
+      clone_config: boolean;
+      daily_runtime_limit_minutes: number;
+      accounts: NonNullable<DeviceConfig['accounts']>;
+      confirm_account_switch: boolean;
     }>,
   ) =>
     requestJson<DeviceConfig>(`/api/devices/${encodeURIComponent(deviceId)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+
+  listEmulators: () => requestJson<{ instances: import('./types').EmulatorInstance[] }>('/api/emulators'),
+
+  launchEmulator: (vendor: string, index: number) =>
+    requestJson<unknown>(`/api/emulators/${encodeURIComponent(vendor)}/${index}/launch`, { method: 'POST' }),
 
   deleteDevice: (deviceId: string) =>
     requestJson<{ ok: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}`, {
@@ -157,21 +189,38 @@ export const consoleApi = {
   getDeviceHistory: (deviceId: string, signal?: AbortSignal) =>
     requestJson<{ items: QueueItem[] }>(`/api/devices/${encodeURIComponent(deviceId)}/history`, { signal }),
 
+  getQueueHistoryPage: (offset: number, task = '', reason = '', signal?: AbortSignal) => {
+    const params = new URLSearchParams({ queue_only: 'true', limit: '100', offset: String(offset), task, reason });
+    return requestJson<{ items: QueueItem[] }>(`/api/history?${params}`, { signal });
+  },
+
+  getDigest: (deviceId: string, signal?: AbortSignal, accountId = '') =>
+    requestJson<{ day: string; wins: number; losses: number; seconds: number;
+      resources: Record<string, { first: { value: number; precision: number }; last: { value: number; precision: number }; delta: number }>;
+      tasks?: Record<string, number>; battles?: Record<string, { wins: number; losses: number }>;
+      soul_capacity?: { current: number; maximum: number; estimated: number; projected: number; threshold: number; warning: string };
+      spent?: Record<string, number>; estimated_yields?: Record<string, number>;
+      purchases: Record<string, number>; foster_cards: Record<string, number>; errors: Record<string, number> }>(
+      `/api/stats/daily-digest?device_id=${encodeURIComponent(deviceId)}${accountId ? '&account_id=' + encodeURIComponent(accountId) : ''}`, { signal }),
+
   getHistoryStats: (days: HistoryStatsDays, deviceId?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ days: String(days) });
     if (deviceId) params.set('device_id', deviceId);
     return requestJson<HistoryStats>(`/api/history/stats?${params}`, { signal });
   },
 
-  getRosterPresets: (deviceId: string, signal?: AbortSignal) =>
-    requestJson<RosterCatalog>(`/api/devices/${encodeURIComponent(deviceId)}/roster-presets`, { signal }),
+  getRosterPresets: (deviceId: string, signal?: AbortSignal, accountId?: string) =>
+    requestJson<RosterCatalog>(`/api/devices/${encodeURIComponent(deviceId)}/roster-presets${accountId ? '?account_id=' + encodeURIComponent(accountId) : ''}`, { signal }),
 
-  getTaskDefaults: (deviceId: string, signal?: AbortSignal) =>
-    requestJson<{ defaults: TaskDefaults }>(`/api/devices/${encodeURIComponent(deviceId)}/task-defaults`, { signal }),
+  getRosterAudit: (deviceId: string, signal?: AbortSignal, accountId?: string) =>
+    requestJson<RosterAudit>(`/api/devices/${encodeURIComponent(deviceId)}/roster-audit${accountId ? '?account_id=' + encodeURIComponent(accountId) : ''}`, { signal }),
+
+  getTaskDefaults: (deviceId: string, signal?: AbortSignal, accountId?: string) =>
+    requestJson<{ defaults: TaskDefaults }>(`/api/devices/${encodeURIComponent(deviceId)}/task-defaults${accountId ? '?account_id=' + encodeURIComponent(accountId) : ''}`, { signal }),
 
   enqueue: (
     deviceId: string,
-    payload: { task: string; times?: number | null; options?: Record<string, unknown> },
+    payload: { task: string; times?: number | null; options?: Record<string, unknown>; account_id?: string },
   ) =>
     requestJson<{ item: QueueItem }>(`/api/devices/${encodeURIComponent(deviceId)}/queue`, {
       method: 'POST',
@@ -254,10 +303,10 @@ export const consoleApi = {
       method: 'DELETE',
     }),
 
-  applyPreset: (deviceId: string, presetId: string) =>
+  applyPreset: (deviceId: string, presetId: string, accountId?: string) =>
     requestJson<{ items: QueueItem[] }>(
       `/api/devices/${encodeURIComponent(deviceId)}/presets/${encodeURIComponent(presetId)}/apply`,
-      { method: 'POST' },
+      { method: 'POST', ...(accountId ? { body: JSON.stringify({ account_id: accountId }) } : {}) },
     ),
 
   controlDevice: (deviceId: string, action: 'start' | 'pause' | 'resume' | 'stop' | 'skip', manualRunId?: string) =>
@@ -265,6 +314,14 @@ export const consoleApi = {
       `/api/devices/${encodeURIComponent(deviceId)}/${action}`,
       { method: 'POST', ...(manualRunId && { body: JSON.stringify({ manual_run_id: manualRunId }) }) },
     ),
+
+  dismissManualHold: (deviceId: string, runId: string) =>
+    requestJson<{ ok: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/manual-hold/dismiss`, {
+      method: 'POST', body: JSON.stringify({ manual_run_id: runId }),
+    }),
+
+  calibrateCourtyard: (deviceId: string) =>
+    requestJson<{ labels: string[] }>(`/api/devices/${encodeURIComponent(deviceId)}/calibrate-courtyard`, { method: 'POST' }),
 
   controlGlobal: (action: 'start' | 'pause' | 'resume' | 'stop' | 'skip') =>
     requestJson<Record<string, unknown>>(`/api/global/${action}`, { method: 'POST' }),
@@ -286,13 +343,14 @@ export const consoleApi = {
 
   getLogs: (
     deviceId: string,
-    params?: { after_seq?: number; limit?: number; level?: string; task?: string; search?: string; run_id?: string; archive?: boolean },
+    params?: { after_seq?: number; limit?: number; level?: string; kind?: string; task?: string; search?: string; run_id?: string; archive?: boolean },
     signal?: AbortSignal,
   ) => {
     const qs = new URLSearchParams();
     if (params?.after_seq !== undefined) qs.set('after_seq', String(params.after_seq));
     if (params?.limit !== undefined) qs.set('limit', String(params.limit));
     if (params?.level) qs.set('level', params.level);
+    if (params?.kind) qs.set('kind', params.kind);
     if (params?.task) qs.set('task', params.task);
     if (params?.search) qs.set('search', params.search);
     if (params?.run_id) qs.set('run_id', params.run_id);
@@ -319,10 +377,11 @@ export const consoleApi = {
 
   logsDownloadUrl: (
     deviceId: string,
-    params?: { level?: string; task?: string; search?: string; run_id?: string; archive?: boolean },
+    params?: { level?: string; kind?: string; task?: string; search?: string; run_id?: string; archive?: boolean },
   ) => {
     const qs = new URLSearchParams();
     if (params?.level) qs.set('level', params.level);
+    if (params?.kind) qs.set('kind', params.kind);
     if (params?.task) qs.set('task', params.task);
     if (params?.search) qs.set('search', params.search);
     if (params?.run_id) qs.set('run_id', params.run_id);
@@ -350,6 +409,11 @@ export const consoleApi = {
       body: JSON.stringify(payload),
     }),
 
+  runScheduleNow: (rule: ScheduleRule) =>
+    requestJson<{ ok: boolean }>(`/api/schedules/${encodeURIComponent(rule.id)}/run-now`, {
+      method: 'POST', body: JSON.stringify({ next_run_at: rule.next_run_at }),
+    }),
+
   setScheduleEnabled: (ruleId: string, enabled: boolean) =>
     requestJson<ScheduleRule>(`/api/schedules/${encodeURIComponent(ruleId)}/enabled`, {
       method: 'PATCH',
@@ -364,11 +428,11 @@ export const consoleApi = {
   clearMissedSchedules: () =>
     requestJson<{ ok: boolean }>('/api/schedules/missed/clear', { method: 'POST' }),
 
-  getConfig: (params: { device_id?: string; config_file?: string }, signal?: AbortSignal) => {
+  getConfig: (params: { device_id?: string; config_file?: string; backup?: boolean }, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     if (params.device_id) qs.set('device_id', params.device_id);
     if (params.config_file) qs.set('config_file', params.config_file);
-    return requestJson<ConfigView>(`/api/config?${qs.toString()}`, { signal });
+    return requestJson<ConfigView>(`/api/config${params.backup ? '/backup' : ''}?${qs.toString()}`, { signal });
   },
 
   saveConfig: (payload: {
@@ -399,7 +463,7 @@ export const consoleApi = {
       body: JSON.stringify(payload),
     }),
 
-  testNotification: () => requestJson<{ accepted: true }>('/api/notifications/test', { method: 'POST' }),
+  testNotification: (channel?: string, image?: boolean) => requestJson<{ accepted: true }>('/api/notifications/test', { method: 'POST', ...(channel || image ? {body: JSON.stringify({channel, image})} : {}) }),
 
   getMaintenance: () => requestJson<MaintenanceStatus>('/api/maintenance'),
 
@@ -431,11 +495,18 @@ export interface WsConnectionHandlers {
   onUnauthorized?: () => void;
 }
 
-export function connectConsoleWs(handlers: WsConnectionHandlers): () => void {
+export function connectConsoleWs(handlers: WsConnectionHandlers) {
+  type Subscription = { device_id: string; mode: 'step' | 'all'; level?: string };
+  let subscription: Subscription | undefined;
+  const subscribeLogs = (value: Subscription) => {
+    subscription = value;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'subscribe_logs', ...value }));
+  };
   let closedByUser = false;
   let socket: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let pingTimer: ReturnType<typeof setInterval> | null = null;
+  let attempts = 0;
 
   const cleanupTimers = () => {
     if (reconnectTimer !== null) {
@@ -460,6 +531,7 @@ export function connectConsoleWs(handlers: WsConnectionHandlers): () => void {
 
     ws.onopen = () => {
       handlers.onStatusChange?.(true);
+      if (subscription) subscribeLogs(subscription);
       pingTimer = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send('ping');
@@ -470,6 +542,7 @@ export function connectConsoleWs(handlers: WsConnectionHandlers): () => void {
     ws.onmessage = (msg) => {
       try {
         const parsed = JSON.parse(String(msg.data)) as ConsoleWsEvent;
+        if (parsed.type === 'pong') attempts = 0;
         handlers.onEvent(parsed);
       } catch {
         // ignore malformed payloads
@@ -499,7 +572,8 @@ export function connectConsoleWs(handlers: WsConnectionHandlers): () => void {
           // A network outage still uses the ordinary reconnect backoff.
         }
         if (closedByUser) return;
-        reconnectTimer = setTimeout(open, 2000);
+        const delay = Math.min(60_000, 2000 * 2 ** Math.min(attempts++, 5));
+        reconnectTimer = setTimeout(open, document.hidden ? Math.max(30_000, delay) : delay);
       }
     };
 
@@ -508,11 +582,19 @@ export function connectConsoleWs(handlers: WsConnectionHandlers): () => void {
     };
   };
 
+  const onVisible = () => {
+    if (document.hidden || !reconnectTimer || closedByUser) return;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    open();
+  };
+  document.addEventListener('visibilitychange', onVisible);
   open();
 
-  return () => {
+  return Object.assign(() => {
     closedByUser = true;
+    document.removeEventListener('visibilitychange', onVisible);
     cleanupTimers();
     socket?.close();
-  };
+  }, { subscribeLogs });
 }

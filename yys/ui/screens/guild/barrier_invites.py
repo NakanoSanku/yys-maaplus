@@ -9,6 +9,7 @@ SCENARIO_NAME = '阴阳寮与结界'
 FIXTURES = ()
 
 class BarrierInvitesUI(UI):
+    名单昵称 = JOCR(roi=(337, 147, 604, 374), threshold=0.82)
     标题 = JTemplateMatch(template=['live/own_barrier_invite_title.png'], roi=(567, 82, 158, 63), threshold=[0.94])
     关闭 = JTemplateMatch(template=['live/own_barrier_invite_close.png'], roi=(919, 47, 73, 65), threshold=[0.88])
     编辑 = JTemplateMatch(template=['live/own_barrier_invite_edit.png'], roi=(684, 532, 179, 82), threshold=[0.92])

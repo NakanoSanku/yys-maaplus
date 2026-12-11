@@ -12,6 +12,8 @@
     "scene": "COURTYARD_AGENCY",
     "review": "Agency bulk reward summary AFTER SAFETY INCIDENT; not evidence of safe reward-only operation. Buff items are rewards, not activation. Jade/stamina rewards visible.",
     "locators": {
+      "agency/领取清单标题": {"hit": true, "box": [301, 22, 268, 56]},
+      "agency/事务清单标题": {"hit": false},
       "signin/签文累计奖励": {
         "hit": false
       },
@@ -30,6 +32,8 @@
     "scene": "COURTYARD_AGENCY",
     "review": "Agency daily tab selected; empty task list says no delegated tasks. Completion button visible but no free completion marker; never pressed settings.",
     "locators": {
+      "agency/事务清单标题": {"hit": true, "box": [266, 42, 183, 50]},
+      "agency/领取清单标题": {"hit": false},
       "庭院事务/日常已点击": {
         "hit": true
       },

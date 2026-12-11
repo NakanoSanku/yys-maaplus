@@ -31,6 +31,19 @@ def test_live_profile_refuses_unsafe_settings():
         validate_live_settings(unsafe, spec, 1)
 
 
+@pytest.mark.parametrize('flag', ('enabled', 'auto_mute_on_start', 'restart_on_frozen', 'restart_on_daemon_hang'))
+def test_live_check_refuses_workspace_emulator_actions_before_start(tmp_path, flag):
+    from yys.emulator_power import power_policy_journal
+
+    settings = load(SAFE_CONFIG)
+    spec = find_task('solo')
+    validate_live_settings(settings, spec, 1, workspace=tmp_path)
+    journal = power_policy_journal(tmp_path)
+    journal.write({flag: True})
+    with pytest.raises(ValueError, match=rf'emulator_power\.{flag}'):
+        validate_live_settings(settings, spec, 1, workspace=tmp_path)
+
+
 @pytest.mark.native
 def test_inspect_png_cli_reports_scene_without_device(capsys):
     from yys.cli import main

@@ -30,6 +30,13 @@ DATA = {('悬赏封印', '勾玉奖励完整卡片X范围'): [100, 1180], ('悬�
 # BEGIN SCREEN CUSTOMIZATIONS
 
 class BountyProgressUI(UI):
+    体力悬赏 = JOCR(roi=(121, 513, 1041, 89), expected=['^体力(?:[×x]?[0-9]+)?$'], threshold=0.83)
+    卡片邀请 = JOCR(roi=(120, 337, 1035, 185), expected=['^(?:邀请|邀请好友)$'], threshold=0.84)
+    卡片已邀请 = JOCR(roi=(120, 337, 1035, 185), expected=['^已邀请$'], threshold=0.85)
+    邀请列表 = JOCR(roi=(350, 42, 580, 152), expected=['^(?:邀请好友|邀请好友协作|选择协作好友)$'], threshold=0.85)
+    好友行 = JOCR(roi=(245, 178, 760, 380), threshold=0.84)
+    已邀请 = JOCR(roi=(245, 158, 760, 405), expected=['已邀请', '邀请成功'], threshold=0.82)
+    邀请返回 = JOCR(roi=(360, 516, 565, 153), expected=['^(?:返回|关闭|完成)$'], threshold=0.83)
     委托进度 = JOCR(roi=(128, 444, 1045, 80), expected=[r'^[0-9]+\s*/\s*[0-9]+$'], threshold=0.7)
 
 LOCATORS.update(BountyProgressUI.locators())

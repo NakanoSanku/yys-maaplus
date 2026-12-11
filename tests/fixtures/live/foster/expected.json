@@ -163,5 +163,22 @@
       172,
       108
     ]
+  },
+  "noisy-live-countdown.png": {
+    "scene": null,
+    "source": "MuMu 2026-12-10 本地故障回放",
+    "review": "MuMu 实机失败回放。倒计时为 4 小时 13 分 32 秒，上方同时可见式神卡片经验数字。",
+    "locators": {
+      "OCR/foster_time": {
+        "hit": true,
+        "text": "剩余时间：4小时13分钟32秒"
+      }
+    },
+    "crop": [
+      450,
+      380,
+      370,
+      85
+    ]
   }
 }

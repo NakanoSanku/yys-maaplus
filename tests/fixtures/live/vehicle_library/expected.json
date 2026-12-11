@@ -1,0 +1,12 @@
+{
+  "capture-b4bd61e612523495.png": {
+    "source": "649574441bac4ad0a7722115bcdf3ec1/failures/20261205T051909627204Z-寮突/images/frame-1-last-hit-4add750aa3420f3cb2bb1d01040ef8921c32521940959256814d14c11bb19cf9.png",
+    "review": "载具库标题，御所陆船已选、右侧性能和呱太工坊入口可见。",
+    "locators": {
+      "vehicle_library/标题": {
+        "hit": true
+      }
+    },
+    "scene": "VEHICLE_LIBRARY"
+  }
+}

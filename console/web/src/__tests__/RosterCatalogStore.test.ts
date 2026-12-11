@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { consoleApi } from '../api/client';
 import type { RosterCatalog } from '../api/types';
 import { createRosterCatalogStore } from '../hooks/useDeviceRosterCatalog';
+import { accountResource } from '../hooks/useDeviceResource';
 
 const catalog = (name: string): RosterCatalog => ({ updated_at: '2026-11-19T19:55:00+07:00',
   groups: [{ name: '日常', teams: [name] }] });
@@ -10,6 +11,25 @@ const device = (id: string, identity = id) => ({ id, identity, serial: id });
 afterEach(() => vi.restoreAllMocks());
 
 describe('device roster catalogs', () => {
+  it('keeps two accounts on one emulator distinct when delayed reads finish out of order', async () => {
+    let completeMain!: (value: RosterCatalog) => void;
+    const load = vi.spyOn(consoleApi, 'getRosterPresets').mockImplementation(async (_id, _signal, account) =>
+      account === 'main' ? new Promise<RosterCatalog>((resolve) => { completeMain = resolve; }) : catalog('小号阵容'));
+    const store = createRosterCatalogStore();
+    store.syncDevices([device('emulator')]);
+    const main = accountResource('emulator', 'main')!;
+    const alt = accountResource('emulator', 'alt')!;
+    const stopMain = store.subscribe(main, vi.fn());
+    const stopAlt = store.subscribe(alt, vi.fn());
+    await vi.waitFor(() => expect(store.snapshot(alt).value).toEqual(catalog('小号阵容')));
+    expect(store.snapshot(main).value).toBeUndefined();
+    completeMain(catalog('主号阵容'));
+    await vi.waitFor(() => expect(store.snapshot(main).value).toEqual(catalog('主号阵容')));
+    expect(store.snapshot(alt).value).toEqual(catalog('小号阵容'));
+    expect(load.mock.calls.map(([id, , account]) => [id, account])).toEqual([['emulator', 'main'], ['emulator', 'alt']]);
+    stopMain();
+    stopAlt();
+  });
   it('shares the active read and reuses a recent directory when the form is reopened', async () => {
     const load = vi.spyOn(consoleApi, 'getRosterPresets').mockResolvedValue(catalog('觉醒'));
     const now = vi.spyOn(Date, 'now').mockReturnValue(10_000);

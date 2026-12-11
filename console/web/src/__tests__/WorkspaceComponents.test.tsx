@@ -16,6 +16,10 @@ import { SettingsView } from '../views/SettingsView';
 import TaskPlansView from '../views/TaskPlansView';
 
 vi.mock('../api/client', () => ({
+  requestJson: vi.fn(async (url: string) => {
+    if (url.startsWith('/api/stats/anomalies')) return {classifications: {}, ineffective_clicks: [], unrecognized_scenes: {}};
+    throw new Error('未配置的工作台测试接口 '+url);
+  }),
   consoleApi: {
     exportBackup: vi.fn(),
     importBackup: vi.fn(),
@@ -220,7 +224,7 @@ describe('manual screen input', () => {
   });
 });
 
-type Control = keyof Pick<RunControlsProps, 'onStart' | 'onContinueManual' | 'onPause' | 'onResume' | 'onSkip' | 'onStop'>;
+type Control = keyof Pick<RunControlsProps, 'onStart' | 'onContinueManual' | 'onDismissManual' | 'onPause' | 'onResume' | 'onSkip' | 'onStop'>;
 type ControlCase = {
   name: string;
   state: WorkerState;
@@ -246,8 +250,8 @@ describe('RunControls', () => {
     { name: 'stopping', state: 'stopping', buttons: [['停止中…']] },
     { name: 'error with pending work', state: 'error', pending: true, buttons: [['开始运行', 'onStart']] },
     { name: 'error with no pending work', state: 'error', buttons: [] },
-    { name: 'manual hold', state: 'idle', manual: true, buttons: [['处理好了，继续', 'onContinueManual'], ['停止', 'onStop']] },
-    { name: 'manual hold on a disabled device', state: 'idle', manual: true, disabled: true, buttons: [['处理好了，继续'], ['停止', 'onStop']] },
+    { name: 'manual hold', state: 'idle', manual: true, buttons: [['处理好了，继续', 'onContinueManual'], ['放弃挂起', 'onDismissManual']] },
+    { name: 'manual hold on a disabled device', state: 'idle', manual: true, disabled: true, buttons: [['处理好了，继续'], ['放弃挂起', 'onDismissManual']] },
     { name: 'busy with a control request', state: 'running', item: 'running', busy: true, buttons: [['暂停'], ['跳过'], ['停止']] },
   ];
 
@@ -256,7 +260,7 @@ describe('RunControls', () => {
     if (disabled) selected.enabled = false;
     if (manual) selected.manual_hold = { run_id: 'manual-run', task_name: '花合战', reason: '需要选择' };
     const callbacks = {
-      onStart: vi.fn(), onContinueManual: vi.fn(), onPause: vi.fn(),
+      onStart: vi.fn(), onContinueManual: vi.fn(), onDismissManual: vi.fn(), onPause: vi.fn(),
       onResume: vi.fn(), onSkip: vi.fn(), onStop: vi.fn(),
     };
     render(
@@ -272,7 +276,7 @@ describe('RunControls', () => {
       if (action) {
         fireEvent.click(button);
         expect(callbacks[action]).toHaveBeenCalledTimes(1);
-        if (action === 'onContinueManual') expect(callbacks[action]).toHaveBeenCalledWith('manual-run');
+        if (action === 'onContinueManual' || action === 'onDismissManual') expect(callbacks[action]).toHaveBeenCalledWith('manual-run');
       }
     }
   });
@@ -424,7 +428,7 @@ it.each<{ intent: ScheduleIntent; message: string }>([
 
 describe('SchedulesView', () => {
   const scheduleTasks: TaskCatalogEntry[] = [
-    { key: 'mail', name: '领取邮件', scene: '庭院', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine' },
+    { key: 'mail', name: '领取邮件', supports_cut_in: true, scene: '庭院', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine' },
   ];
   const schedulePreset: QueuePreset = {
     id: 'preset-1',
@@ -502,6 +506,32 @@ describe('SchedulesView', () => {
     expect(consoleApi.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
       retry_limit: 5, retry_delay_minutes: 120,
     }));
+  });
+
+  it('loads, validates and saves the random schedule delay', async () => {
+    const user = userEvent.setup();
+    vi.mocked(consoleApi.upsertSchedule).mockClear();
+    const rule = makeScheduleRule({ jitter_minutes: 12 });
+    render(
+      <SchedulesView
+        devices={[device()]} selectedDeviceId="device-a" tasks={scheduleTasks} presets={[]}
+        schedules={{ rules: [rule], missed: [] }} isPhone={false}
+        onRuleCreated={vi.fn()} onRuleEnabled={vi.fn()} onRefresh={vi.fn(async () => {})} onNotify={vi.fn()}
+      />,
+      { wrapper: Providers },
+    );
+    await user.click(screen.getByRole('button', { name: `编辑 ${rule.name}` }));
+    const dialog = within(await screen.findByRole('dialog', { name: '编辑定时' }));
+    const jitter = dialog.getByRole('textbox', { name: '随机推迟（分钟）', hidden: true });
+    expect(jitter).toHaveValue('12');
+    await user.clear(jitter);
+    await user.type(jitter, '61');
+    await user.click(dialog.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).not.toHaveBeenCalled();
+    await user.clear(jitter);
+    await user.type(jitter, '0');
+    await user.click(dialog.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({ jitter_minutes: 0 }));
   });
 
   it('shows only pending retries in the list and loads saved settings in the mobile editor', async () => {
@@ -624,7 +654,7 @@ describe('SchedulesView', () => {
       <SchedulesView
         devices={[device()]}
         selectedDeviceId="device-a"
-        tasks={[...scheduleTasks, { ...scheduleTasks[0], key, name }]}
+        tasks={[...scheduleTasks, { ...scheduleTasks[0], key, name, default_cut_in: true }]}
         presets={[]}
         schedules={{ rules: [], missed: [] }}
         isPhone={false}
@@ -1191,7 +1221,7 @@ describe('SettingsView', () => {
     return within(await screen.findByTestId('storage-section'));
   }
 
-  it('requires confirmation before including plaintext push credentials in an export', async () => {
+  it('requires a passphrase before exporting push credentials', async () => {
     const user = userEvent.setup();
     const exportBackup = vi.mocked(consoleApi.exportBackup).mockReset().mockRejectedValue(new Error('测试下载失败'));
     renderSettings();
@@ -1201,7 +1231,7 @@ describe('SettingsView', () => {
 
     await user.click(secrets);
     const warning = within(await screen.findByRole('alertdialog'));
-    expect(warning.getByText(/备份文件将包含推送 Token 明文/)).toBeInTheDocument();
+    expect(warning.getByText(/备份将用口令加密/)).toBeInTheDocument();
     expect(secrets).not.toBeChecked();
     await user.click(warning.getByRole('button', { name: '取消' }));
     await user.click(exportButton);
@@ -1211,8 +1241,10 @@ describe('SettingsView', () => {
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '确认包含' }));
     expect(secrets).toBeChecked();
     expect(exportBackup).toHaveBeenCalledTimes(1);
+    expect(exportButton).toHaveAttribute('aria-disabled', 'true');
+    await user.type(storage.getByLabelText('备份口令'), 'offline-password');
     await user.click(exportButton);
-    expect(exportBackup).toHaveBeenLastCalledWith(true);
+    expect(exportBackup).toHaveBeenLastCalledWith(true, 'offline-password');
     expect(secrets).not.toBeChecked();
   });
 
@@ -1235,7 +1267,7 @@ describe('SettingsView', () => {
     renderSettings({ onRefresh });
     const storage = await openStorage(user);
     const file = new File(['synthetic zip'], 'test-backup.zip', { type: 'application/zip' });
-    await user.upload(storage.getByLabelText('选择 ZIP 备份文件'), file);
+    await user.upload(storage.getByLabelText('选择备份文件'), file);
     const preview = within(await screen.findByRole('dialog', { name: '导入预览' }));
     expect(await preview.findByText('新增 1 · 覆盖 0 · 跳过 2')).toBeInTheDocument();
     expect(preview.getByText(/ADB 路径在本机不存在/)).toBeInTheDocument();
@@ -1307,7 +1339,7 @@ describe('SettingsView', () => {
     expect(consoleApi.updateDevice).toHaveBeenCalledWith('device-a', { enabled: false });
 
     await user.click(screen.getByRole('button', { name: '解除次数限制' }));
-    expect(consoleApi.updateDevice).toHaveBeenCalledWith('device-b', { safe_mode: false, config_file: 'config.toml' });
+    expect(consoleApi.updateDevice).toHaveBeenCalledWith('device-b', { safe_mode: false });
 
     await user.click(screen.getByRole('button', { name: '添加模拟器' }));
     expect(screen.getByRole('region', { name: '添加模拟器' })).toBeInTheDocument();
@@ -1378,7 +1410,7 @@ describe('SettingsView', () => {
     vi.mocked(consoleApi.saveMaintenance).mockClear();
     vi.mocked(consoleApi.getLanInfo).mockResolvedValueOnce({
       lan: true,
-      urls: ['http://192.168.1.5:8765/?pair=tok123'],
+      urls: ['http://10.0.0.8:8765/?pair=tok123', 'http://192.168.1.5:8765/?pair=tok123'],
       session_count: 2,
     });
 
@@ -1429,6 +1461,12 @@ describe('SettingsView', () => {
     expect(lanSection.getByRole('img', { name: '手机扫码配对二维码' })).toBeInTheDocument();
     expect(lanSection.getByRole('button', { name: '复制链接' })).toBeInTheDocument();
     expect(lanSection.getByRole('button', { name: '复制令牌' })).toBeInTheDocument();
+    const qrPath = lanSection.getByRole('img').querySelector('path')?.getAttribute('d');
+    expect(lanSection.getByText('http://192.168.1.5:8765/?pair=tok123')).toBeInTheDocument();
+    await user.click(lanSection.getByRole('combobox', { name: /配对网卡地址/ }));
+    await user.click(await screen.findByRole('option', { name: '10.0.0.8' }));
+    expect(lanSection.getByText('http://10.0.0.8:8765/?pair=tok123')).toBeInTheDocument();
+    expect(lanSection.getByRole('img').querySelector('path')?.getAttribute('d')).not.toBe(qrPath);
     await user.click(lanSection.getByRole('button', { name: '断开所有手机' }));
     expect(consoleApi.revokeAllSessions).toHaveBeenCalledTimes(1);
 

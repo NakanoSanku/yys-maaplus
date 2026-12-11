@@ -1,5 +1,7 @@
 """通用返回按钮（公共控件）。"""
-from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
+from functools import cache
+
+from maa.pipeline import JOr, JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
 SCREEN_ID = 'courtyard_return'
@@ -7,6 +9,19 @@ SCREEN_NAME = '通用返回按钮（公共控件）'
 SCENARIO = 'common'
 SCENARIO_NAME = '公共弹窗与系统'
 FIXTURES = ()
+
+
+@cache
+def corner_exit():
+    """Shared game chrome, usable only after its enclosing page is confirmed."""
+    return JOr(any_of=[
+        {'recognition': {'type': 'TemplateMatch', 'param': {
+            'template': ['公用/返回庭院.png', 'live/activity_back.png', 'live/duel_back.png'],
+            'threshold': [.91, .91, .91], 'roi': [0, 0, 136, 109]}}},
+        {'recognition': {'type': 'TemplateMatch', 'param': {
+            'template': ['live/mail_close.png', 'live/hyakki_entry_close.png', 'live/yinjie_challenge_close.png'],
+            'threshold': [.93, .93, .93], 'roi': [1080, 0, 200, 140]}}},
+    ])
 
 class CourtyardReturnUI(UI):
     藏金主题 = JTemplateMatch(template=['主题/战斗返回/藏金主题.png'], roi=(0, 0, 150, 150), threshold=[0.8])

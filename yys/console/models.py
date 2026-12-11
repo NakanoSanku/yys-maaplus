@@ -5,12 +5,15 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 import json
 import logging
-import os
+import math
 from pathlib import Path
 import shutil
-from time import sleep
 from typing import Any, TypedDict
 import uuid
+
+from ..atomic_io import atomic_copy_file, atomic_write_text
+from ..accounts import AccountConfig, account_id, parse_accounts, runtime_limit
+from . import arbitration
 
 logger = logging.getLogger(__name__)
 
@@ -18,13 +21,15 @@ QUEUE_STATUSES = (
     'pending',
     'running',
     'paused',
+    'maintenance_wait',
     'done',
     'failed',
     'cancelled',
     'skipped',
+    'window_missed',
 )
 
-TERMINAL_QUEUE_STATUSES = {'done', 'failed', 'cancelled', 'skipped'}
+TERMINAL_QUEUE_STATUSES = {'done', 'failed', 'cancelled', 'skipped', 'window_missed'}
 MAX_SCHEDULE_RETRIES = 5
 MAX_SCHEDULE_RETRY_DELAY_MINUTES = 120
 
@@ -94,39 +99,6 @@ def write_json(path: Path, payload: Any, *, compact: bool = False) -> None:
     atomic_write_text(path, encoded + '\n')
 
 
-def _atomic_file(path: Path, write) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f'.{path.name}.{uuid.uuid4().hex[:8]}.tmp')
-    try:
-        write(tmp_path)
-        # An open file handle can briefly prevent an atomic replace on Windows.
-        for delay in (0.01, 0.05, 0.10):
-            try:
-                os.replace(tmp_path, path)
-                return
-            except PermissionError as error:
-                if getattr(error, 'winerror', None) not in (5, 32):
-                    raise
-                sleep(delay)
-        os.replace(tmp_path, path)
-    except OSError:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
-
-
-def atomic_write_text(path: Path, text: str) -> None:
-    """Replace path with text in one step; readers never see a partial file."""
-    _atomic_file(path, lambda tmp: tmp.write_text(text, encoding='utf-8', newline='\n'))
-
-
-def atomic_copy_file(source: Path, target: Path) -> None:
-    """Restore a file without changing its bytes, even if it is damaged."""
-    _atomic_file(target, lambda tmp: shutil.copyfile(source, tmp))
-
-
 @dataclass
 class DeviceConfig:
     id: str
@@ -140,8 +112,10 @@ class DeviceConfig:
     last_error: str = ''
     last_error_run_id: str = ''
     last_error_task: str = ''
+    accounts: dict[str, AccountConfig] = field(default_factory=dict)
     # Loop the queue: each finished task goes back to the end of the queue.
     queue_loop: bool = False
+    daily_runtime_limit_minutes: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -160,7 +134,8 @@ class DeviceConfig:
             last_error=str(raw.get('last_error') or ''),
             last_error_run_id=str(raw.get('last_error_run_id') or ''),
             last_error_task=str(raw.get('last_error_task') or ''),
-            queue_loop=raw.get('queue_loop') is True,
+            queue_loop=raw.get('queue_loop') is True, accounts=parse_accounts(raw.get('accounts', {})),
+            daily_runtime_limit_minutes=runtime_limit(raw.get('daily_runtime_limit_minutes', 0)),
         )
 
 
@@ -204,9 +179,25 @@ class QueueItem:
     round: int = 0
     rounds: int = 0
     plan_index: int = -1  # stable position in the loop template, including duplicate tasks
+    account_id: str = ''
+    squad_id: str = ''
+    squad_recovery: bool = False
+    refill_attempted: bool = False
+    cleanup_attempted: bool = False
+    resume_after_cleanup: str = ''
+    budget_battle_limit: int | None = None
+    budget_stamina_limit: int | None = None
+    on_no_stamina: str | None = None
+    not_before: float = 0  # epoch seconds for a plan item waiting for personal breakthrough refresh
     progress_target: int | None = None  # confirmed count denominator, independent of requested times
     confirmed_challenge: dict[str, str | int | bool] | None = None
     run_parameters: TaskRunParameters | None = None
+    game_maintenance: dict[str, Any] | None = None
+    resume_checkpoint: dict[str, int] | None = None
+    priority: int | None = None
+    deadline_at: str = ''
+    drained_for: str = ''
+    runtime_hold_until: float = 0
 
     @property
     def manual_input_required(self) -> bool:
@@ -215,7 +206,8 @@ class QueueItem:
 
     def to_dict(self) -> dict[str, Any]:
         state = vars(self)
-        if type(self) is not QueueItem or state.keys() != _QUEUE_ITEM_FIELDS:
+        if (type(self) is not QueueItem or state.keys() != _QUEUE_ITEM_FIELDS
+                or self.game_maintenance is not None or self.resume_checkpoint is not None):
             return asdict(self)
         # The remaining fields are immutable scalars. Recursively copy the payloads for callers.
         if (type(self.options) is dict and not self.options and self.result is None
@@ -236,8 +228,17 @@ class QueueItem:
             count = saved.get('times')
             run_parameters = {'times': count if type(count) is int and count > 0 else None, 'options': dict(saved['options'])}
         retry_attempt = raw.get('schedule_retry_attempt', 0)
+        not_before = raw.get('not_before', 0)
+        if type(not_before) not in (float, int) or not math.isfinite(not_before) or not_before < 0:
+            raise ValueError('invalid plan cooldown')
         if type(retry_attempt) is not int or not 0 <= retry_attempt <= MAX_SCHEDULE_RETRIES:
             retry_attempt = MAX_SCHEDULE_RETRIES
+        raw_checkpoint = raw.get('resume_checkpoint')
+        checkpoint = None
+        if isinstance(raw_checkpoint, dict):
+            checkpoint = {key: value for key, value in raw_checkpoint.items() if type(value) is int and value >= 0}
+            if raw_checkpoint.get('soul_capacity_boundary') is True:
+                checkpoint['soul_capacity_boundary'] = 1
         return cls(
             id=str(raw['id']),
             task=str(raw['task']),
@@ -264,8 +265,22 @@ class QueueItem:
             round=int(raw.get('round') or 0),
             rounds=int(raw.get('rounds') or 0),
             plan_index=int(raw.get('plan_index', -1)),
+            account_id=account_id(raw['account_id']) if raw.get('account_id') else '',
+            squad_id=str(raw.get('squad_id') or ''), squad_recovery=raw.get('squad_recovery') is True,
+            not_before=not_before, refill_attempted=raw.get('refill_attempted') is True,
+            cleanup_attempted=raw.get('cleanup_attempted') is True, resume_after_cleanup=str(raw.get('resume_after_cleanup') or ''),
+            budget_stamina_limit=(raw['budget_stamina_limit'] if type(raw.get('budget_stamina_limit')) is int
+                                  and raw['budget_stamina_limit'] >= 0 else None),
+            budget_battle_limit=(raw['budget_battle_limit'] if type(raw.get('budget_battle_limit')) is int
+                                 and raw['budget_battle_limit'] >= 0 else None),
+            on_no_stamina=raw.get('on_no_stamina') if raw.get('on_no_stamina') in ('stop', 'skip_stamina_tasks', 'refill_from_stamina_box') else None,
             confirmed_challenge=dict(confirmed) if isinstance(confirmed, dict) else None,
             run_parameters=run_parameters,
+            game_maintenance=dict(raw['game_maintenance']) if isinstance(raw.get('game_maintenance'), dict) else None,
+            priority=raw['priority'] if type(raw.get('priority')) is int and 1 <= raw['priority'] <= 4 else None,
+            deadline_at=str(raw.get('deadline_at') or ''), drained_for=str(raw.get('drained_for') or ''),
+            runtime_hold_until=raw['runtime_hold_until'] if type(raw.get('runtime_hold_until')) in (int, float) else 0,
+            resume_checkpoint=checkpoint,
         )
 
 
@@ -281,6 +296,13 @@ class QueuePreset:
     rounds: int = 1          # how many times the whole list is run
     rest: bool = False       # random break every few rounds
     description: str = ''
+    on_no_stamina: str | None = None
+    on_task_failed: str | None = None
+    max_stamina_budget: int | None = None
+
+    def __post_init__(self):
+        from .plans import validate_policy
+        validate_policy(self.on_no_stamina, self.on_task_failed, self.max_stamina_budget)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -294,7 +316,8 @@ class QueuePreset:
             created_at=str(raw.get('created_at') or ''),
             rounds=max(1, int(raw.get('rounds') or 1)),
             rest=bool(raw.get('rest', False)),
-            description=str(raw.get('description') or ''),
+            description=str(raw.get('description') or ''), on_no_stamina=raw.get('on_no_stamina'),
+            on_task_failed=raw.get('on_task_failed'), max_stamina_budget=raw.get('max_stamina_budget'),
         )
 
 
@@ -310,6 +333,7 @@ class ScheduleRule:
     run_at: str = ''
     target_type: str = 'task'
     target_key: str = ''
+    account_id: str = ''
     times: int | None = None
     options: dict[str, Any] = field(default_factory=dict)
     auto_start: bool = True
@@ -325,10 +349,20 @@ class ScheduleRule:
     missed_reason: str = ''
     last_error: str = ''
     retry_revision: str = ''
+    timezone: str = 'local'
+    active_start: str = ''
+    active_end: str = ''
+    priority: int | None = None
+    window_end_hhmm: str = ''
+    deadline_minutes: int | None = None
+    drain_minutes: int = 3
+    jitter_minutes: int = 0  # stable random delay of 0..N minutes, never past the window end
 
     def to_dict(self, *, persisted: bool = False) -> dict[str, Any]:
         data = asdict(self)
         if not persisted:
+            data['priority_is_default'] = self.priority is None
+            data['priority'] = self.priority or arbitration.tier(self.target_key)
             del data['retry_revision']
         return data
 
@@ -347,9 +381,13 @@ class ScheduleRule:
             id=str(raw['id']),
             name=str(raw.get('name') or raw.get('target_key') or raw['id']),
             device_id=str(raw['device_id']),
-            kind=str(raw.get('kind') or 'daily'),
+            kind=str(raw.get('kind') or 'daily'), account_id=account_id(raw['account_id']) if raw.get('account_id') else '',
             time_hhmm=str(raw.get('time_hhmm') or '08:00'),
             weekdays=weekdays,
+            timezone=str(raw.get('timezone') or 'local'),
+            active_start=str(raw.get('active_start') or ''), active_end=str(raw.get('active_end') or ''),
+            priority=raw.get('priority'), window_end_hhmm=raw.get('window_end_hhmm', ''),
+            deadline_minutes=raw.get('deadline_minutes'), drain_minutes=raw.get('drain_minutes', 3),
             interval_minutes=int(raw.get('interval_minutes', 60)),
             run_at=str(raw.get('run_at') or ''),
             target_type=str(raw.get('target_type') or 'task'),
@@ -361,6 +399,7 @@ class ScheduleRule:
             retry_limit=retry_limit,
             retry_delay_minutes=retry_delay,
             cut_in=bool(raw.get('cut_in', False)),
+            jitter_minutes=jitter if type(jitter := raw.get('jitter_minutes', 0)) is int and 0 <= jitter <= 60 else 0,
             last_run_at=str(raw.get('last_run_at') or ''),
             next_run_at=str(raw.get('next_run_at') or ''),
             missed_at=str(raw.get('missed_at') or ''),

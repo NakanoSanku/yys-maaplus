@@ -1,0 +1,32 @@
+{
+  "capture-wave4-flower-rewards.png": {
+    "scene": "FLOWER",
+    "locators": {
+      "flower/标题": {
+        "hit": true
+      },
+      "flower/花合战返回": {
+        "hit": true
+      }
+    },
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-after-single-press.png",
+    "source_sha256": "98f1bdff22ef3f1f5ca3abb97199f009a0a5e3dad89821d60853dd92b1f6ddca",
+    "review": "ADB 实拍花合战奖励页，遮盖跑马灯玩家名，顶部标题和返回键保留原像素。"
+  },
+  "large-task-receipt.png": {
+    "scene": null,
+    "source": "MuMu 2026-12-10 本地故障回放",
+    "review": "MuMu 实机花合战今日任务领取回执。应点弹窗外空白处关闭。",
+    "locators": {
+      "reward_dialog/一键每日_获得奖励": {
+        "hit": true
+      }
+    },
+    "crop": [
+      635,
+      153,
+      70,
+      41
+    ]
+  }
+}

@@ -9,6 +9,8 @@ describe('preview coordinates', () => {
     expect(toScreenPoint(659.9, 459.9, rect, 1920, 1080)).toEqual([1279, 719]);
     expect(toScreenPoint(340, 99, rect, 1920, 1080)).toBeUndefined();
     expect(toScreenPoint(340, 460, rect, 1920, 1080)).toBeUndefined();
+    expect(toScreenPoint(-20, 850, rect, 1920, 1080, true)).toEqual([0, 719]);
+    expect(toScreenPoint(980, -40, rect, 1920, 1080, true)).toEqual([1279, 0]);
   });
 
   it('maps the image inside vertical side bars and rejects their padding', () => {

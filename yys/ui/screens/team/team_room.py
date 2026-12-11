@@ -6,7 +6,7 @@ SCREEN_ID = 'team_room'
 SCREEN_NAME = '组队房间'
 SCENARIO = 'team'
 SCENARIO_NAME = '组队与现世'
-FIXTURES = ()
+FIXTURES = ('tests/fixtures/live/team_room/expected.json',)
 
 class TeamRoomUI(UI):
     组队界面 = JTemplateMatch(template=['副本/副本组队/组队界面.png'], roi=(80, 20, 151, 49), threshold=[0.8])
@@ -15,7 +15,7 @@ class TeamRoomUI(UI):
     永生之海组队挑战 = JCustomRecognition(roi=(1000, 500, 280, 220), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['准备和挑战/永生之海组队挑战.png'], 'thresholds': [0.9], 'tolerance': 5, 'samples': 1, 'ratio': 0.7})
     队友等级框 = JCustomRecognition(roi=(481, 87, 521, 76), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#e9e1a2', 'points': [[-1, 24, '#bd9c77'], [1, 21, '#5a3821'], [-3, 18, '#2b1e12'], [-4, 20, '#754f2f'], [-2, 1, '#b19068'], [-2, 2, '#70502e'], [-2, 4, '#5f3d1f'], [0, 2, '#5b2f17'], [-2, 19, '#613f21']], 'tolerance': 30, 'macMax': 2, 'maskWidth': 180, 'maskHeight': 40, 'estimateWidth': 25, 'estimateHeight': 25})
     第二队友空位 = JCustomRecognition(roi=(932, 147, 271, 221), custom_recognition="LegacyMultiColor", custom_recognition_param={'first': '#d9c9b9', 'points': [[90, -7, '#cdbeb3'], [45, -46, '#dfd0c1'], [49, 44, '#dbc8b3'], [47, 20, '#ffffe8'], [46, 6, '#fefef8'], [46, -7, '#fefdfd'], [46, -16, '#fefef8'], [28, -3, '#fefefe'], [58, -4, '#fffff5'], [45, -3, '#fffffe']], 'tolerance': 15})
-    体力 = JTemplateMatch(template=['副本/副本组队/体力.png'], roi=(821, 9, 61, 49), threshold=[0.8])
+    体力 = JTemplateMatch(template=['公用/体力.png'], roi=(821, 9, 61, 49), threshold=[0.8])
     取消组队 = JTemplateMatch(template=['副本/副本组队/取消组队.png'], roi=(291, 524, 230, 136), threshold=[0.8])
     组队解锁 = JTemplateMatch(template=['副本/副本组队/组队解锁.png'], roi=(5, 630, 101, 67), threshold=[0.8])
     组队上锁 = JTemplateMatch(template=['副本/副本组队/组队上锁.png'], roi=(5, 630, 101, 67), threshold=[0.8])
@@ -42,6 +42,7 @@ CLICK_AREAS = {'取消组队': (16, 129, 92, 162)}
 from dataclasses import replace
 
 class TeamRoomLiveUI(UI):
+    队伍预设 = JOCR(roi=(0, 535, 1190, 185), expected=['^队伍预设$'], threshold=0.78)
     协战队伍 = JOCR(roi=(90, 16, 142, 45), only_rec=True, expected=['^协战队伍$'], threshold=0.55)
     阴界目标 = JOCR(roi=(902, 642, 184, 38), only_rec=True, expected=[r'^目标\s*阴界之门$'], threshold=0.55)
     仅邀请 = JTemplateMatch(template=['live/team_room_invite_only.png'], roi=(412, 632, 239, 58), threshold=[0.88])

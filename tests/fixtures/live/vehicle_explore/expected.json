@@ -1,0 +1,12 @@
+{
+  "capture-045bea4594ac7592.png": {
+    "source": ".tmp/guild-navigation-dec05/after-library-back-1.png",
+    "review": "胧车探索标题与地图可见，来自旧运行的按返回后截图。",
+    "locators": {
+      "vehicle_explore/标题": {
+        "hit": true
+      }
+    },
+    "scene": "VEHICLE_EXPLORE"
+  }
+}

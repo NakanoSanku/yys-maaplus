@@ -9,9 +9,9 @@ SCENARIO_NAME = '式神与御魂整理'
 FIXTURES = ()
 
 class SoulChoiceDialogUI(UI):
-    副本组队_自选御魂 = JTemplateMatch(template=['副本/副本组队/自选御魂.png'], roi=(917, 449, 147, 126), threshold=[0.8])
-    单人挑战_自选御魂 = JTemplateMatch(template=['副本/副本组队/自选御魂.png'], roi=(917, 449, 147, 126), threshold=[0.8])
-    guards_自选御魂 = JTemplateMatch(template=['公用/自选御魂.png'], roi=(917, 449, 147, 126), threshold=[0.8])
+    副本组队_自选御魂 = JTemplateMatch(template=['公用/自选御魂.png'], roi=(917, 449, 147, 126), threshold=[0.8])
+    单人挑战_自选御魂 = 副本组队_自选御魂
+    guards_自选御魂 = 副本组队_自选御魂
 
 LOCATORS = SoulChoiceDialogUI.locators()
 

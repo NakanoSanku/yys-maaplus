@@ -1,5 +1,17 @@
 {
   "screens": {
+    "true_orochi": {"title": "真·八岐大蛇", "scenario": "dungeons"},
+    "six_paths_realm": {"title": "六道进阶试炼", "scenario": "liudao"},
+    "event_tower": {"title": "活动爬塔", "scenario": "activities"},
+    "delegation": {"title": "式神委派", "scenario": "exploration"},
+    "kirin_challenge": {"title": "鬼王麒麟狩猎战", "scenario": "guild"},
+    "guild_activities": {"title": "阴阳寮活动", "scenario": "guild"},
+    "slacking": {"title": "惠比寿的摸鱼行动", "scenario": "guild", "fixtures": ["tests/fixtures/live/guild_slacking/expected.json"]},
+    "specialty_shop": {"title": "扩展商店与免费礼包", "scenario": "shop", "fixtures": ["tests/fixtures/live/weekly_shop_categories/expected.json", "tests/fixtures/live/specialty_shop/expected.json"]},
+    "demon_encounter": {"title": "逢魔之时", "scenario": "demon_encounter", "fixtures": ["tests/fixtures/live/demon_encounter/expected.json"]},
+    "otherworld_demon": {"title": "彼世逢魔", "scenario": "demon_encounter"},
+    "pet_house": {"title": "宠物小屋", "scenario": "courtyard", "fixtures": ["tests/fixtures/live/courtyard_pets/expected.json"]},
+    "pet_backyard": {"title": "宠物后院", "scenario": "courtyard", "fixtures": ["tests/fixtures/live/courtyard_pets/expected.json"]},
     "account_kicked_dialog": {
       "title": "账号异地登录提示",
       "scenario": "common"
@@ -186,6 +198,10 @@
     },
     "digui_filter": {
       "title": "地域鬼王筛选页",
+      "fixtures": [
+        "tests/fixtures/live/digui_map/expected.json",
+        "tests/fixtures/live/digui_slots/expected.json"
+      ],
       "scenario": "digui"
     },
     "digui_hot_list": {
@@ -306,7 +322,11 @@
     },
     "flower": {
       "title": "花合战任务页",
-      "scenario": "daily"
+      "scenario": "daily",
+      "fixtures": [
+        "tests/fixtures/live/flower_task_tab/expected.json",
+        "tests/fixtures/live/flower_rewards/expected.json"
+      ]
     },
     "fortune_result": {
       "title": "招财纳福胜利页",
@@ -391,6 +411,9 @@
     },
     "guild_info": {
       "title": "阴阳寮信息页",
+      "fixtures": [
+        "tests/fixtures/live/guild_member_page/expected.json"
+      ],
       "scenario": "guild"
     },
     "guild_select": {
@@ -416,6 +439,7 @@
     "hero_selection": {
       "title": "英杰试炼选择页",
       "fixtures": [
+        "tests/fixtures/live/hero_trial/expected.json",
         "tests/fixtures/live/hero/expected.json"
       ],
       "scenario": "hero"
@@ -788,6 +812,9 @@
     },
     "secret_selection": {
       "title": "秘闻副本选择页",
+      "fixtures": [
+        "tests/fixtures/live/secret_selection/expected.json"
+      ],
       "scenario": "secret"
     },
     "secret_story": {
@@ -813,6 +840,13 @@
     },
     "shikigami_list": {
       "title": "式神录",
+      "scenario": "inventory"
+    },
+    "shikigami_return": {
+      "title": "神龛返魂",
+      "fixtures": [
+        "tests/fixtures/live/shikigami_return/expected.json"
+      ],
       "scenario": "inventory"
     },
     "shop_gifts": {
@@ -850,6 +884,9 @@
     },
     "solo_challenge": {
       "title": "单人御魂觉醒挑战页",
+      "fixtures": [
+        "tests/fixtures/live/solo_sea_sun/expected.json"
+      ],
       "scenario": "soul"
     },
     "sougenbi_challenge": {
@@ -1051,7 +1088,10 @@
       "scenario": "guild"
     },
     "yokai_seal": {
-      "title": "妖气封印页",
+      "title": "妖气探索大厅与组队列表",
+      "fixtures": [
+        "tests/fixtures/live/yokai_seal/expected.json"
+      ],
       "scenario": "team"
     },
     "mail_delete_confirm": {
@@ -1064,6 +1104,9 @@
     },
     "confirmation_dialog": {
       "title": "通用确认弹窗",
+      "fixtures": [
+        "tests/fixtures/live/qiling_search_settings/expected.json"
+      ],
       "scenario": "common"
     },
     "skin_promotion": {
@@ -2184,6 +2227,7 @@
     }
   },
   "scenarios": {
+    "demon_encounter": "逢魔之时",
     "common": "公共弹窗与系统",
     "courtyard": "庭院与入口",
     "daily": "日常领取与社交",
