@@ -10,7 +10,7 @@ from PIL import Image
 import pytest
 
 from tests.fakes import FakeDevice, Frame, evidence
-from yys.handlers.barrier_card import BarrierCard, BarrierCardHandler, is_public, read_card
+from yys.handlers.barrier_card import BarrierCard, BarrierCardHandler, is_public, parse_card_countdown, read_card
 from yys.handlers.common import Status
 from yys.navigation import Scene, create_navigator
 from yys.persistence import Journal
@@ -88,7 +88,8 @@ def test_highest_card_public_placement_is_single_and_observed(tmp_path, fake_clo
         return original_click(area, **kwargs)
 
     device.click_area = click_area
-    handler = BarrierCardHandler(replace(settings.barrier_card, card_types=(card.card_type,)), navigator, journal)
+    handler = BarrierCardHandler(replace(settings.barrier_card, card_types=(card.card_type,)), navigator, journal,
+                                 clock=lambda: 1000)
     with App.from_runtime(device, navigator=navigator) as app:
         app.task('放置结界卡', handler, retries=0).submit()
         app.run(raise_on_failure=receipt)
@@ -97,7 +98,10 @@ def test_highest_card_public_placement_is_single_and_observed(tmp_path, fake_clo
     if receipt:
         assert handler.result.status is Status.COMPLETED and device.current == 'home'
         assert journal.read()['state'] == 'active'
-        assert handler.result.details == {**card.details(), 'public': True, 'card_stock': {card.card_type: 5}}
+        countdown = {'next_due': 22598, 'readings': ['05:59:57', '05:59:57']}
+        assert journal.read() == {'state': 'active', **countdown}
+        assert handler.result.details == {**card.details(), 'public': True, 'card_stock': {card.card_type: 5},
+                                          **countdown}
     else:
         assert journal.read()['state'] == 'pending'
     assert device.actions.count(('ready', ACTIVATE)) == 1
@@ -129,7 +133,87 @@ def test_placement_closes_an_open_nonempty_invite_panel_and_activates(tmp_path, 
     assert [action for action in device.actions if action[0] == 'invite_list'] == [('invite_list', close)]
     assert not any(marker == id(locator(INVITES, '首位好友名')) for _, marker in device.matches)
     assert device.actions.count(('ready', ACTIVATE)) == 1
-    assert device.current == 'home' and journal.read() == {'state': 'active'}
+    assert device.current == 'home' and journal.read()['next_due'] == handler.result.details['next_due']
+
+
+@pytest.mark.parametrize(('text', 'seconds'), [
+    ('剩余时间：23小时59分', 24 * 3600),
+    ('23小时59分钟30秒', 23 * 3600 + 59 * 60 + 31),
+    ('1分05秒', 66),
+    ('0:00:00', 0),
+    ('0小时0分', 60),
+    ('12小时60分', None),
+    ('1分60秒', None),
+    ('式神经验+2400/h', None),
+])
+def test_card_countdown_formats(text, seconds):
+    assert parse_card_countdown(text) == seconds
+
+
+@pytest.mark.parametrize(('text', 'expected'), [('00:03:18', 1199), ('模糊', None)])
+def test_reads_existing_card_without_activating(tmp_path, fake_clock, text, expected):
+    settings = Settings()
+    frames = placement_frames(TAIKO)
+    active = next(frame for frame in frames if frame.name == 'active')
+    active.hits.update(observed(CARDS, 运行中=text))
+    device = FakeDevice(frames, 'active', fake_clock)
+    navigator = create_navigator(settings)
+    handler = BarrierCardHandler(settings.barrier_card, navigator, Journal('barrier_card', tmp_path),
+                                 clock=lambda: 1000)
+    with App.from_runtime(device, navigator=navigator) as app:
+        app.task('放置结界卡', handler, retries=0).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert handler.result.status is Status.SKIPPED
+    assert handler.result.details.get('next_due') == expected
+    assert not any(area == ACTIVATE for _, area in device.actions)
+
+
+@pytest.mark.parametrize('case', ['claimed', 'slow_claim', 'missing_reward', 'still_expired', 'pending_activation'])
+def test_expired_card_rewards_are_claimed_before_placing_another(tmp_path, fake_clock, case):
+    settings = Settings()
+    claim = (874, 134, 92, 91)
+    expired = observed(CARDS, '标题', '配置选中', '关闭', 运行中='00:00:00')
+    own_barrier = evidence(('寄养', '结界换肤'), ('barrier', '结界卡入口'))
+    reward = {} if case == 'missing_reward' else {id(locator('barrier', '结界卡奖励')): claim}
+    success = case in ('claimed', 'slow_claim')
+    return_panel = 'updating_slot' if case in ('slow_claim', 'still_expired') else 'unfiltered'
+    frames = placement_frames(TAIKO) + [
+        Frame('expired', expired, 'reward_available'),
+        Frame('reward_available', own_barrier | reward, 'reward_receipt'),
+        Frame('reward_receipt', own_barrier, return_panel),
+        Frame('updating_slot', expired, after_captures=(2, 'unfiltered') if case == 'slow_claim' else None),
+    ]
+    device = FakeDevice(frames, 'expired', fake_clock)
+    navigator = create_navigator(settings)
+    journal = Journal('barrier_card', tmp_path)
+    if case == 'pending_activation':
+        journal.write({'state': 'pending', **TAIKO.details()})
+
+    original_click = device.click_area
+
+    def click_area(area, **kwargs):
+        if device.current == 'inventory':
+            assert journal.read() == {'state': 'empty'}
+        return original_click(area, **kwargs)
+
+    device.click_area = click_area
+    handler = BarrierCardHandler(settings.barrier_card, navigator, journal, clock=lambda: 1000)
+    errors = {'missing_reward': '未能稳定识别到期结界卡奖励入口',
+              'still_expired': '未能稳定识别领取后的空结界卡槽',
+              'pending_activation': '上次结界卡激活结果待核对，请检查自己的结界卡'}
+    with App.from_runtime(device, navigator=navigator) as app:
+        app.task('放置结界卡', handler, retries=0).submit()
+        app.run(interval=0, raise_on_failure=success)
+        if not success:
+            assert str(app.failures[0].error) == errors[case]
+
+    assert device.actions.count(('reward_available', claim)) == (success or case == 'still_expired')
+    assert device.actions.count(('ready', ACTIVATE)) == success
+    if success:
+        assert device.current == 'home' and handler.result.status is Status.COMPLETED
+        assert handler.result.details['next_due'] == 22598
+    elif case == 'pending_activation':
+        assert not device.actions and journal.read()['state'] == 'pending'
 
 
 @pytest.mark.parametrize('moving', [False, True], ids=['steady', 'moving'])
@@ -315,6 +399,24 @@ def test_real_card_categories_and_public_permission(card_frame):
 
 
 @pytest.mark.native
+def test_expired_reward_matches_both_gold_ring_highlights(tmp_path):
+    from yys.bootstrap import RESOURCE
+    from yys.diagnostics import image_runtime
+
+    marker = locator('barrier', '结界卡奖励')
+    with image_runtime(native_dir=tmp_path / 'native') as runtime:
+        for name in ('own_barrier_card_reward_ring.png', 'own_barrier_card_reward_ring_alternate.png'):
+            with Image.open(RESOURCE / 'image' / 'live' / name) as template:
+                ring = np.array(template.convert('RGB'))
+            ring[(ring == (0, 255, 0)).all(axis=-1)] = (45, 24, 52)
+            x, y = 874, 134
+            height, width = ring.shape[:2]
+            image = np.zeros((720, 1280, 3), dtype=np.uint8)
+            image[y:y + height, x:x + width] = ring[..., ::-1]
+            assert runtime.match(marker, image).box == (x, y, width, height), name
+
+
+@pytest.mark.native
 def test_real_card_ocr_batch_reuses_field_details_and_preserves_misses(card_frame, tmp_path, monkeypatch):
     from maa.pipeline import JAnd, JOCR, JTemplateMatch
     from yys.diagnostics import image_runtime
@@ -357,3 +459,21 @@ def test_real_card_ocr_batch_reuses_field_details_and_preserves_misses(card_fram
         fresh, attempts = record_runtime()
         assert read_card(Tick(fresh, frame), '首项', '太鼓') is None
         assert attempts == [JTemplateMatch, JAnd]
+
+
+@pytest.mark.parametrize(('bridge', 'expected'), [(True, 'b'), (False, None)])
+def test_wait_stable_can_bridge_misses_of_a_cycling_highlight(bridge, expected):
+    # 2026-12-06 05:37 live: the expired-card reward ring alternated hit/miss every read.
+    from yys.handlers import barrier_card
+    reads = iter(['a', None, 'b', None] * 3)
+    clock = iter(range(0, 10_000, 100))
+    tick = SimpleNamespace(context=SimpleNamespace(elapsed_ms=lambda _: next(clock)))
+    steps = barrier_card.wait_stable(SimpleNamespace(tick=tick), lambda _: next(reads), '奖励',
+                                     timeout=1_000, agrees=lambda a, b: True, bridge_misses=bridge)
+    try:
+        while True:
+            next(steps)
+    except StopIteration as done:
+        assert done.value == expected
+    except TimeoutError:
+        assert expected is None

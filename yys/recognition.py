@@ -1,9 +1,8 @@
 """Application-owned callbacks. Never capture another frame or issue input here."""
 from __future__ import annotations
 
+from hashlib import sha256
 import json
-import math
-from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -13,8 +12,29 @@ from maa.custom_recognition import CustomRecognition
 from maa.define import AlgorithmEnum, CustomRecognitionResult, RecognitionDetail
 from maa.pipeline import JCustomRecognition, JRecognitionType, JTemplateMatch
 
+from .recognition_template_filters import (
+    SINGLE_COLOR_SAMPLE_SIZE as SINGLE_COLOR_SAMPLE_SIZE,
+    _MOMENT_SUM_BITS as _MOMENT_SUM_BITS,
+    _MOMENT_SUM_MASK as _MOMENT_SUM_MASK,
+    _MOMENT_WINDOW_LIMIT,
+    _PROJECTION_NORM_SQUARED,
+    _PROJECTION_PIXEL_MAX as _PROJECTION_PIXEL_MAX,
+    _PROJECTION_WEIGHTS as _PROJECTION_WEIGHTS,
+    _VECTORIZED_INTEGRAL_MAX_AREA as _VECTORIZED_INTEGRAL_MAX_AREA,
+    _ProjectedFrame as _ProjectedFrame,
+    _ProjectedTemplate,
+    _fft_length,
+    _integral_image as _integral_image,
+    _project_bgr,
+    _project_frame,
+    _project_frame_with_packed_sums,
+    _sample_offsets as _sample_offsets,
+    _visible_samples,
+    _window_sums as _window_sums,
+    color_check,
+)
 
-SINGLE_COLOR_SAMPLE_SIZE = 10
+
 _FIRST_MATCH_SCAN_ROWS = 192
 _ANCHOR_SCAN_MIN_PIXELS = 16_384
 _ANCHOR_SAMPLE_MIN_PIXELS = 32_768
@@ -28,73 +48,20 @@ _EXPLORATION_PREFILTER_SHAPES = {'结算/数据统计.png': (711, 295), _EXPLORA
 _VICTORY_TILE_SIZE = 128
 _VICTORY_TILE_SAMPLE_STEP = 4
 _VICTORY_TILE_ALIGNMENT = 32
-_VECTORIZED_INTEGRAL_MAX_AREA = 65_536
 # Smaller search areas are cheaper to check directly with Maa.
 _PROJECTION_MIN_AREA = {
     _VICTORY_TEMPLATE: 400_000,
     **{name: 200_000 for name in _PREPARATION_TEMPLATES},
 }
-_PROJECTION_WEIGHTS = 9, 10, 4
-_PROJECTION_NORM_SQUARED = sum(weight * weight for weight in _PROJECTION_WEIGHTS)
-_PROJECTION_PIXEL_MAX = 255 * sum(_PROJECTION_WEIGHTS)
-_MOMENT_SUM_BITS = 25
-_MOMENT_SUM_MASK = (1 << _MOMENT_SUM_BITS) - 1
-_MOMENT_WINDOW_LIMIT = min(
-    _MOMENT_SUM_MASK // _PROJECTION_PIXEL_MAX,
-    ((1 << 64) - 1) // ((_PROJECTION_PIXEL_MAX ** 2 << _MOMENT_SUM_BITS) + _PROJECTION_PIXEL_MAX),
-)
 _NORMALIZED_CCOEFF = 5
-_POPUP_TEMPLATES = frozenset((
-    '公用/御魂满.png', '游戏弹窗处理/无体力.png', '游戏弹窗处理/断开游戏服务器.png',
-    '游戏弹窗处理/战斗断线.png', '游戏弹窗处理/继续战斗.png', '游戏弹窗处理/正在连接.png',
-    '游戏弹窗处理/游戏登录界面.png', '游戏弹窗处理/账号被顶.png', '游戏弹窗处理/过场插画.png',
-    '六道椒图/购买万相赐福.png', '六道椒图/是否购买.png', '副本/契灵/购买鸣契石.png',
-    '副本/契灵/不再提醒1.png', '副本/契灵/不再提醒2.png', '副本/契灵/契灵邀请.png', '副本/契灵/契灵邀请1.png',
-    '副本/副本组队/自选御魂.png', '公用/自选御魂.png', '公用/默认邀请.png',
-    '游戏弹窗处理/结算失败.png', '悬赏/悬赏封印.png', 'live/illustration_download_title.png',
-))
-_POPUP_MAX_SEARCH_AREA = 65_536
 # Measurements on recorded frames favored rejection for these templates and search sizes.
 _FIXED_TILED_SEARCH_ROWS = {
     ('结算/获得奖励.png', 654, 595): 112,
     ('阵容预设/预设滑块.png', 564, 519): 96,
 }
-_FIXED_SEARCH_PREFILTERS = frozenset((
-    ('结算/获得奖励.png', 663, 298),
-    ('一键每日/领取邮箱/无邮件.png', 95, 230),
-    ('一键每日/领取邮箱/一键已读.png', 67, 342),
-    ('一键每日/领取邮箱/删除已读.png', 67, 342),
-    ('公用/通用确定按钮.png', 402, 524),
-    ('六道椒图/放弃前行.png', 231, 486),
-    ('六道椒图/放弃弹窗.png', 166, 415),
-    ('公用/御魂满.png', 133, 392),
-    ('六道椒图/100奖励.png', 163, 302),
-    ('六道椒图/150奖励.png', 163, 302),
-    ('六道椒图/椒图开启.png', 171, 189),
-    ('六道椒图/椒图确定一.png', 171, 189),
-    ('六道椒图/椒图开启一.png', 171, 189),
-    ('结算/通用达摩奖励.png', 111, 126),
-    ('结算/通用达摩奖励.png', 101, 145),
-    ('结算/通用达摩奖励.png', 146, 151),
-    ('结算/失败结算通用.png', 181, 202),
-    ('结算/通关时间结算.png', 211, 413),
-    ('副本/御灵/御灵结算.png', 93, 204),
-    ('探索/探索按钮.png', 318, 441),
-    ('一键每日/每周商店/友情页.png', 535, 133),
-    ('一键每日/每周商店/神社.png', 143, 131),
-    ('live/gallery_boss_label.png', 40, 860),
-    ('live/boss_scroll_wechat.png', 103, 193),
-    ('阴阳寮/寄养/进入结界.png', 147, 298),
-    ('阴阳寮/寄养/寄养界面.png', 119, 205),
-    ('一键每日/商店/登录礼包.png', 247, 207),
-    ('一键每日/每周商店/全买.png', 234, 190),
-    ('准备和挑战/秘闻挑战.png', 205, 231),
-    ('阴阳寮/剩余时间.png', 74, 351),
-    ('副本/地域鬼王/地鬼挑战按钮.png', 200, 245),
-    ('阴阳寮/寄养/结界好友位.png', 120, 285),
-    ('探索/探索主界面加成.png', 106, 541),
-    ('悬赏/悬赏领取.png', 120, 1043),
-))
+def ocr_warmup_marker(only_rec):
+    from maa.pipeline import JOCR
+    return JOCR(only_rec=only_rec, expected=['.+'], threshold=.1)
 
 
 def bgr(color):
@@ -120,16 +87,21 @@ def _matching_byte_channel(values, low, high):
 
 
 def _matching_pixels(pixels, color, tolerance):
-    matching = np.ones(pixels.shape[:-1], dtype=bool)
+    matching = None
     byte_channels = pixels.dtype == np.uint8
     for channel, (low, high) in enumerate(_color_bounds(color, tolerance)):
         values = pixels[..., channel]
         if byte_channels:
-            if (low, high) != (0, 255):
-                matching &= _matching_byte_channel(values, low, high)
+            if (low, high) == (0, 255):
+                continue
+            cond = _matching_byte_channel(values, low, high)
         else:
-            matching &= (values >= low) & (values <= high)
-    return matching
+            cond = (values >= low) & (values <= high)
+        if matching is None:
+            matching = cond
+        else:
+            matching &= cond
+    return np.ones(pixels.shape[:-1], dtype=bool) if matching is None else matching
 
 
 @lru_cache(maxsize=512)
@@ -259,6 +231,8 @@ def _masked_color_boxes(image, roi, params, count):
     work = image.copy() if accepts_black else None
     rx, ry, rw, rh = roi
     height, width = image.shape[:2]
+    if rw == 0 and rh == 0:
+        rx, ry, rw, rh = 0, 0, width, height
     mask_width = max(10, int(params.get('maskWidth', 90)))
     mask_height = max(6, int(params.get('maskHeight', 18)))
     box_width = int(params.get('estimateWidth', 80))
@@ -308,6 +282,32 @@ class MultiColor(CustomRecognition):
         return self.AnalyzeResult(box=results[0]['box'], detail={'$all': results, '$filtered': results})
 
 
+class ScaledMultiColor(CustomRecognition):
+    """Locate a moving icon by its sampled colors at several configured display sizes."""
+    def analyze(self, context, argv):
+        params = json.loads(argv.custom_recognition_param)
+        points = params['points']
+        results = []
+        image = argv.image
+        image_height, image_width = image.shape[:2]
+        for size in params['widths']:
+            ratio = size / params['reference_width']
+            scaled = [[round(x * ratio), round(y * ratio), color] for x, y, color in points]
+            sample = dict(first=params['first'], points=scaled, tolerance=params['tolerance'],
+                          max=6, maskWidth=size, maskHeight=size, estimateWidth=size, estimateHeight=size)
+            found = _masked_color_boxes(image, argv.roi, sample, 6)
+            for x, y, w, h in found:
+                left = x - round(params['anchor'][0] * ratio)
+                top = y - round(params['anchor'][1] * ratio)
+                right, bottom = min(image_width, left + w), min(image_height, top + h)
+                left, top = max(0, left), max(0, top)
+                # Adjacent scales can recognise the same orbiting icon.
+                if all(abs(left - r['box'][0]) > size / 3 or abs(top - r['box'][1]) > size / 3 for r in results):
+                    results.append({'box': [left, top, right - left, bottom - top], 'detail': {'width': size}})
+        if results:
+            return self.AnalyzeResult(box=results[0]['box'], detail={'$all': results, '$filtered': results})
+
+
 def fixed_multi_color_roi(image, locator, name):
     """Find the ROI for a multi-color marker that can run on the BGR frame."""
     if (not name or type(locator) is not JCustomRecognition or locator.custom_recognition != 'LegacyMultiColor'
@@ -351,128 +351,20 @@ def _color_recognition_detail(name, results):
     )
 
 
-@lru_cache(maxsize=256)
-def _sample_offsets(width, height, samples):
-    size = math.ceil(math.sqrt(samples))
-    points = [(math.floor((c + 1) * (width - 1) / (size + 1) + .5),
-               math.floor((r + 1) * (height - 1) / (size + 1) + .5))
-              for r in range(size) for c in range(size)][:samples]
-    return np.asarray(points, dtype=np.intp).T
-
-
-def color_check(image, template, box, tolerance=30, samples=1, ratio=.7):
-    """Port game.js isTemplateColorMatch, including its unusual 10x10 first-color search."""
-    x, y, _, _ = box
-    height, width = template.shape[:2]
-    if x < 0 or y < 0 or x + width > image.shape[1] or y + height > image.shape[0]:
-        return False
-    if samples <= 1:
-        patch = image[y:y + SINGLE_COLOR_SAMPLE_SIZE, x:x + SINGLE_COLOR_SAMPLE_SIZE, :3].astype(np.int16)
-        return bool(np.any(np.max(np.abs(patch - template[0, 0, :3]), axis=2) <= tolerance))
-    dx, dy = _sample_offsets(width, height, samples)
-    actual = image[y + dy, x + dx, :3].astype(np.int16)
-    expected = template[dy, dx, :3]
-    matches = np.count_nonzero(np.all(np.abs(actual - expected) <= tolerance, axis=1))
-    return matches / samples >= max(.1, min(ratio, 1))
-
-
 def _could_pass_sampled_colors(image, template, tolerance, samples, ratio):
     height, width = template.shape[:2]
     rows = image.shape[0] - height + 1
     columns = image.shape[1] - width + 1
     matches = np.zeros((rows, columns), dtype=np.uint8)
-    dx, dy = _sample_offsets(width, height, samples)
+    dx, dy = _visible_samples(template, samples)
+    if not dx.size:
+        return False
     # Count the same samples as color_check at every complete template origin.
     for x, y in zip(dx, dy):
-        blue, green, red = map(int, template[y, x])
+        blue, green, red = map(int, template[y, x, :3])
         color = (red << 16) | (green << 8) | blue
         matches += _matching_pixels(image[y:y + rows, x:x + columns], color, tolerance)
-    return int(matches.max()) / samples >= max(.1, min(ratio, 1))
-
-
-def _project_bgr(image):
-    blue, green, red = _PROJECTION_WEIGHTS
-    plane = np.multiply(image[..., 0], blue, dtype=np.uint16, casting='unsafe')
-    plane += np.multiply(image[..., 1], green, dtype=np.uint16, casting='unsafe')
-    plane += np.multiply(image[..., 2], red, dtype=np.uint16, casting='unsafe')
-    return plane
-
-
-def _integral_image(image, dtype=np.int64):
-    integral = np.empty((image.shape[0] + 1, image.shape[1] + 1), dtype=dtype)
-    integral[0, :] = 0
-    integral[:, 0] = 0
-    if image.size <= _VECTORIZED_INTEGRAL_MAX_AREA:
-        # Small crops fit a vectorized pass in both directions.
-        totals = integral[1:, 1:]
-        np.cumsum(image, axis=1, dtype=dtype, out=totals)
-        np.cumsum(totals, axis=0, out=totals)
-        return integral
-    # Accumulate both directions over contiguous rows to avoid a strided column pass.
-    for y, row in enumerate(image, 1):
-        totals = integral[y, 1:]
-        np.cumsum(row, dtype=dtype, out=totals)
-        totals += integral[y - 1, 1:]
-    return integral
-
-
-def _window_sums(integral, height, width):
-    sums = integral[height:, width:] - integral[:-height, width:]
-    sums -= integral[height:, :-width]
-    sums += integral[:-height, :-width]
-    return sums
-
-
-@dataclass(frozen=True)
-class _ProjectedFrame:
-    spectrum: np.ndarray
-    pixel_sums: np.ndarray
-    squared_sums: np.ndarray | None
-
-    def window_energy(self, height, width):
-        sums = _window_sums(self.pixel_sums, height, width)
-        if self.squared_sums is None:
-            energy = (sums >> _MOMENT_SUM_BITS).view(np.int64)
-            sums = np.bitwise_and(sums, _MOMENT_SUM_MASK, out=sums).view(np.int64)
-        else:
-            energy = _window_sums(self.squared_sums, height, width)
-        energy *= height * width
-        energy -= np.square(sums, out=sums)
-        return energy
-
-
-def _project_frame(image, fft_shape):
-    pixels = _project_bgr(image)
-    return _ProjectedFrame(
-        np.fft.rfft2(pixels, s=fft_shape, axes=(0, 1)),
-        _integral_image(pixels),
-        _integral_image(np.square(pixels, dtype=np.int32)),
-    )
-
-
-def _project_frame_with_packed_sums(image, fft_shape):
-    pixels = _project_bgr(image)
-    # Store sums and squared sums in separate bit fields of one integral image.
-    # Whole-image totals can wrap uint64. Rectangle subtraction recovers the exact
-    # value because neither field overflows within a supported template window.
-    moments = np.square(pixels, dtype=np.uint64)
-    moments <<= _MOMENT_SUM_BITS
-    moments |= pixels
-    return _ProjectedFrame(np.fft.rfft2(pixels, s=fft_shape, axes=(0, 1)),
-                           _integral_image(moments, np.uint64), None)
-
-
-def _fft_length(length):
-    # Prefer small radices without padding the transform to a fixed grid.
-    power_of_two = 1 << (length - 1).bit_length()
-    for size in range(length, power_of_two):
-        rest = size
-        for factor in (2, 3, 5):
-            while rest % factor == 0:
-                rest //= factor
-        if rest == 1:
-            return size
-    return power_of_two
+    return int(matches.max()) / len(dx) >= max(.1, min(ratio, 1))
 
 
 def _victory_origin_span(matches, start, stop, reach):
@@ -486,51 +378,15 @@ def _victory_origin_span(matches, start, stop, reach):
     return start + first, min(stop, start + past_last)
 
 
-@dataclass(frozen=True)
-class _ProjectedTemplate:
-    spectrum: np.ndarray
-    fft_shape: tuple[int, int]
-    height: int
-    width: int
-    energy: int
-    energy_fraction: float
-
-    def could_match(self, image, threshold, project_frame):
-        # For a match with multichannel correlation t, its projected correlation
-        # c must satisfy t² <= p*c² + (1-p), where p is the template energy
-        # fraction along the projection. The orthogonal remainder contributes
-        # at most its norm by Cauchy-Schwarz. A nonpositive c contributes zero.
-        # Leave a score margin for Maa's single-precision template matcher.
-        conservative_threshold = threshold - .03
-        if conservative_threshold <= 0:
-            return True
-        minimum_squared = 1 - (1 - conservative_threshold ** 2) / self.energy_fraction
-        if minimum_squared <= 0:
-            return True
-
-        frame = project_frame(image, self.fft_shape)
-        height, width = self.height, self.width
-        count = height * width
-        rows, columns = image.shape[0] - height + 1, image.shape[1] - width + 1
-        # The horizontal inverse transform only needs rows with a complete template window.
-        vertical = np.fft.ifft(frame.spectrum * self.spectrum, axis=0)
-        covariance = np.fft.irfft(vertical[:rows], n=self.fft_shape[1], axis=1)[:, :columns]
-        covariance += count  # Allow transform round-off in the scaled covariance.
-        np.maximum(covariance, 0, out=covariance)
-        np.square(covariance, out=covariance)
-        energy = frame.window_energy(height, width)
-        return bool(np.any((energy > 0) & (covariance >= energy * (self.energy * minimum_squared))))
-
-
 class ColorTemplate(CustomRecognition):
     def __init__(self, image_dir: Path):
         super().__init__()
         self.image_dir = image_dir.resolve()
         # Each resource owns its templates and spectra. Fixed searches and
         # varying battle crops use separate, bounded caches.
-        self.template = lru_cache(maxsize=128)(self._load_template)
+        self.template = lru_cache(maxsize=256)(self._load_template)
         self._template_projection = lru_cache(maxsize=8)(self._build_projection)
-        self._template_prefilter_projection = lru_cache(maxsize=48)(self._build_projection)
+        self._template_prefilter_projection = lru_cache(maxsize=192)(self._build_projection)
         self._preparation_projection = None
 
     def _load_template(self, name):
@@ -538,7 +394,10 @@ class ColorTemplate(CustomRecognition):
         if self.image_dir not in path.parents:
             raise ValueError('template outside image directory')
         with Image.open(path) as im:
-            return np.asarray(im.convert('RGB'))[:, :, ::-1].astype(np.int16)
+            pixels = np.asarray(im.convert('RGBA'))
+            if np.any(pixels[:, :, 3] < 128):
+                return pixels[:, :, [2, 1, 0, 3]].astype(np.int16)
+            return pixels[:, :, 2::-1].astype(np.int16)
 
     def _build_projection(self, name, image_shape):
         try:
@@ -549,7 +408,7 @@ class ColorTemplate(CustomRecognition):
         count = height * width
         rows, columns = image_shape
         # Bound the integer energy calculations and require a complete template window.
-        if count > 16_384 or height > rows or width > columns:
+        if template.shape[2] != 3 or count > 16_384 or height > rows or width > columns:
             return None
         channels = template.reshape(-1, 3).astype(np.int64)
         energy = int((count * np.square(channels).sum(axis=0) - np.square(channels.sum(axis=0))).sum())
@@ -569,7 +428,7 @@ class ColorTemplate(CustomRecognition):
     def _project_preparation_frame(self, image, fft_shape):
         # Both preparation variants read this exact crop in separate Maa callbacks.
         # Compare an immutable crop because Maa can reuse the original buffer.
-        key = image.shape, fft_shape, image.tobytes()
+        key = image.shape, fft_shape, sha256(np.ascontiguousarray(image)).digest()
         cached = self._preparation_projection
         if cached and cached[0] == key:
             return cached[1]
@@ -655,11 +514,15 @@ class ColorTemplate(CustomRecognition):
             search = (name, height, width)
             if rows := _FIXED_TILED_SEARCH_ROWS.get(search):
                 return not self._could_match_in_tiles(name, crop, score, rows=rows, columns=width)
-            if search not in _FIXED_SEARCH_PREFILTERS:
+            try:
+                th, tw = self.template(name).shape[:2]
+            except (OSError, ValueError):
+                return False
+            if height * width > 230_000 or (height - th + 1) * (width - tw + 1) < 768:
                 return False
         elif exploration and name == _EXPLORATION_BOSS_TEMPLATE:
             return not self._could_match_in_tiles(name, crop, score, rows=112, columns=224)
-        elif not exploration and (name not in _POPUP_TEMPLATES or height * width > _POPUP_MAX_SEARCH_AREA):
+        elif not exploration and height * width > 65_536:
             return False
         projection = self._template_prefilter_projection(name, (height, width))
         if projection is None:
@@ -726,8 +589,11 @@ class ColorTemplate(CustomRecognition):
 
 
 def register(resource, image_dir):
+    from .event_template import EventTemplate
     templates = ColorTemplate(image_dir)
-    for name, callback in {'LegacyMultiColor': MultiColor(), 'LegacyColorTemplate': templates}.items():
+    callbacks = {'LegacyMultiColor': MultiColor(), 'ScaledMultiColor': ScaledMultiColor(),
+                 'LegacyColorTemplate': templates, 'EventTemplate': EventTemplate()}
+    for name, callback in callbacks.items():
         if not resource.register_custom_recognition(name, callback):
             raise RuntimeError(f'注册识别失败: {name}')
     return templates

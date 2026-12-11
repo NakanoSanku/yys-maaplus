@@ -1,0 +1,22 @@
+{
+  "rules": {
+    "core": ["山兔", "座敷童子", "姑获鸟"],
+    "reserves": ["日和坊", "椒图"],
+    "ban_priority": ["阎魔", "千姬"],
+    "counters": [{"hand": 4, "opponents": ["雪女"], "picks": ["雨女"]}],
+    "safe_ms": 2000,
+    "input_ms": 250
+  },
+  "frames": [
+    {"phase": "ban", "our_turn": true, "remaining_ms": 2700, "age_ms": 50, "available": ["千姬"]},
+    {
+      "phase": "pick", "our_turn": true, "remaining_ms": 1600, "age_ms": 100,
+      "available": ["雨女", "日和坊", "椒图"], "our_picks": ["山兔", "座敷童子", "姑获鸟"], "opponents": ["雪女"]
+    }
+  ],
+  "tactics": {"core": ["姑获鸟"], "enemy_threats": ["雪女"], "skills": {"姑获鸟": "妖术"}},
+  "combat": [
+    {"battle": true, "allies": {"姑获鸟": "alive"}, "enemies": {"雪女": "alive"}},
+    {"battle": true, "allies": {"姑获鸟": "alive"}, "enemies": {"雪女": "alive"}}
+  ]
+}

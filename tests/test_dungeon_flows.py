@@ -1,7 +1,7 @@
 """Real App + graph + guards, scripted semantic frames, no device connections."""
 from dataclasses import replace
 import pytest
-from maaplus import App, TaskFailedError, TaskStatus
+from maaplus import App, DONE, TaskFailedError, TaskStatus
 from yys.settings import Settings
 from yys.navigation import create_navigator
 from yys.guards import register_guards
@@ -72,7 +72,8 @@ def test_hero_skill_cap_checks_current_stage_before_preparing_and_after_a_win(st
         explore(),
     ]
     device, handler = run_task(spec.key, frames, fake_clock, settings=settings, times=2,
-                               initial='allowed' if starts_at_limit else 'above')
+                               initial='allowed' if starts_at_limit else 'above',
+                               status=Status.COMPLETED if starts_at_limit else Status.SKIPPED)
     assert handler.result.details['attacks'] == handler.completed == int(starts_at_limit)
     assert handler.result.reason == '当前第 4 关，已超过设定的最高第 3 关'
     assert handler.last_run.confirmed_challenge == ({'stage': 3} if starts_at_limit else None)
@@ -257,12 +258,14 @@ def test_secret_preset_verifies_each_unlocked_preparation(fake_clock, monkeypatc
     selection = evidence(('secret_selection', '进入秘闻'), ('秘闻副本', '返回二'))
     confirmations = []
 
-    def equip(s, value):
+    def equip(s, value, timeout):
+        assert timeout == settings.secret.wait_timeout_ms
         assert value == preset and s.tick.match(locator('secret_challenge', '秘闻式神录'))
         yield from ()
         return resolved
 
-    def deploy(s, value):
+    def deploy(s, value, timeout):
+        assert timeout == settings.secret.wait_timeout_ms
         assert value == resolved and s.tick.match(locator('preset', '备战预设灯笼'))
         confirmations.append(s.tick.state['battle_attacks'])
         assert s.tick.click_area((61, 650, 5, 5))
@@ -293,7 +296,8 @@ def test_secret_preset_verifies_each_unlocked_preparation(fake_clock, monkeypatc
     assert device.current == 'explore'
 
 
-def test_secret_switches_dungeons_and_reselects_the_fixed_floor_after_victory(fake_clock):
+@pytest.mark.parametrize('cut_in', [False, True])
+def test_secret_switches_dungeons_and_reselects_the_fixed_floor_after_victory(fake_clock, cut_in):
     defaults = Settings()
     name = '花赠我心人'
     settings = replace(defaults, secret=replace(defaults.secret, dungeon=name, floor=1))
@@ -314,7 +318,33 @@ def test_secret_switches_dungeons_and_reselects_the_fixed_floor_after_victory(fa
               Frame('reward-two', reward, 'return'), Frame('return', page, 'back-to-list'),
               Frame('back-to-list', selection, 'explore'), explore()]
 
-    device, handler = run_task('secret', frames, fake_clock, settings=settings, times=2)
+    if cut_in:
+        frames.append(Frame('from-guild', explore().hits | evidence(('秘闻副本', '秘闻副本入口')), 'list'))
+    settings = replace(settings, secret=replace(settings.secret, times=2, prepare_stable_ms=0))
+    device = FakeDevice(frames, 'wrong', fake_clock)
+    original_click = device.click_area
+    handoffs = []
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        register_guards(app, settings)
+        handle, handler = register_tasks(app, settings)['secret']
+
+        def guild(_tick):
+            handoffs.append((device.current, handler.last_run.completed))
+            device.current = 'from-guild'
+            device.frames['selected'].next_click = 'next-floor'
+            return DONE
+
+        interrupt = app.task('定时插队测试', guild, priority=50)
+
+        def click_area(box, **kwargs):
+            if cut_in and device.current == 'right':
+                interrupt.submit()
+            return original_click(box, **kwargs)
+
+        device.click_area = click_area
+        handle.submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert handoffs == ([('next-floor', 1)] if cut_in else [])
 
     assert handler.completed == handler.result.details['attacks'] == 2
     actions = dict(device.actions)
@@ -423,7 +453,7 @@ def test_dungeon_waits_for_a_stable_return_before_counting_the_next_battle(key, 
     ]
     first, _, cleared, restarted, *_ = sorted(device.acted)
     assert first == 2
-    assert restarted - cleared == (3 if button_moves else 2)
+    assert restarted - cleared == (4 if key == 'secret' else 3 if button_moves else 2)
     assert device.current == 'explore'
 
 
@@ -1338,7 +1368,7 @@ def test_qiling_bounded_search_with_no_game_response_submits_only_once(fake_cloc
 def test_qiling_uses_the_investigation_preset_for_search_and_its_own_for_contract(fake_clock, monkeypatch):
     from maaplus import CONTINUE
     from yys.handlers import qiling
-    from yys.steps import CONTRACT_PRESET_ENTRY, INVESTIGATION_PRESET_ENTRY
+    from yys.presets import CONTRACT_PRESET_ENTRY, INVESTIGATION_PRESET_ENTRY
 
     defaults = Settings()
     settings = replace(defaults,
@@ -1407,7 +1437,7 @@ def test_qiling_leaves_fivefold_search_when_cards_run_out(fake_clock, stock_visi
 def test_entry_routes_from_explore(key, group, entry, fake_clock):
     spec = find_task(key)
     page = {**evidence((group, spec.locked[0]), (group, spec.challenges[0])), **page_label(key)}
-    middle = '进入秘闻' if key == 'secret' else '鬼兵演武副本'
+    middle = {'secret': '进入秘闻', 'hero_experience': '鬼兵演武副本', 'hero_skill': '传承试炼副本'}[key]
     frames = [Frame('explore', evidence(('加成管理', '探索主界面加成'), (group, entry)), 'select'),
               Frame('select', evidence((group, middle), (group, '选择秘闻' if key == 'secret' else middle)), 'selected'),
               Frame('selected', evidence((group, middle)), 'page') if key == 'secret' else Frame('selected', page, 'battle'),

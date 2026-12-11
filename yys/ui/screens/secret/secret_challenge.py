@@ -1,10 +1,8 @@
-"""秘闻副本挑战页。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""秘闻副本挑战页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 from yys.dungeon_choices import SECRET_FLOOR_PREFIXES
+from ...shared_locators import MAP_RETURN_ARROW
 
 SCREEN_ID = 'secret_challenge'
 SCREEN_NAME = '秘闻副本挑战页'
@@ -13,16 +11,15 @@ SCENARIO_NAME = '秘闻副本'
 FIXTURES = ('tests/fixtures/live/secret/expected.json', 'tests/fixtures/live/secret_preset/expected.json',
             'tests/fixtures/live/secret_floor/expected.json')
 
-
 class SecretChallengeUI(UI):
     秘闻解锁 = JTemplateMatch(template=['副本/秘闻副本/秘闻解锁.png'], roi=(1093, 665, 84, 50), threshold=[0.8])
     秘闻上锁 = JTemplateMatch(template=['副本/秘闻副本/秘闻上锁.png'], roi=(1093, 665, 84, 50), threshold=[0.8])
-    挑战 = JTemplateMatch(template=['副本/秘闻副本/秘闻上锁.png'], roi=(1093, 665, 84, 50), threshold=[0.8])
+    挑战 = 秘闻上锁
     秘闻挑战 = JTemplateMatch(template=['准备和挑战/秘闻挑战.png'], roi=(992, 506, 231, 205), threshold=[0.85])
     体力挑战 = JTemplateMatch(template=['副本/秘闻副本/秘闻挑战体力.png'], roi=(1090, 540, 144, 115), threshold=[0.88])
     秘闻式神录 = JTemplateMatch(template=['公用/式神录.png'], roi=(1139, 389, 138, 141), threshold=[0.79])
-    秘闻界面关闭 = JTemplateMatch(template=['准备和挑战/秘闻挑战.png'], roi=(992, 506, 231, 205), threshold=[0.85])
-    一键返回 = JTemplateMatch(template=['公用/返回庭院.png'], roi=(15, 3, 242, 90), threshold=[0.7])
+    秘闻界面关闭 = 秘闻挑战
+    一键返回 = MAP_RETURN_ARROW
     返回一 = JTemplateMatch(template=['副本/秘闻副本/返回_一.png'], roi=(0, 0, 160, 120), threshold=[0.8])
     返回二 = JTemplateMatch(template=['副本/秘闻副本/返回_二.png'], roi=(0, 0, 160, 120), threshold=[0.8])
 
@@ -39,54 +36,17 @@ LEGACY = {('秘闻副本', '一键返回'): '一键返回',
 
 CLICK_AREAS = {'挑战': (1114, 558, 90, 88), '秘闻界面关闭': (1157, 100, 41, 36)}
 
-METADATA = {'一键返回': {'disableGesture': True,
-          'region': [15, 3, 257, 93],
-          'template': './img/公用/返回庭院.bmp',
-          'threshold': 0.7},
- '挑战': {'clickRegion': [1114, 558, 1204, 646],
-        'disableGesture': True,
-        'region': [1093, 665, 1177, 715],
-        'template': './img/副本/秘闻副本/秘闻上锁.bmp',
-        'threshold': 0.8},
- '秘闻上锁': {'region': [1093, 665, 1177, 715],
-          'silent': True,
-          'template': './img/副本/秘闻副本/秘闻上锁.bmp',
-          'threshold': 0.8},
- '秘闻挑战': {'disableGesture': True,
-          'region': [992, 506, 1223, 711],
-          'template': './img/准备和挑战/秘闻挑战.bmp',
-          'threshold': 0.85},
- '秘闻界面关闭': {'clickRegion': [1157, 100, 1198, 136],
-            'disableGesture': True,
-            'region': [992, 506, 1223, 711],
-            'template': './img/准备和挑战/秘闻挑战.bmp',
-            'threshold': 0.85},
- '秘闻解锁': {'disableGesture': True,
-          'region': [1093, 665, 1177, 715],
-          'template': './img/副本/秘闻副本/秘闻解锁.bmp',
-          'threshold': 0.8},
- '返回一': {'disableGesture': True,
-         'region': [0, 0, 160, 120],
-         'template': './img/副本/秘闻副本/返回_一.bmp',
-         'threshold': 0.8},
- '返回二': {'disableGesture': True,
-         'region': [0, 0, 160, 120],
-         'template': './img/副本/秘闻副本/返回_二.bmp',
-         'threshold': 0.8}}
-
-SETTLEMENTS = {}
-
-DATA = {}
-
 # BEGIN SCREEN CUSTOMIZATIONS
 
 FLOOR_FILL_GOLD = '#eccc87'
 RACE_FILL_GOLD = '#cdb58a'
 
-
 class SecretChallengeUI(SecretChallengeUI):
+    百战页标记 = JOCR(roi=(464, 26, 538, 108), expected=['^(?:本期|秘闻)?百战(?:挑战)?$'], threshold=0.78)
+    首通奖励 = JOCR(roi=(322, 63, 648, 302), expected=['^(?:阶段)?首通奖励$'], threshold=0.82)
+    领取首奖 = JOCR(roi=(390, 367, 497, 281), expected=['^领取(?:奖励)?$'], threshold=0.84)
     普通副本标题 = JOCR(roi=(503, 56, 262, 51), expected=[r'^[一-龥]{3,8}$'], threshold=0.32)
-    层标题 = JOCR(roi=(190, 119, 161, 506), expected=[f'^[{SECRET_FLOOR_PREFIXES}].+'], threshold=0.30)
+    层标题 = JOCR(roi=(190, 119, 161, 506), expected=[f'^[{SECRET_FLOOR_PREFIXES}].+', '^番外.*'], threshold=0.30)
     层未解锁 = JOCR(roi=(188, 151, 140, 468), expected=['^未解锁$'], threshold=0.35)
     选中层底色 = JCustomRecognition(
         roi=(303, 139, 18, 480), custom_recognition='LegacyMultiColor',
@@ -114,6 +74,5 @@ class SecretChallengeUI(SecretChallengeUI):
             'estimateWidth': 10, 'estimateHeight': 49,
         },
     )
-
 
 LOCATORS.update(SecretChallengeUI.locators())

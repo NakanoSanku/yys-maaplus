@@ -1,7 +1,7 @@
 """Daily flows that do what the Auto.js version did once their switch is on (2026-11-16)."""
 from types import SimpleNamespace
 
-from maaplus import App, DONE, TaskFailedError, script
+from maaplus import App, DONE, script
 import pytest
 
 from yys.console.safety import require_config_approval
@@ -16,6 +16,10 @@ from yys.ui import locator
 from .fakes import FakeDevice, Frame, evidence
 
 HOME = evidence(('庭院灯笼', '加成'))
+JIWEN = evidence(('jiwen', '吉闻界面'))
+BLESSING = evidence(('blessing_dialog', '标题'), ('blessing_dialog', '祝福按钮'), ('blessing_dialog', '关闭'))
+EMPTY_BLESSING = BLESSING | evidence(('blessing_dialog', '赠言占位'))
+EDITOR = evidence(('blessing_dialog', '编辑确认'))
 
 
 def run_task(device, settings, key, *, guards=False):
@@ -140,15 +144,17 @@ def test_bond_blessing_types_the_text_saves_and_submits(fake_clock, config, text
     settings = parse_toml(config, source='config.toml')
     assert 'bond.blessing' not in settings.explicit_keys
     typed = []
+    saved = BLESSING | {id(locator('blessing_dialog', '赠言内容')): {'text': text}}
     frames = [
         Frame('home', {**HOME, **evidence(('一键每日', '加号按钮'), ('一键每日', '加号按钮_好友'))}, 'friends'),
         Frame('friends', evidence(('一键每日', '吉闻图色')), 'jiwen'),
-        Frame('jiwen', evidence(('一键每日', '吉闻界面'), ('一键每日', '一键祝福')), 'dialog'),
-        Frame('dialog', evidence(('一键每日', '祝福按钮')), 'dialog_typing'),
-        Frame('dialog_typing', evidence(('一键每日', '祝福按钮')), 'dialog_saved'),
-        Frame('dialog_saved', evidence(('一键每日', '祝福按钮')), 'reward'),
+        Frame('jiwen', JIWEN | evidence(('jiwen', '一键祝福')), 'dialog'),
+        Frame('dialog', EMPTY_BLESSING, 'keyboard'),
+        Frame('keyboard', EDITOR, 'editor'),
+        Frame('editor', EDITOR, 'dialog_saved'),
+        Frame('dialog_saved', saved, 'reward'),
         Frame('reward', evidence(('一键每日', '获得奖励')), 'jiwen_done'),
-        Frame('jiwen_done', evidence(('一键每日', '吉闻界面')), 'friends_done'),
+        Frame('jiwen_done', JIWEN, 'friends_done'),
         Frame('friends_done', evidence(('一键每日', '吉闻图色'), ('一键每日', '吉闻图色_关闭')), 'end'),
         Frame('end', HOME),
     ]
@@ -160,8 +166,85 @@ def test_bond_blessing_types_the_text_saves_and_submits(fake_clock, config, text
     device.controller.post_input_text = post_input_text
     handler = run_task(device, settings, 'bond')
     assert handler.result.status is Status.COMPLETED, handler.result
-    assert typed == [('dialog_typing', text)]
+    assert typed == [('keyboard', text)]
+    assert [name for name, _ in device.actions][3:8] == ['dialog', 'keyboard', 'editor', 'dialog_saved', 'reward']
     assert device.current == 'end'
+
+
+def test_bond_refocuses_and_resends_greeting_when_the_first_save_is_empty(fake_clock):
+    settings = Settings()
+    saved = BLESSING | {id(locator('blessing_dialog', '赠言内容')): {'text': '春风有信 花开有期'}}
+    device = FakeDevice([
+        Frame('first', EMPTY_BLESSING, 'first_editor'),
+        Frame('first_editor', EDITOR, 'second'),
+        Frame('second', EMPTY_BLESSING, 'second_editor'),
+        Frame('second_editor', EDITOR, 'saved'),
+        Frame('saved', saved),
+    ], 'first', fake_clock)
+    handler = BondHandler(settings.bond, create_navigator(settings))
+    device.controller.post_input_text = lambda text: device.job('input_text', text)
+
+    @script
+    def edit(s):
+        assert (yield from handler.edit_blessing(s, None)) == handler.submit_blessing
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('吉闻赠言重试', edit).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert [name for name, _ in device.actions] == [
+        'first', 'input_text', 'first_editor', 'second', 'input_text', 'second_editor',
+    ]
+    assert [text for action, text in device.actions if action == 'input_text'] == [settings.bond.blessing_text] * 2
+    assert device.current == 'saved'
+
+
+@pytest.mark.parametrize('window_writes', [True, False])
+def test_bond_tries_the_mumu_window_after_two_empty_native_writes(fake_clock, monkeypatch, window_writes):
+    settings = Settings()
+    focused = BLESSING | evidence(('blessing_dialog', '中央赠言光标'))
+    filled = BLESSING | {id(locator('blessing_dialog', '赠言内容')): {'text': settings.bond.blessing_text}}
+    device = FakeDevice([Frame('dialog', EMPTY_BLESSING, 'central_editor'),
+                         Frame('central_editor', focused), Frame('filled', filled)], 'dialog', fake_clock)
+    typed = []
+    window_inputs = []
+
+    def post_input_text(text):
+        typed.append(text)
+        return SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=True))
+
+    def input_mumu_text(controller, package, text):
+        assert controller is device.controller
+        assert package == device.game_package
+        assert device.current == 'central_editor'
+        window_inputs.append(text)
+        if window_writes:
+            device.current = 'filled'
+        return window_writes
+
+    monkeypatch.setattr('yys.handlers.bond.input_mumu_text', input_mumu_text)
+    device.game_package = 'com.netease.onmyoji'
+    device.controller.post_input_text = post_input_text
+    handler = BondHandler(settings.bond, create_navigator(settings))
+
+    @script
+    def edit(s):
+        receipt = yield from handler.edit_blessing(s, None)
+        if window_writes:
+            assert receipt == handler.submit_blessing
+        else:
+            assert receipt.status is Status.SKIPPED
+            assert receipt.details['manual_input_required'] is True
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('吉闻中央赠言未写入', edit).submit()
+        app.run(interval=0, raise_on_failure=True)
+
+    assert typed == [settings.bond.blessing_text] * 2
+    assert window_inputs == [settings.bond.blessing_text]
+    assert [scene for scene, _ in device.actions] == ['dialog']
+    assert device.current == ('filled' if window_writes else 'central_editor')
 
 
 def test_bond_returns_to_courtyard_when_no_friends_can_be_blessed(fake_clock):
@@ -175,24 +258,52 @@ def test_bond_returns_to_courtyard_when_no_friends_can_be_blessed(fake_clock):
     device = FakeDevice(frames, 'home', fake_clock)
     handler = run_task(device, Settings(), 'bond')
     assert handler.result.status is Status.SKIPPED
-    assert handler.result.reason == '没有可祝福的好友'
+    assert handler.result.reason == '吉闻页未显示可祝福的好友'
     assert device.current == 'end'
 
 
-@pytest.mark.parametrize(('initial', 'rewarded', 'captures'), [
-    ('reward', True, 3), ('reward_before_flicker', True, 5), ('jiwen', False, 5), ('dialog', None, None),
+def test_gift_navigates_from_a_leftover_blessing_dialog(fake_clock):
+    frames = [
+        Frame('blocking_dialog', JIWEN | EMPTY_BLESSING, 'jiwen'),
+        Frame('jiwen', JIWEN, 'friends'),
+        Frame('friends', evidence(('friends', '吉闻图色'), ('jiwen', '吉闻图色_关闭')), 'home'),
+        Frame('home', HOME | evidence(('一键每日', '加号按钮'), ('每周商店', '加号按钮_商店')), 'shop'),
+        Frame('shop', evidence(('shop_gifts', '礼包屋'), ('shop_gifts', '商店日常')), 'daily'),
+        Frame('daily', evidence(('shop_gifts', '首格每日礼包'), ('shop_gifts', '首格魂玉标价'),
+                                ('商店购买', '返回庭院')), 'end'),
+        Frame('end', HOME),
+    ]
+    device = FakeDevice(frames, 'blocking_dialog', fake_clock)
+    handler = run_task(device, Settings(), 'shop', guards=True)
+    assert handler.result.status is Status.COMPLETED
+    assert handler.result.details['gift_state'] == 'paid_only'
+    assert [name for name, _ in device.actions] == ['blocking_dialog', 'jiwen', 'friends', 'home', 'shop', 'daily']
+    assert device.current == 'end'
+
+
+@pytest.mark.parametrize(('initial', 'status', 'rewarded', 'reason', 'captures'), [
+    ('reward', Status.COMPLETED, True, '吉闻祝福已提交', 3),
+    ('reward_before_flicker', Status.COMPLETED, True, '吉闻祝福已提交', 5),
+    ('jiwen', Status.COMPLETED, False, '吉闻祝福已提交', 5),
+    ('dialog', Status.FAILED, None, '点击祝福后赠言弹窗仍在，游戏未反馈提交结果', 13),
+    ('empty', Status.FAILED, None, '点击祝福后仍显示赠言占位文字，游戏未确认提交', 13),
+    ('今日已祝福', Status.SKIPPED, None, '今日已祝福', 1),
+    ('没有可祝福的好友', Status.SKIPPED, None, '没有可祝福的好友', 1),
+    ('请输入祝福赠言', Status.FAILED, None, '请输入祝福赠言', 1),
 ])
-def test_bond_settlement_requires_a_confirmed_return_to_jiwen(fake_clock, initial, rewarded, captures):
-    jiwen = evidence(('jiwen', '吉闻界面'))
+def test_bond_settlement_uses_the_recognized_result(fake_clock, initial, status, rewarded, reason, captures):
     reward = evidence(('一键每日', '获得奖励'))
-    dialog = jiwen | evidence(('blessing_dialog', '祝福按钮'))
+    dialog = JIWEN | BLESSING
     frames = [
         Frame('reward', reward, 'jiwen'),
         Frame('reward_before_flicker', reward, 'flash'),
-        Frame('flash', jiwen, after_captures=(1, 'closing')),
+        Frame('flash', JIWEN, after_captures=(1, 'closing')),
         Frame('closing', dialog, after_captures=(1, 'jiwen')),
-        Frame('jiwen', jiwen),
+        Frame('jiwen', JIWEN),
         Frame('dialog', dialog),
+        Frame('empty', EMPTY_BLESSING),
+        *[Frame(text, dialog | {id(locator('blessing_dialog', '提交提示')): {'text': text}})
+          for text in ('今日已祝福', '没有可祝福的好友', '请输入祝福赠言')],
     ]
     device = FakeDevice(frames, initial, fake_clock)
     settings = Settings()
@@ -200,17 +311,16 @@ def test_bond_settlement_requires_a_confirmed_return_to_jiwen(fake_clock, initia
 
     @script
     def settle(s):
-        assert (yield from handler.wait_reward(s)) is rewarded
+        result = yield from handler.wait_reward(s)
+        assert result.status is status
+        assert result.details.get('rewarded') is rewarded
+        assert result.reason == reason
         return DONE
 
     with App.from_runtime(device) as app:
         app.task('吉闻祝福结算', settle).submit()
-        if captures is None:
-            with pytest.raises(TaskFailedError, match='提交祝福后未确认返回吉闻页'):
-                app.run(interval=0, raise_on_failure=True)
-        else:
-            app.run(interval=0, raise_on_failure=True)
-            assert device.captures == captures
+        app.run(interval=0, raise_on_failure=True)
+    assert device.captures == captures
     assert [frame for frame, _ in device.actions] == ([initial] if rewarded else [])
 
 

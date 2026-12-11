@@ -3,9 +3,11 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
-import { Image, RotateCcw, ShieldCheck } from 'lucide-react';
+import { Image, RotateCcw, ScrollText, ShieldCheck } from 'lucide-react';
 import type { Device, QueueItem, TaskCatalogEntry, WorkerSnapshot } from '../api/types';
 import { failureScreenshotSource, type FailureScreenshotSource } from './FailureScreenshotButton';
+import { accountLabel } from './AccountSelector';
+import { InlineError } from './Panel';
 import { describeChallengeOptions, describeConfirmedChallenge, describeRunOptions } from './TaskChallengeFields';
 import {
   STATE_META,
@@ -24,11 +26,13 @@ export interface StatusBarProps {
   tasks: TaskCatalogEntry[];
   busy: boolean;
   canAdmin: boolean;
+  isPhone?: boolean;
   onOpenLogs: (focus?: { task: string; problemsOnly: boolean; runId?: string }) => void;
   onOpenFailureImage: (source: FailureScreenshotSource) => void;
   onRetryFailed?: (itemId: string, runId: string) => void;
   onApproveConfig?: (runId?: string) => void;
   onOpenDeviceSettings?: () => void;
+  onManualFullscreen?: () => void;
 }
 
 const DISMISSED_ERROR_STORAGE_KEY = 'yys-console-dismissed-error';
@@ -83,11 +87,13 @@ export function StatusBar({
   tasks,
   busy,
   canAdmin,
+  isPhone = false,
   onOpenLogs,
   onOpenFailureImage,
   onRetryFailed,
   onApproveConfig,
   onOpenDeviceSettings,
+  onManualFullscreen,
 }: StatusBarProps) {
   const [dismissedErrors, setDismissedErrors] = useState(readDismissedErrors);
 
@@ -123,6 +129,7 @@ export function StatusBar({
   const completed = currentItem?.completed ?? 0;
   const unit = taskProgressUnit(currentItem?.task);
   const phase = currentItem ? (snapshot.current_preset_step || TASK_PHASE_LABELS[snapshot.current_phase ?? ''] || '') : '';
+  const step = currentItem && !snapshot.current_preset_step ? snapshot.current_step : '';
 
   const startedMs = currentItem?.started_at ? Date.parse(currentItem.started_at) : NaN;
   const now = useNow(Boolean(currentItem) && isRunning && Number.isFinite(startedMs));
@@ -146,7 +153,7 @@ export function StatusBar({
   const needsApproval = isConfirmationError(rawError);
   const connectionError = !errorRunId && isDeviceConnectionError(rawError);
   const errorText = formatTaskError(rawError, errorTask).replace(/^\w+(?:Error|Exception):\s*/, '');
-  const hasReadableError = /\p{Script=Han}/u.test(errorText) && !/[\\/\r\n]/.test(errorText) && errorText.length <= 120;
+  const hasReadableError = /\p{Script=Han}/u.test(errorText) && !/[\\\r\n]/.test(errorText) && errorText.length <= 120;
   const errorSummary = hasReadableError ? errorText : '请检查模拟器和游戏画面后重试。';
   const failureShot = failedItem
     ? failureScreenshotSource(device.id, errorRunId, failedItem.report_path)
@@ -157,6 +164,7 @@ export function StatusBar({
       <div className="yys-status-row">
         <div className="yys-status-main">
           <Badge label={meta.label} variant={meta.badgeVariant} />
+          {accountLabel(device, currentItem?.account_id) && <Badge label={accountLabel(device, currentItem?.account_id)} variant="neutral" />}
           {device.safe_mode && <Badge label="试运行" variant="warning" />}
 
           <span className="yys-status-detail">
@@ -174,11 +182,12 @@ export function StatusBar({
                 )}
                 {optionLabels.length > 0 && <span className="yys-muted">{optionLabels.join(' · ')}</span>}
                 {phase && <span className="yys-phase-chip">{phase}</span>}
+                {step && <span className="yys-muted">{step}</span>}
               </>
             ) : nextItem ? (
               <span className="yys-muted">待运行 {pendingItems.length} 项 · 下一项：{nextItem.task_name}</span>
             ) : (
-              <span className="yys-muted">· 暂无待运行任务</span>
+          <span className="yys-muted">暂无待运行任务</span>
             )}
           </span>
         </div>
@@ -200,6 +209,8 @@ export function StatusBar({
         />
       )}
 
+      {snapshot.state === 'maintenance_wait' && snapshot.game_maintenance && <Banner status="warning" title={snapshot.game_maintenance.reason || '游戏维护中'}
+        description={`预计开服 ${new Date(snapshot.game_maintenance.expected_at).toLocaleString('zh-CN')} · 下次探测 ${new Date(snapshot.game_maintenance.next_probe_at).toLocaleString('zh-CN')}`} collapsible={false} />}
       {manualHold && (
         <Banner
           status="warning"
@@ -209,31 +220,28 @@ export function StatusBar({
           title={`${manualHold.task_name}需要手动处理`}
           description={manualHold.reason}
         >
+          {onManualFullscreen && <Button label="去全屏处理" variant="secondary" size="sm" onClick={onManualFullscreen} />}
         </Banner>
       )}
 
       {showError && (
         <div className="yys-status-alert" key={`${device.id}:${errorKey}`}>
-          <Banner
-            status="error"
-            container="card"
-            collapsible={false}
-            role="alert"
+          <InlineError
             title={connectionError ? '模拟器连接失败' : errorTask ? `「${errorTask}」执行失败` : '运行异常'}
             description={errorSummary}
             isDismissable
             dismissLabel="忽略此提示"
             onDismiss={() => dismissError(errorKey)}
             endContent={
-              <div className="yys-status-actions">
+              <div className="yys-panel-actions">
                 {needsApproval && canAdmin && onApproveConfig && (
                   <Button
                     label="一键确认安全配置"
-                    variant="primary"
+                    variant="secondary"
                     size="sm"
                     icon={<ShieldCheck size={14} />}
                     isDisabled={busy}
-                    onClick={() => onApproveConfig(failedItem?.run_id)}
+                    onClick={() => onApproveConfig(failedItem?.run_id || errorRunId)}
                   />
                 )}
                 {!needsApproval && failedItem && errorRunId && onRetryFailed && (
@@ -254,6 +262,8 @@ export function StatusBar({
                 )}
                 <Button
                   label="查看开发日志"
+                  icon={<ScrollText size={16} />}
+                  isIconOnly={isPhone}
                   variant="ghost"
                   size="sm"
                   onClick={() => onOpenLogs({ task: errorTask ?? '', problemsOnly: true, runId: errorRunId })}

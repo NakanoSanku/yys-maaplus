@@ -1,6 +1,6 @@
 {
   "medals-single-amulet.png": {
-    "scene": null,
+    "scene": "SHOP_DIALOG",
     "review": "MuMu 2026-11-18. Confirmed the displayed title 神秘的符咒, medal price, and quantity controls.",
     "locators": {
       "shop_purchase_dialog/商品标题": {
@@ -34,7 +34,7 @@
     ]
   },
   "medals-multiple-challenges.png": {
-    "scene": null,
+    "scene": "SHOP_DIALOG",
     "review": "MuMu 2026-11-18. Confirmed the displayed title 式神挑战券, medal price, and quantity controls.",
     "locators": {
       "shop_purchase_dialog/商品标题": {

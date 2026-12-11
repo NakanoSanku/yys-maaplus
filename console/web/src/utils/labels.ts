@@ -1,5 +1,5 @@
 import type { BadgeVariant } from '@astryxdesign/core/Badge';
-import type { Device, QueueStatus, TaskCatalogEntry, WorkerState } from '../api/types';
+import type { Device, QueueItem, QueueStatus, TaskCatalogEntry, WorkerState } from '../api/types';
 
 export interface StateMeta {
   label: string;
@@ -9,6 +9,7 @@ export interface StateMeta {
 
 export const STATE_META: Record<WorkerState, StateMeta> = {
   idle: { label: '空闲', badgeVariant: 'neutral', tone: 'idle' },
+  maintenance_wait: { label: '维护等待', badgeVariant: 'warning', tone: 'paused' },
   starting: { label: '启动中', badgeVariant: 'success', tone: 'running' },
   running: { label: '运行中', badgeVariant: 'success', tone: 'running' },
   pausing: { label: '暂停中', badgeVariant: 'warning', tone: 'paused' },
@@ -25,6 +26,7 @@ export function deviceStateMeta(device: Device, state = device.worker?.state ?? 
 }
 
 export const QUEUE_STATUS_META: Record<QueueStatus, { label: string; badgeVariant: BadgeVariant }> = {
+  maintenance_wait: { label: '维护等待', badgeVariant: 'warning' },
   pending: { label: '排队中', badgeVariant: 'neutral' },
   running: { label: '运行中', badgeVariant: 'success' },
   paused: { label: '已暂停', badgeVariant: 'warning' },
@@ -35,6 +37,26 @@ export const QUEUE_STATUS_META: Record<QueueStatus, { label: string; badgeVarian
 };
 
 export const TASK_PHASE_LABELS: Record<string, string> = {
+  LIUDAO_RECOGNIZE_PAGE: '识别月之海画面',
+  LIUDAO_PRESET_SOULS: '应用预设御魂',
+  LIUDAO_ENTRY: '前往月之海',
+  LIUDAO_OPENING: '准备开启试炼',
+  LIUDAO_OVERLAY: '处理奖励或提示',
+  LIUDAO_MIDWAY: '核对柔风抱暖等级',
+  LIUDAO_SELECT_ISLAND: '选择岛屿',
+  LIUDAO_BATTLE_ISLAND: '准备岛屿战斗',
+  LIUDAO_CHAOS_ISLAND: '处理混沌之屿',
+  LIUDAO_MYSTIC_ISLAND: '处理神秘之屿',
+  LIUDAO_REST_ISLAND: '查看宁息之屿商店',
+  LIUDAO_ISLAND_EXIT: '返回岛屿地图',
+  LIUDAO_BATTLE: '岛屿战斗中',
+  LIUDAO_REWARD: '选择技能奖励',
+  LIUDAO_BOSS: '准备挑战首领',
+  LIUDAO_BOSS_BATTLE: '首领战斗中',
+  LIUDAO_BOSS_ABANDON: '准备结束本轮试炼',
+  LIUDAO_BOSS_WITHDRAWAL: '处理首领战超时',
+  LIUDAO_SETTLEMENT: '结算月之海试炼',
+  LIUDAO_LEAVE: '离开月之海',
   CONFIGURE: '正在选关',
   PRESET: '正在切换队伍预设',
   LOCK: '确认锁定阵容',
@@ -149,6 +171,13 @@ export function taskProgressUnit(task?: string) {
   }
 }
 
+export function queueProgressText(item: QueueItem) {
+  const unit = taskProgressUnit(item.task);
+  const target = item.progress_target;
+  if (target != null && target > 0) return `${item.completed}/${target}${unit}`;
+  return item.completed > 0 ? `${item.completed}${unit}` : '';
+}
+
 export type TaskGroupKey = 'routine' | 'battle' | 'activity' | 'other';
 
 export const TASK_GROUP_ORDER: TaskGroupKey[] = ['routine', 'battle', 'activity', 'other'];
@@ -166,10 +195,6 @@ export function classifyTaskGroup(task: TaskCatalogEntry): TaskGroupKey {
   if (task.category === 'battle') return 'battle';
   if (task.category === 'activity') return 'activity';
   return 'other';
-}
-
-export function getTaskStartHint(task: Pick<TaskCatalogEntry, 'start_screen' | 'start_hint' | 'scene'>): string {
-  return task.start_screen || task.start_hint || task.scene;
 }
 
 export function isConfirmationError(message: string | undefined): boolean {

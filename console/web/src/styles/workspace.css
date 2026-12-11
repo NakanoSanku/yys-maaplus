@@ -1,0 +1,572 @@
+/* ── Task plans (Master-Detail workbench) ────────────────────── */
+.yys-plans-workspace {
+  width: 100%;
+  min-width: 0;
+}
+
+.yys-plans-shell {
+  overflow: clip;
+  min-width: 0;
+}
+
+.yys-plans-shell.is-solo-editor {
+  max-width: 820px;
+  width: 100%;
+  margin-inline: auto;
+}
+
+.yys-plan-editor-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.yys-plan-meta-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 12rem;
+  gap: var(--spacing-3);
+  align-items: start;
+}
+
+@media (max-width: 767px) {
+  .yys-plan-meta-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.yys-plan-nav-item {
+  border-radius: var(--radius-element);
+}
+
+.yys-plan-nav-item.is-active {
+  background: var(--color-neutral);
+}
+
+.yys-plan-ref-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-accent);
+}
+
+.yys-plan-step-index,
+.yys-priority-index {
+  min-width: 1.5rem;
+  font-size: var(--text-supporting-size);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+  text-align: right;
+  user-select: none;
+}
+
+.yys-plan-step-row[draggable='true'] {
+  cursor: grab;
+}
+
+.yys-plan-step-row.is-dragging {
+  opacity: 0.45;
+}
+
+.yys-plan-step-row.is-drop-before {
+  box-shadow: inset 0 2px 0 0 var(--color-accent);
+}
+
+.yys-plan-step-row.is-drop-after {
+  box-shadow: inset 0 -2px 0 0 var(--color-accent);
+}
+
+.yys-task-picker-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3) var(--spacing-4);
+  border-block-end: 1px solid var(--color-border);
+  background: var(--color-background-card);
+}
+
+@media (min-width: 1024px) and (min-height: 480px) {
+  .yys-main.is-plans-workspace {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .yys-plans-workspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .yys-plans-shell {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+}
+
+/* ── Home workspace: progress / queue / preview + log ─────────── */
+.yys-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    'progress'
+    'queue'
+    'side';
+  gap: var(--spacing-3);
+}
+
+.yys-workspace-progress {
+  grid-area: progress;
+  min-width: 0;
+}
+
+.yys-workspace-queue {
+  grid-area: queue;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.yys-workspace-side {
+  grid-area: side;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}
+
+.yys-workspace .yys-queue-scroll {
+  max-height: 420px;
+}
+
+@media (min-width: 960px) {
+  .yys-workspace {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    grid-template-areas:
+      'progress progress'
+      'queue side';
+  }
+
+  .yys-workspace .yys-screen-frame {
+    max-inline-size: calc(min(38dvh, 420px) * var(--yys-screen-ratio));
+  }
+}
+
+@media (min-width: 960px) and (min-height: 480px) {
+  .yys-main.is-workspace {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .yys-workspace {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: auto minmax(18rem, 1fr);
+  }
+
+  .yys-workspace .yys-queue-card,
+  .yys-workspace .yys-screen-card {
+    min-height: 0;
+  }
+
+  .yys-workspace .yys-screen-card {
+    flex: 0 1 auto;
+  }
+
+  .yys-workspace .yys-screen-card > :not(.yys-screen-media) {
+    flex-shrink: 0;
+  }
+
+  .yys-workspace .yys-screen-media {
+    container-type: size;
+    aspect-ratio: var(--yys-screen-ratio);
+    min-height: 2.75rem;
+    max-height: min(38dvh, 420px);
+    align-items: center;
+  }
+
+  .yys-workspace .yys-screen-frame {
+    /* Translate the space left by the log panel into a proportional width. */
+    max-inline-size: calc(100cqh * var(--yys-screen-ratio));
+  }
+
+  .yys-workspace .yys-log-panel {
+    flex: 1 0 auto;
+  }
+
+  .yys-workspace .yys-log-viewport {
+    flex: 1 1 auto;
+    height: 4.5rem;
+  }
+
+  .yys-workspace .yys-queue-scroll {
+    max-height: none;
+  }
+
+  .yys-workspace .yys-queue-scroll,
+  .yys-workspace .yys-log-viewport {
+    overscroll-behavior-y: contain;
+  }
+}
+
+.yys-status-timing {
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+/* ── Queue: schedule marks and upcoming schedules ─────────────── */
+.yys-schedule-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  font-size: var(--font-size-xs);
+  color: var(--color-accent);
+  white-space: nowrap;
+}
+
+.yys-upcoming {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  padding-top: var(--spacing-2);
+  border-block-start: 1px solid var(--color-border);
+}
+
+.yys-upcoming-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.yys-upcoming-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  width: 100%;
+  padding: var(--spacing-1-5) var(--spacing-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-element);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-supporting-size);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.yys-upcoming-row:hover {
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
+}
+
+.yys-upcoming-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yys-upcoming-eta {
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+/* ── Schedules: week overview & weekday toggles ───────────────── */
+.yys-schedule-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--spacing-1-5);
+}
+
+.yys-schedule-week-day {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  min-width: 0;
+  min-block-size: var(--spacing-10);
+  padding: var(--spacing-1-5);
+  border-radius: var(--radius-element);
+  border: 1px solid var(--color-border);
+  background: var(--color-background-muted);
+}
+
+.yys-schedule-week-day.is-today {
+  border-color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.yys-schedule-week-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-1);
+  padding: 0 var(--spacing-0-5) var(--spacing-0-5);
+}
+
+.yys-schedule-week-day-name {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.yys-schedule-week-day.is-today .yys-schedule-week-day-name {
+  color: var(--color-text-accent);
+}
+
+.yys-schedule-week-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-0-5);
+  width: 100%;
+  min-width: 0;
+  padding: var(--spacing-1) var(--spacing-1-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-inner);
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
+}
+
+.yys-schedule-week-chip > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yys-schedule-week-chip-time {
+  font-family: var(--font-family-code);
+}
+
+.yys-schedule-week-chip-meta {
+  color: var(--color-text-secondary);
+}
+
+.yys-schedule-week-chip:hover {
+  border-color: var(--color-border-emphasized);
+}
+
+.yys-schedule-week-chip.is-cut-in {
+  border-color: var(--color-border-blue);
+}
+
+.yys-schedule-week-chip.is-paused {
+  border-style: dashed;
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+
+.yys-schedule-week-chip:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: 2px;
+}
+
+.yys-schedule-token-paused {
+  border: 1px dashed var(--color-border-emphasized);
+  opacity: 0.78;
+}
+
+@media (max-width: 767px) {
+  .yys-schedule-week-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-2);
+  }
+
+  .yys-schedule-week-day {
+    min-height: 0;
+    padding: var(--spacing-2);
+  }
+
+  .yys-schedule-week-day.is-empty:not(.is-today) {
+    display: none;
+  }
+
+  .yys-schedule-week-chip {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--spacing-1-5);
+    padding: var(--spacing-1-5) var(--spacing-2);
+  }
+}
+
+.yys-weekday-grid button {
+  inline-size: 100%;
+}
+
+/* Shared panels and form layout */
+.yys-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-inline-size: 0;
+  padding: var(--spacing-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-card);
+}
+
+.yys-panel-header,
+.yys-panel-title,
+.yys-panel-actions,
+.yys-footer-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+  min-inline-size: 0;
+}
+
+.yys-panel-header {
+  justify-content: space-between;
+  min-block-size: var(--spacing-8);
+}
+
+.yys-panel-copy {
+  min-inline-size: 0;
+}
+
+.yys-panel-copy > :not(:first-child) {
+  margin-block-start: var(--spacing-0-5);
+}
+
+.yys-panel-icon {
+  display: flex;
+  align-items: center;
+  color: var(--color-text-secondary);
+}
+
+.yys-panel-icon svg {
+  inline-size: var(--spacing-4);
+  block-size: var(--spacing-4);
+}
+
+.yys-panel-actions,
+.yys-footer-actions {
+  justify-content: flex-end;
+  margin-inline-start: auto;
+}
+
+.yys-sticky-footer {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
+  background: var(--color-background-card);
+  padding-block-end: env(safe-area-inset-bottom);
+}
+
+.yys-sticky-search {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--color-background-card);
+}
+
+@media (pointer: coarse) {
+  .touch-target-btn { min-inline-size: 44px; min-block-size: 44px; }
+}
+
+:root:has(.yys-plan-editor-form, .yys-sticky-footer, dialog[data-variant='fullscreen'][open]) {
+  /* Keep notifications above the actions at the bottom of editors and fullscreen dialogs. */
+  --yys-toast-inset: calc(var(--spacing-8) + 2 * var(--spacing-4));
+}
+
+@media (max-width: 767px) {
+  :root:has(.yys-plan-editor-form, .yys-sticky-footer, dialog[data-variant='fullscreen'][open]) {
+    --yys-toast-inset: calc(var(--spacing-10) + var(--spacing-6) + 2 * var(--spacing-4));
+  }
+}
+
+.yys-form-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-3) var(--spacing-4);
+  align-items: start;
+}
+
+.yys-form-columns > .task-choice-list {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 767px) {
+  .yys-form-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.yys-muted {
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+}
+
+.yys-mono {
+  font-family: var(--font-family-code);
+  font-size: var(--text-supporting-size);
+}
+
+.yys-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.yys-preserve-lines,
+.yys-confirm .astryx-text {
+  white-space: pre-wrap;
+}
+
+.yys-loading-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-4);
+  color: var(--color-text-secondary);
+}
+
+.yys-loading-state > span:first-child {
+  display: flex;
+}
+
+.yys-home-empty,
+.yys-plans-empty-wrap {
+  max-inline-size: 35rem;
+  margin: var(--spacing-6) auto;
+}
+
+.yys-manual-wrap {
+  display: grid;
+  justify-items: start;
+  gap: var(--spacing-2);
+  padding-block-start: var(--spacing-2);
+  border-block-start: 1px solid var(--color-border);
+}
+
+.yys-manual-wrap form {
+  inline-size: 100%;
+}
+
+.yys-settings-nav-panel {
+  margin-inline-end: var(--spacing-4);
+}
+
+.yys-settings-nav-sticky {
+  position: sticky;
+  inset-block-start: 0;
+}
+

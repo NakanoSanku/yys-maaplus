@@ -149,16 +149,15 @@ def is_allowed_origin(origin: str | None, *, host_header: str | None, lan: bool,
     if parsed.username is not None or parsed.password is not None:
         return False
 
-    if lan:
-        # Origin is a serialized HTTP origin, not an arbitrary URL. Parse ports
-        # before accepting even loopback origins (urlsplit defers validation).
-        try:
-            origin_port = parsed.port
-        except ValueError:
-            return False
-        if (parsed.scheme not in ('http', 'https') or parsed.path or parsed.query
-                or parsed.fragment or any(c.isspace() for c in origin)):
-            return False
+    # Origin is a serialized HTTP origin, not an arbitrary URL. Validate scheme,
+    # port, and absence of path/query/fragment/whitespace in all modes.
+    try:
+        origin_port = parsed.port
+    except ValueError:
+        return False
+    if (parsed.scheme not in ('http', 'https') or parsed.path or parsed.query
+            or parsed.fragment or any(c.isspace() for c in origin)):
+        return False
 
     hostname = (parsed.hostname or '').strip().lower()
     if hostname in _LOOPBACK_HOSTNAMES:

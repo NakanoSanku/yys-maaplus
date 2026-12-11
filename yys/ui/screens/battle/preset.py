@@ -1,7 +1,4 @@
-"""阵容预设面板。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""阵容预设面板。"""
 from dataclasses import replace
 
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
@@ -11,8 +8,7 @@ SCREEN_ID = 'preset'
 SCREEN_NAME = '阵容预设面板'
 SCENARIO = 'battle'
 SCENARIO_NAME = '公共战斗与结算'
-FIXTURES = ()
-
+FIXTURES = ('tests/fixtures/live/preset/expected.json',)
 
 class PresetUI(UI):
     出战 = JCustomRecognition(roi=(250, 250, 800, 450), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['阵容预设/出战.png'], 'thresholds': [0.8], 'tolerance': 20, 'samples': 9, 'ratio': 0.5})
@@ -42,24 +38,6 @@ LEGACY = {('预设阵容', '出战'): '出战', ('预设阵容', '预设滑块')
 
 CLICK_AREAS = {'预设滑块': (208, 668, 230, 48)}
 
-METADATA = {'出战': {'colorMatchRatio': 0.5,
-        'colorSampleCount': 9,
-        'colorThreshold': 20,
-        'disableGesture': True,
-        'isColor': True,
-        'region': [250, 250, 1050, 700],
-        'template': './img/阵容预设/出战.bmp',
-        'threshold': 0.8},
- '预设滑块': {'clickRegion': [208, 668, 438, 716],
-          'disableGesture': True,
-          'region': [753, 152, 1272, 716],
-          'template': './img/阵容预设/预设滑块.bmp',
-          'threshold': 0.85}}
-
-SETTLEMENTS = {}
-
-DATA = {}
-
 # BEGIN SCREEN CUSTOMIZATIONS
 
 FIXTURES += ('tests/fixtures/live/preset_switch/expected.json',
@@ -70,9 +48,12 @@ FIXTURES += ('tests/fixtures/live/preset_switch/expected.json',
              'tests/fixtures/live/sougenbi_preset/expected.json',
              'tests/fixtures/live/secret_preset/expected.json')
 
-
 # The chapter map opens a taller panel, further left and lower on the screen.
 class ExplorationPresetUI(UI):
+    预设轨道底角 = JTemplateMatch(
+        template=['阵容预设/预设轨道底角.png', '阵容预设/突破轨道底角.png', '阵容预设/探索轨道底角.png', '阵容预设/地鬼轨道底角.png'],
+        roi=(850, 410, 330, 168), threshold=[0.91],
+    )
     探索预设组名 = replace(PresetUI.预设组名, roi=(365, 225, 109, 377))
     探索预设队名 = replace(PresetUI.预设队名, roi=(515, 223, 237, 374))
     探索选中队伍边框 = replace(PresetUI.选中队伍边框, roi=(477, 215, 49, 390))
@@ -85,9 +66,7 @@ class ExplorationPresetUI(UI):
         },
     )
 
-
 LOCATORS.update(ExplorationPresetUI.locators())
-
 
 # The breakthrough board opens the picker beside the right-hand board tabs.
 class RaidPresetUI(UI):
@@ -98,9 +77,7 @@ class RaidPresetUI(UI):
     突破选中小组边框 = replace(ExplorationPresetUI.探索选中小组边框, roi=(637, 178, 5, 360))
     突破御魂快捷更换 = replace(PresetUI.御魂快捷更换, roi=(1090, 178, 49, 317), threshold=[0.86])
 
-
 LOCATORS.update(RaidPresetUI.locators())
-
 
 class DiguiPresetUI(UI):
     地鬼预设滑块 = replace(PresetUI.预设滑块, roi=(1119, 158, 38, 320))
@@ -111,9 +88,7 @@ class DiguiPresetUI(UI):
     地鬼御魂快捷更换 = replace(PresetUI.御魂快捷更换, roi=(1065, 149, 49, 319), threshold=[0.86])
     地鬼出战 = replace(PresetUI.出战, roi=(850, 461, 152, 66))
 
-
 LOCATORS.update(DiguiPresetUI.locators())
-
 
 class YinjiePresetUI(UI):
     阴界预设边框 = JTemplateMatch(template=['live/yinjie_preset_frame.png'], roi=(538, 520, 56, 58), threshold=[0.94])
@@ -125,9 +100,7 @@ class YinjiePresetUI(UI):
     阴界御魂快捷更换 = JTemplateMatch(template=['live/yinjie_preset_soul.png'], roi=(491, 189, 45, 319), threshold=[0.86])
     阴界出战 = replace(PresetUI.出战, roi=(286, 507, 141, 59))
 
-
 LOCATORS.update(YinjiePresetUI.locators())
-
 
 class InvestigationPresetUI(UI):
     探查预设滑块 = replace(PresetUI.预设滑块, roi=(1107, 145, 39, 323))
@@ -137,9 +110,7 @@ class InvestigationPresetUI(UI):
     探查选中小组边框 = replace(ExplorationPresetUI.探索选中小组边框, roi=(595, 148, 8, 371))
     探查御魂快捷更换 = replace(PresetUI.御魂快捷更换, roi=(1050, 145, 45, 325))
 
-
 LOCATORS.update(InvestigationPresetUI.locators())
-
 
 class ContractPresetUI(UI):
     结契预设滑块 = replace(PresetUI.预设滑块, roi=(933, 145, 39, 323))
@@ -149,9 +120,7 @@ class ContractPresetUI(UI):
     结契选中小组边框 = replace(ExplorationPresetUI.探索选中小组边框, roi=(421, 148, 9, 371))
     结契御魂快捷更换 = replace(PresetUI.御魂快捷更换, roi=(876, 145, 48, 324))
 
-
 LOCATORS.update(ContractPresetUI.locators())
-
 
 class HeroPresetUI(UI):
     英杰预设滑块 = replace(PresetUI.预设滑块, roi=(1068, 143, 39, 323))
@@ -161,14 +130,13 @@ class HeroPresetUI(UI):
     英杰选中小组边框 = replace(ExplorationPresetUI.探索选中小组边框, roi=(556, 146, 8, 371))
     英杰御魂快捷更换 = replace(PresetUI.御魂快捷更换, roi=(1011, 143, 45, 325))
 
-
 LOCATORS.update(HeroPresetUI.locators())
-
 
 class RosterPresetUI(UI):
     式神录标题 = JTemplateMatch(template=['live/roster_title.png'], roi=(91, 3, 125, 49), threshold=[0.9])
     式神录预设 = JOCR(roi=(326, 73, 98, 50), expected=['^预设$'])
     式神录队伍预设 = JOCR(roi=(721, 81, 138, 43), expected=['^队伍预设$'])
+    式神录装备御魂成功 = JOCR(roi=(480, 210, 320, 57), expected=['^(?:装备御魂成功|全队正在使用预设御魂)$'])
     式神录返回 = JTemplateMatch(template=['阵容预设/式神录返回.png'], roi=(7, 0, 72, 65), threshold=[0.9])
     式神录预设组名 = JOCR(roi=(1085, 76, 155, 545), expected=['.+'])
     式神录预设队名 = JOCR(roi=(578, 142, 270, 480), expected=['.+'])
@@ -190,12 +158,13 @@ class RosterPresetUI(UI):
         roi=(515, 129, 43, 497), threshold=[0.93, 0.93],
     )
     式神录队伍行文字 = JOCR(roi=(574, 133, 306, 490), expected=['.+'])
+    式神录空式神槽 = JTemplateMatch(template=['live/roster_empty_member_slot.png'], roi=(606, 185, 409, 437), threshold=[.94])
+    式神录缺魂文字 = JOCR(roi=(520, 135, 497, 487), expected=['御魂不全'], threshold=.82)
     式神录御魂快捷更换 = JTemplateMatch(
         template=['阵容预设/式神录换装图标.png'], roi=(967, 140, 50, 491), threshold=[0.88],
     )
     式神录选中御魂快捷更换 = replace(式神录御魂快捷更换, template=['阵容预设/式神录选中换装图标.png'],
                                   threshold=[0.9])
-
 
 class ReadyPresetUI(UI):
     备战预设灯笼 = JTemplateMatch(
@@ -235,7 +204,6 @@ class ReadyPresetUI(UI):
     备战御魂返回 = JTemplateMatch(
         template=['阵容预设/备战御魂返回.png'], roi=(7, 0, 76, 78), threshold=[0.90],
     )
-
 
 LOCATORS.update(RosterPresetUI.locators())
 LOCATORS.update(ReadyPresetUI.locators())

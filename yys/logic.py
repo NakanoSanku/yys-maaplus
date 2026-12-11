@@ -12,17 +12,21 @@ _COUNTERS = ('attacks', 'victories', 'settlements', 'give_ups')
 
 
 class FailureReports:
-    """Associate each task in a shared run with its latest failure report."""
+    """Associate each task in a shared run with its latest diagnostic report."""
 
     def __init__(self, emit):
         self.emit = emit
         self.paths = {}
+        self.skipped_paths = {}
 
     def __call__(self, *, event, task, fields, **entry):
         if event == 'task.started':
             self.paths.pop(task, None)
+            self.skipped_paths.pop(task, None)
         elif event == 'task.failed' and fields.get('report_path'):
             self.paths[task] = str(fields['report_path'])
+        elif event == 'task.skipped' and fields.get('report_path'):
+            self.skipped_paths[task] = str(fields['report_path'])
         self.emit(event=event, task=task, fields=fields, **entry)
 
     def for_exception(self, trace, task, error):
@@ -62,6 +66,10 @@ def countdown(tick, seconds):
 
 def scene_observed(tick, scene):
     _write(tick, 'navigation.scene', scene=scene)
+
+
+def profile_anomaly(tick, kind, scene):
+    _write(tick, 'profile.anomaly', kind=kind, scene=scene)
 
 
 def preset_observed(tick, step):

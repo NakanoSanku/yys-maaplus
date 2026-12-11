@@ -1,0 +1,138 @@
+{
+  "capture-courtyard.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-garden-from-pet-house-settled.png",
+    "review": "小屋左上返回的庭院，右侧可见小屋暖色窗。遮住角色昵称与横幅，均在小屋识别框之外。",
+    "scene": "COURTYARD",
+    "locators": {
+      "pet_house/庭院小屋": {
+        "hit": true
+      },
+      "pet_house/标题": {
+        "hit": false
+      },
+      "pet_backyard/标题": {
+        "hit": false
+      }
+    },
+    "sha256": "e0bba7e4bfa6a1cbd69573d9d483dffd6d6a6de06249eb29080b3809ceead379"
+  },
+  "capture-house-gift.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-pet-courtyard-view.png",
+    "review": "蓝色礼物及完整赠词同处一气泡，红色宠物操作牌与气泡相距较远。",
+    "scene": "PET_HOUSE",
+    "locators": {
+      "pet_house/标题": {
+        "hit": true
+      },
+      "pet_house/前往后院": {
+        "hit": true
+      },
+      "pet_house/返回": {
+        "hit": true
+      },
+      "pet_house/蓝色礼物": {
+        "hit": true
+      },
+      "pet_house/赠礼文字": {
+        "hit": true
+      },
+      "pet_house/宠物操作牌": {
+        "hit": true
+      }
+    },
+    "sha256": "0c1707048f2fc30e65d147cc7dbf713d99fe86e40b1fd24ba25bac1c028b72ca"
+  },
+  "capture-house-obscured.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-pet-free-gift-receipt.png",
+    "review": "宠物移动后礼物气泡被红色宠物操作牌遮挡，画面未显示领取回执。",
+    "scene": "PET_HOUSE",
+    "locators": {
+      "pet_house/标题": {
+        "hit": true
+      },
+      "pet_house/蓝色礼物": {
+        "hit": false
+      },
+      "pet_house/礼物露出": {
+        "hit": true
+      },
+      "pet_house/赠礼文字": {
+        "hit": false
+      },
+      "pet_house/宠物操作牌": {
+        "hit": true
+      }
+    },
+    "sha256": "65ede2f88fc1df9bfe1ed04b84ad6020398b8690f35966ee3a29c15f66d75c73"
+  },
+  "capture-house-obscured-left.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-pet-house-second.png",
+    "review": "礼物气泡移动至左侧，操作牌遮住另一部分赠词。裁出气泡与两张操作牌。",
+    "scene": null,
+    "locators": {
+      "pet_house/蓝色礼物": {
+        "hit": true
+      },
+      "pet_house/宠物操作牌": {
+        "hit": true
+      }
+    },
+    "sha256": "0d82ab7e8a1bdb5dfd644290530e4bdfdec163608a520400a6116d84f6e4cc4e",
+    "crop": [
+      338,
+      340,
+      348,
+      151
+    ]
+  },
+  "capture-backyard.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-pet-backyard.png",
+    "review": "宠物后院可见两个选择食物提示、后院货币 9，以及左下小屋入口。遮住识别区域之外的横幅。",
+    "scene": "PET_BACKYARD",
+    "locators": {
+      "pet_backyard/标题": {
+        "hit": true
+      },
+      "pet_backyard/后院货币图标": {
+        "hit": true
+      },
+      "pet_backyard/后院货币数量": {
+        "hit": true,
+        "text": "9"
+      },
+      "pet_backyard/左侧选择食物": {
+        "hit": true
+      },
+      "pet_backyard/右侧选择食物": {
+        "hit": true
+      },
+      "pet_backyard/获取食物入口": {
+        "hit": true
+      },
+      "pet_backyard/返回小屋": {
+        "hit": true
+      },
+      "pet_house/返回": {
+        "hit": true
+      }
+    },
+    "sha256": "e40d1a91d37b50685d1d027f9bc91178e5c5eed553b0cd2ff01c45493f0dfdf7"
+  },
+  "capture-backyard-rules.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-pet-backyard-rules.png",
+    "review": "规则说明猫派式神配鲜鱼，犬派式神配排骨。保留规则正文，去除上方横幅与屏幕外部。",
+    "scene": null,
+    "locators": {
+      "pet_backyard/规则说明": {
+        "hit": true
+      }
+    },
+    "sha256": "1edd7311f82c69054b92e1fe548fbfb6d54345beae517e4f24b5644f71b520d4",
+    "crop": [
+      213,
+      101,
+      693,
+      521
+    ]
+  }
+}

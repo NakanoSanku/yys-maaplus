@@ -11,9 +11,6 @@ class SkinPromotionUI(UI):
     pass
 
 LEGACY = {}
-CLICK_AREAS = {}
-METADATA = {}
-SETTLEMENTS = {}
 LOCATORS = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS

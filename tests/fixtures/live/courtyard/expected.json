@@ -2,6 +2,7 @@
   "20261112T151027_589417.png": {
     "scene": "COURTYARD",
     "locators": {
+      "courtyard/庭院事务清单": {"hit": true, "box": [853, 382, 26, 26]},
       "庭院灯笼/加成": {
         "hit": true,
         "box": [

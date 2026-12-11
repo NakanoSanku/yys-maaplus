@@ -8,6 +8,7 @@ from maaplus.debug import Debug
 from PIL import Image
 import pytest
 
+from yys.settings import EngineSettings
 from yys.failure_images import FRAME_LIMIT, FailureFrames, create_task_debug
 from yys.narration import EVIDENCE_LIMIT, TaskTraceSession
 
@@ -20,7 +21,7 @@ def test_failure_keeps_distinct_raw_frames_and_links_recognitions_to_their_share
 
     first = pixels(9)
     scenes = [first, first.copy(), *[pixels(i) for i in range(1, FRAME_LIMIT + 2)]]
-    with TaskTraceSession(tmp_path, emit=lambda **entry: None) as trace:
+    with TaskTraceSession(tmp_path, failure_image_format='png', emit=lambda **entry: None) as trace:
         debug = create_task_debug(trace, 'on_failure')
         for index, image in enumerate(scenes):
             debug.observe(image)
@@ -59,7 +60,7 @@ def test_failure_keeps_distinct_raw_frames_and_links_recognitions_to_their_share
 
 
 def test_republished_capture_buffer_keeps_earlier_failure_evidence(tmp_path):
-    debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='reused-buffer'))
+    debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, failure_image_format='png', run_id='reused-buffer'))
     initial = np.arange(36, dtype=np.uint8).reshape(3, 4, 3)
     final = initial.copy()
     final[1, 0, 0] = 59  # The sparse sample agrees, so the full comparison must detect this change.
@@ -91,6 +92,7 @@ def test_republished_capture_buffer_keeps_earlier_failure_evidence(tmp_path):
 
 @pytest.mark.native
 def test_native_screenshot_is_safe_to_retain_without_a_second_copy(tmp_path):
+    from maa.tasker import Tasker
     from yys.diagnostics import ImageController
     from yys.task_runtime import TaskRuntime
 
@@ -100,8 +102,8 @@ def test_native_screenshot_is_safe_to_retain_without_a_second_copy(tmp_path):
 
     controller = CaptureController()
     assert controller.post_connection().wait().succeeded
-    debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, run_id='native-capture'))
-    runtime = TaskRuntime(tasker=None, controller=controller, resource=None, trace=None, debug=debug)
+    debug = FailureFrames(SimpleNamespace(assets_dir=tmp_path, failure_image_format='png', run_id='native-capture'))
+    runtime = TaskRuntime(tasker=Tasker(), controller=controller, resource=None, trace=None, debug=debug)
 
     image = runtime.screenshot()
     assert image.flags.owndata and not image.flags.writeable
@@ -112,9 +114,15 @@ def test_native_screenshot_is_safe_to_retain_without_a_second_copy(tmp_path):
 
 @pytest.mark.parametrize('policy', ['hits', 'all'])
 def test_explicit_image_modes_use_the_original_annotated_writer(tmp_path, policy):
-    with TaskTraceSession(tmp_path, emit=lambda **entry: None) as trace:
+    with TaskTraceSession(tmp_path, failure_image_format='png', emit=lambda **entry: None) as trace:
         debug = create_task_debug(trace, policy)
         assert type(debug) is Debug and debug.save == policy
+
+
+def test_maintenance_probe_can_disable_debug_images_without_a_writer(tmp_path):
+    with TaskTraceSession(tmp_path, emit=lambda **entry: None) as trace:
+        assert create_task_debug(trace, 'off') is None
+        assert not trace._debugs
 
 
 def test_defeat_frame_and_marker_survive_return_navigation(tmp_path):
@@ -126,7 +134,7 @@ def test_defeat_frame_and_marker_survive_return_navigation(tmp_path):
     last_input = np.full_like(defeat, 240)
     box = (1, 1, 2, 2)
     marker = locator('结算', 'settlements/失败结算通用')
-    with TaskTraceSession(tmp_path, emit=lambda **entry: None) as trace:
+    with TaskTraceSession(tmp_path, failure_image_format='png', emit=lambda **entry: None) as trace:
         debug = create_task_debug(trace, 'on_failure')
         debug.observe(defeat, task)
         tick = SimpleNamespace(
@@ -156,7 +164,7 @@ def test_defeat_frame_and_marker_survive_return_navigation(tmp_path):
     evidence = [json.loads(row) for row in report.with_name('evidence.jsonl').read_text(encoding='utf-8').splitlines()]
     pinned, = (row for row in evidence if row['event'] == 'battle.defeat')
     assert report.parent / pinned['raw_path'] == scene
-    action, = (row for row in evidence if row['event'] == 'controller.action')
+    action = [row for row in evidence if row['event'] == 'controller.action'][-1]
     assert action['points'] == [[4, 3], [6, 2]]
     action_frame, = (path for path in frames if 'last-input' in path.name)
     assert report.parent / action['raw_path'] == action_frame
@@ -167,7 +175,7 @@ def test_defeat_frame_and_marker_survive_return_navigation(tmp_path):
 
 @pytest.fixture(params=[False, True], ids=['compact', 'verbose'])
 def frame_trace(tmp_path, request):
-    with TaskTraceSession(tmp_path, emit=lambda **entry: None, verbose=request.param) as trace:
+    with TaskTraceSession(tmp_path, failure_image_format='png', emit=lambda **entry: None, verbose=request.param) as trace:
         yield trace
 
 
@@ -204,7 +212,7 @@ def test_cut_in_flush_keeps_each_tasks_latest_frame_and_hit(frame_trace):
 
 
 def test_discarding_finished_task_prevents_reuse_on_next_submission(tmp_path):
-    trace = SimpleNamespace(assets_dir=tmp_path, run_id='discard', reporting_task='')
+    trace = SimpleNamespace(assets_dir=tmp_path, failure_image_format='png', run_id='discard', reporting_task='')
     debug = FailureFrames(trace)
     for value, name in enumerate(('探索', '寄养')):
         debug.observe(np.full((3, 4, 3), value, dtype=np.uint8), name)
@@ -226,7 +234,8 @@ def offline_captures(tmp_path, monkeypatch):
     frames = []
     job = SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=True, get=lambda: frames.pop(0)))
     controller = SimpleNamespace(post_screencap=lambda: job)
-    tasker = SimpleNamespace(bind=lambda *args: True, add_sink=lambda sink: 1, remove_sink=lambda sink_id: None)
+    tasker = SimpleNamespace(bind=lambda *args: True, clear_cache=lambda: True,
+                             add_sink=lambda sink: 1, remove_sink=lambda sink_id: None)
     monkeypatch.setattr(bootstrap, 'connect_device', lambda *a, **kw: (controller, 'fake', 'adb'))
     monkeypatch.setattr(bootstrap, 'resolve_package', lambda settings, *args: settings)
     monkeypatch.setattr(bootstrap, 'Toolkit', SimpleNamespace(init_option=lambda *args: None))
@@ -247,8 +256,8 @@ def test_bootstrap_observes_the_real_slotted_runtime_via_the_resolution_guard(tm
     # A bad screen size fails before the first recognition, but its original pixels are available.
     frame = np.arange(8 * 9 * 3, dtype=np.uint8).reshape(8, 9, 3)
     offline_captures.append(frame)
-    with TaskTraceSession(tmp_path, emit=lambda **entry: None) as trace:
-        app, _, _ = bootstrap._build_app(Settings(), trace=trace)
+    with TaskTraceSession(tmp_path, failure_image_format='png', emit=lambda **entry: None) as trace:
+        app, _, _ = bootstrap._build_app(Settings(engine=EngineSettings(failure_image_format='png')), trace=trace)
         with app:
             assert isinstance(app.scheduler.runtime, Runtime)
             assert not hasattr(app.scheduler.runtime, '__dict__')
@@ -259,6 +268,45 @@ def test_bootstrap_observes_the_real_slotted_runtime_via_the_resolution_guard(tm
     with Image.open(end) as saved:
         assert json.loads(saved.info['maaplus'])['task'] == '测试截图'
         assert np.array_equal(np.asarray(saved)[..., ::-1], frame)
+
+
+@pytest.mark.parametrize('policy', ['on_failure', 'hits', 'all'])
+def test_bootstrap_skip_report_links_only_the_final_frame(tmp_path, offline_captures, policy):
+    from maaplus import CONTINUE, DONE
+    from yys import bootstrap
+    from yys.console.history import list_failure_images
+    from yys.settings import Settings
+
+    first, last = (np.full((720, 1280, 3), value, dtype=np.uint8) for value in (29, 37))
+    offline_captures.extend((first, last))
+    task = '阴界之门'
+    reason = '阴阳寮左上未找到可进入的阴界之门'
+    events = []
+    with TaskTraceSession(tmp_path / '.maaplus/runs', emit=lambda **entry: events.append(entry)) as trace:
+        app, _, _ = bootstrap._build_app(Settings(), trace=trace, debug_images=policy)
+
+        def step(tick):
+            if tick.image is first:
+                return CONTINUE
+            trace.write('task.outcome', task=task, status='skipped', reason=reason)
+            return DONE
+
+        with app:
+            app.task(task, step).submit()
+            app.run(interval=0, raise_on_failure=True)
+
+    skipped, = [event for event in events if event['event'] == 'task.skipped']
+    report = Path(skipped['fields']['report_path'])
+    manifest = json.loads(report.with_suffix('.json').read_text(encoding='utf-8'))
+    assert (manifest['status'], manifest['reason']) == ('skipped', reason)
+    frame, = list_failure_images(tmp_path, trace.run_id, report.parent.name)
+    assert frame.roles == ('last-frame',)
+    assert manifest['debug_paths'] == [str(frame.path)]
+    assert f'[最后一帧截图](<images/{frame.path.name}>)' in report.read_text(encoding='utf-8')
+    assert list(trace.directory.rglob('*.webp')) == [frame.path]
+    assert frame.path.relative_to(trace.directory).parts[0] == 'skips'
+    with Image.open(frame.path) as saved:
+        assert np.array_equal(np.asarray(saved)[..., ::-1], last)
 
 
 def test_compact_runtime_reuses_capture_digest_and_records_recognitions(tmp_path, monkeypatch):
@@ -278,7 +326,7 @@ def test_compact_runtime_reuses_capture_digest_and_records_recognitions(tmp_path
     job = SimpleNamespace(succeeded=True, get=lambda: SimpleNamespace(nodes=[SimpleNamespace(recognition=detail)]))
     tasker = SimpleNamespace(post_recognition=lambda *args: SimpleNamespace(wait=lambda: job))
 
-    with TaskTraceSession(tmp_path, emit=lambda **entry: None) as trace:
+    with TaskTraceSession(tmp_path, failure_image_format='png', emit=lambda **entry: None) as trace:
         debug = create_task_debug(trace, 'on_failure')
         monkeypatch.setattr(debug, 'image_digest', lambda _image: pytest.fail('Repeated frame digest lookup'))
         runtime = TaskRuntime(tasker=tasker, controller=None, resource=None, trace=trace, debug=debug)
@@ -320,7 +368,8 @@ def test_direct_python_entry_preserves_compact_or_explicit_trace_policy(offline_
         assert (records[1]['completed'], records[1]['target']) == (1, 2)
         report = Path(records[-1]['report_path'])
         assert report.is_file() and 'in task' in report.with_name('traceback.txt').read_text(encoding='utf-8')
-        assert json.loads(report.with_name('evidence.jsonl').read_text(encoding='utf-8'))['name'] == '目标不可见'
+        evidence = [json.loads(line) for line in report.with_name('evidence.jsonl').read_text('utf-8').splitlines()]
+        assert any(row['event'] == 'recognition' and row['name'] == '目标不可见' for row in evidence)
     else:
         assert any(row['event'] == 'recognition' and row['name'] == '目标不可见' for row in records)
         assert any(row['event'] == 'guard.checked' for row in records)

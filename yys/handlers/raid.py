@@ -4,14 +4,17 @@ from enum import Enum, auto
 from re import fullmatch
 from yys.ui.screens.raid.personal_board import PersonalCells
 from yys.ui.screens.raid.guild_board import GuildCardUI, GuildCells, GuildStampUI, RAID_COUNT_PATTERN  # noqa: F401 (GuildCells re-export)
+from yys.ui.screens.raid.guild_board import RECOVERY_POPUP
 from yys.steps import boxes
-from yys.steps import RAID_PRESET_ENTRY, StableButton, now, lock_team_step, optional_step, panel, resumed, round_boundary
+from yys.steps import StableButton, now, lock_team_step, resumed, round_boundary
+from yys.presets import RAID_PRESET_ENTRY, optional_step, panel
 from yys.steps import Withdrawal, fight, withdraw
 from yys.steps import Outcome, step as settlement_step
 from yys.steps import Marking
 from maaplus import CONTINUE, DONE
 from yys.ui import any_hit, click, locator
 from yys.logic import explain
+from .common import HandlerResult
 
 
 class Cell(Enum):
@@ -19,6 +22,7 @@ class Cell(Enum):
     DEFEATED = 'defeated'
     FAILED = 'failed'
     UNKNOWN = 'unknown'
+    UNAVAILABLE = 'unavailable'
 
 
 class Strategy(Enum):
@@ -102,7 +106,9 @@ def read_guild_board(tick):
                 card_top, x, is_dark = column[0]
                 if _guild_stamp_on_card(stamps, x, card_top):
                     cell = Cell.DEFEATED
-                elif not is_dark:
+                elif is_dark:
+                    cell = Cell.UNAVAILABLE
+                else:
                     if failures is None:
                         failures = _guild_stamps(tick, GuildStampUI.失败印章, light_cards)
                     cell = Cell.FAILED if _guild_stamp_on_card(failures, x, card_top) else Cell.AVAILABLE
@@ -143,14 +149,6 @@ def read_raid_count(tick, marker):
     return None
 
 
-@dataclass(frozen=True)
-class BoardObservation:
-    remaining: int
-    capacity: int
-    cells: tuple[Cell, ...]
-    areas: tuple[tuple[int, int, int, int], ...] = ()
-
-
 class Phase(Enum):
     BOARD = auto()
     PRESET = auto()
@@ -166,6 +164,7 @@ class Phase(Enum):
 
 @dataclass
 class RaidRun:
+    defeats: int = 0
     phase: Phase = Phase.BOARD
     completed: int = 0
     attacks: int = 0
@@ -173,6 +172,7 @@ class RaidRun:
     deliberate: int = 0
     ninth_failures: int = 0
     previous_defeated: int = 0
+    awaiting_empty_board: bool = False
     target: int | None = None
     # Effective personal strategy for the current board; None = not decided yet.
     strategy: Strategy | None = None
@@ -192,6 +192,7 @@ class RaidRun:
     marking: Marking | None = None
     yielded: bool = False
     suspended_seconds_at_preset: float | None = None
+    result: HandlerResult | None = None
 
     def enter(self, phase, tick):
         self.phase = phase
@@ -210,6 +211,10 @@ class RaidHandler:
     @property
     def completed(self):
         return self.last_run.completed if self.last_run else 0
+
+    @property
+    def result(self):
+        return self.last_run.result if self.last_run else None
 
     @property
     def current_phase(self):
@@ -245,14 +250,26 @@ class RaidHandler:
             if run.phase is Phase.PRESET and not panel(tick):
                 run.enter(Phase.BOARD, tick)
         if run.phase is Phase.FINISHED:
+            tick.state.pop('battle_ended_offline', None)
             return DONE
+        if tick.state.get('battle_ended_offline'):
+            if run.phase not in (Phase.ENTER_BATTLE, Phase.RETRY_BATTLE, Phase.BATTLE):
+                tick.state.pop('battle_ended_offline')
+            elif self.spec.on_page(tick):
+                tick.state.pop('battle_ended_offline')
+                raise RuntimeError(f'{self.spec.name}: 断线期间战斗已结束，返回突破页后未见结算')
         if run.phase is Phase.ENTER_BATTLE:
             return self._enter_battle(tick, run)
         limit = self.settings.battle_timeout_ms if run.phase is Phase.BATTLE else self.settings.wait_timeout_ms
-        if now(tick) - run.since > limit:
+        since = run.since
+        if run.phase is Phase.PRESET:
+            since = max(since, tick.state.get('preset_application', {}).get('last_confirmed_at', since))
+        if now(tick) - since > limit:
             detail = run.reason or 'no repeated attack'
             raise TimeoutError(f'{self.spec.name}: {run.phase.name} timed out; {detail}')
         if run.phase in (Phase.BATTLE, Phase.RESULT) and self._handle_result_screen(tick, run):
+            return CONTINUE
+        if run.phase is Phase.BOARD and settlement_step(tick, success=self.spec.success, failure=(), intermediate=()) is not Outcome.NONE:
             return CONTINUE
         return self._advance(tick, run)
 
@@ -267,6 +284,11 @@ class RaidHandler:
         return RaidRun(since=now(tick))
 
     def _advance(self, tick, run):
+        if run.phase is Phase.SELECT:
+            if (result := self._check_quota(tick, run)) is not None:
+                return result
+            if self._dismiss_recovery_popup(tick, run):
+                return CONTINUE
         return {
             Phase.BOARD: self._board,
             Phase.PRESET: self._preset,
@@ -287,15 +309,37 @@ class RaidHandler:
     def _read_board(self, tick):
         return read_cells(tick), self.board_areas
 
-    def _board(self, tick, run):
-        if not self.spec.on_page(tick):
-            return CONTINUE
-        if tick.match(locator(self.spec.group, self.attack_key)) or panel(tick):
-            return CONTINUE
+    def _check_quota(self, tick, run):
+        return None
+
+    def _dismiss_recovery_popup(self, tick, run):
+        if not tick.match(locator(*RECOVERY_POPUP)):
+            tick.state.pop('raid_recovery_dismissed', None)
+            return False
+        run.reason = '次数恢复提示仍遮挡突破棋盘'
+        if not tick.state.get('raid_recovery_dismissed'):
+            click(tick, *RECOVERY_POPUP)
+            tick.state['raid_recovery_dismissed'] = True
+        return True
+
+    def _limit_reason(self, run):
         if run.completed >= self.settings.times:
-            return self._finish(run, 'requested victories reached')
+            return 'requested victories reached'
         if self.settings.attack_limit and run.attacks >= self.settings.attack_limit:
-            return self._finish(run, '已达到进攻上限')
+            return '已达到进攻上限'
+        return ''
+
+    def _board(self, tick, run):
+        if not self.spec.on_page(tick) or panel(tick):
+            return CONTINUE
+        if (result := self._check_quota(tick, run)) is not None:
+            return result
+        if tick.match(locator(self.spec.group, self.attack_key)):
+            return CONTINUE
+        if reason := self._limit_reason(run):
+            return self._finish(run, reason)
+        if self._dismiss_recovery_popup(tick, run):
+            return CONTINUE
         cells, areas = self._read_board(tick)
         decision = self._decide(tick, run, cells)
         if decision.action is Action.STOP:
@@ -303,6 +347,7 @@ class RaidHandler:
         if decision.action is Action.WAIT:
             if decision.reason == 'five-minute refresh cooldown':
                 return self._finish(run, decision.reason)
+            run.reason = decision.reason
             return CONTINUE
         if decision.action in (Action.REFRESH, Action.SCROLL):
             return self._handle_board_action(tick, run)
@@ -318,7 +363,9 @@ class RaidHandler:
         unlocked, locked = self.spec.unlocked, self.spec.locked
         if decision.action is Action.LOSE:
             unlocked, locked = locked, unlocked
-        if lock_team_step(tick, self.spec.group, unlocked, locked):
+            if lock_team_step(tick, self.spec.group, unlocked, locked):
+                return CONTINUE
+        elif self.settings.lock_team and lock_team_step(tick, self.spec.group, unlocked, locked):
             return CONTINUE
         run.target = decision.target
         run.intent = decision.action
@@ -330,6 +377,9 @@ class RaidHandler:
         return CONTINUE
 
     def _preset(self, tick, run):
+        if not panel(tick) and self.spec.on_page(tick):
+            if (result := self._check_quota(tick, run)) is not None:
+                return result
         if optional_step(tick, self.settings, entry=self.preset_entry):
             run.suspended_seconds_at_preset = tick.context.excluded_seconds
             # Read the board again after the modal closes. The available target or quota may have changed.
@@ -382,12 +432,13 @@ class RaidHandler:
             return CONTINUE
         if run.outcome is Outcome.SUCCESS:
             run.completed += 1
-            if run.strategy in (None, Strategy.OFF):
+            if run.strategy in (None, Strategy.OFF) and run.target is not None and run.target < len(run.failures):
                 run.failures[run.target] = 0
         elif run.outcome is Outcome.FAILURE:
+            run.defeats += 1
             if run.intent is Action.LOSE:
                 run.deliberate += 1
-            else:
+            elif run.target is not None and run.target < len(run.failures):
                 run.failures[run.target] += 1
                 explain(tick, f'第 {run.target + 1} 格战败', level='WARNING',
                         target=run.target + 1, failures=run.failures[run.target])

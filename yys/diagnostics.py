@@ -1,14 +1,15 @@
 """Read-only native recognition and deliberately single-step navigation."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
 import json
 from pathlib import Path
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, overload
 
 import numpy as np
 from PIL import Image
@@ -18,21 +19,13 @@ from maa.toolkit import Toolkit
 from maaplus import DONE, GuardResult, Runtime, Tick
 
 from .bootstrap import ROOT, create_app, load_resource, resolution_guard
-from .navigation import Scene, create_navigator
+from .navigation import Scene, create_navigator, navigation_overlays
 from .settings import Settings
 from .ui import GROUPS, SCREENS, locator
 from .ui.live import LiveUI
 
 if TYPE_CHECKING:
-    from .handlers.common import HandlerResult
-
-
-_SCREEN_OVERLAYS = (('庭院事务', '领取成功界面'), ('一键每日', '获得奖励'),
-                    ('监听游戏异常', '正在连接'), ('监听游戏异常', '过场插画'))
-
-
-def _overlay_on_screen(tick):
-    return any(tick.match(locator(group, key)) for group, key in _SCREEN_OVERLAYS)
+    from .task_runtime import TaskRuntime
 
 
 class ImageController(CustomController):
@@ -61,9 +54,19 @@ class ImageController(CustomController):
     key_up = forbidden
 
 
+@overload
+def image_runtime(*, native_dir=None, resource_loader=load_resource,
+                  compact: Literal[True]) -> AbstractContextManager[TaskRuntime]: ...
+
+
+@overload
+def image_runtime(*, native_dir=None, resource_loader=load_resource,
+                  compact: bool = False) -> AbstractContextManager[Runtime]: ...
+
+
 @contextmanager
-def image_runtime(*, native_dir=None, resource_loader=load_resource):
-    Toolkit.init_option(str(native_dir or ROOT / '.maaplus/native-inspect'), {'save_on_error': True})
+def image_runtime(*, native_dir=None, resource_loader=load_resource, compact: bool = False) -> Iterator[Runtime]:
+    Toolkit.init_option(str(native_dir or ROOT / '.maaplus/native-inspect'), {'save_on_error': False})
     controller = ImageController()
     if not controller.post_connection().wait().succeeded:
         raise RuntimeError('Memory controller connection failed')
@@ -71,7 +74,11 @@ def image_runtime(*, native_dir=None, resource_loader=load_resource):
     tasker = Tasker()
     if not tasker.bind(resource, controller):
         raise RuntimeError('Memory resource binding failed')
-    runtime = Runtime(tasker=tasker, controller=controller, resource=resource)
+    if compact:
+        from .task_runtime import TaskRuntime
+        runtime = TaskRuntime(tasker=tasker, controller=controller, resource=resource, trace=None, debug=None)
+    else:
+        runtime = Runtime(tasker=tasker, controller=controller, resource=resource)
     try:
         yield runtime
     finally:
@@ -95,6 +102,7 @@ def _inspection_image(png):
 
 def check_manual_resume(capture, *, resource_loader=load_resource) -> ManualResumeCheck:
     """Read fresh screenshots with a controller that cannot send game input."""
+    from .game_login import LoginVerificationRequired, require_login_verification
     from .handlers.mail import mailbox_handoff_reason
 
     frame = capture()
@@ -106,13 +114,19 @@ def check_manual_resume(capture, *, resource_loader=load_resource) -> ManualResu
             if image is None:
                 return ManualResumeCheck('画面比例无法识别，请将游戏切回横屏再核对')
             tick = Tick(runtime, image)
-            if _overlay_on_screen(tick):
+            try:
+                require_login_verification(tick, 'auto')
+            except LoginVerificationRequired as error:
+                return ManualResumeCheck(str(error))
+            if any(navigation_overlays(tick)):
                 return ManualResumeCheck('游戏仍显示回执或加载画面，请等页面恢复后再核对')
             scene = navigator.detect(tick)
             if scene in (Scene.MAIL, Scene.CHAT_ORNAMENT_REWARD) and (reason := mailbox_handoff_reason(tick)):
                 return ManualResumeCheck(reason)
             if scene is None or (first_scene is not None and scene is not first_scene):
                 return ManualResumeCheck('暂未确认游戏已回到稳定画面，请等画面稳定后再核对')
+            if not navigator._links.get(scene):
+                return ManualResumeCheck(f'当前停留在「{scene.value}」，无法自动返回庭院，请先关闭该面板再核对')
             if first_scene is None:
                 first_scene = scene
                 time.sleep(0.2)
@@ -155,16 +169,27 @@ def inspect_tick(tick, settings, group=None, detect_scene=False):
     return results
 
 
-def validate_live_settings(settings, spec, times):
-    if settings.device.serial != '127.0.0.1:16384':
-        raise ValueError('--live-check requires the authorized 127.0.0.1:16384 address')
+def validate_live_settings(settings, spec, times, *, workspace=None):
+    from .console.safety import LIVE_CHECK_FORBIDDEN, active_emulator_power, active_safety_warnings
+
+    serial = settings.device.serial.strip()
+    allowed = settings.device.live_check_serials or (serial,)
+    if not serial or serial not in allowed:
+        raise ValueError('--live-check 需要在 device.serial 指定设备，且地址须在配置的 live_check_serials 白名单内')
     if times is None or times < 1:
         raise ValueError('--live-check 必须显式指定正整数 --times')
+    dangerous = [warning['key'] for warning in active_safety_warnings(settings, spec.key)
+                 if warning['key'] in LIVE_CHECK_FORBIDDEN]
+    if workspace is not None:
+        dangerous.extend(active_emulator_power(workspace))
+    if dangerous:
+        raise ValueError('--live-check 要求关闭高风险配置：' + '、'.join(dangerous))
     guards = settings.guards
-    from .tasks import ACTIVITY_KEYS
-    if spec.key in ACTIVITY_KEYS:
+    from .tasks import ACTIVITY_KEYS, TEAM_PRESET_KEYS
+    if spec.key in ACTIVITY_KEYS or spec.key == 'liudao':
         config = getattr(settings, spec.key)
-        sensitive = {'liudao_jue': ('shop_buy', 'summon_shop', 'double_chest'),
+        sensitive = {'liudao': ('double_chest', 'preset_enabled'),
+                     'liudao_jue': ('shop_buy', 'summon_shop', 'double_chest', 'preset_enabled'),
                      'ultra': ('auto_summon', 'preset_enabled')}.get(spec.key, ('preset_enabled',))
         for key in sensitive:
             if getattr(config, key, False) and f'{spec.key}.{key}' not in settings.explicit_keys:
@@ -201,13 +226,12 @@ def validate_live_settings(settings, spec, times):
             if getattr(config, key) and f'{spec.key}.{key}' not in settings.explicit_keys:
                 raise ValueError(f'--live-check requires explicit [{spec.key}].{key}=true for this action')
     for key in (spec.key,):
-        if key in ('personal', 'guild', 'yinjie') and getattr(settings, key).preset_enabled and f'{key}.preset_enabled' not in settings.explicit_keys:
+        if key in TEAM_PRESET_KEYS and getattr(settings, key).preset_enabled and f'{key}.preset_enabled' not in settings.explicit_keys:
             raise ValueError(f'--live-check requires explicit [{key}].preset_enabled=true')
 
 
 def install_live_observer(app, spec):
     """Save each lifecycle phase before guards/actions, and fail closed on recovery/popups."""
-    from .ui import locator
     from .steps import expand
 
     previous = [None]
@@ -251,23 +275,35 @@ def install_live_observer(app, spec):
 
 def navigation_step(app, target):
     """One graph step on the App scheduler, after its global guards."""
+    from maaplus import CONTINUE, NavigationState
+
     def overlay_guard(tick):
         # Round 3: the agency summary and connecting overlay left background
         # scene markers visible. Diagnostic navigation must not act behind them.
-        if _overlay_on_screen(tick):
+        if any(navigation_overlays(tick)):
             raise RuntimeError('Diagnostic navigation blocked by overlay; no graph input')
         return GuardResult.IGNORE
+
+    attempts = [0]
 
     def step(tick):
         current = app.navigator.detect(tick)
         if current is None:
             raise RuntimeError('Unknown scene; no graph input')
+        before_actions = len(getattr(tick.runtime, 'actions', ()))
         state = app.navigator.ensure(target, tick)
+        attempts[0] += 1
+        after_actions = len(getattr(tick.runtime, 'actions', ()))
+        # Multi-observation links (StableLink) wait for two steady frames before clicking.
+        if (state is NavigationState.WAITING and after_actions == before_actions
+                and attempts[0] < 3
+                and any(isinstance(k, tuple) and k and k[0] == 'route' for k in tick.state)):
+            return CONTINUE
         print(f'before={current.name} target={target.name} state={state.name}', flush=True)
         return DONE
 
     app.guard('diagnostic overlay stop', overlay_guard, priority=3000, cadence=0)
-    app.task('diagnostic graph step', step, timeout=5000).submit()
+    app.task('diagnostic graph step', step, timeout=15000).submit()
     app.run(interval=0, raise_on_failure=True)
 
 

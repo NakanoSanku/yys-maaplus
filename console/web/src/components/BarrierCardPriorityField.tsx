@@ -1,9 +1,9 @@
 import { Button } from '@astryxdesign/core/Button';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { HStack, VStack } from '@astryxdesign/core/Stack';
-import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 
@@ -12,7 +12,7 @@ export function cardTypesFromOptions(options?: Record<string, unknown>): string[
   return Array.isArray(types) && types.length > 0 && types.every((type) => typeof type === 'string') ? types : null;
 }
 
-interface BarrierCardPriorityDraft {
+export interface BarrierCardPriorityDraft {
   useDefault: boolean;
   order: string[];
 }
@@ -54,7 +54,7 @@ export function BarrierCardPriorityField({ types, value, onChange, isPhone, allo
     <VStack gap={2}>
       {showTitle && <Text type="label" weight="semibold">{allowDefault ? '结界卡优先级' : '默认结界卡优先级'}</Text>}
       {allowDefault && (
-        <Switch label="使用设备默认优先级" value={useDefault} isDisabled={disabled}
+        <CheckboxInput label="使用设备默认优先级" value={useDefault} isDisabled={disabled}
           onChange={(enabled) => onChange({ useDefault: enabled, order: selected })} />
       )}
       {useDefault && value.order.length > 0 && (
@@ -74,6 +74,7 @@ export function BarrierCardPriorityField({ types, value, onChange, isPhone, allo
             {selected.map((type, index) => (
               <ListItem
                 key={type}
+                align="center"
                 startContent={<span className="yys-priority-index" aria-hidden="true">{index + 1}.</span>}
                 label={type}
                 endContent={(

@@ -2,31 +2,26 @@
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from maaplus import CONTINUE
-import numpy as np
-from numpy.lib.stride_tricks import sliding_window_view
-from PIL import Image
+from maaplus import CONTINUE, YIELD
 
-from ..dungeon_choices import SECRET_AUTO_DUNGEON, SECRET_CURRENT_RACE, SECRET_DUNGEONS, SECRET_FLOOR_PREFIXES
+from ..dungeon_choices import SECRET_AUTO_DUNGEON, SECRET_CURRENT_BAIZHAN, SECRET_CURRENT_RACE, SECRET_DUNGEONS, SECRET_FLOOR_PREFIXES
 from ..logic import explain
 from ..navigation import Scene
 from ..routes import secret_story
-from ..steps import (
-    apply_preset_souls, boxes, find_preset_label, Marking, now, ocr_rows, Outcome, preset_area, preset_label, preset_name,
-    preset_row_marker, require_transition, select_preset_group, select_preset_team, stable_row, step, switch_buffs,
-    wait_for,
-)
+from ..steps import boxes, Marking, now, ocr_rows, Outcome, require_transition, step, switch_buffs, wait_for
 from ..ui import any_hit, click, locator
 from ..ui.screens.secret.secret_challenge import SecretChallengeUI
 from ..ui.screens.secret.secret_selection import SecretSelectionUI
 from .common import navigate, press
 from .dungeon import challenge, challenge_button, DungeonHandler, DungeonRun, Hook, lock, Phase
+from .roster_presets import (
+    deploy_ready_preset, equip_roster_team, labeled_rows, ROSTER, RosterPreset, same_rows, scroll_rows,
+)
 
-
-ROSTER = '式神录队伍预设'
-READY = '备战预设滑块'
 DUNGEON_ORDER = {name: index for index, name in enumerate(SECRET_DUNGEONS)}
 FLOOR_NUMBERS = {name: number for number, name in enumerate(SECRET_FLOOR_PREFIXES, 1)}
+FLOOR_NUMBERS['番'] = 11
+WEEKLY_DUNGEONS = (SECRET_CURRENT_RACE, SECRET_CURRENT_BAIZHAN)
 # Positions of the first and last card corners in the two clamped 1280×720 views.
 RACE_ROW_PITCH = 135
 RACE_FIRST_REWARD = 7
@@ -35,20 +30,12 @@ RACE_SCROLL = [(366, 557), (366, 275)]
 
 
 def dungeon_name(text):
-    return '溯间鲤踪' if text == '溯问鲤踪' else text
+    return '溯问鲤踪' if text == '溯间鲤踪' else text
 
 
 def normal_title(tick):
     rows = ocr_rows(tick.match(SecretChallengeUI.普通副本标题))
     return dungeon_name(rows[0][0]) if len(rows) == 1 else None
-
-
-def labeled_rows(tick, marker, key, visible):
-    rows = {}
-    for text, box in ocr_rows(tick.match(marker)):
-        if (label := key(text)) is not None and visible(box):
-            rows[label] = None if label in rows else box
-    return {label: box for label, box in rows.items() if box is not None}
 
 
 def dungeon_rows(tick):
@@ -60,28 +47,6 @@ def dungeon_rows(tick):
 def floor_rows(tick):
     return labeled_rows(tick, SecretChallengeUI.层标题, lambda text: FLOOR_NUMBERS.get(text[:1]),
                         lambda box: box[1] >= 124 and box[3] >= 24)
-
-
-def same_rows(first, second):
-    return (bool(first) and first.keys() == second.keys()
-            and all(abs(x - second[key][0]) <= 3 and abs(y - second[key][1]) <= 3
-                    for key, (x, y, _, _) in first.items()))
-
-
-def scroll_rows(s, read, points):
-    if not s.tick.swipe(points, duration=520):
-        raise RuntimeError('秘闻列表滑动失败')
-    previous = {}
-
-    def settled(tick):
-        nonlocal previous
-        current = read(tick)
-        stopped = same_rows(previous, current)
-        previous = current
-        return stopped
-
-    yield CONTINUE
-    return previous if (yield from wait_for(s, settled, 2700)) else {}
 
 
 def seek_row(s, read, target, points, forward, timeout, *, accept=None):
@@ -139,8 +104,16 @@ def in_secret_race(tick):
     return bool(tick.match(SecretChallengeUI.竞速页标记))
 
 
-def enter_race(s, timeout):
-    marker = SecretSelectionUI.竞速卡片
+def weekly_title(tick):
+    if in_secret_race(tick):
+        return SECRET_CURRENT_RACE
+    if tick.match(SecretChallengeUI.百战页标记):
+        return SECRET_CURRENT_BAIZHAN
+    return None
+
+
+def enter_race(s, timeout, dungeon=SECRET_CURRENT_RACE):
+    marker = SecretSelectionUI.竞速卡片 if dungeon == SECRET_CURRENT_RACE else SecretSelectionUI.百战卡片
 
     def select_first(session):
         if not click(session.tick, 'secret_selection', '选择秘闻'):
@@ -157,12 +130,12 @@ def enter_race(s, timeout):
                 break
             rows = new_rows
         if not (yield from select_first(s)):
-            raise RuntimeError('秘闻目录未确认本期竞速卡片')
+            raise RuntimeError(f'秘闻目录未确认{dungeon}卡片')
     if not click(s.tick, 'secret_selection', '进入秘闻'):
-        raise RuntimeError('本期竞速卡片已选中，进入按钮未显示')
+        raise RuntimeError(f'{dungeon}卡片已选中，进入按钮未显示')
     yield CONTINUE
-    if not (yield from wait_for(s, in_secret_race, timeout)):
-        raise TimeoutError('点击进入后未确认本期竞速挑战页')
+    if not (yield from wait_for(s, lambda tick: weekly_title(tick) == dungeon, timeout)):
+        raise TimeoutError(f'点击进入后未确认{dungeon}挑战页')
 
 
 @lru_cache(maxsize=512)
@@ -252,288 +225,15 @@ def select_floor(s, target, timeout, *, race=False):
         raise TimeoutError(f'点击后未确认已选中秘闻第 {target} 层')
 
 
-def portrait_crop(image, x, y, size):
-    radius = size // 2
-    return image[y - radius:y + radius, x - radius:x + radius]
-
-
-def gray_portrait(image, x, y, size):
-    crop = portrait_crop(image, x, y, size)
-    return np.asarray(Image.fromarray(crop[..., ::-1]).convert('L'), dtype=np.float32)
-
-
-def normalize_portraits(chips):
-    chips = chips - chips.mean(axis=(-2, -1), keepdims=True)
-    norm = np.sqrt((chips ** 2).sum(axis=(-2, -1), keepdims=True))
-    return chips / np.maximum(norm, 1)
-
-
-def prepared_team_matcher(preview):
-    """Build a reusable check for the five portraits shown in the preset."""
-    if len(preview) != 5:
-        return lambda _: False
-
-    sizes = (40, 44, 48, 52, 56, 60)
-    cores = []
-    for portrait in preview:
-        for size in sizes:
-            center = portrait_crop(portrait, 30, 30, size)
-            scaled = Image.fromarray(center).resize((52, 52), Image.Resampling.BILINEAR)
-            cores.append(normalize_portraits(portrait_crop(np.asarray(scaled), 26, 26, 24)))
-    references = np.stack(cores).reshape(len(cores), -1)
-
-    def matches(actual):
-        assigned = set()
-        for y in (315, 396, 479, 560, 643):
-            windows = sliding_window_view(gray_portrait(actual, 1191, y, 42), (24, 24))
-            normalized = normalize_portraits(windows)
-            scores = (normalized.reshape(-1, references.shape[1]) @ references.T).max(axis=0)
-            # Keep the original accumulation near the cutoff.
-            for index in np.flatnonzero(np.abs(scores - 0.80) <= 1e-4):
-                scores[index] = (normalized * cores[index]).sum(axis=(-2, -1)).max()
-            candidates = np.flatnonzero((scores.reshape(len(preview), len(sizes)) >= 0.80).any(axis=1))
-            # Each slot must match one distinct portrait, regardless of order.
-            if candidates.size != 1 or candidates[0] in assigned:
-                return False
-            assigned.add(candidates[0])
-        return True
-
-    return matches
-
-
-@dataclass(frozen=True)
-class RosterPreset:
-    reference: str
-    group: str
-    team: str
-    team_number: int | None = None
-    group_order: tuple[str, ...] = ()
-
-    @property
-    def ready_badge(self):
-        return f'备战第{self.team_number}队编号' if self.team_number is not None else None
-
-
-def roster_labels(tick, key):
-    if not tick.match(locator('preset', ROSTER)):
-        return {}
-    return labeled_rows(tick, locator('preset', key), lambda text: preset_name(text) or None,
-                        lambda box: box[2] >= 12 and box[3] >= 12)
-
-
-def row_center(box):
-    return box[1] + box[3] / 2
-
-
-def list_displacement(before, after, *, minimum_overlap=2):
-    offsets = sorted(row_center(after[key]) - row_center(before[key]) for key in before.keys() & after.keys())
-    if len(offsets) < minimum_overlap:
-        return None
-    median = offsets[len(offsets) // 2]
-    agreeing = [offset for offset in offsets if abs(offset - median) <= 4]
-    if len(agreeing) >= max(minimum_overlap, len(offsets) // 2 + 1):
-        return round(sum(agreeing) / len(agreeing))
-
-
-def roster_group_at(rows, index):
-    # The last group is clipped at the bottom, so use its label center instead of counting OCR results.
-    y = 119 + (index - 1) * 70
-    matches = [(name, box) for name, box in rows.items() if abs(row_center(box) - y) <= 10]
-    return matches[0] if len(matches) == 1 else None
-
-
-def short_roster_group_list(tick):
-    image = tick.image
-    if not isinstance(image, np.ndarray):
-        return False
-    # A full scrollable rail has a parchment row at its lower edge, even when it is partly clipped.
-    tail = image[588:622:3, 1096:1238:8, :3]
-    return bool(tail.size and np.max(tail) < 150)
-
-
-def numbered_roster_group(s, number):
-    def read(tick):
-        return roster_labels(tick, '式神录预设组名')
-
-    if not (yield from wait_for(s, read, 3000)):
-        raise RuntimeError('式神录未识别到预设分组')
-    top = [(1170, 116), (1170, 580)]
-    probe = [(1170, 435), (1170, 352)]
-    rows = read(s.tick)
-    if roster_group_at(rows, 1) and short_roster_group_list(s.tick):
-        yield CONTINUE
-        current = read(s.tick)
-        at_top = same_rows(rows, current) and short_roster_group_list(s.tick)
-        rows = current
-    else:
-        at_top = False
-    if not at_top:
-        gestures = (probe, top, top, probe, top)
-        if not roster_group_at(rows, 1):
-            gestures = (top, *gestures)
-        for points in gestures:
-            current = yield from scroll_rows(s, read, points)
-            moved = list_displacement(rows, current)
-            rows = current
-            # A long drag stopped well short of its travel after moving the same rows down.
-            # An unchanged screenshot by itself could also mean the gesture was ignored.
-            if points == top and moved is not None and 7 <= moved < 390 and roster_group_at(rows, 1):
-                break
-        else:
-            raise RuntimeError('式神录未确认预设分组已回到顶部')
-    target = roster_group_at(rows, number)
-    if target is None:
-        raise RuntimeError(f'式神录未识别到第 {number} 个预设组')
-    group, label = target
-
-    def selected(tick):
-        current = read(tick).get(group)
-        return current and preset_row_marker(tick, '式神录选中小组边框', current)
-
-    if not selected(s.tick):
-        yield from preset_area(s, label)
-        if not (yield from wait_for(s, selected, 2500)):
-            raise RuntimeError(f'式神录未确认第 {number} 个预设组已选中')
-    return group
-
-
-def roster_soul_button(tick, label):
-    return (preset_row_marker(tick, '式神录御魂快捷更换', label)
-            or preset_row_marker(tick, '式神录选中御魂快捷更换', label))
-
-
-def numbered_roster_team(s, number):
-    top = locator('preset', '式神录预设列表顶部')
-
-    def read(tick):
-        return roster_labels(tick, '式神录预设队名')
-
-    for _ in range(3):
-        if s.tick.match(top):
-            break
-        if not s.tick.swipe([(743, 191), (743, 574)], duration=520):
-            raise RuntimeError('式神录预设队伍滑动失败')
-        yield CONTINUE
-        if (yield from wait_for(s, lambda tick: tick.match(top), 1500)):
-            break
-    else:
-        raise RuntimeError('式神录未确认预设队伍已回到顶部')
-
-    y = 148 + (number - 1) * 150
-    if number == 4:
-        before = read(s.tick)
-        after = yield from scroll_rows(s, read, [(743, 523), (743, 439)])
-        moved = list_displacement(before, after, minimum_overlap=1)
-        if moved is None or not -120 <= moved <= -15:
-            raise RuntimeError('式神录未确认第四队已滚入可见区域')
-        y += moved
-
-    def button(tick):
-        if tick.match(locator('preset', ROSTER)) and (number == 4 or tick.match(top)):
-            candidate = roster_soul_button(tick, (967, y, 50, 36))
-            if candidate and abs(candidate[1] - y) <= 10:
-                return candidate
-
-    # Tie the recognized name to the verified slot and its actionable gear button.
-    soul = yield from stable_row(s, button, 2500)
-    labels = ocr_rows(s.tick.match(locator('preset', '式神录预设队名'))) if soul else ()
-    teams = [preset_name(text) for text, box in labels if abs(box[1] - soul[1]) <= 19]
-    if len(teams) != 1 or not teams[0]:
-        raise RuntimeError(f'式神录未识别到第 {number} 队及同排御魂按钮')
-    return teams[0], soul
-
-
-def equip_roster_preset(s, value):
-    yield from press(s, 'secret_challenge', '秘闻式神录')
-    yield from press(s, 'preset', '式神录预设')
-    yield from s.wait(locator('preset', ROSTER))
-    team_number = None
-    if '/' in value:
-        group, team = value.split('/', 1)
-        yield from select_preset_group(s, group, prefix='式神录', panel_key=ROSTER)
-        label = yield from find_preset_label(s, '式神录预设队名', team, scrolls=10, panel_key=ROSTER)
-        soul = roster_soul_button(s.tick, label)
-        if soul is None:
-            raise RuntimeError(f'式神录未识别到「{team}」同排的御魂更换按钮')
-    else:
-        group_number, team_number = map(int, value.split('-'))
-        group = yield from numbered_roster_group(s, group_number)
-        team, soul = yield from numbered_roster_team(s, team_number)
-    groups = roster_labels(s.tick, '式神录预设组名')
-    order = tuple(sorted(groups, key=lambda name: row_center(groups[name])))
-    yield from apply_preset_souls(s, soul, value, panel_key=ROSTER)
-    explain(s.tick, f'已确认秘闻预设御魂 · {value}', preset_group=group, preset_team=team)
-    yield from press(s, 'preset', '式神录返回')
-    yield from s.wait(locator('secret_challenge', '秘闻式神录'))
-    return RosterPreset(value, group, team, team_number, order)
-
-
-def ready_team_label(s, team, badge):
-    label = yield from find_preset_label(s, '备战预设队名', team, scrolls=10, panel_key=READY, row_marker=badge)
-    # Leave room for the crossed swords and the portrait row below the name.
-    if not badge or label[1] <= 530:
-        return label
-    if not s.tick.swipe([(533, 587), (533, 437)], duration=520):
-        raise RuntimeError(f'秘闻备战无法滚动到「{team}」的完整队伍行')
-    yield CONTINUE
-
-    def visible(tick):
-        if tick.match(locator('preset', READY)):
-            row = preset_label(tick, '备战预设队名', preset_name(team), row_marker=badge)
-            if row and row[1] <= 530:
-                return row
-
-    label = yield from stable_row(s, visible, 2500)
-    if label is None:
-        raise RuntimeError(f'秘闻备战未确认「{team}」的完整队伍行')
-    return label
-
-
-def deploy_ready_preset(s, preset):
-    group, team, badge = preset.group, preset.team, preset.ready_badge
-    slider = locator('preset', READY)
-    yield from press(s, 'preset', '备战预设灯笼')
-    yield from s.wait(slider)
-    yield from select_preset_group(s, group, prefix='备战', panel_key=READY, group_order=preset.group_order)
-    label = yield from ready_team_label(s, team, badge)
-    label = yield from select_preset_team(s, team, prefix='备战', panel_key=READY, row_marker=badge, team_label=label)
-    deployed_marker = '备战预设已出战'
-    already_deployed = bool(preset_row_marker(s.tick, deployed_marker, label))
-    portraits = ()
-    if not already_deployed:
-        yield from press(s, 'preset', '备战预设出战')
-        if not (yield from wait_for(s, lambda tick: not tick.match(slider))):
-            raise TimeoutError('秘闻出战后备战预设面板未关闭')
-
-        yield from press(s, 'preset', '备战预设灯笼')
-        yield from s.wait(slider)
-        yield from select_preset_group(s, group, prefix='备战', panel_key=READY, group_order=preset.group_order)
-        label = yield from ready_team_label(s, team, badge)
-        selected = preset_row_marker(s.tick, '备战选中队伍边框', label)
-        marked = s.tick.match(locator('preset', deployed_marker))
-        if not selected or (marked and not preset_row_marker(s.tick, deployed_marker, label)):
-            raise RuntimeError(f'未确认秘闻备战的「{team}」已出战')
-        if not marked:
-            # The game may omit the crossed swords when deployment leaves the same lineup in place.
-            x, y = selected[:2]
-            image = s.tick.image
-            portraits = tuple(gray_portrait(image, x + dx, y + 77, 60) for dx in (134, 210, 286, 363, 440))
-    # The margin outside the picker closes it without reapplying the formation.
-    yield from preset_area(s, (853, 647, 22, 22))
-    if not (yield from wait_for(s, lambda tick: not tick.match(slider))):
-        raise TimeoutError('确认秘闻出战后备战预设面板未关闭')
-    if portraits:
-        match_team = prepared_team_matcher(portraits)
-        yield from press(s, 'preset', '备战调整御魂')
-        yield from s.wait(locator('preset', '备战御魂页'))
-        matches = yield from wait_for(s, lambda tick: match_team(tick.image), 4000)
-        yield from press(s, 'preset', '备战御魂返回')
-        yield from s.wait(locator('preset', '备战预设灯笼'))
-        if not matches:
-            raise RuntimeError(f'秘闻实际出战式神与「{team}」不一致')
-    source = '实际出战式神' if portraits else '出战标记'
-    explain(s.tick, f'已确认秘闻预设出战 · {preset.reference}', evidence=source, already_deployed=already_deployed,
-            preset_group=group, preset_team=team)
+def equip_roster_preset(s, value, timeout=30_000):
+    yield from press(s, 'secret_challenge', '秘闻式神录', timeout)
+    yield from press(s, 'preset', '式神录预设', timeout)
+    yield from s.wait(locator('preset', ROSTER), timeout=timeout)
+    preset = yield from equip_roster_team(s, value)
+    explain(s.tick, f'已确认秘闻预设御魂 · {value}', preset_group=preset.group, preset_team=preset.team)
+    yield from press(s, 'preset', '式神录返回', timeout)
+    yield from s.wait(locator('secret_challenge', '秘闻式神录'), timeout=timeout)
+    return preset
 
 
 @dataclass
@@ -541,10 +241,14 @@ class SecretRun(DungeonRun):
     roster_preset: RosterPreset | None = None
     deployed: bool = False
     dungeon_title: str | None = None
+    requested_floor: int = 0
+    boss_preset_ready: bool = False
+    first_rewards: int = 0
 
 
 class SecretHook:
-    def __init__(self, marking, run):
+    def __init__(self, marking, run, wait_timeout_ms=30_000):
+        self.wait_timeout_ms = wait_timeout_ms
         self.marking = marking
         self.formation = run
         self.stop_reason = ''
@@ -552,12 +256,22 @@ class SecretHook:
         self.story_absent = False
 
     def run(self, s, phase):
+        if (phase is Phase.RESULT and s.tick.match(SecretChallengeUI.首通奖励)
+                and s.tick.match(SecretChallengeUI.领取首奖)):
+            yield from require_transition(s, 'secret_challenge', '领取首奖',
+                                          lambda tick: not tick.match(SecretChallengeUI.首通奖励), attempts=1)
+            self.formation.first_rewards += 1
+            return Hook.HANDLED
         if step(s.tick, success=(), failure=(), intermediate=('秘闻对话',)) is not Outcome.NONE:
             self.story_absent = False
+            if self.formation.active_battle is not None and phase is Phase.STARTING:
+                self.formation.active_battle.entered = True
             yield CONTINUE
             return Hook.HANDLED
         if s.tick.match(locator('secret_story', '秘闻剧情界面')):
             self.story_absent = False
+            if self.formation.active_battle is not None and phase is Phase.STARTING:
+                self.formation.active_battle.entered = True
             if (self.story_retry_at is None or now(s.tick) >= self.story_retry_at) and secret_story(s.tick):
                 self.story_retry_at = now(s.tick) + 2000
             yield CONTINUE
@@ -572,7 +286,7 @@ class SecretHook:
         run = self.formation
         if phase is not Phase.RESULT and run.roster_preset is not None and not run.deployed:
             if s.tick.match(locator('preset', '备战预设灯笼')):
-                yield from deploy_ready_preset(s, run.roster_preset)
+                yield from deploy_ready_preset(s, run.roster_preset, self.wait_timeout_ms)
                 run.deployed = True
                 run.applied_preset = f'{run.roster_preset.group}/{run.roster_preset.team}'
                 battle = run.active_battle
@@ -594,36 +308,48 @@ class SecretHandler(DungeonHandler):
     share_key = '分享'
     preparation_markers = (locator('preset', '备战预设灯笼'),)
 
+    def finish_run(self, run):
+        result = super().finish_run(run)
+        if not self.settings.floor and run.dungeon_title in WEEKLY_DUNGEONS:
+            result.details['target'] = min(self.settings.times, 10 if self.settings.stop_after_floor_10 else 11)
+        if run.first_rewards:
+            result.details['first_rewards'] = run.first_rewards
+        return result
+
     def start(self, s, run):
         config = self.settings
-        if config.dungeon == SECRET_CURRENT_RACE:
-            if not in_secret_race(s.tick):
+        dungeon = run.dungeon_title or config.dungeon
+        if dungeon in WEEKLY_DUNGEONS:
+            if weekly_title(s.tick) != dungeon:
                 yield from navigate(s, self.navigator, Scene.SECRET_SELECT, config.wait_timeout_ms)
-                yield from enter_race(s, config.wait_timeout_ms)
-        elif config.dungeon != SECRET_AUTO_DUNGEON:
-            if normal_title(s.tick) != config.dungeon or not self.challenge_page(s.tick):
+                yield from enter_race(s, config.wait_timeout_ms, dungeon)
+        elif dungeon != SECRET_AUTO_DUNGEON:
+            if normal_title(s.tick) != dungeon or not self.challenge_page(s.tick):
                 yield from navigate(s, self.navigator, Scene.SECRET_SELECT, config.wait_timeout_ms)
-                yield from enter_dungeon(s, config.dungeon, config.wait_timeout_ms)
+                yield from enter_dungeon(s, dungeon, config.wait_timeout_ms)
         elif config.floor and not self.challenge_page(s.tick):
             yield from navigate(s, self.navigator, Scene.SECRET, config.wait_timeout_ms)
-        if config.dungeon != SECRET_AUTO_DUNGEON or config.floor:
+        if dungeon != SECRET_AUTO_DUNGEON or config.floor or weekly_title(s.tick):
             if not (yield from wait_for(s, lambda tick: self.challenge_page(tick)
-                                        and (in_secret_race(tick) or normal_title(tick)), 4000)):
+                                        and (weekly_title(tick) or normal_title(tick)), 4000)):
                 raise RuntimeError('未确认秘闻挑战页的副本名称或竞速标记')
             race = in_secret_race(s.tick)
-            run.dungeon_title = SECRET_CURRENT_RACE if race else normal_title(s.tick)
-            if config.dungeon != SECRET_AUTO_DUNGEON:
-                self.verify_dungeon(s.tick, config.dungeon)
+            run.dungeon_title = weekly_title(s.tick) or normal_title(s.tick)
+            if dungeon != SECRET_AUTO_DUNGEON:
+                self.verify_dungeon(s.tick, dungeon)
             if config.floor:
                 if race:
                     yield from calibrate_race(s, config.wait_timeout_ms)
-                yield from select_floor(s, config.floor, config.wait_timeout_ms, race=race)
+                yield from select_floor(s, config.floor, config.wait_timeout_ms, race=race and config.floor <= 10)
             suffix = f'第 {config.floor} 层' if config.floor else '跟随游戏层数'
             explain(s.tick, f'已确认秘闻「{run.dungeon_title}」 · {suffix}',
                     secret_dungeon=run.dungeon_title, secret_floor=config.floor)
+        if config.preset_enabled:
+            if not s.tick.match(locator('secret_challenge', '秘闻式神录')):
+                yield from wait_for(s, lambda tick: bool(tick.match(locator('secret_challenge', '秘闻式神录'))), 1500)
         if not (config.preset_enabled and s.tick.match(locator('secret_challenge', '秘闻式神录'))):
             return (yield from super().start(s, run))
-        run.roster_preset = yield from equip_roster_preset(s, config.preset)
+        run.roster_preset = yield from equip_roster_preset(s, config.preset, config.wait_timeout_ms)
         if s.tick.match(locator('secret_challenge', '秘闻上锁')):
             yield from require_transition(s, 'secret_challenge', '秘闻上锁',
                                           lambda tick: tick.match(locator('secret_challenge', '秘闻解锁')),
@@ -636,7 +362,7 @@ class SecretHandler(DungeonHandler):
 
     @staticmethod
     def verify_dungeon(tick, expected):
-        actual = SECRET_CURRENT_RACE if in_secret_race(tick) else normal_title(tick)
+        actual = weekly_title(tick) or normal_title(tick)
         if actual != expected:
             raise RuntimeError(f'本次秘闻要求「{expected}」，当前识别为「{actual or "未知"}」')
         return actual
@@ -648,14 +374,14 @@ class SecretHandler(DungeonHandler):
         if run.dungeon_title is not None:
             title = self.verify_dungeon(tick, run.dungeon_title)
         else:
-            title = SECRET_CURRENT_RACE if in_secret_race(tick) else normal_title(tick)
+            title = weekly_title(tick) or normal_title(tick)
         selection = super().observe_challenge(tick)
         if title is not None:
-            floor = selected_race_floor(tick) if title == SECRET_CURRENT_RACE else selected_floor(tick)
-            wanted = self.settings.floor
+            wanted = run.requested_floor or self.settings.floor
+            floor = selected_race_floor(tick) if title == SECRET_CURRENT_RACE and wanted != 11 else selected_floor(tick)
             if wanted and floor != wanted:
                 raise RuntimeError(f'秘闻开打前未确认第 {wanted} 层')
-            if title == SECRET_CURRENT_RACE or title in DUNGEON_ORDER:
+            if title in WEEKLY_DUNGEONS or title in DUNGEON_ORDER:
                 selection['dungeon'] = title
             if floor is not None:
                 selection['floor'] = floor
@@ -668,10 +394,24 @@ class SecretHandler(DungeonHandler):
 
     def battle(self, s, run):
         config, spec = self.settings, self.spec
+        climbing = not config.floor and run.dungeon_title in WEEKLY_DUNGEONS
+        run.requested_floor = run.completed + 1 if climbing else config.floor
+        if climbing and run.requested_floor > (10 if config.stop_after_floor_10 else 11):
+            run.reason = f'已完成{run.dungeon_title}第 {run.completed} 层'
+            return self.cleanup
         if run.dungeon_title is not None and run.completed < config.times:
+            yield from wait_for(s, lambda tick: bool(weekly_title(tick) or normal_title(tick)), 2000)
             self.verify_dungeon(s.tick, run.dungeon_title)
-            if config.floor:
-                yield from select_floor(s, config.floor, config.wait_timeout_ms, race=run.dungeon_title == SECRET_CURRENT_RACE)
+            if run.requested_floor:
+                yield from select_floor(s, run.requested_floor, config.wait_timeout_ms,
+                                        race=run.dungeon_title == SECRET_CURRENT_RACE and run.requested_floor <= 10)
+            if config.boss_floor_preset and run.requested_floor >= config.boss_floor_from and not run.boss_preset_ready:
+                run.roster_preset = yield from equip_roster_preset(s, config.boss_floor_preset, config.wait_timeout_ms)
+                if s.tick.match(locator('secret_challenge', '秘闻上锁')):
+                    yield from require_transition(s, 'secret_challenge', '秘闻上锁', lambda t: t.match(locator('secret_challenge', '秘闻解锁')))
+                run.deployed = False
+                run.applied_preset = None
+                run.boss_preset_ready = True
             run.next_challenge = None  # The last settlement can advance the selected floor.
         if run.deployed:
             if config.lock_team:
@@ -681,7 +421,18 @@ class SecretHandler(DungeonHandler):
             run.deployed = bool(any_hit(s.tick, spec.group, spec.locked))
             if not run.deployed:
                 run.applied_preset = None
-        return (yield from super().battle(s, run))
+        next_phase = yield from super().battle(s, run)
+        if next_phase == self.battle and run.completed < config.times and spec.preemptible:
+            suspended = s.tick.context.excluded_seconds
+            yield YIELD
+            if s.tick.context.excluded_seconds != suspended:
+                run.next_challenge = None
+                run.deployed = False
+                run.applied_preset = None
+                run.roster_preset = None
+                run.boss_preset_ready = False
+                return self.start
+        return next_phase
 
     def make_hook(self):
-        return SecretHook(Marking(self.settings.mark, self.settings.mark_position), self.last_run)
+        return SecretHook(Marking(self.settings.mark, self.settings.mark_position), self.last_run, self.settings.wait_timeout_ms)

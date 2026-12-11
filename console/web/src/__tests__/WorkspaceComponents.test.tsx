@@ -5,7 +5,7 @@ import { Theme } from '@astryxdesign/core/theme';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { themes } from '../../astryx-themes.js';
-import type { Device, LogEntry, QueueItem, QueuePreset, ScheduleRule, SchedulesState, TaskCatalogEntry, WorkerState } from '../api/types';
+import type { BackupImportResult, Device, LogEntry, QueueItem, QueuePreset, ScheduleRule, SchedulesState, TaskCatalogEntry, WorkerState } from '../api/types';
 import { consoleApi } from '../api/client';
 import { LogPanel } from '../components/LogPanel';
 import { RunControls, type RunControlsProps } from '../components/RunControls';
@@ -16,7 +16,13 @@ import { SettingsView } from '../views/SettingsView';
 import TaskPlansView from '../views/TaskPlansView';
 
 vi.mock('../api/client', () => ({
+  requestJson: vi.fn(async (url: string) => {
+    if (url.startsWith('/api/stats/anomalies')) return {classifications: {}, ineffective_clicks: [], unrecognized_scenes: {}};
+    throw new Error('未配置的工作台测试接口 '+url);
+  }),
   consoleApi: {
+    exportBackup: vi.fn(),
+    importBackup: vi.fn(),
     logsDownloadUrl: () => '/mock-logs',
     screenshotUrl: (deviceId: string, version: string) => `/mock-screenshots/${deviceId}/${version}`,
     listFailureImages: async () => ({ images: [{ index: 0, roles: [] }, { index: 1, roles: [] }] }),
@@ -107,16 +113,17 @@ function device(state: WorkerState = 'idle', currentItem: QueueItem | null = nul
   };
 }
 
+function loadScreenshot(image: HTMLImageElement, width: number, height: number) {
+  Object.defineProperties(image, { naturalWidth: { value: width }, naturalHeight: { value: height } });
+  fireEvent.load(image);
+}
+
 it('sizes the preview to the visible frame until a new screenshot loads', () => {
   const selected = device();
-  const props = { device: selected, isCapturing: false, isPhone: false, onCapture: vi.fn() };
+  const props = { device: selected, isCapturing: false, isPhone: false, onScreenAction: vi.fn() };
   const { rerender } = render(<ScreenPreviewCard {...props} />, { wrapper: Providers });
-  const stage = screen.getByRole('button', { name: '点击刷新游戏画面' });
+  const stage = screen.getByRole('button', { name: '点击刷新游戏画面' }).closest('.yys-screen-stage')!;
   const ratio = () => stage.closest<HTMLElement>('.yys-screen-media')?.style.getPropertyValue('--yys-screen-ratio');
-  const loadScreenshot = (image: HTMLImageElement, width: number, height: number) => {
-    Object.defineProperties(image, { naturalWidth: { value: width }, naturalHeight: { value: height } });
-    fireEvent.load(image);
-  };
   const firstVersion = '2026-11-24T08:00:00Z';
   const secondVersion = '2026-11-24T08:00:05Z';
 
@@ -135,7 +142,89 @@ it('sizes the preview to the visible frame until a new screenshot loads', () => 
   expect(ratio()).toBe(String(16 / 9));
 });
 
-type Control = keyof Pick<RunControlsProps, 'onStart' | 'onContinueManual' | 'onPause' | 'onResume' | 'onSkip' | 'onStop'>;
+describe('manual screen input', () => {
+  function preview(state: WorkerState = 'idle', onScreenAction = vi.fn()) {
+    render(<ScreenPreviewCard
+      device={device(state)}
+      isCapturing={false}
+      isPhone
+      onScreenAction={onScreenAction}
+      screenshotVersion="2026-11-24T08:00:00Z"
+    />, { wrapper: Providers });
+    const image = screen.getByAltText('模拟器 A 游戏画面') as HTMLImageElement;
+    const rect = new DOMRect(0, 0, 640, 480);
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(rect);
+    loadScreenshot(image, 1280, 720);
+    return {
+      stage: image.parentElement!,
+      toggle: screen.getByRole('switch', { name: '手动操作' }),
+      onScreenAction,
+    };
+  }
+
+  function pointer(stage: HTMLElement, type: string, x: number, y: number, pointerType = 'mouse') {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+    Object.defineProperties(event, {
+      isPrimary: { value: true },
+      pointerId: { value: 1 },
+      pointerType: { value: pointerType },
+    });
+    fireEvent(stage, event);
+  }
+
+  function tap(stage: HTMLElement, x: number, y: number) {
+    pointer(stage, 'pointerdown', x, y);
+    pointer(stage, 'pointerup', x, y);
+  }
+
+  it('leaves manual input off by default and still refreshes from the preview', () => {
+    const { stage, toggle, onScreenAction } = preview();
+    expect(toggle).not.toBeChecked();
+    tap(stage, 320, 240);
+    expect(onScreenAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '点击刷新游戏画面' }));
+    expect(onScreenAction).toHaveBeenCalledExactlyOnceWith('device-a');
+  });
+
+  it('disables the switch and explains that a running task must be paused', () => {
+    const { stage, toggle, onScreenAction } = preview('running');
+    expect(toggle).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('先暂停任务')).toBeVisible();
+    fireEvent.click(toggle);
+    tap(stage, 320, 240);
+    expect(toggle).not.toBeChecked();
+    expect(onScreenAction).not.toHaveBeenCalled();
+  });
+
+  it('sends a tap, blocks a second gesture until it settles, and displays the rejection', async () => {
+    let rejectInput!: (error: Error) => void;
+    const action = vi.fn(() => new Promise<void>((_, reject) => { rejectInput = reject; }));
+    const { stage, toggle } = preview('idle', action);
+    fireEvent.click(toggle);
+    tap(stage, 320, 20);
+    expect(action).not.toHaveBeenCalled();
+    tap(stage, 320, 240);
+    expect(action).toHaveBeenCalledExactlyOnceWith('device-a', { type: 'tap', x: 640, y: 360 });
+    expect(stage.querySelector('.yys-screen-marker')).toBeInTheDocument();
+    tap(stage, 400, 250);
+    expect(action).toHaveBeenCalledTimes(1);
+    rejectInput(new Error('任务运行中，先暂停再手动操作'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('任务运行中，先暂停再手动操作');
+  });
+
+  it('samples a touch drag into a swipe', async () => {
+    const { stage, toggle, onScreenAction } = preview('paused');
+    fireEvent.click(toggle);
+    pointer(stage, 'pointerdown', 20, 100, 'touch');
+    pointer(stage, 'pointermove', 40, 130, 'touch');
+    await act(async () => pointer(stage, 'pointerup', 100, 140, 'touch'));
+    expect(onScreenAction).toHaveBeenCalledExactlyOnceWith('device-a', {
+      type: 'swipe', points: [[40, 80], [80, 140], [200, 160]], duration_ms: 100,
+    });
+  });
+});
+
+type Control = keyof Pick<RunControlsProps, 'onStart' | 'onContinueManual' | 'onDismissManual' | 'onPause' | 'onResume' | 'onSkip' | 'onStop'>;
 type ControlCase = {
   name: string;
   state: WorkerState;
@@ -161,8 +250,8 @@ describe('RunControls', () => {
     { name: 'stopping', state: 'stopping', buttons: [['停止中…']] },
     { name: 'error with pending work', state: 'error', pending: true, buttons: [['开始运行', 'onStart']] },
     { name: 'error with no pending work', state: 'error', buttons: [] },
-    { name: 'manual hold', state: 'idle', manual: true, buttons: [['处理好了，继续', 'onContinueManual'], ['停止', 'onStop']] },
-    { name: 'manual hold on a disabled device', state: 'idle', manual: true, disabled: true, buttons: [['处理好了，继续'], ['停止', 'onStop']] },
+    { name: 'manual hold', state: 'idle', manual: true, buttons: [['处理好了，继续', 'onContinueManual'], ['放弃挂起', 'onDismissManual']] },
+    { name: 'manual hold on a disabled device', state: 'idle', manual: true, disabled: true, buttons: [['处理好了，继续'], ['放弃挂起', 'onDismissManual']] },
     { name: 'busy with a control request', state: 'running', item: 'running', busy: true, buttons: [['暂停'], ['跳过'], ['停止']] },
   ];
 
@@ -171,7 +260,7 @@ describe('RunControls', () => {
     if (disabled) selected.enabled = false;
     if (manual) selected.manual_hold = { run_id: 'manual-run', task_name: '花合战', reason: '需要选择' };
     const callbacks = {
-      onStart: vi.fn(), onContinueManual: vi.fn(), onPause: vi.fn(),
+      onStart: vi.fn(), onContinueManual: vi.fn(), onDismissManual: vi.fn(), onPause: vi.fn(),
       onResume: vi.fn(), onSkip: vi.fn(), onStop: vi.fn(),
     };
     render(
@@ -187,10 +276,27 @@ describe('RunControls', () => {
       if (action) {
         fireEvent.click(button);
         expect(callbacks[action]).toHaveBeenCalledTimes(1);
-        if (action === 'onContinueManual') expect(callbacks[action]).toHaveBeenCalledWith('manual-run');
+        if (action === 'onContinueManual' || action === 'onDismissManual') expect(callbacks[action]).toHaveBeenCalledWith('manual-run');
       }
     }
   });
+});
+
+it('shows the current six-paths phase and latest step in the running status', () => {
+  const active = { ...queueItem('running'), task: 'liudao', task_name: '六道椒图' };
+  const selected = device('running', active);
+  const props = { device: selected, queue: [active], tasks: [], busy: false, canAdmin: true,
+    onOpenLogs: vi.fn(), onOpenFailureImage: vi.fn() };
+  const snapshot = { ...selected.worker, current_phase: 'LIUDAO_SELECT_ISLAND', current_step: '选择神秘之屿（柔风抱暖 3 级）' };
+  const { rerender } = render(<StatusBar {...props} snapshot={snapshot} />, { wrapper: Providers });
+  expect(screen.getByText('选择岛屿')).toBeInTheDocument();
+  expect(screen.getByText(snapshot.current_step)).toBeInTheDocument();
+  rerender(<StatusBar {...props} snapshot={{
+    ...snapshot, current_phase: 'LIUDAO_REST_ISLAND', current_step: '已购买柔风抱暖，升至 4 级',
+  }} />);
+  expect(screen.getByText('查看宁息之屿商店')).toBeInTheDocument();
+  expect(screen.getByText('已购买柔风抱暖，升至 4 级')).toBeInTheDocument();
+  expect(screen.queryByText(snapshot.current_step)).not.toBeInTheDocument();
 });
 
 it('updates elapsed time and ETA while running and hides ETA during both pause states', () => {
@@ -273,7 +379,7 @@ describe('LogPanel', () => {
     expect(screen.getByRole('link', { name: '下载日志' })).toHaveAttribute('href', '/mock-logs');
     fireEvent.change(screen.getByRole('textbox', { name: '搜索日志' }), { target: { value: 'fixture-frame' } });
     expect(screen.queryByText('日志正文 1')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /08:00:00\.218 DEBUG recognition.*日志正文 2/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /08:00:00\.218 调试 recognition.*日志正文 2/ })).toBeInTheDocument();
   });
 
   it('reports log row expansion and opens the failure screenshot with desktop controls', async () => {
@@ -322,7 +428,7 @@ it.each<{ intent: ScheduleIntent; message: string }>([
 
 describe('SchedulesView', () => {
   const scheduleTasks: TaskCatalogEntry[] = [
-    { key: 'mail', name: '领取邮件', scene: '庭院', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine' },
+    { key: 'mail', name: '领取邮件', supports_cut_in: true, scene: '庭院', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine' },
   ];
   const schedulePreset: QueuePreset = {
     id: 'preset-1',
@@ -348,6 +454,9 @@ describe('SchedulesView', () => {
     options: {},
     auto_start: true,
     enabled: true,
+    retry_limit: 0,
+    retry_delay_minutes: 5,
+    retry: null,
     cut_in: false,
     last_run_at: '',
     next_run_at: '',
@@ -355,6 +464,110 @@ describe('SchedulesView', () => {
     missed_reason: '',
     last_error: '',
     ...overrides,
+  });
+
+  it('validates and saves retry settings for a new rule', async () => {
+    const user = userEvent.setup();
+    vi.mocked(consoleApi.upsertSchedule).mockClear();
+    render(
+      <SchedulesView
+        devices={[device()]} selectedDeviceId="device-a" tasks={scheduleTasks} presets={[]}
+        schedules={{ rules: [], missed: [] }} isPhone={false}
+        onRuleCreated={vi.fn()} onRuleEnabled={vi.fn()} onRefresh={vi.fn(async () => {})} onNotify={vi.fn()}
+      />,
+      { wrapper: Providers },
+    );
+
+    await user.click(screen.getByRole('button', { name: '新建定时' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '新建定时' }));
+    const retry = within(dialog.getByRole('group', { name: '失败后重试' }));
+    const attempts = retry.getByRole('textbox', { name: '次数（0 为不重试）' });
+    const delay = retry.getByRole('textbox', { name: '首次间隔（分钟）' });
+    expect(attempts).toHaveValue('0');
+    expect(delay).toHaveValue('5');
+    expect(dialog.getByText('间隔逐次加倍，最长 120 分钟。')).toBeInTheDocument();
+
+    await user.clear(attempts);
+    await user.type(attempts, '6');
+    await user.clear(delay);
+    await user.type(delay, '1.5');
+    await user.click(dialog.getByRole('button', { name: '保存' }));
+    expect(retry.getByText('请输入 0 到 5 的整数')).toBeInTheDocument();
+    expect(retry.getByText('请输入 1 到 120 的整数')).toBeInTheDocument();
+    expect(attempts).toHaveFocus();
+    expect(consoleApi.upsertSchedule).not.toHaveBeenCalled();
+
+    await user.clear(attempts);
+    await user.type(attempts, '5');
+    await user.clear(delay);
+    await user.type(delay, '120');
+    await user.click(dialog.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledOnce();
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      retry_limit: 5, retry_delay_minutes: 120,
+    }));
+  });
+
+  it('loads, validates and saves the random schedule delay', async () => {
+    const user = userEvent.setup();
+    vi.mocked(consoleApi.upsertSchedule).mockClear();
+    const rule = makeScheduleRule({ jitter_minutes: 12 });
+    render(
+      <SchedulesView
+        devices={[device()]} selectedDeviceId="device-a" tasks={scheduleTasks} presets={[]}
+        schedules={{ rules: [rule], missed: [] }} isPhone={false}
+        onRuleCreated={vi.fn()} onRuleEnabled={vi.fn()} onRefresh={vi.fn(async () => {})} onNotify={vi.fn()}
+      />,
+      { wrapper: Providers },
+    );
+    await user.click(screen.getByRole('button', { name: `编辑 ${rule.name}` }));
+    const dialog = within(await screen.findByRole('dialog', { name: '编辑定时' }));
+    const jitter = dialog.getByRole('textbox', { name: '随机推迟（分钟）', hidden: true });
+    expect(jitter).toHaveValue('12');
+    await user.clear(jitter);
+    await user.type(jitter, '61');
+    await user.click(dialog.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).not.toHaveBeenCalled();
+    await user.clear(jitter);
+    await user.type(jitter, '0');
+    await user.click(dialog.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({ jitter_minutes: 0 }));
+  });
+
+  it('shows only pending retries in the list and loads saved settings in the mobile editor', async () => {
+    const user = userEvent.setup();
+    vi.mocked(consoleApi.upsertSchedule).mockClear();
+    const waiting = makeScheduleRule({
+      retry_limit: 3, retry_delay_minutes: 10,
+      retry: { attempt: 2, limit: 3, next_at: '2026-12-07T09:05:00+08:00' },
+    });
+    render(
+      <SchedulesView
+        devices={[device()]} selectedDeviceId="device-a" tasks={scheduleTasks} presets={[]}
+        schedules={{
+          rules: [waiting, makeScheduleRule({ id: 'rule-2', name: '另一条规则', retry_limit: 2 })],
+          missed: [],
+        }}
+        isPhone
+        onRuleCreated={vi.fn()} onRuleEnabled={vi.fn()} onRefresh={vi.fn(async () => {})} onNotify={vi.fn()}
+      />,
+      { wrapper: Providers },
+    );
+
+    expect(screen.getByText('将在 09:05 重试（第 2/3 次）')).toBeInTheDocument();
+    expect(screen.getAllByText(/将在.*重试/)).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: `编辑 ${waiting.name}` }));
+    const dialog = within(await screen.findByRole('dialog', { name: '编辑定时' }));
+    const attempts = dialog.getByRole('textbox', { name: '次数（0 为不重试）' });
+    expect(attempts).toHaveValue('3');
+    expect(dialog.getByRole('textbox', { name: '首次间隔（分钟）' })).toHaveValue('10');
+    await user.clear(attempts);
+    await user.type(attempts, '0');
+    await user.click(dialog.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      id: waiting.id, retry_limit: 0, retry_delay_minutes: 10,
+    }));
+    expect(vi.mocked(consoleApi.upsertSchedule).mock.calls[0][0]).not.toHaveProperty('retry');
   });
 
   it('renders empty state with a single primary button disabled when no devices exist', () => {
@@ -410,12 +623,12 @@ describe('SchedulesView', () => {
     expect(modalLayout).toHaveAttribute('data-height', 'fill');
     const form = within(dialog);
     expect(form.queryByRole('switch', { name: /到点时/ })).not.toBeInTheDocument();
-    const taskCutIn = form.getByRole('checkbox', { name: '到点时允许插队（轮次间隙执行，结束后恢复）' });
+    const taskCutIn = form.getByRole('checkbox', { name: '到点时允许插队' });
     expect(taskCutIn).not.toBeChecked();
 
     await user.click(form.getByRole('button', { name: /要运行的任务/ }));
     await user.click(await screen.findByRole('option', { name: '方案 · 每日一轮' }));
-    const presetCutIn = form.getByRole('checkbox', { name: '到点时排到队首（当前任务结束后优先运行）' });
+    const presetCutIn = form.getByRole('checkbox', { name: '到点时排到队首' });
     expect(presetCutIn).not.toBeChecked();
 
     await user.click(presetCutIn);
@@ -430,6 +643,76 @@ describe('SchedulesView', () => {
     }));
     expect(onRuleCreated).toHaveBeenCalledTimes(1);
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { key: 'foster', name: '寄养' }, { key: 'barrier_card', name: '放置结界卡' },
+  ])('defaults $name to cut-in and lets the user opt out', async ({ key, name }) => {
+    const user = userEvent.setup();
+    vi.mocked(consoleApi.upsertSchedule).mockClear();
+    render(
+      <SchedulesView
+        devices={[device()]}
+        selectedDeviceId="device-a"
+        tasks={[...scheduleTasks, { ...scheduleTasks[0], key, name, default_cut_in: true }]}
+        presets={[]}
+        schedules={{ rules: [], missed: [] }}
+        isPhone={false}
+        onRuleCreated={vi.fn()}
+        onRuleEnabled={vi.fn()}
+        onRefresh={vi.fn(async () => {})}
+        onNotify={vi.fn()}
+      />,
+      { wrapper: Providers },
+    );
+
+    await user.click(screen.getByRole('button', { name: '新建定时' }));
+    const form = within(await screen.findByRole('dialog', { name: '新建定时' }));
+    await user.click(form.getByRole('button', { name: /要运行的任务/ }));
+    await user.click(await screen.findByRole('option', { name }));
+    const cutIn = form.getByRole('checkbox', { name: /到点时允许插队/ });
+    expect(cutIn).toBeChecked();
+    await user.click(cutIn);
+    await user.click(form.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({ target_key: key, cut_in: false }));
+  });
+
+  it.each([
+    { key: 'barrier_card', name: '放置结界卡', label: '到点时允许插队' },
+    { key: 'yinjie', name: '阴界之门', label: '到点时允许插队' },
+  ])('can save the $name cut-in setting without changing the scheduled time', async ({ key, name, label }) => {
+    const user = userEvent.setup();
+    vi.mocked(consoleApi.upsertSchedule).mockClear();
+    const runAt = '2026-12-02T12:11:33+08:00';
+    const schedule = makeScheduleRule({
+      name: `单次 ${name}`, target_key: key, kind: 'once', run_at: runAt, next_run_at: runAt, cut_in: false,
+    });
+    const task = { ...scheduleTasks[0], key, name };
+    render(
+      <SchedulesView
+        devices={[device()]}
+        selectedDeviceId="device-a"
+        tasks={[task]}
+        presets={[]}
+        schedules={{ rules: [schedule], missed: [] }}
+        isPhone={false}
+        onRuleCreated={vi.fn()}
+        onRuleEnabled={vi.fn()}
+        onRefresh={vi.fn(async () => {})}
+        onNotify={vi.fn()}
+      />,
+      { wrapper: Providers },
+    );
+
+    await user.click(screen.getByRole('button', { name: `编辑 ${schedule.name}` }));
+    const form = within(await screen.findByRole('dialog', { name: '编辑定时' }));
+    const cutIn = form.getByRole('checkbox', { name: label });
+    expect(cutIn).not.toBeChecked();
+    await user.click(cutIn);
+    await user.click(form.getByRole('button', { name: '保存' }));
+    expect(consoleApi.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      id: schedule.id, target_key: key, cut_in: true, run_at: runAt,
+    }));
   });
 
   it('renders single-column agenda instead of 7-column grid on phone screens', () => {
@@ -932,6 +1215,96 @@ describe('SettingsView', () => {
       { wrapper: Providers },
     );
 
+  async function openStorage(user: ReturnType<typeof userEvent.setup>) {
+    const nav = within(screen.getByRole('navigation', { name: '设置分组' }));
+    await user.click(nav.getByRole('button', { name: '存储与反馈' }));
+    return within(await screen.findByTestId('storage-section'));
+  }
+
+  it('requires a passphrase before exporting push credentials', async () => {
+    const user = userEvent.setup();
+    const exportBackup = vi.mocked(consoleApi.exportBackup).mockReset().mockRejectedValue(new Error('测试下载失败'));
+    renderSettings();
+    const storage = await openStorage(user);
+    const secrets = storage.getByRole('checkbox', { name: '包含推送凭证' });
+    const exportButton = storage.getByRole('button', { name: '导出配置' });
+
+    await user.click(secrets);
+    const warning = within(await screen.findByRole('alertdialog'));
+    expect(warning.getByText(/备份将用口令加密/)).toBeInTheDocument();
+    expect(secrets).not.toBeChecked();
+    await user.click(warning.getByRole('button', { name: '取消' }));
+    await user.click(exportButton);
+    expect(exportBackup).toHaveBeenLastCalledWith(false);
+
+    await user.click(secrets);
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '确认包含' }));
+    expect(secrets).toBeChecked();
+    expect(exportBackup).toHaveBeenCalledTimes(1);
+    expect(exportButton).toHaveAttribute('aria-disabled', 'true');
+    await user.type(storage.getByLabelText('备份口令'), 'offline-password');
+    await user.click(exportButton);
+    expect(exportBackup).toHaveBeenLastCalledWith(true, 'offline-password');
+    expect(secrets).not.toBeChecked();
+  });
+
+  it('previews the selected mode and categories before applying the ZIP', async () => {
+    const user = userEvent.setup();
+    const onRefresh = vi.fn(async () => {});
+    const importBackup = vi.mocked(consoleApi.importBackup).mockReset().mockImplementation(async (_file, options) => {
+      const empty = { present: false, selected: false, added: 0, overwritten: 0, skipped: 0, removed: 0 };
+      const categories: BackupImportResult['categories'] = {
+        devices: { ...empty, present: true, selected: !options.categories || options.categories.includes('devices'),
+          added: 1, skipped: 2 },
+        presets: { ...empty, present: true, selected: !options.categories || options.categories.includes('presets'),
+          overwritten: Number(options.mode === 'replace'), skipped: Number(options.mode === 'merge') },
+        ui: empty, schedules: empty, notifications: empty, task_configs: empty,
+      };
+      return { dry_run: options.dryRun, mode: options.mode, secrets_included: false, categories,
+        warnings: ['模拟器的 ADB 路径在本机不存在。'], conflicts: options.mode === 'merge' ? ['方案已存在。'] : [],
+        backup_dir: options.dryRun ? undefined : 'backup-before-import-synthetic' };
+    });
+    renderSettings({ onRefresh });
+    const storage = await openStorage(user);
+    const file = new File(['synthetic zip'], 'test-backup.zip', { type: 'application/zip' });
+    await user.upload(storage.getByLabelText('选择备份文件'), file);
+    const preview = within(await screen.findByRole('dialog', { name: '导入预览' }));
+    expect(await preview.findByText('新增 1 · 覆盖 0 · 跳过 2')).toBeInTheDocument();
+    expect(preview.getByText(/ADB 路径在本机不存在/)).toBeInTheDocument();
+    expect(preview.getByText('方案已存在。')).toBeInTheDocument();
+    expect(importBackup).toHaveBeenLastCalledWith(file, expect.objectContaining({ dryRun: true, mode: 'merge' }), expect.any(AbortSignal));
+
+    await user.click(preview.getByRole('radio', { name: '替换所选类别' }));
+    expect(await preview.findByText('新增 0 · 覆盖 1 · 跳过 0')).toBeInTheDocument();
+    await user.click(preview.getByRole('checkbox', { name: '模拟器' }));
+    expect(importBackup).toHaveBeenLastCalledWith(file,
+      expect.objectContaining({ dryRun: true, mode: 'replace', categories: ['presets'] }), expect.any(AbortSignal));
+    await user.click(preview.getByRole('button', { name: '确认导入' }));
+    expect(importBackup).toHaveBeenLastCalledWith(file,
+      expect.objectContaining({ dryRun: false, mode: 'replace', categories: ['presets'] }));
+    const result = within(await screen.findByRole('dialog', { name: '导入完成' }));
+    expect(result.getByText('新增 0 · 覆盖 1 · 跳过 0')).toBeInTheDocument();
+    expect(result.getByText(/backup-before-import-synthetic/)).toBeInTheDocument();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['running', 'paused'] as const)('disables backup import while any worker is %s', async (state) => {
+    const user = userEvent.setup();
+    renderSettings({ devices: [device(state)] });
+    const storage = await openStorage(user);
+    expect(storage.getByRole('button', { name: '导入配置' })).toHaveAttribute('aria-disabled', 'true');
+    expect(storage.getByText(/请先停止任务再导入配置/)).toBeInTheDocument();
+    expect(storage.getByRole('button', { name: '导出配置' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('hides backup and migration controls from a remote session', async () => {
+    const user = userEvent.setup();
+    renderSettings({ canAdmin: false, remote: true });
+    const storage = await openStorage(user);
+    expect(storage.queryByRole('heading', { name: '备份与迁移' })).not.toBeInTheDocument();
+    expect(storage.queryByRole('button', { name: /导入配置|导出配置/ })).not.toBeInTheDocument();
+  });
+
   it('renders devices empty state, immediate device controls, and delete confirmation', async () => {
     const user = userEvent.setup();
     vi.mocked(consoleApi.updateDevice).mockClear();
@@ -966,7 +1339,7 @@ describe('SettingsView', () => {
     expect(consoleApi.updateDevice).toHaveBeenCalledWith('device-a', { enabled: false });
 
     await user.click(screen.getByRole('button', { name: '解除次数限制' }));
-    expect(consoleApi.updateDevice).toHaveBeenCalledWith('device-b', { safe_mode: false, config_file: 'config.toml' });
+    expect(consoleApi.updateDevice).toHaveBeenCalledWith('device-b', { safe_mode: false });
 
     await user.click(screen.getByRole('button', { name: '添加模拟器' }));
     expect(screen.getByRole('region', { name: '添加模拟器' })).toBeInTheDocument();
@@ -1037,7 +1410,7 @@ describe('SettingsView', () => {
     vi.mocked(consoleApi.saveMaintenance).mockClear();
     vi.mocked(consoleApi.getLanInfo).mockResolvedValueOnce({
       lan: true,
-      urls: ['http://192.168.1.5:8765/?pair=tok123'],
+      urls: ['http://10.0.0.8:8765/?pair=tok123', 'http://192.168.1.5:8765/?pair=tok123'],
       session_count: 2,
     });
 
@@ -1088,6 +1461,12 @@ describe('SettingsView', () => {
     expect(lanSection.getByRole('img', { name: '手机扫码配对二维码' })).toBeInTheDocument();
     expect(lanSection.getByRole('button', { name: '复制链接' })).toBeInTheDocument();
     expect(lanSection.getByRole('button', { name: '复制令牌' })).toBeInTheDocument();
+    const qrPath = lanSection.getByRole('img').querySelector('path')?.getAttribute('d');
+    expect(lanSection.getByText('http://192.168.1.5:8765/?pair=tok123')).toBeInTheDocument();
+    await user.click(lanSection.getByRole('combobox', { name: /配对网卡地址/ }));
+    await user.click(await screen.findByRole('option', { name: '10.0.0.8' }));
+    expect(lanSection.getByText('http://10.0.0.8:8765/?pair=tok123')).toBeInTheDocument();
+    expect(lanSection.getByRole('img').querySelector('path')?.getAttribute('d')).not.toBe(qrPath);
     await user.click(lanSection.getByRole('button', { name: '断开所有手机' }));
     expect(consoleApi.revokeAllSessions).toHaveBeenCalledTimes(1);
 
@@ -1100,6 +1479,120 @@ describe('SettingsView', () => {
     await user.click(storageSection.getByRole('switch', { name: '每天自动清理过期调试截图和旧日志' }));
     expect(consoleApi.saveMaintenance).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
     expect(storageSection.getByRole('button', { name: '反馈问题' })).toBeInTheDocument();
+  });
+
+  it('fills Webhook presets and switches the custom editor to a GET query template', async () => {
+    const user = userEvent.setup();
+    renderSettings();
+    await user.click(within(screen.getByRole('navigation', { name: '设置分组' })).getByRole('button', { name: '消息推送' }));
+    const section = within(await screen.findByTestId('notifications-section'));
+    async function select(label: RegExp, name: string) {
+      await user.click(section.getByRole('combobox', { name: label }));
+      await user.click(await screen.findByRole('option', { name }));
+    }
+    await select(/推送平台/, 'Webhook');
+    const address = section.getByLabelText('Webhook 地址');
+    const body = section.getByLabelText('消息模板');
+    const method = section.getByRole('combobox', { name: /请求方法/ });
+    const contentType = section.getByRole('combobox', { name: /内容类型/ });
+
+    for (const [name, example, content, bodyFragment] of [
+      ['飞书机器人', 'https://open.feishu.cn/open-apis/bot/v2/hook/WEBHOOK_KEY', 'application/json', '"msg_type"'],
+      ['钉钉机器人', 'https://oapi.dingtalk.com/robot/send?access_token=ACCESS_TOKEN', 'application/json', '"msgtype"'],
+      ['企业微信机器人', 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=WEBHOOK_KEY', 'application/json', '"msgtype"'],
+      ['Bark', 'https://api.day.app/DEVICE_KEY', 'application/json', '"body"'],
+      ['ntfy', 'https://ntfy.sh/YOUR_TOPIC', 'text/plain', '{content}'],
+      ['Telegram Bot', 'https://api.telegram.org/botBOT_TOKEN/sendMessage', 'application/json', 'CHAT_ID'],
+      ['ServerChan（Server酱 Turbo）', 'https://sctapi.ftqq.com/SEND_KEY.send', 'application/x-www-form-urlencoded', 'desp={content}'],
+      ['自定义', 'https://example.com/notify', 'application/json', '"content": "{content}"'],
+    ]) {
+      await select(/Webhook 预设/, name);
+      expect(address).toHaveAttribute('placeholder', example);
+      expect(address).toHaveValue('');
+      expect(method).toHaveTextContent('POST');
+      expect(contentType).toHaveTextContent(content);
+      expect((body as HTMLTextAreaElement).value).toContain(bodyFragment);
+    }
+    await select(/请求方法/, 'GET');
+    expect(contentType).toHaveAttribute('aria-disabled', 'true');
+    expect(section.getByLabelText('查询串模板')).toHaveValue('title={title}&content={content}');
+  });
+
+  it('validates Webhook URL, template and headers before saving', async () => {
+    const user = userEvent.setup();
+    const saves = vi.mocked(consoleApi.saveNotificationSettings);
+    saves.mockClear();
+    renderSettings();
+    await user.click(within(screen.getByRole('navigation', { name: '设置分组' })).getByRole('button', { name: '消息推送' }));
+    const section = within(await screen.findByTestId('notifications-section'));
+    await user.click(section.getByRole('combobox', { name: /推送平台/ }));
+    await user.click(await screen.findByRole('option', { name: 'Webhook' }));
+    const save = section.getByRole('button', { name: '保存通知设置' });
+    await user.click(save);
+    expect(section.getByRole('alert')).toHaveTextContent('有效的 HTTP 或 HTTPS Webhook 地址');
+
+    const url = section.getByLabelText('Webhook 地址');
+    fireEvent.change(url, { target: { value: 'file:///private' } });
+    expect(section.getByRole('alert')).toHaveTextContent('有效的 HTTP 或 HTTPS Webhook 地址');
+    fireEvent.change(url, { target: { value: 'http://127.0.0.1:18888/fixture' } });
+    const body = section.getByLabelText('消息模板');
+    fireEvent.change(body, { target: { value: '{"text": {title}}' } });
+    expect(section.getByRole('alert')).toHaveTextContent('JSON 模板格式有误');
+    fireEvent.change(body, { target: { value: '{"text":"{unknown}"}' } });
+    expect(section.getByRole('alert')).toHaveTextContent('未知占位符');
+    fireEvent.change(body, { target: { value: '{"text":"{title}"}' } });
+    const headers = section.getByLabelText('请求头（JSON）');
+    fireEvent.change(headers, { target: { value: '{"Authorization":1}' } });
+    expect(section.getByRole('alert')).toHaveTextContent('请求头必须是 JSON 对象');
+    expect(saves).not.toHaveBeenCalled();
+
+    fireEvent.change(headers, { target: { value: '{"Authorization":"Bearer fake-header"}' } });
+    await user.click(save);
+    expect(saves).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'webhook', url: 'http://127.0.0.1:18888/fixture', method: 'POST',
+      body_template: '{"text":"{title}"}', content_type: 'application/json',
+      headers: { Authorization: 'Bearer fake-header' },
+      quiet_hours: { enabled: false, start: '23:00', end: '08:00' },
+    }));
+  });
+
+  it('loads and saves quiet hours without sending the saved Webhook credentials back', async () => {
+    const user = userEvent.setup();
+    const saved = {
+      enabled: false, provider: 'webhook', uid: '', has_token: false, task_keys: null, on_success: true,
+      on_failure: true, method: 'POST', content_type: 'text/plain', body_template: '{content}',
+      url_origin: 'https://example.test', has_headers: true,
+      quiet_hours: { enabled: true, start: '22:30', end: '07:45' },
+    } as const;
+    const saves = vi.mocked(consoleApi.saveNotificationSettings);
+    saves.mockClear();
+    vi.mocked(consoleApi.getNotificationSettings).mockResolvedValueOnce(saved);
+    saves.mockResolvedValueOnce({ ...saved, quiet_hours: { enabled: true, start: '23:15', end: '08:30' } });
+    renderSettings();
+    await user.click(within(screen.getByRole('navigation', { name: '设置分组' })).getByRole('button', { name: '消息推送' }));
+    const section = within(await screen.findByTestId('notifications-section'));
+    expect(section.getByRole('checkbox', { name: '启用免打扰时段' })).toBeChecked();
+    expect(section.getByLabelText('Webhook 地址')).toHaveValue('');
+    expect(section.getByLabelText('请求头（JSON）')).toHaveValue('');
+    expect(section.getByRole('button', { name: '发测试消息' })).not.toHaveAttribute('aria-disabled', 'true');
+    const start = section.getByLabelText('开始时间');
+    const end = section.getByLabelText('结束时间');
+    expect(start).toHaveValue('22:30');
+    expect(end).toHaveValue('07:45');
+
+    await user.click(start);
+    fireEvent.change(start, { target: { value: '23:15' } });
+    await user.tab();
+    await user.click(end);
+    fireEvent.change(end, { target: { value: '08:30' } });
+    await user.tab();
+    await user.click(section.getByRole('button', { name: '保存通知设置' }));
+    expect(saves).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'webhook', url: undefined, headers: undefined,
+      quiet_hours: { enabled: true, start: '23:15', end: '08:30' },
+    }));
+    expect(section.getByLabelText('结束时间')).toHaveValue('08:30');
+    expect(section.getByRole('button', { name: '发测试消息' })).not.toHaveAttribute('aria-disabled', 'true');
   });
 
   it('drills down cleanly on phone screens, preserves drafts across back navigation, and leaks zero English placeholders', async () => {

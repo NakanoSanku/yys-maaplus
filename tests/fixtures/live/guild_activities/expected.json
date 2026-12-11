@@ -1,0 +1,37 @@
+{
+  "capture-wave4-guild-wish.png": {
+    "scene": "GUILD_WISH",
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave4-guild-wish.png",
+    "review": "从阴阳寮主厅进入祈愿列表。头像、玩家昵称与寮名已遮盖，可核对顶部搜索栏、右侧祈愿页签和底部发布心愿。",
+    "locators": {
+      "guild_activities/祈愿搜索": {
+        "hit": true,
+        "text": "按昵称搜索"
+      },
+      "guild_activities/发布心愿": {
+        "hit": true,
+        "box": [
+          951,
+          598,
+          44,
+          56
+        ]
+      },
+      "guild_activities/祈愿页签已选": {
+        "hit": true,
+        "box": [
+          1182,
+          253,
+          35,
+          68
+        ]
+      },
+      "guild_activities/清单": {
+        "hit": true
+      },
+      "guild_activities/确认详情": {
+        "hit": false
+      }
+    }
+  }
+}

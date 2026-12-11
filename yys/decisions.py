@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, time, timedelta, timezone
 from enum import Enum
 from itertools import combinations
 from math import floor
@@ -37,6 +37,21 @@ def choose_digui(indices, challenge_visible, selected, rejected, bounty_indices,
 
 def guild_day(current):
     return (current - timedelta(hours=6)).date()
+
+
+GUILD_TZ = timezone(timedelta(hours=8))
+KIRIN_WEEKDAYS = range(4)
+KIRIN_OPEN_HOUR = 6
+KIRIN_CLOSE_HOUR = 23
+KIRIN_WINDOW_LABEL = f'周一至周四 {KIRIN_OPEN_HOUR:02d}:00–{KIRIN_CLOSE_HOUR:02d}:00'
+
+
+def guild_evening(current):
+    return datetime.combine(guild_day(current), time(21), current.tzinfo)
+
+
+def next_guild_noon(current):
+    return datetime.combine(guild_day(current) + timedelta(days=1), time(12), current.tzinfo)
 
 
 def rest_rounds(first, second):
@@ -109,9 +124,18 @@ class Bar:
 
 
 def merge(boxes):
+    bars = [Bar(tuple(box)) for box in boxes]
+    while True:
+        merged = _merge_pass(bars)
+        if len(merged) == len(bars):
+            return merged
+        bars = merged
+
+
+def _merge_pass(bars):
     result = []
-    for box in sorted(boxes, key=lambda item: (item[1], item[0])):
-        candidate = Bar(tuple(box))
+    for candidate in sorted(bars, key=lambda bar: (bar.box[1], bar.box[0], bar.box)):
+        box = candidate.box
         for old in result:
             gap = max(0, max(box[0], old.box[0]) - min(box[0] + box[2], old.box[0] + old.box[2]))
             near = max(6, min(box[2], old.box[2]) * .2)
@@ -123,7 +147,7 @@ def merge(boxes):
                 right = max(box[0] + box[2], old.box[0] + old.box[2])
                 bottom = max(box[1] + box[3], old.box[1] + old.box[3])
                 old.box = (left, top, right - left, bottom - top)
-                old.count += 1
+                old.count += candidate.count
                 break
         else:
             result.append(candidate)
@@ -169,20 +193,75 @@ def formation(entries, anchor):
                     item.role = role
                     result.append(item)
         return result if len(result) >= 3 else []
-    candidates = []
-    for group in combinations(players, 5):
-        ordered = sorted(group, key=lambda item: item.x)
-        if any(b.x - a.x < 102 * .72 for a, b in zip(ordered, ordered[1:])):
-            continue
-        span = ordered[-1].x - ordered[0].x
-        bias = abs((ordered[-1].x + ordered[0].x) / 2 - 640)
-        mid_y = median(item.y for item in ordered)
-        score = span - bias * .35 - sum(abs(item.y - mid_y) for item in ordered) * .12
-        score += sum(item.quality for item in ordered) * 30
-        candidates.append((score, ordered))
-    if not candidates:
+    n = len(players)
+    if n < 5:
         return []
-    selected = max(candidates, key=lambda item: item[0])[1]
+    ordered = sorted(players, key=lambda item: item.x)
+    xs = [item.x for item in ordered]
+    ys = [item.y for item in ordered]
+    qs = [item.quality * 30 for item in ordered]
+    min_gap = 102 * .72
+    prev_ok = [-1] * n
+    p = -1
+    for j in range(n):
+        xj = xs[j]
+        while p + 1 < j and xj - xs[p + 1] >= min_gap:
+            p += 1
+        prev_ok[j] = p
+
+    neg_inf = float('-inf')
+    best_score = neg_inf
+    best_indices = None
+    b1_v = [neg_inf] * n
+    b1_i = [-1] * n
+    b2_v = [neg_inf] * n
+    b2_i = [None] * n
+    b3_v = [neg_inf] * n
+    b3_i = [None] * n
+
+    # sum(|y_i - c|) is minimized at c = median(y), so maximizing over all candidate c in {ys}
+    # yields the exact maximum-score 5-bar chain in O(|Y| * n^2) instead of O(n^5).
+    for mid_y in dict.fromkeys(ys):
+        w = [qs[i] - abs(ys[i] - mid_y) * .12 for i in range(n)]
+        first1 = 1
+        for i0 in range(n - 4):
+            x0 = xs[i0]
+            w0 = w[i0]
+            while first1 < n and xs[first1] - x0 < min_gap:
+                first1 += 1
+            if first1 > n - 4:
+                break
+            m1_v, m1_i = neg_inf, -1
+            m2_v, m2_i = neg_inf, None
+            m3_v, m3_i = neg_inf, None
+            for j in range(first1, n):
+                wj = w[j]
+                if wj > m1_v:
+                    m1_v, m1_i = wj, j
+                b1_v[j], b1_i[j] = m1_v, m1_i
+                pk = prev_ok[j]
+                if pk >= first1:
+                    v2 = b1_v[pk] + wj
+                    if v2 > m2_v:
+                        m2_v, m2_i = v2, (b1_i[pk], j)
+                    v3_prev = b2_v[pk]
+                    if v3_prev != neg_inf:
+                        v3 = v3_prev + wj
+                        if v3 > m3_v:
+                            m3_v, m3_i = v3, (*b2_i[pk], j)
+                    v4_prev = b3_v[pk]
+                    if v4_prev != neg_inf:
+                        xj = xs[j]
+                        total = w0 + v4_prev + wj + (xj - x0) - abs((xj + x0) * .5 - 640) * .35
+                        if total > best_score:
+                            best_score = total
+                            best_indices = (i0, *b3_i[pk], j)
+                b2_v[j], b2_i[j] = m2_v, m2_i
+                b3_v[j], b3_i[j] = m3_v, m3_i
+
+    if best_indices is None:
+        return []
+    selected = [ordered[idx] for idx in best_indices]
     for role, item in enumerate(selected):
         item.role = role
     return selected
@@ -205,9 +284,11 @@ def mark_region(boxes, position):
         for lower in roles:
             if lower.y > target.y and abs(lower.x - target.x) <= 110:
                 bottom = min(bottom, lower.box[1] - 12)
-    bottom = min(720, max(bottom, top + 12))
-    left = max(0, round(target.x - 20))
-    return left, max(0, round(top)), min(1280, round(target.x + 20)) - left, round(bottom - top)
+    top_px = max(0, min(720 - 12, round(top)))
+    bottom_px = min(720, max(round(bottom), top_px + 12))
+    left = max(0, min(1280 - 1, round(target.x - 20)))
+    right = min(1280, max(left + 1, round(target.x + 20)))
+    return left, top_px, right - left, bottom_px - top_px
 
 
 # ── 探索找怪规则 ────────────────────────────────────────────────
@@ -247,8 +328,33 @@ STEADY_TOLERANCE_PX = 8
 
 def steady_box(previous, current, tolerance=STEADY_TOLERANCE_PX):
     """First current box whose position matches a box from the previous observation."""
+    if not previous or not current or tolerance < 0:
+        return None
+    if len(previous) * len(current) <= 64:
+        for box in current:
+            bx, by = box[0], box[1]
+            for old in previous:
+                if abs(bx - old[0]) <= tolerance and abs(by - old[1]) <= tolerance:
+                    return box
+        return None
+    # Spatial hash grid: |a - b| <= tol < step implies |floor(a/step) - floor(b/step)| <= 1.
+    step = floor(tolerance) + 1
+    grid = {}
+    for old in previous:
+        key = (floor(old[0] / step), floor(old[1] / step))
+        bucket = grid.get(key)
+        if bucket is None:
+            grid[key] = [old]
+        else:
+            bucket.append(old)
     for box in current:
-        for old in previous:
-            if abs(box[0] - old[0]) <= tolerance and abs(box[1] - old[1]) <= tolerance:
-                return box
+        bx, by = box[0], box[1]
+        cx, cy = floor(bx / step), floor(by / step)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                bucket = grid.get((cx + dx, cy + dy))
+                if bucket is not None:
+                    for old in bucket:
+                        if abs(bx - old[0]) <= tolerance and abs(by - old[1]) <= tolerance:
+                            return box
     return None

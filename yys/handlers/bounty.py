@@ -3,12 +3,12 @@ from dataclasses import dataclass, field
 import re
 import numpy as np
 from yys.ui import GROUPS, click, locator
-from maaplus import CONTINUE
+from maaplus import CONTINUE, point
 from yys.decisions import steady_box
 from yys.dungeon_choices import BOUNTY_ROUTES
-from yys.handlers.common import center, press, Handler, HandlerRun, ScrollProgress, Status, navigate
+from yys.handlers.common import center, settle, Handler, HandlerRun, ScrollProgress, Status, navigate
 from yys.navigation import Scene, detect_scene_among
-from yys.steps import StableButton, auto_battle_step, now, ocr_rows, prepare_step
+from yys.steps import StableButton, auto_battle_step, now, ocr_rows, prepare_step, stable_reading
 from yys.steps import Outcome, step, wait_for
 from yys.steps import boxes as match_boxes
 from yys.ui.screens.bounty.bounty_locations import BountyTargetUI, LOCATION_ROW_LABELS, is_location
@@ -17,7 +17,18 @@ from yys.ui.screens.bounty.bounty_locations import BountyTargetUI, LOCATION_ROW_
 CARD_COLUMNS = (244, 512, 780, 1048)
 LOCATION_SWIPE = ((730, 505), (730, 250))
 LOCATION_SWIPE_RETRY = ((880, 513), (880, 270))
-RETURN_SCENES = (Scene.BOUNTY_FRAGMENT, Scene.SECRET, Scene.EXPLORE, Scene.COURTYARD)
+RETURN_SCENES = (Scene.BOUNTY_FRAGMENT, Scene.SECRET, Scene.SECRET_SELECT, Scene.SECRET_STORY,
+                 Scene.EXPLORE, Scene.COURTYARD)
+ROUTE_PAGES = {'fragment': Scene.BOUNTY_FRAGMENT, 'secret': Scene.SECRET, 'awakening': Scene.AWAKENING,
+               'soul': Scene.SOLO, 'exploration': Scene.EXPLORE_MAP}
+ROUTE_TAGS = {'fragment': BountyTargetUI.式神碎片地点, 'secret': BountyTargetUI.秘闻地点,
+              'exploration': BountyTargetUI.探索地点, 'soul': BountyTargetUI.御魂地点, 'awakening': BountyTargetUI.觉醒地点}
+ROUTE_BUTTONS = {'fragment': (('悬赏封印', '式神碎片挑战'),),
+                 'secret': (('secret_challenge', '体力挑战'), ('秘闻副本', '秘闻挑战'), ('秘闻副本', '挑战')),
+                 'soul': (('单人挑战', '单人御魂觉醒'),), 'awakening': (('觉醒副本', '觉醒挑战按钮'),)}
+BOUNTY_PANEL = locator('bounty_list', '悬赏封印界面')
+CLAIM_BUTTON = locator('bounty_list', '悬赏领取')
+RECEIPT = ('reward_dialog', '悬赏封印_获得奖励')
 
 
 def location(forwards, fragments, secrets):
@@ -58,6 +69,10 @@ def discover(rewards, full_progress, *, offset=(-71.5, -384.5, 28.5, -232.5), x_
     return result
 
 
+def already_skipped(skipped, page, card):
+    return any(old_page == page and abs(x - card.identity) < 80 for old_page, x in skipped)
+
+
 def may_accept(*, owned, currency, cost):
     # Discovering an owned bounty never means clicking a collaboration invitation.
     return not owned and currency == 'free' and type(cost) is int and cost == 0
@@ -76,13 +91,15 @@ def cards(tick):
                     offset=config['勾协图色']['cardOffset'], x_range=config['勾玉奖励完整卡片X范围'])
 
 
-def unfinished_progress(tick):
+def unfinished_progress(tick, *, include_friend=False):
     progress = {}
     for text, box in ocr_rows(tick.match(locator('bounty_list', '委托进度'))):
         ratio = re.fullmatch(r'([0-9]+)\s*/\s*([0-9]+)', text)
         if ratio is None or int(ratio[1]) >= int(ratio[2]):
             continue
-        x, _ = center(box)
+        x, y = center(box)
+        if y >= 495 and not include_friend:
+            continue
         column = next((column for column in CARD_COLUMNS if abs(x - column) <= 24), None)
         if column is not None:
             progress.setdefault(column, []).append((int(ratio[1]), int(ratio[2])))
@@ -90,7 +107,8 @@ def unfinished_progress(tick):
 
 
 def unfinished_viewport(tick):
-    progress = unfinished_progress(tick)
+    # Either row confirms the card has rendered. Only the player's row authorizes combat.
+    progress = unfinished_progress(tick, include_friend=True)
     if len(progress) == len(CARD_COLUMNS):
         return tuple(tuple(sorted(progress[column])) for column in CARD_COLUMNS)
 
@@ -102,43 +120,117 @@ def owned_cards(tick):
             if len(progress.get(column, ())) == 1 and all(abs(center(box)[0] - column) > 120 for box in full)]
 
 
+def runnable_cards(tick, mode, collaborators):
+    if mode == 'fight_owned':
+        return owned_cards(tick)
+    found = cards(tick)
+    if collaborators:
+        stamina = match_boxes(tick.match(locator('bounty_list', '体力悬赏')))
+        for card in owned_cards(tick) if stamina else ():
+            if (any(abs(center(box)[0] - card.identity) <= 90 for box in stamina)
+                    and not any(abs(item.identity - card.identity) <= 90 for item in found)):
+                found.append(card)
+    return found
+
+
+def friend_invite_row(tick, names):
+    if not tick.match(locator('bounty_list', '邀请列表')):
+        return None
+    rows = ocr_rows(tick.match(locator('bounty_list', '好友行')))
+    for name in names:
+        matches = [box for text, box in rows if text == name]
+        if len(matches) != 1:
+            continue
+        x, y = center(matches[0])
+        actions = [box for text, box in rows if text == '邀请' and center(box)[0] > x and abs(center(box)[1] - y) <= 20]
+        if len(actions) == 1:
+            return name, tuple(actions[0])
+
+
+def invite_collaborator(s, card, names, timeout):
+    rewards = boxes(s.tick, '勾协图色') + match_boxes(s.tick.match(locator('bounty_list', '体力悬赏')))
+    if not any(abs(center(box)[0] - card.identity) < 90 for box in rewards):
+        return
+    if not any(abs(owned.identity - card.identity) <= 90 for owned in owned_cards(s.tick)):
+        return
+    invitations = [box for box in match_boxes(s.tick.match(locator('bounty_list', '卡片邀请')))
+                   if abs(center(box)[0] - card.identity) <= 85]
+    if len(invitations) != 1:
+        return
+    s.tick.click_area(invitations[0])
+    yield CONTINUE
+    chosen = yield from stable_reading(s, lambda tick: friend_invite_row(tick, names), timeout)
+    if chosen is None:
+        raise RuntimeError('己方悬赏未能确认白名单好友和同排邀请操作')
+    name, button = chosen
+    s.tick.click_area(button)
+    yield CONTINUE
+    def receipt(tick):
+        if tick.match(locator('bounty_list', '邀请列表')):
+            entries = ocr_rows(tick.match(locator('bounty_list', '好友行')))
+            people = [box for text, box in entries if text == name]
+            if len(people) == 1 and any(text == '已邀请' and center(box)[0] > center(people[0])[0]
+                                       and abs(center(box)[1] - center(people[0])[1]) <= 20 for text, box in entries):
+                return 'friend'
+        if tick.match(BOUNTY_PANEL) and not tick.match(locator('bounty_list', '邀请列表')):
+            if any(text == '已邀请' and abs(center(box)[0] - card.identity) <= 85
+                   for text, box in ocr_rows(tick.match(locator('bounty_list', '卡片已邀请')))):
+                return 'card'
+    state = yield from stable_reading(s, receipt, timeout)
+    if state is None:
+        raise RuntimeError(f'悬赏协作邀请「{name}」未见回执')
+    if state == 'friend':
+        closed = s.tick.match(locator('bounty_list', '邀请返回'))
+        if not closed:
+            raise RuntimeError('已发出悬赏协作邀请，未确认好友列表返回入口')
+        closed.click()
+        yield CONTINUE
+        yield from s.wait(BOUNTY_PANEL, timeout=timeout)
+    return name
+
+
+def card_portraits(tick):
+    image = tick.image
+    if isinstance(image, np.ndarray) and image.shape == (720, 1280, 3) and tick.match(BOUNTY_PANEL):
+        # Inside the static card portraits, clear of reward glints and animated invite buttons.
+        return image[160:365:8, 130:1160:8].astype(np.int16)
+
+
 def wait_for_claim(s):
     """Confirm a button or a rendered viewport, with a fallback for late controls."""
-    claim = locator('bounty_list', '悬赏领取')
-    panel = locator('bounty_list', '悬赏封印界面')
-    receipt = locator('reward_dialog', '悬赏封印_获得奖励')
+    receipt = locator(*RECEIPT)
     deadline = now(s.tick) + 1500
     previous = ()
     previous_progress = None
-    while now(s.tick) < deadline:
-        hit = s.tick.match(claim)
-        ready = s.tick.match(panel) and not s.tick.match(receipt)
+    while True:
+        hit = s.tick.match(CLAIM_BUTTON)
+        ready = s.tick.match(BOUNTY_PANEL) and not s.tick.match(receipt)
+        expired = now(s.tick) >= deadline
         if ready and hit and hit.box:
             current = (hit.box,)
-            if steady_box(previous, current) is not None:
-                return True
+            if expired or steady_box(previous, current) is not None:
+                return hit
             previous = current
         else:
             previous = ()
+        if expired:
+            return None
         progress = unfinished_viewport(s.tick) if ready and not hit else None
         if progress is not None and progress == previous_progress:
-            return False
+            return None
         previous_progress = progress
         yield CONTINUE
-    # Keep the settled-page check for buttons that appear at the end of the animation.
-    return bool(s.tick.match(claim) and s.tick.match(panel) and not s.tick.match(receipt))
 
 
 def destination(tick, route='auto'):
     forwards = boxes(tick, '前往')
     if not forwards:
         return None
-    if route != 'secret':
-        fragments = match_boxes(tick.match(BountyTargetUI.式神碎片地点))
-        if selected := location(forwards, fragments, ()):
-            return selected
-    if route != 'fragment':
-        return location(forwards, (), match_boxes(tick.match(BountyTargetUI.秘闻地点)))
+    kinds = ('fragment', 'secret') if route == 'auto' else tuple(ROUTE_TAGS) if route == 'all_routes' else (route,)
+    for kind in kinds:
+        markers = match_boxes(tick.match(ROUTE_TAGS[kind]))
+        if selected := location(forwards, markers, ()):
+            return kind, selected[1]
     return None
 
 
@@ -199,22 +291,39 @@ def wait_for_scrolled_destination(s, route, before, timeout):
 
 def open_destination(s, navigator, selected, timeout):
     kind, box = selected
-    target = Scene.BOUNTY_FRAGMENT if kind == 'fragment' else Scene.SECRET
+    target = ROUTE_PAGES[kind]
     if not s.tick.click_area(box):
         raise RuntimeError('悬赏地点「前往」点击失败')
     yield CONTINUE
     # The jump can briefly display the exploration map before the intended stage opens.
-    if not (yield from wait_for(s, lambda tick: detect_scene_among(navigator, tick, (target,)), timeout)):
+    def landed(tick):
+        if kind == 'soul' and not tick.match(locator('solo_challenge', '御魂层数列表')):
+            return False
+        return detect_scene_among(navigator, tick, (target, Scene.EXPLORE_CHAPTER) if kind == 'exploration' else (target,))
+    if not (yield from wait_for(s, landed, timeout)):
         raise TimeoutError(f'悬赏跳转后未确认「{target.value}」')
+    if kind == 'exploration' and detect_scene_among(navigator, s.tick, (Scene.EXPLORE_CHAPTER,)):
+        yield from navigate(s, navigator, Scene.EXPLORE_MAP, timeout)
 
 
 def fight(s, kind, settings, navigator, run):
     run.set_phase(s, 'START')
-    buttons = (('悬赏封印', '式神碎片挑战'),) if kind == 'fragment' else (
-        ('secret_challenge', '体力挑战'), ('秘闻副本', '秘闻挑战'), ('秘闻副本', '挑战'))
-    yield from s.wait_any(*(locator(group, key) for group, key in buttons), timeout=settings.wait_timeout_ms)
-    if not any(click(s.tick, group, key) for group, key in buttons):
-        raise RuntimeError('悬赏挑战按钮已消失')
+    if kind == 'exploration':
+        from yys.steps import stable_row
+        def bounty_sword(tick):
+            targets = match_boxes(tick.match(locator('explore_map', '悬赏目标')))
+            swords = match_boxes(tick.match(locator('explore_map', '小怪')))
+            matches = {sword for marker in targets for sword in swords
+                       if abs(center(sword)[0] - center(marker)[0]) <= 65 and abs(center(sword)[1] - center(marker)[1]) <= 125}
+            return next(iter(matches)) if len(matches) == 1 else None
+        box = yield from stable_row(s, bounty_sword, settings.wait_timeout_ms)
+        if not box or not s.tick.click_area(box):
+            raise RuntimeError('探索地图未能确认悬赏妖怪及对应的挑战标记')
+    else:
+        buttons = ROUTE_BUTTONS[kind]
+        yield from s.wait_any(*(locator(group, key) for group, key in buttons), timeout=settings.wait_timeout_ms)
+        if not any(click(s.tick, group, key) for group, key in buttons):
+            raise RuntimeError('悬赏挑战按钮已消失')
     run.set_phase(s, 'STARTING')
     started = now(s.tick)
     entry_limit = settings.start_wait_seconds * 1000 or settings.wait_timeout_ms
@@ -238,7 +347,7 @@ def fight(s, kind, settings, navigator, run):
             run.reason = '悬赏入战后等候结算超时'
             return Outcome.NONE
 
-        result = step(tick, success=('胜利结算', '通用达摩奖励'), failure=('失败结算通用',))
+        result = step(tick, success=('胜利结算', '通用达摩奖励', '竞速结算'), failure=('失败结算通用',))
         can_battle = result is Outcome.NONE and outcome is Outcome.NONE
         preparing = can_battle and prepare_step(tick, prepare, settings.prepare_stable_ms)
         in_battle = can_battle and (preparing or tick.match(locator('准备', '检测在战斗场景'))
@@ -258,6 +367,9 @@ def fight(s, kind, settings, navigator, run):
             previous_return = None
             if outcome is Outcome.NONE and result in (Outcome.SUCCESS, Outcome.FAILURE):
                 outcome = result
+                if result is Outcome.SUCCESS:
+                    run.completed += 1
+                    run.skipped.clear()
                 started = moment
                 run.set_phase(s, 'SETTLEMENT' if outcome is Outcome.SUCCESS else 'FAILED_SETTLEMENT')
             elif outcome is Outcome.NONE and result is Outcome.INTERMEDIATE:
@@ -271,7 +383,7 @@ def fight(s, kind, settings, navigator, run):
             continue
 
         if entered:
-            scene = detect_scene_among(navigator, tick, RETURN_SCENES)
+            scene = detect_scene_among(navigator, tick, (ROUTE_PAGES[kind], *RETURN_SCENES))
             if scene is not None and scene is previous_return:
                 if outcome is Outcome.NONE:
                     run.reason = f'已确认悬赏入战，返回「{scene.value}」后未见结算'
@@ -286,8 +398,9 @@ class BountyRun(HandlerRun):
     claimed: int = 0
     progress_target = None  # settings.times limits attempts, not confirmed wins.
     viewport: int = 0
+    single_page: bool = False
     skipped: set[tuple[int, int]] = field(default_factory=set)
-    panel_reopened: bool = False
+    invited: set[tuple[int, int]] = field(default_factory=set)
     card: BountyCard | None = None
     kind: str = ''
     outcome: Outcome = Outcome.NONE
@@ -303,42 +416,74 @@ class BountyHandler(Handler):
     run_type = BountyRun
 
     @property
+    def completed(self):
+        return self.last_run.completed if self.last_run else 0
+
+    @property
     def current_phase(self):
         return self.last_run.battle_phase if self.last_run else None
 
     def start(self, s, run):
         mode = self.settings.mode
         attack_limit = run.attacks >= self.settings.times
-        if attack_limit and mode != 'fight_owned':
-            return self.cleanup
         run.set_phase(s, 'BOUNTY_DISCOVER')
-        yield from navigate(s, self.navigator, Scene.BOUNTY)
-        if run.viewport == 1 and run.panel_reopened:
-            s.tick.swipe([(980, 280), (260, 280)], duration=900)
-            yield CONTINUE
-        run.panel_reopened = False
-        if (yield from wait_for_claim(s)):
+        yield from navigate(s, self.navigator, Scene.BOUNTY, self.settings.wait_timeout_ms)
+        if claim := (yield from wait_for_claim(s)):
             run.set_phase(s, 'BOUNTY_CLAIM')
-            yield from press(s, 'bounty_list', '悬赏领取')
-            yield from press(s, 'reward_dialog', '悬赏封印_获得奖励')
+            if not claim.click(resolver=point.center):
+                raise RuntimeError('点击悬赏领取按钮失败')
+            yield CONTINUE
+            timeout = self.settings.wait_timeout_ms
+            yield from s.wait(locator(*RECEIPT), timeout=timeout)
+
+            def claimed_button_gone(tick):
+                return (tick.match(BOUNTY_PANEL)
+                        and steady_box((claim.box,), match_boxes(tick.match(CLAIM_BUTTON))) is None)
+
+            yield from settle(s, RECEIPT[0], RECEIPT[1:], claimed_button_gone, timeout)
             run.claimed += 1
-            if self.settings.mode == 'claim_only':
+            run.skipped.clear()
+            self.explain(s, f'已领取第 {run.claimed} 项悬赏奖励', claimed=run.claimed)
+            if mode == 'claim_only':
                 run.completed = run.claimed
             return self.start
         if not attack_limit and mode != 'claim_only':
-            candidates = owned_cards(s.tick) if mode == 'fight_owned' else cards(s.tick)
-            run.card = next((card for card in candidates if (run.viewport, card.identity) not in run.skipped), None)
+            candidates = runnable_cards(s.tick, mode, self.settings.collaborators)
+            run.card = next((card for card in candidates if not already_skipped(run.skipped, run.viewport, card)), None)
             if run.card is not None:
+                if self.settings.collaborators and not already_skipped(run.invited, run.viewport, run.card):
+                    name = yield from invite_collaborator(s, run.card, self.settings.collaborators, self.settings.wait_timeout_ms)
+                    if name:
+                        run.invited.add((run.viewport, run.card.identity))
+                    # Re-read the card in case a claim or a collaborator update reordered the shelf.
+                    candidates = runnable_cards(s.tick, mode, self.settings.collaborators)
+                    run.card = next((item for item in candidates if abs(item.identity - run.card.identity) < 20), None)
+                    if run.card is None:
+                        return self.start
                 if not s.tick.click_area(run.card.area):
                     raise RuntimeError('悬赏委托点击失败')
                 yield CONTINUE
                 return self.select_location
-        if run.viewport == 1:
+        if run.viewport == 1 or run.single_page:
             return self.cleanup
-        yield from navigate(s, self.navigator, Scene.BOUNTY)
-        s.tick.swipe([(980, 280), (260, 280)], duration=900)
+        yield from navigate(s, self.navigator, Scene.BOUNTY, self.settings.wait_timeout_ms)
+        before = card_portraits(s.tick)
+        if not s.tick.swipe([(980, 280), (260, 280)], duration=900):
+            raise RuntimeError('悬赏列表滑动失败')
         yield CONTINUE
-        # The next pass already waits for the claim panel to settle.
+        if before is not None:
+            started = now(s.tick)
+            previous = None
+            while now(s.tick) - started <= min(2500, self.settings.wait_timeout_ms):
+                after = card_portraits(s.tick)
+                if (after is not None and previous is not None and now(s.tick) - started >= 900
+                        and np.abs(previous - after).mean() <= 1):
+                    if np.abs(before - after).mean() <= 2:
+                        run.single_page = True
+                        return self.cleanup
+                    break
+                previous = after
+                yield CONTINUE
         run.viewport = 1
         return self.start
 
@@ -369,16 +514,20 @@ class BountyHandler(Handler):
                 break
         if selected is None:
             run.skipped.add((run.viewport, run.card.identity))
-            yield from navigate(s, self.navigator, Scene.BOUNTY)
+            yield from navigate(s, self.navigator, Scene.BOUNTY, self.settings.wait_timeout_ms)
             return self.start
         yield from open_destination(s, self.navigator, selected, timeout)
         run.kind = selected[0]
-        category = '式神碎片' if run.kind == 'fragment' else '秘闻挑战'
+        category = BOUNTY_ROUTES[run.kind].removeprefix('仅')
         self.explain(s, f'已进入悬赏「{category}」地点')
         return self.battle
 
     def battle(self, s, run):
+        previous = run.completed
         run.outcome = yield from fight(s, run.kind, self.settings, self.navigator, run)
+        if run.outcome is Outcome.SUCCESS and run.completed == previous:
+            run.completed += 1
+            run.skipped.clear()
         if run.outcome is Outcome.NONE:
             return self.finish(Status.FAILED, run.reason, attacks=run.attacks, victories=run.completed,
                                claimed=run.claimed)
@@ -386,19 +535,16 @@ class BountyHandler(Handler):
 
     def return_from_battle(self, s, run):
         run.set_phase(s, 'BOUNTY_RETURN')
-        yield from navigate(s, self.navigator, Scene.COURTYARD)
-        run.panel_reopened = True
+        yield from navigate(s, self.navigator, Scene.COURTYARD, self.settings.wait_timeout_ms)
         if run.outcome is Outcome.FAILURE:
             return self.finish(Status.FAILED, '悬赏挑战战败', attacks=run.attacks, victories=run.completed,
                                claimed=run.claimed)
-        run.completed += 1
-        if self.settings.mode == 'fight_owned' and run.attacks >= self.settings.times:
-            run.viewport = 0
+        run.viewport = 0  # Reopening the list starts on its first cards.
         return self.start
 
     def cleanup(self, s, run):
         run.set_phase(s, 'BOUNTY_RETURN')
-        yield from navigate(s, self.navigator, Scene.COURTYARD)
+        yield from navigate(s, self.navigator, Scene.COURTYARD, self.settings.wait_timeout_ms)
         status = Status.COMPLETED if run.attacks or run.claimed else Status.SKIPPED
         if self.settings.mode == 'claim_only':
             reason = f'已领取 {run.claimed} 项悬赏奖励' if run.claimed else '没有可领取的悬赏奖励'

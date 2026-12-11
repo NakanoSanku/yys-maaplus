@@ -1,0 +1,21 @@
+{
+  "rules": {"weights": {"速度": 2, "暴击": 1.5}, "targets": ["速度", "暴击"], "trial_min": 3},
+  "souls": [
+    {
+      "key": "离线样例-1", "set_name": "破势", "stars": 6, "slot": 1, "level": 0,
+      "locked": false, "discarded": false, "main": "攻击", "substat_count": 2,
+      "substats": ["速度 +2.7", "防御 +7"]
+    }
+  ],
+  "budget": {"gold": 2000, "fodder": 8},
+  "enhancements": [
+    {
+      "key": "离线样例-1", "gold": 1000, "fodder": 4,
+      "after": {
+        "key": "离线样例-1", "set_name": "破势", "stars": 6, "slot": 1, "level": 3,
+        "locked": false, "discarded": false, "main": "攻击", "substat_count": 2,
+        "substats": ["速度 +2.7", "防御 +14"]
+      }
+    }
+  ]
+}

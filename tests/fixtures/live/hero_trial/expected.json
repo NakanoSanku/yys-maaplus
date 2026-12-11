@@ -1,0 +1,76 @@
+{
+  "capture-wave5-lobby.png": {
+    "scene": "HERO_TRIAL",
+    "source": "Gemini ADB 2026-12-10 MuMu YYS-001 w5_hero_real.png",
+    "review": "英杰试炼中左侧鬼兵演武和右侧兵藏秘境是不同入口，左上头像为源赖光。",
+    "locators": {
+      "hero_selection/英杰试炼标题": {
+        "hit": true
+      },
+      "hero_selection/切换英杰": {
+        "hit": true
+      },
+      "hero_selection/源赖光头像": {
+        "hit": true
+      },
+      "hero_selection/英杰经验本_鬼兵演武副本": {
+        "hit": true,
+        "box": [
+          99,
+          347,
+          34,
+          125
+        ]
+      },
+      "hero_selection/英杰技能本_传承试炼副本": {
+        "hit": true,
+        "box": [
+          1093,
+          355,
+          34,
+          123
+        ]
+      },
+      "hero_selection/选择英杰标题": {
+        "hit": false
+      },
+      "hero_skill_upgrade/技能卡名称": {
+        "hit": false
+      }
+    }
+  },
+  "capture-wave5-hero-picker.png": {
+    "scene": "HERO_PICKER",
+    "source": "Codex ADB 2026-12-10 MuMu YYS-001 live-wave5-hero-picker.png",
+    "review": "通过头像右上的切换环打开选择页，源赖光高亮、藤原道长灰显，第三卡显示敬请期待。",
+    "locators": {
+      "hero_selection/选择英杰标题": {
+        "hit": true
+      },
+      "hero_selection/源赖光卡": {
+        "hit": true
+      },
+      "hero_selection/藤原道长灰卡": {
+        "hit": true
+      },
+      "hero_selection/英杰试炼标题": {
+        "hit": false
+      },
+      "hero_selection/切换英杰": {
+        "hit": false
+      },
+      "hero_selection/源赖光头像": {
+        "hit": false
+      },
+      "hero_selection/英杰经验本_鬼兵演武副本": {
+        "hit": false
+      },
+      "hero_selection/英杰技能本_传承试炼副本": {
+        "hit": false
+      },
+      "hero_skill_upgrade/技能卡名称": {
+        "hit": false
+      }
+    }
+  }
+}

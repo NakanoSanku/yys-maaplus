@@ -115,6 +115,59 @@ def test_discover_groups_aliases_by_serialno():
     assert by_id['HW_SERIAL_2'].addresses == ['127.0.0.1:16416']
 
 
+def test_discovery_reconnects_running_mumu_instances_and_refreshes_after_a_port_change():
+    primary, second, new_second = ('127.0.0.1:16384', '127.0.0.1:16416', '127.0.0.1:16503')
+    unauthorized = '127.0.0.1:16448'
+    mumu = {primary, second, unauthorized}
+    states = {primary: 'offline', 'emulator-5554': 'device', 'usb-phone': 'device', unauthorized: 'unauthorized'}
+    changes = []
+
+    def adb_runner(cmd, **kwargs):
+        if cmd[1] == 'devices':
+            return SimpleNamespace(returncode=0, stdout='\n'.join(f'{addr} {state}' for addr, state in states.items()))
+        if cmd[1] in ('connect', 'disconnect'):
+            action, addr = cmd[1:3]
+            changes.append((action, addr))
+            if action == 'connect':
+                states[addr] = 'device'
+            else:
+                states.pop(addr)
+            return SimpleNamespace(returncode=0, stdout='')
+        identity = 'MAIN' if cmd[2] in ('emulator-5554', primary) else f'identity-{cmd[2]}'
+        return SimpleNamespace(returncode=0, stdout=identity)
+
+    by_id = {group.identity: group for group in discovery.discover_devices(runner=adb_runner, mumu_finder=lambda: mumu)}
+    assert by_id['MAIN'].addresses == [primary, 'emulator-5554']
+    assert by_id[f'identity-{second}'].addresses == [second]
+    assert by_id['identity-usb-phone'].addresses == ['usb-phone']
+    assert changes == [('disconnect', primary), ('connect', primary), ('connect', second)]
+
+    mumu.remove(second)
+    mumu.add(new_second)
+    states.pop(second)
+    changes.clear()
+    results = discovery.discover_devices(runner=adb_runner, mumu_finder=lambda: mumu)
+    assert {addr for group in results for addr in group.addresses} == {primary, new_second, 'emulator-5554', 'usb-phone'}
+    assert changes == [('connect', new_second)]
+
+
+def test_mumu_manager_only_reports_ready_loopback_adb_endpoints(tmp_path, monkeypatch):
+    manager = tmp_path / 'MuMuManager.exe'
+    monkeypatch.setattr(discovery, '_find_mumu_manager', lambda: manager)
+
+    def runner(cmd, **kwargs):
+        assert cmd == [str(manager), 'info', '-v', 'all']
+        return SimpleNamespace(returncode=0, stdout='''{
+          "0": {"is_android_started": true, "adb_host_ip": "127.0.0.1", "adb_port": 16384},
+          "1": {"is_android_started": false, "adb_host_ip": "127.0.0.1", "adb_port": 16416},
+          "2": {"is_android_started": true, "adb_host_ip": "192.0.2.1", "adb_port": 16448},
+          "3": {"is_android_started": true, "adb_host_ip": "127.0.0.1", "adb_port": true}
+        }''')
+
+    monkeypatch.setattr(discovery.subprocess, 'run', runner)
+    assert discovery._find_mumu_adb_addresses() == {'127.0.0.1:16384'}
+
+
 def test_config_validation_accepts_bom_and_reports_the_real_source_without_creating_files(tmp_path):
     config = tmp_path / 'missing' / 'device.toml'
     settings = config_store.validate_toml_text(
@@ -150,7 +203,7 @@ def test_config_store_validates_backs_up_and_guards_risky_switches(tmp_path):
 
     # Risky toggle (auto_login false -> true) requires confirmation
     risky_patch = {'guards': {'auto_login': True}}
-    res_unconfirmed = config_store.save_form_patch(cfg, risky_patch, confirmed=False)
+    res_unconfirmed = config_store.save_raw_toml(cfg, config_store.render_form_patch(cfg, risky_patch), confirmed=False)
     assert res_unconfirmed['saved'] is False
     assert res_unconfirmed['requires_confirmation'] is True
     keys = {w['key'] for w in res_unconfirmed['warnings']}
@@ -158,7 +211,7 @@ def test_config_store_validates_backs_up_and_guards_risky_switches(tmp_path):
     assert 'auto_login = false' in cfg.read_text(encoding='utf-8')
 
     # Confirmed write saves .bak with previous content
-    res_confirmed = config_store.save_form_patch(cfg, risky_patch, confirmed=True)
+    res_confirmed = config_store.save_raw_toml(cfg, config_store.render_form_patch(cfg, risky_patch), confirmed=True)
     assert res_confirmed['saved'] is True
     assert Path(res_confirmed['backup_path']).read_text(encoding='utf-8') == first_toml
     assert 'auto_login = true' in cfg.read_text(encoding='utf-8')

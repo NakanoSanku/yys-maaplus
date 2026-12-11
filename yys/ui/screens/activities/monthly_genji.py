@@ -5,7 +5,7 @@ from maa.pipeline import JOCR, JTemplateMatch
 from maaplus import UI
 
 from yys.dungeon_choices import GENJI_BOSS_SLOTS
-
+from ...shared_locators import ACTIVITY_BACK_ARROW
 
 SCREEN_ID = 'monthly_genji'
 SCREEN_NAME = '源氏秘造挑战'
@@ -21,17 +21,15 @@ PERIOD_PATTERN = r'^第[一二三四五六七八九十百零0-9]+期\s*[:：·]\
 END_PATTERN = rf'^{COUNTDOWN}后结束$'
 UNLOCK_PATTERN = rf'^{COUNTDOWN}后解锁$'
 
-
 class MonthlyGenjiUI(UI):
     标题 = JTemplateMatch(template=['live/monthly_genji_title.png'], roi=(413, 2, 463, 109), threshold=[0.91])
-    返回 = JTemplateMatch(template=['live/activity_back.png'], roi=(3, 4, 77, 67), threshold=[0.87])
+    返回 = ACTIVITY_BACK_ARROW
     首领锁定 = JTemplateMatch(template=['live/monthly_genji_locked.png'],
                             roi=(95, 352, 1138, 169), threshold=[0.88])
     首领挑战 = JTemplateMatch(template=['live/monthly_genji_challenge.png'],
                             roi=(105, 550, 1127, 144), threshold=[0.91])
     解锁提示 = JOCR(roi=(137, 425, 1067, 120), expected=[UNLOCK_PATTERN], threshold=0.69)
     活动期数与结束 = JOCR(roi=(454, 93, 383, 89), expected=['.+'], threshold=0.65)
-
 
 def boss_column(marker, slot):
     left, right = GENJI_BOSS_COLUMNS[slot - 1:slot + 1]
@@ -40,7 +38,6 @@ def boss_column(marker, slot):
     narrowed = deepcopy(marker)
     narrowed.roi = (start, y, min(right, x + width) - start, height)
     return narrowed
-
 
 GenjiBossUI = type('GenjiBossUI', (UI,), {
     **{f'boss_{slot}_{kind}': boss_column(marker, slot)
@@ -60,10 +57,5 @@ GENJI_UNLOCK_TEXT = {
     slot: getattr(GenjiBossUI, f'boss_{slot}_unlock_text') for slot in GENJI_UNLOCK_TEXT_AREAS
 }
 
-
 LOCATORS = MonthlyGenjiUI.locators() | GenjiBossUI.locators()
 LEGACY = {}
-CLICK_AREAS = {}
-METADATA = {}
-SETTLEMENTS = {}
-DATA = {}

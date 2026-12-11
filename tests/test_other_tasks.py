@@ -337,7 +337,7 @@ def test_awakening_stops_when_the_challenge_page_still_has_an_ambiguous_kirin_af
     assert not device.actions and handler.completed == 0
 
 
-def test_sougenbi_fails_on_the_ticket_notice_without_retrying_the_challenge(fake_clock):
+def test_sougenbi_skips_on_the_ticket_notice_without_retrying_the_challenge(fake_clock):
     spec = next(spec for spec in REGISTRY if spec.key == 'sougenbi')
     settings = replace(Settings().sougenbi, formation='贪之阵')
     handler = SougenbiHandler(spec, settings)
@@ -352,8 +352,8 @@ def test_sougenbi_fails_on_the_ticket_notice_without_retrying_the_challenge(fake
         handle = app.task(spec.name, battle, retries=0)
         handle.submit()
         app.run(interval=0)
-        assert isinstance(handle.failure.error, BattleFailed)
-        assert str(handle.failure.error) == '业原火「贪之阵」挑战券不足'
+        assert handle.status is TaskStatus.DONE and handler.result.status is Status.SKIPPED
+        assert handler.result.reason == '业原火「贪之阵」挑战券不足'
     assert device.actions == [('ready', namespace('业原火').CLICK_AREAS['业原火挑战'])]
     assert handler.last_run.confirmed_challenge is None
 
@@ -395,7 +395,7 @@ def test_sougenbi_does_not_confirm_a_single_zero_and_keeps_wins_on_depletion(fak
         handle.submit()
         app.run(interval=0, raise_on_failure=True)
     assert handle.status is TaskStatus.DONE and handler.completed == 1
-    assert handler.result.status is Status.SKIPPED
+    assert handler.result.status is Status.COMPLETED
     assert handler.result.details['completed'] == 1 and handler.result.details['target'] == 2
     assert [name for name, _ in device.actions] == ['ready', 'reward']
 

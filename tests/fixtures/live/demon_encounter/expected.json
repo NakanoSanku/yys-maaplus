@@ -1,0 +1,141 @@
+{
+  "capture-demon-intro.png": {
+    "scene": "DEMON_PROLOGUE",
+    "locators": {
+      "demon_encounter/过场月相": {
+        "hit": true
+      },
+      "demon_encounter/过场跳过": {
+        "hit": true
+      },
+      "demon_encounter/彼世引导继续": {
+        "hit": false
+      },
+      "demon_encounter/题干": {
+        "hit": false
+      },
+      "demon_encounter/答案": {
+        "hit": false
+      },
+      "demon_encounter/集结列表": {
+        "hit": false
+      }
+    },
+    "review": "2026-12-09 ADB 实拍。核对 2026 逢魔独立控件与题目/名单反例。",
+    "source": "adb/2026-12-09/MuMu-1280x720/live_demon.png"
+  },
+  "capture-demon-himiko.png": {
+    "scene": "DEMON_PROLOGUE",
+    "locators": {
+      "demon_encounter/过场月相": {
+        "hit": true
+      },
+      "demon_encounter/彼世引导继续": {
+        "hit": true
+      },
+      "demon_encounter/题干": {
+        "hit": false
+      },
+      "demon_encounter/答案": {
+        "hit": false
+      },
+      "demon_encounter/集结列表": {
+        "hit": false
+      }
+    },
+    "review": "2026-12-09 ADB 实拍。核对 2026 逢魔独立控件与题目/名单反例。",
+    "source": "adb/2026-12-09/MuMu-1280x720/live_demon2.png"
+  },
+  "capture-demon-hub.png": {
+    "scene": "DEMON_HUB",
+    "locators": {
+      "demon_encounter/大厅标题": {
+        "hit": true
+      },
+      "demon_encounter/彼世入口": {
+        "hit": true
+      },
+      "demon_encounter/现世入口": {
+        "hit": true
+      },
+      "demon_encounter/题干": {
+        "hit": false
+      },
+      "demon_encounter/答案": {
+        "hit": false
+      },
+      "demon_encounter/集结列表": {
+        "hit": false
+      }
+    },
+    "review": "2026-12-09 ADB 实拍。核对 2026 逢魔独立控件与题目/名单反例。",
+    "source": "adb/2026-12-09/MuMu-1280x720/live_demon3.png"
+  },
+  "capture-demon-extreme-unlocked.png": {
+    "scene": "DEMON_UNLOCK_OVERLAY",
+    "locators": {
+      "demon_encounter/标题": {
+        "hit": true
+      },
+      "demon_encounter/极挑战开启横幅": {
+        "hit": true
+      },
+      "demon_encounter/探索": {
+        "hit": false
+      },
+      "demon_encounter/题干": {
+        "hit": false
+      },
+      "demon_encounter/答案": {
+        "hit": false
+      },
+      "demon_encounter/集结列表": {
+        "hit": false
+      }
+    },
+    "review": "2026-12-09 ADB 实拍。核对 2026 逢魔独立控件与题目/名单反例。",
+    "source": "adb/2026-12-09/MuMu-1280x720/live_demon_clean.png"
+  },
+  "capture-demon-present-map.png": {
+    "scene": "DEMON_ENCOUNTER",
+    "locators": {
+      "demon_encounter/标题": {
+        "hit": true
+      },
+      "demon_encounter/探索": {
+        "hit": true
+      },
+      "demon_encounter/极挑战开启横幅": {
+        "hit": false
+      },
+      "demon_encounter/已领取": {
+        "hit": true
+      },
+      "demon_encounter/普通": {
+        "hit": true
+      },
+      "demon_encounter/极": {
+        "hit": true
+      },
+      "demon_encounter/现世进度": {
+        "hit": true,
+        "text": "现世逢魔0/4"
+      },
+      "demon_encounter/挑战次数": {
+        "hit": true,
+        "text": "今日挑战次数:2/2"
+      },
+      "demon_encounter/题干": {
+        "hit": false
+      },
+      "demon_encounter/答案": {
+        "hit": false
+      },
+      "demon_encounter/集结列表": {
+        "hit": false
+      }
+    },
+    "review": "2026-12-09 ADB 实拍。核对 2026 逢魔独立控件与题目/名单反例。",
+    "source": "adb/2026-12-09/MuMu-1280x720/live_back_cy.png"
+  }
+}

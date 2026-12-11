@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConfigView, ConsoleSnapshot, ConsoleWsEvent, Device, LogEntry, QueueItem, ScheduleRule, TaskCatalogEntry } from '../api/types';
+import type { ConfigView, ConsoleSnapshot, ConsoleWsEvent, Device, HistoryStats, LogEntry, QueueItem, ScheduleRule, TaskCatalogEntry } from '../api/types';
 
 const wsHandlers = {
   onEvent: null as ((event: ConsoleWsEvent) => void) | null,
@@ -14,16 +14,22 @@ const apiMocks = vi.hoisted(() => ({
   getLanInfo: vi.fn(),
   revokeAllSessions: vi.fn(),
   getSnapshot: vi.fn(),
+  getUiConfig: vi.fn(async () => ({ quick_actions: [] })),
+  saveUiConfig: vi.fn(),
   discoverDevices: vi.fn(),
   addDevice: vi.fn(),
   updateDevice: vi.fn(),
   deleteDevice: vi.fn(),
   getQueue: vi.fn(),
   getDeviceHistory: vi.fn(),
+  getHistoryStats: vi.fn(),
   getRosterPresets: vi.fn(),
+  getRosterAudit: vi.fn(),
   getTaskDefaults: vi.fn(),
   enqueue: vi.fn(),
   reorderQueue: vi.fn(),
+  prioritizeQueueItem: vi.fn(),
+  moveQueueItem: vi.fn(),
   updateQueueItem: vi.fn(),
   clearQueue: vi.fn(),
   retryQueueItem: vi.fn(),
@@ -66,6 +72,10 @@ vi.mock('../views/SchedulesView', async (importOriginal) => {
 });
 
 vi.mock('../api/client', () => ({
+  requestJson: vi.fn(async (url: string) => {
+    if (url.startsWith('/api/stats/anomalies')) return {classifications: {}, ineffective_clicks: [], unrecognized_scenes: {}};
+    throw new Error('未配置的工作台测试接口 '+url);
+  }),
   ApiError: class ApiError extends Error {
     status: number;
     constructor(status: number, message: string) {
@@ -88,15 +98,15 @@ vi.mock('../api/client', () => ({
 import { App } from '../App';
 
 const SAMPLE_TASKS: TaskCatalogEntry[] = [
-  { key: 'foster', name: '寄养', scene: '庭院', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine' },
-  { key: 'agency', name: '一键完成庭院事务', scene: '庭院事务', start_hint: '庭院事务', enabled_by_default: true, takes_times: false, category: 'routine' },
-  { key: 'bond', name: '一键祝福吉闻', scene: '吉闻', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine' },
+  { key: 'foster', supports_cut_in: true, default_cut_in: true, name: '寄养', scene: '庭院', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine' },
+  { key: 'agency', supports_cut_in: true, name: '一键完成庭院事务', scene: '庭院事务', start_hint: '庭院事务', enabled_by_default: true, takes_times: false, category: 'routine' },
+  { key: 'bond', supports_cut_in: true, name: '一键祝福吉闻', scene: '吉闻', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine' },
   {
-    key: 'mail', name: '一键领取邮箱奖励', scene: '庭院', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine',
+    key: 'mail', supports_cut_in: true, name: '一键领取邮箱奖励', scene: '庭院', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine',
     challenge_options: { confirm_wait_seconds: { label: '领取确认框等待时限', values: [0, 5, 10, 15, 30, 60] } },
   },
   {
-    key: 'weekly_shop', name: '每周商店购买', scene: '杂货铺', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine',
+    key: 'weekly_shop', supports_cut_in: true, name: '每周商店购买', scene: '杂货铺', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine',
     challenge_options: { selected_products: {
       kind: 'multiple', label: '商品清单', all_value: 'all',
       groups: { 特殊: ['特殊/御灵门票'], 勋章: ['勋章/奉为达摩'], 友情页: ['友情页/奉为达摩'], 功勋商店: ['功勋商店/功勋_功勋礼包'] },
@@ -105,8 +115,8 @@ const SAMPLE_TASKS: TaskCatalogEntry[] = [
         '友情页/奉为达摩': '奉为达摩', '功勋商店/功勋_功勋礼包': '功勋礼包' },
     } },
   },
-  { key: 'exploration', name: '探索', scene: '探索', start_hint: '探索', enabled_by_default: true, takes_times: true, category: 'battle' },
-  { key: 'personal', name: '个人突破', scene: '突破', start_hint: '庭院', enabled_by_default: true, takes_times: true, category: 'battle' },
+  { key: 'exploration', supports_cut_in: true, name: '探索', scene: '探索', start_hint: '探索', enabled_by_default: true, takes_times: true, category: 'battle' },
+  { key: 'personal', supports_cut_in: true, name: '个人突破', scene: '突破', start_hint: '庭院', enabled_by_default: true, takes_times: true, category: 'battle' },
   { key: 'roster_catalog', name: '读取队伍预设', scene: '式神录', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine', internal: true },
 ];
 
@@ -172,6 +182,9 @@ function makeRule(overrides: Partial<ScheduleRule> = {}): ScheduleRule {
     options: {},
     auto_start: true,
     enabled: true,
+    retry_limit: 0,
+    retry_delay_minutes: 5,
+    retry: null,
     cut_in: true,
     last_run_at: '',
     next_run_at: new Date(Date.now() + 90 * 60 * 1000).toISOString(),
@@ -219,6 +232,7 @@ function makeSnapshot(devices: Device[], queues: Record<string, QueueItem[]> = {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/');
   vi.clearAllMocks();
   window.localStorage.clear();
   window.sessionStorage.clear();
@@ -227,6 +241,7 @@ beforeEach(() => {
   apiMocks.createConfigFromExample.mockResolvedValue({ created: true, already_exists: false, path: 'config.toml' });
   apiMocks.getTaskDefaults.mockResolvedValue({ defaults: {} });
   apiMocks.getRosterPresets.mockResolvedValue({ updated_at: '', groups: [] });
+  apiMocks.getRosterAudit.mockResolvedValue({ updated_at: '', errors: 0, warnings: 0, rows: [] });
   apiMocks.getDeviceHistory.mockResolvedValue({ items: [] });
   apiMocks.getLogs.mockResolvedValue({ entries: [] });
   apiMocks.getConfig.mockResolvedValue({
@@ -287,7 +302,7 @@ async function renderSnapshot(snap: ConsoleSnapshot) {
   apiMocks.getSnapshot.mockResolvedValue(snap);
   render(<App />);
   await waitFor(() => expect(wsHandlers.onEvent).not.toBeNull());
-  emitSnapshot(snap);
+  await act(async () => { wsHandlers.onEvent?.({ type: 'snapshot', ...snap }); });
 }
 
 describe('One-Click Refactored UI', () => {
@@ -393,7 +408,7 @@ describe('One-Click Refactored UI', () => {
     expect(row.getByRole('button', { name: '移除 一键完成庭院事务' })).toBeInTheDocument();
   });
 
-  it('starts the weekly shop checklist fully checked and enqueues the exact selection', async () => {
+  it('inherits weekly shop products from the device and enqueues the edited selection', async () => {
     const user = userEvent.setup();
     apiMocks.getTaskDefaults.mockResolvedValue({ defaults: {
       weekly_shop: { selected_products: ['友情页/奉为达摩'], products: ['友情页/奉为达摩'] },
@@ -410,9 +425,10 @@ describe('One-Click Refactored UI', () => {
     const friendship = within(config.getByRole('group', { name: '友情页' })).getByRole('checkbox', { name: '奉为达摩' });
     const submit = config.getByRole('button', { name: '加入队列' });
     expect(config.queryByText('货架范围')).not.toBeInTheDocument();
-    expect(config.getAllByRole('checkbox', { checked: true })).toHaveLength(5);
+    expect(friendship).toBeChecked();
+    expect(medal).not.toBeChecked();
 
-    await user.click(selectAll);
+    await user.click(friendship);
     expect(submit).toHaveAttribute('aria-disabled', 'true');
     await user.click(selectAll);
     await user.click(medal);
@@ -522,7 +538,10 @@ describe('One-Click Refactored UI', () => {
     emitSnapshot(snap);
 
     await user.click(await screen.findByRole('button', { name: '一键确认安全配置' }));
-    await user.click(await screen.findByRole('button', { name: '确认并继续运行' }));
+    const approval = await screen.findByRole('alertdialog');
+    expect(approval).toHaveTextContent('全局保护 · 自动登录');
+    expect(approval).not.toHaveTextContent('guards.auto_login');
+    await user.click(within(approval).getByRole('button', { name: '确认并继续运行' }));
 
     await waitFor(() => {
       expect(apiMocks.saveConfig).toHaveBeenCalledWith({ device_id: 'dev-1', patch: {}, confirmed: true });
@@ -594,14 +613,14 @@ describe('One-Click Refactored UI', () => {
     expect(apiMocks.retryQueueItem).not.toHaveBeenCalled();
   });
 
-  it('shows only active queue items, without history or schedule shortcuts', async () => {
+  it('keeps finished items in their disclosure and opens schedules from waiting items', async () => {
     const done = makeQueueItem({ id: 'q-done', status: 'done', task_name: '每日一签', task: 'signin' });
     await renderSnapshot(makeSnapshot([makeDevice()], { 'dev-1': [done, makeQueueItem()] }));
     const queue = within(screen.getByTestId('queue-card'));
-    expect(queue.queryByText('每日一签')).not.toBeInTheDocument();
+    expect(queue.getByText('每日一签').closest('details')).not.toHaveAttribute('open');
     expect(queue.getByText('一键领取邮箱奖励')).toBeInTheDocument();
     expect(queue.queryByRole('radio', { name: /记录/ })).not.toBeInTheDocument();
-    expect(queue.queryByRole('button', { name: /创建定时/ })).not.toBeInTheDocument();
+    expect(queue.getByRole('button', { name: /设为定时/ })).toBeInTheDocument();
     expect(queue.queryByRole('button', { name: /上移|下移/ })).not.toBeInTheDocument();
     // A lone task still shows the grip, so its name lines up with longer queues; it just cannot drag.
     const lone = screen.getByTestId('queue-item-q-mail');
@@ -622,7 +641,7 @@ describe('One-Click Refactored UI', () => {
     await renderSnapshot(makeSnapshot([makeDevice()]));
     expect(apiMocks.getDeviceHistory).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: '执行记录' }));
+    await act(async () => { await user.click(screen.getByRole('button', { name: '执行记录' })); });
     const list = within(await screen.findByRole('list', { name: '任务执行记录' }));
     expect(list.getAllByRole('listitem')[0]).toHaveTextContent('探索');
     expect(list.getByText('一键领取邮箱奖励')).toBeInTheDocument();
@@ -640,7 +659,7 @@ describe('One-Click Refactored UI', () => {
     expect(detail.getByText('等待战斗结算超时')).toBeInTheDocument();
     expect(detail.getByText('2 分 35 秒')).toBeInTheDocument();
     expect(detail.getByText('1 / 3 章')).toBeInTheDocument();
-    await user.click(detail.getByRole('button', { name: '查看日志' }));
+    await act(async () => { await user.click(detail.getByRole('button', { name: '查看日志' })); });
     expect(screen.getByRole('heading', { name: '探索 · 开发日志' })).toBeInTheDocument();
     await waitFor(() => expect(apiMocks.getLogs).toHaveBeenCalledWith(
       'dev-1', expect.objectContaining({ archive: true, run_id: failure.run_id }), expect.any(AbortSignal),
@@ -665,6 +684,91 @@ describe('One-Click Refactored UI', () => {
     expect(within(await screen.findByRole('list', { name: '任务执行记录' })).getByText('设备 B 执行结果')).toBeInTheDocument();
   });
 
+  it('renders sortable history statistics and drills into the failed task records', async () => {
+    const user = userEvent.setup();
+    const stats: HistoryStats = {
+      overview: { runs: 4, done: 3, failed: 1, skipped: 0, cancelled: 0, success_rate: 0.75, duration_seconds: 480 },
+      tasks: [
+        { task: 'mail', task_name: '领取邮箱', runs: 1, success_rate: 1, average_seconds: 30,
+          median_seconds: 30, average_unit_seconds: null },
+        { task: 'exploration', task_name: '探索', runs: 3, success_rate: 2 / 3, average_seconds: 150,
+          median_seconds: 120, average_unit_seconds: 45 },
+      ],
+      daily: [{ date: '2026-12-07', runs: 4, duration_seconds: 480 }],
+      failures: [{ task: 'exploration', task_name: '探索', reason: '等待结算超时', count: 1,
+        last_at: '2026-12-07T08:00:00+08:00' }],
+    };
+    apiMocks.getHistoryStats.mockResolvedValue(stats);
+    apiMocks.getDeviceHistory.mockResolvedValue({ items: [
+      makeQueueItem({ id: 'success', task: 'exploration', task_name: '探索', status: 'done' }),
+      makeQueueItem({ id: 'failure', task: 'exploration', task_name: '探索', status: 'failed', error: '等待结算超时' }),
+      makeQueueItem({ id: 'other', task_name: '领取邮箱', status: 'failed', error: '探索后领取失败' }),
+    ] });
+    await renderSnapshot(makeSnapshot([makeDevice()]));
+    await user.click(screen.getByRole('button', { name: '执行记录' }));
+    expect(await screen.findByRole('tab', { name: '记录列表' })).toHaveAttribute('aria-selected', 'true');
+    expect(apiMocks.getHistoryStats).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('tab', { name: '统计' }));
+    const totals = within(await screen.findByRole('group', { name: '统计总览' }));
+    expect(totals.getByText('75%')).toBeInTheDocument();
+    expect(totals.getByText('8 分')).toBeInTheDocument();
+    expect(apiMocks.getHistoryStats).toHaveBeenCalledWith(7, 'dev-1', expect.any(AbortSignal));
+    expect(within(screen.getByRole('list', { name: '每日运行次数' })).getByRole('listitem'))
+      .toHaveAttribute('title', '2026-12-07 · 4 次');
+    const table = within(screen.getByRole('table', { name: '按任务统计' }));
+    const firstTask = () => within(table.getAllByRole('row')[1]).getAllByRole('cell')[0];
+    const sortButton = (name: RegExp) => within(table.getByRole('columnheader', { name })).getByRole('button');
+    expect(firstTask()).toHaveTextContent('探索');
+    await user.click(sortButton(/平均耗时/));
+    expect(firstTask()).toHaveTextContent('领取邮箱');
+    await user.click(sortButton(/成功率/));
+    expect(firstTask()).toHaveTextContent('探索');
+    await user.click(sortButton(/成功率/));
+    expect(firstTask()).toHaveTextContent('领取邮箱');
+    await user.click(sortButton(/^次数/));
+    expect(firstTask()).toHaveTextContent('领取邮箱');
+    await user.click(sortButton(/^次数/));
+    expect(firstTask()).toHaveTextContent('探索');
+    expect(table.getByText('45 秒 / 章')).toBeInTheDocument();
+    expect(table.getByText('2 分')).toBeInTheDocument();
+
+    const reasons = within(screen.getByRole('list', { name: '常见失败原因' }));
+    await user.click(reasons.getByRole('button', { name: /探索/ }));
+    expect(screen.getByRole('tab', { name: '记录列表' })).toHaveAttribute('aria-selected', 'true');
+    const archive = within(await screen.findByRole('list', { name: '任务执行记录' }));
+    expect(archive.getAllByRole('listitem')).toHaveLength(1);
+    expect(archive.getByText('探索')).toBeInTheDocument();
+    expect(archive.getByText('失败')).toBeInTheDocument();
+  });
+
+  it('refreshes statistics for a changed range and device and renders the empty state', async () => {
+    const user = userEvent.setup();
+    const delayed = deferred<HistoryStats>();
+    const empty: HistoryStats = {
+      overview: { runs: 0, done: 0, failed: 0, skipped: 0, cancelled: 0, success_rate: null, duration_seconds: 0 },
+      tasks: [], daily: [], failures: [],
+    };
+    apiMocks.getHistoryStats.mockReturnValueOnce(delayed.promise).mockResolvedValue(empty);
+    await renderSnapshot(makeSnapshot([makeDevice({ name: '模拟器 A' }), makeDevice({ id: 'dev-2', name: '模拟器 B' })]));
+    await user.click(screen.getByRole('button', { name: '执行记录' }));
+    await user.click(await screen.findByRole('tab', { name: '统计' }));
+    const first = apiMocks.getHistoryStats.mock.calls[0][2] as AbortSignal;
+    await user.click(screen.getByRole('radio', { name: '今天' }));
+    expect(first.aborted).toBe(true);
+    expect(await screen.findByText('暂无统计数据')).toBeInTheDocument();
+    expect(apiMocks.getHistoryStats).toHaveBeenLastCalledWith(1, 'dev-1', expect.any(AbortSignal));
+    expect(screen.queryByRole('table', { name: '按任务统计' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: '近 30 天' }));
+    expect(apiMocks.getHistoryStats).toHaveBeenLastCalledWith(30, 'dev-1', expect.any(AbortSignal));
+    await chooseDevice(user, /^模拟器 B/);
+    expect(apiMocks.getHistoryStats).toHaveBeenLastCalledWith(30, 'dev-2', expect.any(AbortSignal));
+    await act(async () => delayed.resolve({ ...empty, overview: { ...empty.overview, runs: 1 } }));
+    expect(screen.getByText('暂无统计数据')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '统计' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('edits a pending queue item in place', async () => {
     const user = userEvent.setup();
     const item = makeQueueItem({ id: 'q-exp', task: 'exploration', task_name: '探索', times: 5 });
@@ -686,6 +790,35 @@ describe('One-Click Refactored UI', () => {
       }));
     });
     expect(apiMocks.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('keeps the configured task open when enqueue fails', async () => {
+    const user = userEvent.setup();
+    await renderSnapshot(makeSnapshot([makeDevice()]));
+    apiMocks.enqueue.mockRejectedValueOnce(new Error('设备配置不可用'));
+    await user.click(screen.getByTestId('open-all-tasks'));
+    await user.click(within(screen.getByTestId('all-tasks-modal')).getByRole('button', { name: '添加 探索' }));
+    const modal = within(await screen.findByTestId('task-customize-modal'));
+    await user.click(modal.getByRole('button', { name: '加入队列' }));
+    expect(await modal.findByText(/任务未能加入队列/)).toBeInTheDocument();
+    expect(modal.getByRole('button', { name: '加入队列' })).toBeEnabled();
+  });
+
+  it('moves pending items from the accessible ordering menu', async () => {
+    const user = userEvent.setup();
+    const a = makeQueueItem({ id: 'q-a' });
+    const b = makeQueueItem({ id: 'q-b', task: 'signin', task_name: '每日一签' });
+    await renderSnapshot(makeSnapshot([makeDevice()], { 'dev-1': [a, b] }));
+    apiMocks.prioritizeQueueItem.mockResolvedValue({ items: [b, a] });
+    apiMocks.moveQueueItem.mockResolvedValue({ items: [a, b] });
+    await user.click(screen.getByRole('button', { name: '调整 每日一签 顺序' }));
+    await user.click((await screen.findAllByRole('menuitem', { name: '置顶' })).find(
+      (item) => item.getAttribute('aria-disabled') !== 'true')!);
+    expect(apiMocks.prioritizeQueueItem).toHaveBeenCalledWith('dev-1', 'q-b');
+    await user.click(screen.getByRole('button', { name: '调整 每日一签 顺序' }));
+    await user.click((await screen.findAllByRole('menuitem', { name: '下移' })).find(
+      (item) => item.getAttribute('aria-disabled') !== 'true')!);
+    expect(apiMocks.moveQueueItem).toHaveBeenCalledWith('dev-1', 'q-b', 2);
   });
 
   it('reorders pending items by dragging and by keyboard on the handle', async () => {
@@ -967,7 +1100,7 @@ describe('One-Click Refactored UI', () => {
     await waitFor(() => {
       expect(apiMocks.applyPreset).toHaveBeenCalledWith('dev-1', 'custom-night');
     });
-    expect(await modalScope.findByText('已添 1 次')).toBeInTheDocument();
+    expect(await modalScope.findByText('已添加 1 次')).toBeInTheDocument();
     expect(modalScope.getByText('本次已添加 2 项任务')).toBeInTheDocument();
     expect(apiMocks.controlDevice).not.toHaveBeenCalled();
     await user.click(modalScope.getByRole('button', { name: '完成' }));
@@ -1110,7 +1243,7 @@ describe('One-Click Refactored UI', () => {
     expect(picker.queryByText(/没有找到匹配/)).not.toBeInTheDocument();
     expect(picker.getByText('导入 2 项步骤 · 庭院与商店')).toBeInTheDocument();
     await user.click(picker.getByRole('button', { name: '添加 基础日常包' }));
-    expect(picker.getByText('已添 1 次')).toBeInTheDocument();
+    expect(picker.getByText('已添加 1 次')).toBeInTheDocument();
     expect(picker.getByText('本次已添加 2 项任务')).toBeInTheDocument();
 
     // Clearing search reveals incremented per-task counts for every imported step.
@@ -1278,8 +1411,56 @@ describe('One-Click Refactored UI', () => {
     expect(switcher).toHaveTextContent('MuMu 模拟器');
     await user.click(switcher);
     expect(await screen.findByRole('option', { name: /^MuMu 模拟器/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('option', { name: '全部设备总览' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('option', { name: '管理模拟器…' }));
     expect(await screen.findByTestId('settings-view')).toBeInTheDocument();
+  });
+
+  it('shows the multi-device overview and controls the device on the chosen card', async () => {
+    const user = userEvent.setup();
+    const running = makeQueueItem({ task: 'exploration', task_name: '探索', status: 'running', completed: 2, progress_target: 4 });
+    const a = makeDevice({ name: '模拟器 A', pending_count: 2 });
+    const b = makeDevice({ id: 'dev-2', name: '模拟器 B', worker: {
+      ...a.worker, device_id: 'dev-2', state: 'running', current_item: running, has_screenshot: true,
+      last_screenshot_at: '2026-12-07T08:00:00+08:00',
+    } });
+    const c = makeDevice({ id: 'dev-3', name: '模拟器 C', worker: {
+      ...a.worker, device_id: 'dev-3', state: 'paused',
+    } });
+    apiMocks.controlDevice.mockResolvedValue(undefined);
+    await renderSnapshot(makeSnapshot([a, b, c]));
+    await chooseDevice(user, /^全部设备总览/);
+
+    const overview = within(await screen.findByRole('list', { name: '设备总览' }));
+    const [first, second, third] = overview.getAllByRole('listitem').map((card) => within(card));
+    expect(first.getByText('待运行 2 项')).toBeInTheDocument();
+    expect(first.getByText('暂无截图')).toBeInTheDocument();
+    expect(second.getByText('运行中')).toBeInTheDocument();
+    expect(second.getByText('2/4章')).toBeInTheDocument();
+    expect(second.getByRole('progressbar', { name: '探索 进度' })).toBeInTheDocument();
+    expect(second.getByRole('img', { name: '模拟器 B最近截图' })).toBeInTheDocument();
+    expect(apiMocks.screenshotUrl).toHaveBeenCalledWith('dev-2', b.worker.last_screenshot_at, true);
+    expect(apiMocks.captureScreenshot).not.toHaveBeenCalled();
+    await user.click(first.getByRole('button', { name: '开始运行' }));
+    await user.click(second.getByRole('button', { name: '暂停' }));
+    await user.click(third.getByRole('button', { name: '继续' }));
+    expect(apiMocks.controlDevice.mock.calls).toEqual([['dev-1', 'start'], ['dev-2', 'pause'], ['dev-3', 'resume']]);
+
+    act(() => wsHandlers.onEvent?.({ type: 'queue_updated', device_id: 'dev-2', items: [makeQueueItem()] }));
+    expect(second.getByText('待运行 1 项')).toBeInTheDocument();
+    act(() => wsHandlers.onEvent?.({
+      type: 'manual_hold_updated', device_id: 'dev-1',
+      manual_hold: { run_id: 'fake-run', task_name: '探索', reason: '请先选择奖励' },
+    }));
+    expect(first.getByText('待手动处理')).toBeInTheDocument();
+    await user.click(first.getByRole('button', { name: '处理好了，继续' }));
+    expect(apiMocks.controlDevice).toHaveBeenLastCalledWith('dev-1', 'start', 'fake-run');
+    expect(screen.getByRole('heading', { name: '多设备总览' })).toBeInTheDocument();
+
+    await user.click(second.getByRole('button', { name: '打开 模拟器 B 的挂机页' }));
+    expect(screen.getByTestId('home-workspace')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '切换模拟器' })).toHaveTextContent('模拟器 B');
+    expect(screen.queryByRole('heading', { name: '多设备总览' })).not.toBeInTheDocument();
   });
 
   it('keeps enabled and auto_start when saving an inactive schedule', async () => {
@@ -1325,7 +1506,7 @@ describe('One-Click Refactored UI', () => {
     await user.click(await screen.findByRole('option', { name: '每周商店购买' }));
 
     const selectAll = form.getByRole('checkbox', { name: '全选商品' });
-    expect(form.getAllByRole('checkbox', { checked: true })).toHaveLength(5);
+    expect(selectAll).toBeChecked();
     expect(form.getByRole('group', { name: '杂货铺·勋章' })).toBeInTheDocument();
     const merit = within(form.getByRole('group', { name: '阴阳寮·功勋商店' })).getByRole('checkbox', { name: '功勋礼包' });
     const save = form.getByRole('button', { name: '保存' });
@@ -1368,6 +1549,92 @@ describe('One-Click Refactored UI', () => {
 
     expect(apiMocks.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
       id: rule.id, target_key: 'weekly_shop', options: { selected_products: ['友情页/奉为达摩'] },
+    }));
+  });
+
+  it('can edit the Yin Gate team preset from the schedule using the device roster', async () => {
+    const user = userEvent.setup();
+    const rule = makeRule({ name: '阴界之门', target_key: 'yinjie', options: { team_preset: '1-1' } });
+    const snap = makeSnapshot([makeDevice()]);
+    snap.tasks = [...snap.tasks, { ...SAMPLE_TASKS[0], key: 'yinjie', name: '阴界之门', supports_team_preset: true }];
+    snap.schedules.rules = [rule];
+    apiMocks.getRosterPresets.mockResolvedValue({
+      updated_at: '2026-11-24T12:00:00+08:00', groups: [{ name: '日常', teams: ['阴界队'] }],
+    });
+    apiMocks.upsertSchedule.mockImplementation(async (payload: Partial<ScheduleRule>) => {
+      const saved = { ...rule, ...payload };
+      snap.schedules.rules = [saved];
+      return saved;
+    });
+    await renderSnapshot(snap);
+
+    await user.click(screen.getByRole('button', { name: '定时' }));
+    await user.click(await screen.findByRole('button', { name: `编辑 ${rule.name}` }));
+    const dialog = await screen.findByRole('dialog', { name: '编辑定时' });
+    const form = within(dialog);
+    const preset = form.getByRole('button', { name: /^队伍预设/ });
+    expect(preset).toHaveTextContent('1-1');
+    await form.findByText(/1 支预设/);
+    await user.click(preset);
+    await user.click(await screen.findByRole('option', { name: '日常 / 阴界队' }));
+    await user.click(form.getByRole('button', { name: '保存' }));
+
+    expect(apiMocks.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      id: rule.id, target_key: 'yinjie', options: { team_preset: '日常/阴界队' },
+    }));
+    await waitFor(() => expect(dialog).not.toHaveAttribute('open'));
+    await user.click(await screen.findByRole('button', { name: /编辑.*阴界之门/ }));
+    expect(within(await screen.findByRole('dialog', { name: '编辑定时' }))
+      .getByRole('button', { name: /^队伍预设/ })).toHaveTextContent('日常 / 阴界队');
+  });
+
+  it('saves both Six Paths soul presets from the schedule form', async () => {
+    const user = userEvent.setup();
+    const rule = makeRule({ name: '六道椒图', target_key: 'liudao', options: {} });
+    const snap = makeSnapshot([makeDevice()]);
+    snap.tasks = [...snap.tasks, { ...SAMPLE_TASKS[0], key: 'liudao', name: '六道椒图', supports_team_preset: true, team_preset_count: 2 }];
+    snap.schedules.rules = [rule];
+    apiMocks.upsertSchedule.mockResolvedValue(rule);
+    await renderSnapshot(snap);
+
+    await user.click(screen.getByRole('button', { name: '定时' }));
+    await user.click(await screen.findByRole('button', { name: `编辑 ${rule.name}` }));
+    const form = within(await screen.findByRole('dialog', { name: '编辑定时' }));
+    await user.click(form.getByRole('combobox', { name: '御魂方案' }));
+    await user.click(await screen.findByRole('option', { name: '应用两套御魂方案' }));
+    for (const [label, slot] of [['第一套御魂方案', '7-1'], ['第二套御魂方案', '7-2']]) {
+      await user.click(form.getByRole('button', { name: new RegExp(`^${label}`) }));
+      const options = within(await screen.findByRole('listbox', { name: label }));
+      await user.click(options.getByRole('option', { name: new RegExp(`^${slot} ·`) }));
+    }
+    await user.click(form.getByRole('button', { name: '保存' }));
+    expect(apiMocks.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      id: rule.id, target_key: 'liudao', options: { team_preset: ['7-1', '7-2'] },
+    }));
+  });
+
+  it('can edit the saved card priority of a countdown schedule', async () => {
+    const user = userEvent.setup();
+    const runAt = '2026-12-02T12:11:33+08:00';
+    const rule = makeRule({ name: '放置结界卡', target_key: 'barrier_card', kind: 'once', run_at: runAt,
+      options: { card_types: ['斗鱼', '太鼓'] }, cut_in: true });
+    const snap = makeSnapshot([makeDevice()]);
+    snap.tasks = [...snap.tasks, {
+      ...SAMPLE_TASKS[0], key: 'barrier_card', name: '放置结界卡', card_types: ['太鼓', '斗鱼', '太阴符咒'],
+    }];
+    snap.schedules.rules = [rule];
+    apiMocks.upsertSchedule.mockResolvedValue(rule);
+    await renderSnapshot(snap);
+
+    await user.click(screen.getByRole('button', { name: '定时' }));
+    await user.click(await screen.findByRole('button', { name: `编辑 ${rule.name}` }));
+    const form = within(await screen.findByRole('dialog', { name: '编辑定时' }));
+    expect(form.getByRole('checkbox', { name: '使用设备默认优先级' })).not.toBeChecked();
+    await user.click(form.getByRole('button', { name: '上移 太鼓' }));
+    await user.click(form.getByRole('button', { name: '保存' }));
+
+    expect(apiMocks.upsertSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      id: rule.id, run_at: runAt, cut_in: true, options: { card_types: ['太鼓', '斗鱼'] },
     }));
   });
 
@@ -1605,6 +1872,27 @@ describe('One-Click Refactored UI', () => {
     });
   });
 
+  it('shows failed roster references with their source and keeps alerts scoped to the selected device', async () => {
+    const user = userEvent.setup();
+    apiMocks.getRosterAudit.mockImplementation(async (id) => id === 'dev-1' ? {
+      errors: 1, warnings: 0, rows: [{ task: 'personal', origin: 'plan', source: '刷材料', reference: '日常/主队',
+        level: 'error', issues: [{ code: 'missing_souls', level: 'error', message: '游戏预设显示「御魂不全」' }] }],
+    } : { errors: 0, warnings: 0, rows: [] });
+    await renderSnapshot(makeSnapshot([makeDevice(), makeDevice({ id: 'dev-2', name: '备用模拟器' })]));
+    await chooseDevice(user, /^MuMu 模拟器/);
+    await user.click(screen.getByRole('button', { name: '设置' }));
+    const settings = within(await screen.findByTestId('settings-view'));
+    await user.click(settings.getByRole('button', { name: '队伍预设' }));
+    const audit = within(await settings.findByRole('region', { name: '战前阵容体检' }));
+    expect(audit.getByText('阵容体检发现 1 条异常引用')).toBeInTheDocument();
+    expect(audit.queryByText(/御魂不全/)).not.toBeInTheDocument();
+    await user.click(audit.getByRole('button', { name: '查看详情' }));
+    expect(audit.getByText(/御魂不全/)).toBeInTheDocument();
+    expect(audit.getByText(/方案 · 刷材料/)).toBeInTheDocument();
+    await chooseDevice(user, /^备用模拟器/);
+    await waitFor(() => expect(settings.queryByRole('region', { name: '战前阵容体检' })).not.toBeInTheDocument());
+  });
+
   it('saves a task default from the device roster after configuration confirmation', async () => {
     const user = userEvent.setup();
     const snap = makeSnapshot([makeDevice()]);
@@ -1680,7 +1968,7 @@ describe('One-Click Refactored UI', () => {
     const dir = within(settings.getByRole('region', { name: '已同步队伍目录' }));
     expect(dir.getByText('魂土队')).toBeInTheDocument();
     expect(dir.getByText('爬塔队')).toBeInTheDocument();
-    await user.click(dir.getByRole('button', { name: '收起' }));
+    await user.click(settings.getByRole('button', { name: '收起队伍目录' }));
     expect(settings.queryByRole('region', { name: '已同步队伍目录' })).not.toBeInTheDocument();
 
     // Filter to configured-only tasks.
@@ -1703,7 +1991,7 @@ describe('One-Click Refactored UI', () => {
     const user = userEvent.setup();
     const snap = makeSnapshot([makeDevice()]);
     snap.tasks.push(
-      { key: 'barrier_card', name: '自动放结界卡', scene: '阴阳寮', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine', card_types: ['太鼓', '斗鱼', '太阴符咒'] },
+      { key: 'barrier_card', supports_cut_in: true, default_cut_in: true, name: '自动放结界卡', scene: '阴阳寮', start_hint: '庭院', enabled_by_default: true, takes_times: false, category: 'routine', card_types: ['太鼓', '斗鱼', '太阴符咒'] },
       { key: 'duel', name: '斗技', scene: '町中', start_hint: '町中', enabled_by_default: true, takes_times: true, category: 'activity' },
     );
     apiMocks.getConfig.mockResolvedValue({
@@ -1855,6 +2143,7 @@ describe('One-Click Refactored UI', () => {
     expect(await screen.findByRole('button', { name: '确认保存' })).toBeInTheDocument();
 
     await chooseDevice(null, /^模拟器 B/);
+    await user.click(await screen.findByRole('button', { name: '放弃并离开' }));
     expect(await settings.findByRole('checkbox', { name: '被顶号时自动确认重连' })).not.toBeChecked();
     expect(screen.queryByRole('button', { name: '确认保存' })).not.toBeInTheDocument();
     expect(settings.queryByRole('button', { name: '保存偏好' })).not.toBeInTheDocument();

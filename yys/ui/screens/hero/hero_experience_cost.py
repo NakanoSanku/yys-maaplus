@@ -8,7 +8,6 @@ SCENARIO = 'hero'
 SCENARIO_NAME = '英杰试炼'
 FIXTURES = ()
 
-
 class HeroExperienceCostUI(UI):
     消耗五勾玉 = JTemplateMatch(template=['live/hero_exp_fivefold_cost.png'],
                                 roi=(524, 282, 324, 67), threshold=[0.9])
@@ -17,10 +16,5 @@ class HeroExperienceCostUI(UI):
     确定 = JOCR(roi=(713, 414, 87, 54), expected=['^确定$'], threshold=0.5, only_rec=True)
     取消 = JOCR(roi=(487, 414, 85, 54), expected=['^取消$'], threshold=0.5, only_rec=True)
 
-
 LOCATORS = HeroExperienceCostUI.locators()
 LEGACY = {}
-CLICK_AREAS = {}
-METADATA = {}
-SETTLEMENTS = {}
-DATA = {}

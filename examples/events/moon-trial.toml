@@ -1,0 +1,53 @@
+# Copy this file and moon-trial/ into .maaplus/events/. Replace labels, ROIs and images
+# with captures from the current event, then inspect and approve the resulting digest.
+schema_version = 1
+max_runs = 10
+timed_exit_ms = 0
+preset = ""
+
+[markers.title]
+text = "月度试炼"
+roi = [10, 10, 310, 94]
+
+[markers.entry_title]
+text = "活动入口"
+roi = [10, 10, 310, 94]
+
+[markers.entry]
+text = "进入试炼"
+roi = [820, 430, 300, 150]
+
+[markers.challenge]
+template = "challenge.png"
+roi = [820, 430, 450, 280]
+
+[markers.locked]
+text = "已锁定"
+roi = [360, 410, 250, 95]
+
+[markers.unlocked]
+text = "未锁定"
+roi = [360, 410, 250, 95]
+
+[markers.settlement]
+template = "reward.png"
+roi = [400, 120, 460, 220]
+
+[markers.no_tickets]
+text = "门票不足"
+roi = [280, 160, 720, 200]
+
+[markers.limit]
+text = "已达上限"
+roi = [280, 160, 720, 200]
+
+[markers.fatigue]
+text = "疲劳"
+roi = [280, 160, 720, 200]
+
+[adapters]
+record = "journal"
+
+[hooks]
+on_task_finished = ["record"]
+on_failure_report = ["record"]

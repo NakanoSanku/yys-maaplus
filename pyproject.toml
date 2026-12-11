@@ -1,25 +1,47 @@
 [project]
 name = "yys-maaplus"
 version = "0.1.0"
-description = "阴阳师 MaaPlus 自动化：离线可验证的单人战斗链"
+description = "阴阳师 MaaPlus 自动化，支持日常与副本任务、Web 控制台、MCP 和原生截图回放"
+keywords = ["阴阳师", "Onmyoji", "MaaFramework", "automation", "web-console", "mcp"]
 requires-python = ">=3.10"
-dependencies = ["maaplus[dev]", "maafw>=5.16", "tomli>=2.5; python_version < '3.11'"]
+dependencies = [
+    "maaplus @ git+https://github.com/NakanoSanku/MaaPlus.git@0b4d6de2e99c21f11cb13d63f1320a349e2eb28e",
+    "maafw>=5.16",
+    "cryptography>=51.0.1",
+    "numpy>=2.2.6",
+    "pillow>=10.1",
+    "tomli>=2.5; python_version < '3.11'",
+    "tomlkit>=0.15.3",
+]
 
 [project.optional-dependencies]
 console = ["fastapi>=0.141", "uvicorn[standard]>=0.53"]
+cloud = ["boto3>=1.44.21"]
+desktop = ["pystray>=0.19.5; sys_platform == 'win32'", "pycaw>=20260927; sys_platform == 'win32'"]
+observability = ["opentelemetry-exporter-otlp-proto-http>=1.46.1"]
+bots = ["lark-oapi==1.9.0", "dingtalk-stream==0.24.3"]
 
 [project.scripts]
 yys = "yys.cli:main"
 
-[tool.uv.sources]
-maaplus = { path = "../MaaPlus", editable = true }
-
 [dependency-groups]
-dev = ["pytest>=9.2", "httpx>=0.28.1"]
+dev = [
+    "pytest>=9.2",
+    "httpx>=0.28.1",
+    "ruff>=0.17.6",
+    "pyright>=1.1.414",
+    "pytest-cov>=7.1.0",
+]
 
 [build-system]
 requires = ["hatchling>=1.33"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["yys"]
@@ -27,5 +49,8 @@ packages = ["yys"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--basetemp=.pytest-tmp"
-markers = ["native: uses the real MaaFramework native library, without a device"]
+markers = [
+    "native: uses the real MaaFramework native library, without a device",
+    "soak: accelerated offline console endurance test",
+]
 

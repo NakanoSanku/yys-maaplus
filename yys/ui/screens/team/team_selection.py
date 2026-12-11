@@ -1,7 +1,4 @@
-"""组队副本选择页。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""组队副本选择页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '组队副本选择页'
 SCENARIO = 'team'
 SCENARIO_NAME = '组队与现世'
 FIXTURES = ()
-
 
 class TeamSelectionUI(UI):
     御魂选择 = JCustomRecognition(roi=(91, 84, 311, 620), custom_recognition="LegacyColorTemplate", custom_recognition_param={'templates': ['副本/副本组队/御魂选择.png'], 'thresholds': [0.8], 'tolerance': 5, 'samples': 1, 'ratio': 0.7})
@@ -47,46 +43,11 @@ LEGACY = {('副本组队', '层'): '层',
  ('副本组队', '魂王'): '魂王',
  ('副本组队', '魂王一'): '魂王一'}
 
-CLICK_AREAS = {}
-
-METADATA = {'层': {'region': [386, 175, 589, 572], 'template': './img/副本/副本组队/层.bmp', 'threshold': 0.8},
- '御魂': {'region': [400, 113, 578, 200], 'template': './img/副本/副本组队/御魂列表标识.bmp', 'threshold': 0.8},
- '御魂虚无': {'region': [380, 166, 594, 578], 'template': './img/副本/副本组队/御魂虚无.bmp', 'threshold': 0.8},
- '御魂虚无1': {'colorThreshold': 5,
-           'isColor': True,
-           'region': [380, 166, 594, 578],
-           'template': './img/副本/副本组队/御魂虚无1.bmp',
-           'threshold': 0.9},
- '御魂选择': {'colorThreshold': 5,
-          'isColor': True,
-          'region': [91, 84, 402, 704],
-          'template': './img/副本/副本组队/御魂选择.bmp',
-          'threshold': 0.8},
- '御魂选择一': {'region': [91, 84, 402, 704], 'template': './img/副本/副本组队/御魂选择一.bmp', 'threshold': 0.8},
- '组队入口': {'region': [404, 575, 531, 713], 'template': './img/副本/副本组队/组队入口.bmp', 'threshold': 0.8},
- '组队选择界面': {'region': [10, 4, 243, 93], 'template': './img/副本/副本组队/组队选择界面.bmp', 'threshold': 0.8},
- '返回': {'region': [4, 3, 141, 96], 'template': './img/副本/副本组队/返回.bmp', 'threshold': 0.8},
- '魂十': {'region': [380, 166, 594, 578], 'template': './img/副本/副本组队/魂十.bmp', 'threshold': 0.8},
- '魂十层': {'colorThreshold': 5,
-         'isColor': True,
-         'region': [380, 166, 594, 578],
-         'template': './img/副本/副本组队/魂十层.bmp',
-         'threshold': 0.9},
- '魂土': {'region': [380, 166, 594, 578], 'template': './img/副本/副本组队/魂土.bmp', 'threshold': 0.8},
- '魂土一': {'colorThreshold': 5,
-         'isColor': True,
-         'region': [380, 166, 594, 578],
-         'template': './img/副本/副本组队/魂土一.bmp',
-         'threshold': 0.9},
- '魂王': {'region': [380, 166, 594, 578], 'template': './img/副本/副本组队/魂王.bmp', 'threshold': 0.8},
- '魂王一': {'colorThreshold': 5,
-         'isColor': True,
-         'region': [380, 166, 594, 578],
-         'template': './img/副本/副本组队/魂王一.bmp',
-         'threshold': 0.9}}
-
-SETTLEMENTS = {}
-
-DATA = {}
-
 # BEGIN SCREEN CUSTOMIZATIONS
+
+from functools import lru_cache
+
+
+@lru_cache(maxsize=16)
+def text_region(roi):
+    return JOCR(roi=roi, threshold=0.76)

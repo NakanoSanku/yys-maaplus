@@ -7,7 +7,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
+from .atomic_io import atomic_write_bytes
+from .config_migrations import SCHEMA_VERSION, schema_version
 from .paths import within_project
+
+
+def _atomic_write_json(path: Path, payload) -> None:
+    atomic_write_bytes(path, json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8'))
 
 
 # ── 任务记录 ────────────────────────────────────────────────────
@@ -28,6 +34,10 @@ def journal_scope(root):
         _STATE_ROOT_OVERRIDE.reset(token)
 
 
+def active_state_root():
+    return _STATE_ROOT_OVERRIDE.get()
+
+
 class Journal:
     def __init__(self, name, root=None):
         root = root if root is not None else (_STATE_ROOT_OVERRIDE.get() or STATE_ROOT)
@@ -39,28 +49,35 @@ class Journal:
         value = json.loads(self.path.read_text(encoding='utf-8'))
         if not isinstance(value, dict):
             raise ValueError(f'Invalid journal: {self.path}')
+        schema_version(value)
+        value.pop('schema_version', None)
         return value
 
     def write(self, value):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix('.tmp')
-        temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
-        temporary.replace(self.path)
+        if not isinstance(value, dict) or 'schema_version' in value:
+            raise ValueError(f'Invalid journal payload: {self.path}')
+        if self.path.exists():
+            self.read()  # A newer or damaged file must survive an older writer.
+        _atomic_write_json(self.path, {'schema_version': SCHEMA_VERSION, **value})
 
 
-def device_state_root(workspace: Path, identity: str) -> Path:
+def device_state_root(workspace: Path, identity: str, account: str = '') -> Path:
     if not identity:
         raise ValueError('无法确定任务记录所属的设备')
     key = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:24]
-    return within_project(workspace / '.maaplus/state/devices' / key, workspace)
+    root = within_project(workspace / '.maaplus/state/devices' / key, workspace)
+    if account:
+        from .accounts import account_id
+        return within_project(root / 'accounts' / account_id(account), root)
+    return root
 
 
-def initialize_device_state(workspace: Path, identity: str) -> Path:
+def initialize_device_state(workspace: Path, identity: str, account: str = '') -> Path:
     root = device_state_root(workspace, identity)
     migration = _legacy_migration(workspace).read()
     if migration.get('device') == root.name and not migration.get('complete'):
         raise RuntimeError('设备状态迁移尚未完成，请重新运行 yys migrate-state')
-    return root
+    return device_state_root(workspace, identity, account) if account else root
 
 
 def _legacy_migration(workspace: Path) -> Journal:
@@ -117,7 +134,7 @@ class FosterDeadline(Journal):
         return value
 
     def save(self, due, reason, **details):
-        if not math.isfinite(due) or due < 0:
+        if type(due) not in (float, int) or not math.isfinite(due) or due < 0:
             raise ValueError('Invalid foster due time')
         self.write({'next_due': due, 'reason': reason, **details})
 
@@ -133,14 +150,19 @@ class RefreshCooldown:
         if not self.path.exists():
             return 0.0
         data = json.loads(self.path.read_text(encoding='utf-8'))
+        if not isinstance(data, dict) or 'refresh_until' not in data:
+            raise ValueError('Invalid persisted personal refresh deadline; refusing refresh')
+        schema_version(data)
         deadline = data['refresh_until']
         if type(deadline) not in (int, float) or not math.isfinite(deadline) or deadline < 0:
             raise ValueError('Invalid persisted personal refresh deadline; refusing refresh')
         return deadline
 
     def start(self, now):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix('.tmp')
-        temporary.write_text(json.dumps({'refresh_until': now + 300}), encoding='utf-8')
-        temporary.replace(self.path)
-        return now + 300
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+            raise ValueError('Invalid refresh start time')
+        deadline = now + 300
+        if self.path.exists():
+            self.read()
+        _atomic_write_json(self.path, {'schema_version': SCHEMA_VERSION, 'refresh_until': deadline})
+        return deadline

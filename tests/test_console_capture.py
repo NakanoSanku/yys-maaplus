@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import subprocess
 import pytest
-from yys.console.discovery import PNG_SIGNATURE, adb_idle_capture
+from yys.console.discovery import PNG_SIGNATURE, adb_idle_capture, adb_idle_input
 from yys.console.models import DeviceConfig
 
 
@@ -50,7 +50,7 @@ def test_idle_capture_refuses_non_adb_program(tmp_path):
         adb_idle_capture(device(adb_path='cmd.exe'), tmp_path, runner=lambda *a, **k: None)
 
 
-def test_production_app_wires_idle_capture(tmp_path, monkeypatch):
+def test_production_app_wires_idle_device_io(tmp_path, monkeypatch):
     # Before 2026-11-14 the server built ConsoleService without it: idle devices had no preview.
     from yys.console import api as api_module
     seen = {}
@@ -63,3 +63,4 @@ def test_production_app_wires_idle_capture(tmp_path, monkeypatch):
     monkeypatch.setattr(api_module, 'ConsoleService', Recorder)
     api_module.create_app(workspace_dir=tmp_path)
     assert seen['idle_capture_fn'] is adb_idle_capture
+    assert seen['idle_input_fn'] is adb_idle_input

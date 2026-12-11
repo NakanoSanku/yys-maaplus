@@ -4,7 +4,8 @@ import pytest
 from maaplus import App, DONE, GuardResult, TaskFailedError, Tick, script
 from maaplus.task import ExecutionContext
 from yys.settings import Settings
-from yys.steps import apply, apply_preset_souls, choose_numbered_preset, offset, Outcome, preset_label
+from yys.steps import Outcome
+from yys.presets import apply, apply_preset_souls, choose_numbered_preset, offset, preset_label
 from yys.handlers.qiling import summon
 from yys.handlers.qiling import CaptureHook
 from yys.handlers.dungeon import challenge, fight, Phase
@@ -87,16 +88,22 @@ def test_buff_close_requires_all_requested_labels_to_disappear_on_one_frame(fake
     assert [name for name, _ in device.actions] == ['panel']
 
 
-def test_preset_group_soul_confirm_team_deploy_sequence(fake_clock):
-    panel = evidence(('预设阵容', '预设滑块'))
+def test_preset_group_soul_confirm_team_deploy_sequence(fake_clock, monkeypatch):
+    monkeypatch.setattr('yys.presets.numbered_teams_at_top', lambda tick, _: tick.image['frame'] in ('rows', 'team'))
+    panel = evidence(('预设阵容', '预设滑块'), ('preset', '地鬼预设滑块')) | {
+        id(locator('preset', '预设轨道底角')): (926, 448, 20, 16),
+    }
+    group = panel | {id(locator('preset', '地鬼选中小组边框')): (411, 510, 25, 25)}
+    team = group | {id(locator('preset', '地鬼选中队伍边框')): (534, 448, 17, 26),
+                    id(locator('preset', '地鬼御魂快捷更换')): (880, 457, 29, 29)}
     frames = [Frame('entry', evidence(('预设阵容', '地鬼预设')), 'panel'),
               Frame('panel', panel, 'top'), Frame('top', panel, 'group'),
-              Frame('group', panel, 'rows'), Frame('rows', panel, 'team'),
-              Frame('team', panel, 'confirm'),
+              Frame('group', group, 'rows'), Frame('rows', group, 'team'),
+              Frame('team', team, 'confirm'),
               Frame('confirm', evidence(('预设阵容', '更换确定'), ('preset_confirm', '更换预设御魂')), 'applying'),
               Frame('applying', panel, 'confirm', after_captures=(3, 'applied')),
               Frame('applied', panel, 'verified'),
-              Frame('verified', {**panel, **evidence(('预设阵容', '出战'), ('preset', '预设御魂已使用'))}, 'done'),
+              Frame('verified', {**panel, **evidence(('preset', '地鬼出战'), ('preset', '预设御魂已使用'))}, 'done'),
               Frame('done', evidence(('preset', '预设出战成功')))]
     device = FakeDevice(frames, 'entry', fake_clock)
     results = []
@@ -201,7 +208,7 @@ def test_preset_reports_missing_saved_souls_without_deploying(fake_clock):
 ])
 def test_preset_search_reads_rows_early_only_after_the_list_moves_and_settles(samples, capture, fake_clock):
     import numpy as np
-    from yys.steps import find_preset_label
+    from yys.presets import find_preset_label
 
     panel = evidence(('preset', '预设滑块'))
     key = id(locator('preset', '预设队名'))
@@ -238,7 +245,7 @@ def test_preset_search_reads_rows_early_only_after_the_list_moves_and_settles(sa
 @pytest.mark.parametrize(('same_badge', 'same_rows'), [(True, True), (False, True), (True, False)])
 def test_named_preset_skips_the_upward_scan_only_at_a_stable_top(same_badge, same_rows, monkeypatch, fake_clock):
     import numpy as np
-    from yys import steps
+    from yys import presets
 
     panel = evidence(('preset', '预设滑块'))
     target = (592, 293, 96, 24)
@@ -258,11 +265,11 @@ def test_named_preset_skips_the_upward_scan_only_at_a_stable_top(same_badge, sam
             return super().match(marker, self.observed, **kwargs)
 
     device = CapturedDevice(frames, 'first', fake_clock)
-    monkeypatch.setattr(steps, 'numbered_teams_at_top', lambda _tick, _anchor: device.current == 'first' or same_badge)
+    monkeypatch.setattr(presets, 'numbered_teams_at_top', lambda _tick, _anchor: device.current == 'first' or same_badge)
 
     @script
     def run(s):
-        assert (yield from steps.find_preset_label(s, key, '目标预设', scrolls=10, verify_team_top=True)) == target
+        assert (yield from presets.find_preset_label(s, key, '目标预设', scrolls=10, verify_team_top=True)) == target
         return DONE
 
     with App.from_runtime(device) as app:
@@ -280,7 +287,7 @@ def test_named_preset_skips_the_upward_scan_only_at_a_stable_top(same_badge, sam
 ])
 def test_ready_group_order_guides_one_swipe_and_keeps_the_fallback(fake_clock, miss_first_swipe, swipe_directions):
     from maaplus import MatchResult
-    from yys.steps import select_preset_group
+    from yys.presets import select_preset_group
 
     panel = evidence(('preset', '备战预设滑块'))
     group_key = locator('preset', '备战预设组名')
@@ -322,7 +329,7 @@ def test_ready_group_order_guides_one_swipe_and_keeps_the_fallback(fake_clock, m
 
 
 def test_group_click_cannot_be_confirmed_by_a_different_row_moving_under_the_highlight(fake_clock):
-    from yys.steps import select_preset_group
+    from yys.presets import select_preset_group
 
     panel = evidence(('preset', '备战预设滑块'))
     key = id(locator('preset', '备战预设组名'))
@@ -355,6 +362,44 @@ def test_named_presets_allow_unique_annotations_and_preserve_composite_names(nam
     boxes = tuple((10, 50 * i, 90, 25) for i in range(len(names)))
     tick = SimpleNamespace(match=lambda _: SimpleNamespace(texts=names, boxes=boxes))
     assert preset_label(tick, '结契预设队名', target) == (boxes[index] if index is not None else None)
+
+
+def test_named_preset_rereads_a_split_title_before_swiping(fake_clock):
+    from yys.presets import find_preset_label
+
+    panel = evidence(('preset', '预设滑块'), ('preset', '御魂快捷更换'))
+    group_key = id(locator('preset', '预设队名'))
+    panel[id(locator('preset', '御魂快捷更换'))] = (872, 293, 29, 29)
+    first = panel | {group_key: {'text': '【覚醒】Ss', 'box': (590, 291, 94, 23)}}
+    second = panel | {group_key: {'results': [
+        {'text': '【觉醒】', 'box': (590, 291, 68, 23)}, {'text': '５s', 'box': (669, 292, 19, 20)},
+    ]}}
+    device = FakeDevice([Frame('noisy', first, after_captures=(1, 'correct')), Frame('correct', second)],
+                        'noisy', fake_clock)
+
+    @script
+    def run(s):
+        assert (yield from find_preset_label(s, '预设队名', '觉醒5s', scrolls=4,
+                                             row_marker='御魂快捷更换')) == (590, 291, 98, 23)
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('预设', run).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert device.actions == []
+
+
+@pytest.mark.parametrize('teams, expected', [
+    (['【地鬼】1【悬赏】'], ('地鬼', '悬赏')),
+    (['【地鬼】1【悬赏】', '【地鬼】/【悬赏】'], None),
+    (['【地鬼】2【悬赏】'], None),
+])
+def test_compound_separator_fallback_needs_one_team_in_the_saved_group(teams, expected, monkeypatch):
+    from yys import presets
+
+    monkeypatch.setattr(presets, '_saved_preset_groups', lambda: [{'name': '日常', 'teams': teams}])
+    assert presets.catalog_compound_team('日常', '【地鬼】1【悬赏】') == expected
+    assert presets.catalog_compound_team('活动', '【地鬼】1【悬赏】') is None
 
 
 def test_numbered_secret_preset_disambiguates_same_named_rows_with_the_ready_badge():
@@ -513,7 +558,7 @@ def test_hero_skill_observes_legacy_selection_before_the_settle_deadline(fake_cl
 @pytest.mark.parametrize('case', ['already-deployed', 'newly-deployed', 'wrong-row'])
 @pytest.mark.parametrize('numbered', [False, True])
 def test_secret_preparation_verifies_the_deployed_row_before_releasing_the_drum(fake_clock, case, numbered):
-    from yys.handlers.secret import RosterPreset, deploy_ready_preset
+    from yys.handlers.roster_presets import RosterPreset, deploy_ready_preset
 
     lamp = evidence(('preset', '备战预设灯笼'))
     picker = evidence(('preset', '备战预设滑块'), ('preset', '备战预设出战'))
@@ -554,7 +599,7 @@ def test_secret_preparation_verifies_the_deployed_row_before_releasing_the_drum(
 
 
 def test_numbered_secret_preparation_exposes_a_clipped_fourth_row_before_checking_deployment(fake_clock):
-    from yys.handlers.secret import RosterPreset, deploy_ready_preset
+    from yys.handlers.roster_presets import RosterPreset, deploy_ready_preset
 
     lamp = evidence(('preset', '备战预设灯笼'))
     group = evidence(('preset', '备战预设滑块')) | {
@@ -587,15 +632,15 @@ def test_numbered_secret_preparation_exposes_a_clipped_fourth_row_before_checkin
 
 
 def test_secret_numbered_preset_rejects_an_aligned_group_list_when_every_swipe_is_ignored(fake_clock, monkeypatch):
-    from yys.handlers import secret
+    from yys.handlers import roster_presets
 
     rows = {str(index): (1120, 100 + index * 70, 99, 38) for index in range(8)}
-    monkeypatch.setattr(secret, 'roster_labels', lambda *_: rows)
+    monkeypatch.setattr(roster_presets, 'roster_labels', lambda *_: rows)
     device = FakeDevice([Frame('scrolled')], 'scrolled', fake_clock)
 
     @script
     def run(s):
-        yield from secret.numbered_roster_group(s, 8)
+        yield from roster_presets.numbered_roster_group(s, 8)
         return DONE
 
     with App.from_runtime(device) as app:
@@ -642,7 +687,7 @@ def test_named_preset_needs_positive_soul_confirmation_before_deploy(fake_clock,
 
 @pytest.mark.parametrize('requested_team_selected', [False, True])
 def test_named_preset_checks_the_team_name_again_after_the_list_moves(fake_clock, requested_team_selected):
-    from yys.steps import choose_named_preset
+    from yys.presets import choose_named_preset
 
     team_name = id(locator('preset', '预设队名'))
     selected = id(locator('preset', '选中队伍边框'))
@@ -679,8 +724,10 @@ def test_named_preset_checks_the_team_name_again_after_the_list_moves(fake_clock
 
 
 @pytest.mark.parametrize('case', ['already-selected', 'newly-selected', 'wrong-row-gear'])
-def test_numbered_preset_reuses_an_observed_selection_and_requires_its_shortcut(fake_clock, case):
-    group = {id(locator('preset', '预设滑块')): (924, 182, 25, 26),
+def test_numbered_preset_reuses_an_observed_selection_and_requires_its_shortcut(fake_clock, case, monkeypatch):
+    monkeypatch.setattr('yys.presets.numbered_teams_at_top', lambda tick, _: tick.image['frame'] not in ('start', 'group'))
+    group = {id(locator('preset', '预设滑块')): (924, 419, 25, 26),
+             id(locator('preset', '预设轨道底角')): (926, 448, 20, 16),
              id(locator('preset', '地鬼选中小组边框')): (411, 167, 25, 25)}
     team = id(locator('preset', '地鬼选中队伍边框'))
     gear = id(locator('preset', '地鬼御魂快捷更换'))
@@ -712,11 +759,12 @@ def test_numbered_preset_reuses_an_observed_selection_and_requires_its_shortcut(
 
 @pytest.mark.parametrize('stays_at_top', [True, False])
 def test_numbered_preset_changes_team_without_resetting_a_confirmed_top(fake_clock, monkeypatch, stays_at_top):
-    from yys import steps
+    from yys import presets
 
     anchor = (924, 182, 25, 26)
-    team_area = offset(steps.TEAM_REGIONS[0], anchor)
+    team_area = offset(presets.TEAM_REGIONS[0], anchor)
     group = {id(locator('preset', '预设滑块')): anchor,
+             id(locator('preset', '预设轨道底角')): (926, 448, 20, 16),
              id(locator('preset', '地鬼选中小组边框')): (411, 167, 25, 25)}
     edge = id(locator('preset', '地鬼选中队伍边框'))
     gear = id(locator('preset', '地鬼御魂快捷更换'))
@@ -727,7 +775,7 @@ def test_numbered_preset_changes_team_without_resetting_a_confirmed_top(fake_clo
                          Frame('top', unselected, 'selected'),
                          Frame('selected', selected)], 'start', fake_clock)
     # The viewport loses its top marker after the tap in the transient case.
-    monkeypatch.setattr(steps, 'numbered_teams_at_top', lambda tick, _: tick.image['frame'] == 'top' or stays_at_top)
+    monkeypatch.setattr(presets, 'numbered_teams_at_top', lambda tick, _: tick.image['frame'] == 'top' or stays_at_top)
 
     @script
     def run(s):
@@ -745,9 +793,9 @@ def test_numbered_preset_changes_team_without_resetting_a_confirmed_top(fake_clo
 
 @pytest.mark.parametrize('team', [1, 4])
 def test_standard_numbered_preset_reuses_a_confirmed_team_at_the_top(fake_clock, monkeypatch, team):
-    from yys import steps
+    from yys import presets
 
-    row = offset(steps.TEAM_REGIONS[team - 1], (924, 182))
+    row = offset(presets.TEAM_REGIONS[team - 1], (924, 182))
     box = (873, row[1], 26, 21)
     key = '第四队御魂按钮' if team == 4 else '御魂快捷更换'
     # A short team list can draw the thumb at the bottom even when team one is visible.
@@ -758,7 +806,7 @@ def test_standard_numbered_preset_reuses_a_confirmed_team_at_the_top(fake_clock,
              id(locator('preset', '选中队伍边框')): (534, row[1] - 10, 17, 26),
              id(locator('preset', key)): box}
     device = FakeDevice([Frame('panel', panel)], 'panel', fake_clock)
-    monkeypatch.setattr(steps, 'numbered_teams_at_top', lambda _tick, anchor: anchor == (924, 182))
+    monkeypatch.setattr(presets, 'numbered_teams_at_top', lambda _tick, anchor: anchor == (924, 182))
 
     @script
     def run(s):
@@ -772,7 +820,7 @@ def test_standard_numbered_preset_reuses_a_confirmed_team_at_the_top(fake_clock,
 
 
 def test_standard_numbered_preset_refuses_a_row_when_the_team_scroll_did_not_reach_the_top(fake_clock, monkeypatch):
-    from yys import steps
+    from yys import presets
 
     panel = {id(locator('preset', '预设滑块')): (925, 434, 25, 26),
              id(locator('preset', '紧凑预设边框')): (923, 512, 34, 26),
@@ -780,7 +828,7 @@ def test_standard_numbered_preset_refuses_a_row_when_the_team_scroll_did_not_rea
              id(locator('preset', '选中队伍边框')): (534, 168, 17, 26),
              id(locator('preset', '御魂快捷更换')): (872, 165, 29, 29)}
     device = FakeDevice([Frame('scrolled', panel)], 'scrolled', fake_clock)
-    monkeypatch.setattr(steps, 'numbered_teams_at_top', lambda *_args: False)
+    monkeypatch.setattr(presets, 'numbered_teams_at_top', lambda *_args: False)
 
     @script
     def run(s):

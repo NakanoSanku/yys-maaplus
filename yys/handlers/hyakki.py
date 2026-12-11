@@ -6,9 +6,9 @@ from maaplus import CONTINUE
 
 from ..dungeon_choices import HYAKKI_GHOST_POSITIONS
 from ..logic import countdown, explain
-from ..steps import InputGate, now, region_box
+from ..steps import InputGate, now, ocr_rows, region_box, unique_text_row
 from ..ui.screens.hyakki.hyakki_bet import HyakkiBetProbeUI, bet_match, exit_prompt
-from ..ui.screens.hyakki.hyakki_entry import HyakkiAdmissionUI, is_entry
+from ..ui.screens.hyakki.hyakki_entry import HyakkiAdmissionUI, companion_name, is_entry
 from ..ui.screens.hyakki.hyakki_result import shard_count
 from ..ui.screens.hyakki.hyakki_throw import BEAN_SLIDER_TARGETS, HyakkiHUDUI, bean_slider
 from .activities import ManualHandler, Run, Screens, Spec
@@ -59,6 +59,11 @@ class HyakkiRun(Run):
     beans_empty: bool = False
     previous_slider: tuple[int, tuple[int, int]] | None = None
     bean_count_confirmed: bool = False
+    desired_beans: int = 0
+    slider_since: float = 0
+    last_bubble_at: float = -1000
+    inviting: bool = False
+    friend_picked: bool = False
     slider_attempts: int = 0
     slider_retry_at: float = 0
     tickets: TicketRead = field(default_factory=TicketRead)
@@ -78,6 +83,9 @@ class HyakkiRun(Run):
         self.timer_at_zero = self.beans_empty = False
         self.previous_slider = None
         self.bean_count_confirmed = False
+        self.desired_beans = 0
+        self.last_bubble_at = -1000
+        self.inviting = self.friend_picked = False
         self.slider_attempts = 0
         self.slider_retry_at = 0
         self.tickets.previous = None
@@ -113,6 +121,9 @@ class HyakkiScreens(Screens):
             self.confirm_start()
             self.phase('GHOST_RETURN')
             self.close_book()
+        elif (r.active and self.settings.flying_buffs and not r.timer_at_zero
+              and self.tick.match(HyakkiHUDUI.百鬼豆袋) and self.collect_buff()):
+            self.confirm_start()
         elif r.phase == 'THROW' and now(self.tick) < r.next_throw_at:
             # The result can appear during a cooldown, but the HUD cannot trigger a throw yet.
             return CONTINUE
@@ -122,7 +133,9 @@ class HyakkiScreens(Screens):
         elif r.phase == 'THROW':
             r.previous_slider = None
         elif r.phase in ('PAGE', 'ADMISSION', 'PICK', 'ENTER'):
-            if self.page():
+            if r.inviting and self.tick.match(HyakkiAdmissionUI.最近好友):
+                self.pick_friend()
+            elif self.page():
                 self.enter()
             else:
                 r.tickets.previous = None
@@ -169,12 +182,32 @@ class HyakkiScreens(Screens):
         if tickets == 0:
             self.stop('百鬼夜行门票已用完')
             return
+        if self.settings.invite_friend and not self.friend_ready():
+            return
         serial = r.gate.serial
         self.press('百鬼进入', limit=self.spec.attempts)
         if r.gate.serial != serial:
             r.admission_tickets = tickets
             r.tickets_remaining = r.tickets.previous = None
             self.phase('ADMISSION')
+
+    def friend_ready(self):
+        name = self.settings.invite_friend
+        if self.tick.match(companion_name(name, selected=True)):
+            return True
+        if not self.r.friend_picked:
+            invite = self.tick.match(HyakkiAdmissionUI.邀请同行)
+            if invite and self.r.gate.target(self.tick, '邀请同行', invite.box, limit=2):
+                self.r.inviting = True
+        return False
+
+    def pick_friend(self):
+        name = self.settings.invite_friend
+        if not self.r.friend_picked:
+            friend = self.tick.match(companion_name(name, selected=False))
+            box = unique_text_row(ocr_rows(friend), name)
+            if box and self.r.gate.target(self.tick, ('邀请同行', name), box, limit=1):
+                self.r.friend_picked = True
 
     def pick(self, start_box):
         r = self.r
@@ -212,6 +245,17 @@ class HyakkiScreens(Screens):
             r.gate.next_at = r.next_throw_at = now(self.tick)
             self.phase('THROW')
 
+    def collect_buff(self):
+        current = now(self.tick)
+        if current < self.r.last_bubble_at + 350:
+            return False
+        buff = self.tick.match(HyakkiHUDUI.飞行加成)
+        if buff and buff.box:
+            self.tick.click_area(buff.box)
+            self.r.last_bubble_at = current
+            return True
+        return False
+
     def throw(self):
         r = self.r
         current = now(self.tick)
@@ -220,7 +264,12 @@ class HyakkiScreens(Screens):
             seconds = int(remaining.text)
             countdown(self.tick, seconds)
             r.timer_at_zero = seconds == 0
-        if not r.timer_at_zero and not self.confirm_bean_count(current):
+        aim = None
+        requested = self.settings.beans_per_throw
+        if self.settings.dynamic_beans:
+            aim = self.tick.match(HyakkiHUDUI.高价值目标)
+            requested = 10 if aim or self.tick.match(HyakkiHUDUI.概率加成中) else (requested or 1)
+        if not r.timer_at_zero and not self.confirm_bean_count(current, requested):
             return
         r.next_throw_at = current + (self.settings.throw_interval_ms or random.randint(400, 3000))
         if r.timer_at_zero:
@@ -232,14 +281,20 @@ class HyakkiScreens(Screens):
         if beans and beans.text:
             r.beans_empty = int(beans.text) == 0
             if not r.beans_empty:
-                self.tick.click_area(region_box(THROW))
+                self.tick.click_area(aim.box if aim and aim.box else region_box(THROW))
 
-    def confirm_bean_count(self, current):
+    def confirm_bean_count(self, current, requested):
         r = self.r
-        requested = self.settings.beans_per_throw
+        if requested != r.desired_beans:
+            r.desired_beans = requested
+            r.slider_since = current
+            r.previous_slider = None
+            r.bean_count_confirmed = False
+            r.slider_attempts = 0
+            r.slider_retry_at = 0
         if not requested or r.bean_count_confirmed:
             return True
-        if current - r.since >= min(10000, self.settings.wait_timeout_ms):
+        if current - r.slider_since >= min(10000, self.settings.wait_timeout_ms):
             return False
         observed = bean_slider(self.tick)
         stable = observed is not None and observed == r.previous_slider
@@ -273,9 +328,9 @@ class HyakkiScreens(Screens):
         if not self.page():
             self.close_book()
             return
-        if self.settings.beans_per_throw and not r.bean_count_confirmed:
+        if (self.settings.beans_per_throw or self.settings.dynamic_beans) and not r.bean_count_confirmed:
             r.terminal_loss = True
-            self.stop(f'未确认每次投豆数量为 {self.settings.beans_per_throw} 颗')
+            self.stop(f'未确认每次投豆数量为 {r.desired_beans or self.settings.beans_per_throw or 1} 颗')
             return
         r.completed += 1
         if r.round_shards is not None:
@@ -299,7 +354,7 @@ class HyakkiHandler(ManualHandler):
         if run.phase == 'THROW':
             if run.timer_at_zero or run.beans_empty:
                 return 'HYAKKI_WAIT_SETTLEMENT'
-            if self.settings.beans_per_throw and not run.bean_count_confirmed:
+            if (self.settings.beans_per_throw or self.settings.dynamic_beans) and not run.bean_count_confirmed:
                 return 'HYAKKI_VERIFY_BEANS'
         return f'HYAKKI_{run.phase}'
 

@@ -9,6 +9,22 @@ from yys.tasks import TASK_CHALLENGE_OPTIONS
 SOURCE = (Path(__file__).parents[1] / 'console/web/src/views/TaskPreferencesForm.tsx').read_text(encoding='utf-8')
 
 
+@pytest.mark.parametrize('key', ['ultra', 'dojo', 'lbs', 'monthly'])
+def test_activity_device_form_can_enable_and_label_activity_without_per_run_override(key, tmp_path):
+    from yys.console.config_store import render_form_patch
+    from yys.console.task_info import task_catalog
+    from yys.settings import load as load_settings
+
+    spec = next(task for task in task_catalog() if task['key'] == key)
+    assert spec['device_options']['enabled']['values'] == (False, True)
+    assert spec['device_options']['page_title']['kind'] == 'text'
+    assert 'enabled' not in spec['challenge_options']
+    target = tmp_path / 'activity.toml'
+    target.write_text(render_form_patch(target, {key: {'enabled': True, 'page_title': '本期挑战'}}), encoding='utf-8')
+    activity = getattr(load_settings(target), key)
+    assert activity.enabled and activity.page_title == '本期挑战'
+
+
 def _options(name: str) -> list[str]:
     block = re.search(rf'export const {name} = \[(.*?)\];', SOURCE, re.S)
     assert block, name
@@ -142,7 +158,9 @@ def test_duel_match_wait_is_configurable_and_recorded():
     for seconds in field['values']:
         settings, _ = task_run_settings(defaults, 'duel', 2, options={'start_wait_seconds': seconds})
         assert record_task_parameters('duel', settings.duel, 2) == {
-            'times': 2, 'options': {'start_wait_seconds': seconds},
+            'times': 2, 'options': {'start_wait_seconds': seconds, 'mode': 'auto_battle',
+                                    'target_score': 0, 'stop_on_honor_full': False, 'max_loss_streak': 0,
+                                    'team_preset': False},
         }
     for invalid in (True, '5', 4, 61):
         with pytest.raises(ValueError, match='匹配确认时限'):
@@ -150,9 +168,8 @@ def test_duel_match_wait_is_configurable_and_recorded():
 
 
 def test_schedule_form_cut_in_task_list_matches_the_back_end():
-    import re
-    from pathlib import Path
-    from yys.tasks import CUT_IN_KEYS
-    source = Path('console/web/src/views/SchedulesView.tsx').read_text(encoding='utf-8')
-    block = re.search(r'CUT_IN_TASK_KEYS = new Set\(\[(.*?)\]\)', source, re.S).group(1)
-    assert set(re.findall(r"'([a-z_]+)'", block)) == set(CUT_IN_KEYS)
+    from yys.tasks import CUT_IN_KEYS, DEFAULT_CUT_IN_KEYS
+    from yys.console.task_info import task_catalog
+    tasks = task_catalog()
+    assert {item['key'] for item in tasks if item['supports_cut_in']} == CUT_IN_KEYS
+    assert {item['key'] for item in tasks if item['default_cut_in']} == DEFAULT_CUT_IN_KEYS

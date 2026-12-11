@@ -1,5 +1,6 @@
 {
   "20261112T155354_382103.png": {
+    "visible_underlays": ["EXPLORE_MAP"],
     "scene": "EXPLORE_EXIT_CONFIRM",
     "locators": {
       "探索/探索退出战斗": {

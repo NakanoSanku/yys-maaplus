@@ -1,0 +1,254 @@
+{
+  "capture-r-locked.png": {
+    "scene": "SHIKIGAMI_RETURN",
+    "locators": {
+      "shikigami_return/神龛标题": {
+        "hit": true
+      },
+      "shikigami_return/返魂已选": {
+        "hit": true
+      },
+      "shikigami_return/R筛选已选": {
+        "hit": true
+      },
+      "shikigami_return/锁定图标": {
+        "hit": true
+      },
+      "shikigami_return/已选张数": {
+        "hit": true,
+        "text": "已选0张"
+      }
+    },
+    "review": "2026-12-09 实机确认筛选、锁定标记及返魂预览。挑选预览取消后回到零张。",
+    "source": "adb/2026-12-09/MuMu-1280x720/live-shrine-r-tail.png",
+    "sha256": "5e64646a7118fd4f7492d4b46d9d104f0107652eb75f19e1c2a86003cae36faf"
+  },
+  "r-selection-preview.png": {
+    "scene": null,
+    "crop": [
+      1024,
+      106,
+      118,
+      44
+    ],
+    "locators": {
+      "shikigami_return/已选张数": {
+        "hit": true,
+        "text": "已选1张"
+      }
+    },
+    "review": "2026-12-09 实机 R 卡预览计数。选择一张后取消，未执行返魂。"
+  },
+  "r-selection-cleared.png": {
+    "scene": null,
+    "crop": [
+      1024,
+      106,
+      118,
+      44
+    ],
+    "locators": {
+      "shikigami_return/已选张数": {
+        "hit": true,
+        "text": "已选0张"
+      }
+    },
+    "review": "2026-12-09 实机 R 卡预览计数。选择一张后取消，未执行返魂。"
+  },
+  "ssr-locked-indicators.png": {
+    "scene": null,
+    "crop": [
+      144,
+      480,
+      1084,
+      39
+    ],
+    "locators": {
+      "shikigami_return/锁定图标": {
+        "hit": true
+      }
+    },
+    "review": "2026-12-09 实机卡片顶边。SSR 筛选中有八个锁标，R 筛选首页无锁标。"
+  },
+  "r-locked-indicators.png": {
+    "scene": null,
+    "crop": [
+      144,
+      480,
+      1084,
+      39
+    ],
+    "locators": {
+      "shikigami_return/锁定图标": {
+        "hit": false
+      }
+    },
+    "review": "2026-12-09 实机卡片顶边。SSR 筛选中有八个锁标，R 筛选首页无锁标。"
+  },
+  "capture-roster-2026-rarities.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/gemini/live_shiki2.png",
+    "review": "式神录页签上 UR、SP、SSR 同时可见。",
+    "sha256": "1d2854059dde8dbf8a72a8ffdfd298de99268d56955e21cb46a3a3fb5abfc7bb",
+    "scene": "ROSTER",
+    "locators": {
+      "shikigami_return/式神录UR": {
+        "hit": true
+      },
+      "shikigami_return/式神录SP": {
+        "hit": true
+      },
+      "shikigami_return/式神录SSR": {
+        "hit": true
+      },
+      "shikigami_return/稀有度UR选项": {
+        "hit": false
+      },
+      "shikigami_return/神龛标题": {
+        "hit": false
+      }
+    }
+  },
+  "capture-summon-courtyard.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-return-from-summon.png",
+    "review": "庭院内进入召唤屋的灯笼。",
+    "sha256": "b1176df11d45d06f69b78ee0b7ed1b6d60cffaecd2043599c818551c2b00b009",
+    "scene": "COURTYARD",
+    "locators": {
+      "shikigami_return/庭院召唤灯笼": {
+        "hit": true
+      }
+    }
+  },
+  "capture-summon-room.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-summon-entry.png",
+    "review": "仅标注召唤屋标题和右侧神龛入口。",
+    "sha256": "06a07ac04445ee46b75da08b4c354875b07b56a32b4b94028eaa6e12740c789d",
+    "scene": "SUMMON_ROOM",
+    "locators": {
+      "shikigami_return/召唤标题": {
+        "hit": true
+      },
+      "shikigami_return/召唤页神龛": {
+        "hit": true
+      },
+      "shikigami_return/神龛标题": {
+        "hit": false
+      }
+    }
+  },
+  "capture-shrine-exchange.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-return-shrine.png",
+    "review": "神龛换取页的返魂切换标签。",
+    "sha256": "db01d1c05f30f14a9409a3f388684dd8bf573ee4b590b32b772ddb8c2ef4280e",
+    "scene": "SHIKIGAMI_SHRINE",
+    "locators": {
+      "shikigami_return/神龛标题": {
+        "hit": true
+      },
+      "shikigami_return/神龛返魂标签": {
+        "hit": true
+      },
+      "shikigami_return/返魂已选": {
+        "hit": false
+      }
+    }
+  },
+  "capture-shrine-stacked.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-shrine-candidates.png",
+    "review": "全部稀有度与堆叠状态。",
+    "sha256": "48711670f6b3df4739b2eebb183c8aafe5aab1a428884939aebbb1925f32bfbc",
+    "scene": "SHIKIGAMI_RETURN",
+    "locators": {
+      "shikigami_return/全部筛选": {
+        "hit": true
+      },
+      "shikigami_return/展开": {
+        "hit": true
+      },
+      "shikigami_return/R筛选已选": {
+        "hit": false
+      },
+      "shikigami_return/已选张数": {
+        "hit": true,
+        "text": "已选0张"
+      }
+    }
+  },
+  "capture-shrine-filters.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-shrine-filters.png",
+    "review": "返魂稀有度菜单同时含 R 和 UR。",
+    "sha256": "8a084c0cfd65fcb7c2e7afd39646e5665a5c1ef039b0de609fcce9f88b6cbd8c",
+    "scene": "SHIKIGAMI_RETURN",
+    "locators": {
+      "shikigami_return/稀有度R选项": {
+        "hit": true
+      },
+      "shikigami_return/稀有度UR选项": {
+        "hit": true
+      },
+      "shikigami_return/R筛选已选": {
+        "hit": false
+      }
+    }
+  },
+  "capture-shrine-expanded.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-shrine-r-expanded.png",
+    "review": "R 筛选下展开后的候选卡列表。",
+    "sha256": "69f7c8e319cfa8570f31599555c70adcc8ffa0d2fe56222033f30f9a68ab91ae",
+    "scene": "SHIKIGAMI_RETURN",
+    "locators": {
+      "shikigami_return/R筛选已选": {
+        "hit": true
+      },
+      "shikigami_return/已选张数": {
+        "hit": true,
+        "text": "已选0张"
+      },
+      "shikigami_return/展开已选": {
+        "hit": true
+      },
+      "shikigami_return/一级标识": {
+        "hit": true
+      }
+    }
+  },
+  "capture-shrine-preview-full.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-shrine-selection-preview.png",
+    "review": "同一张一级 R 卡的选中预览，随后取消。",
+    "sha256": "f882e656bdf27a28898cdaac35839c732ae674f8085347fb4385ae920b0eb676",
+    "scene": "SHIKIGAMI_RETURN",
+    "locators": {
+      "shikigami_return/R筛选已选": {
+        "hit": true
+      },
+      "shikigami_return/已选张数": {
+        "hit": true,
+        "text": "已选1张"
+      },
+      "shikigami_return/预览一级": {
+        "hit": true
+      },
+      "shikigami_return/取消预览": {
+        "hit": true
+      }
+    }
+  },
+  "capture-shrine-cleared-full.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-shrine-selection-cleared.png",
+    "review": "取消预览后，选中数清零。",
+    "sha256": "9dc7afc311ca51e8cb36adab34c3124bb19cd29b11331ac2547441dfe1934268",
+    "scene": "SHIKIGAMI_RETURN",
+    "locators": {
+      "shikigami_return/R筛选已选": {
+        "hit": true
+      },
+      "shikigami_return/已选张数": {
+        "hit": true,
+        "text": "已选0张"
+      },
+      "shikigami_return/取消预览": {
+        "hit": false
+      }
+    }
+  }
+}

@@ -7,9 +7,11 @@ type Entry<T> = { snapshot: Snapshot<T>; listeners: Set<Listener>; expiresAt: nu
 const idle = { status: 'idle' } as const;
 const loading = { status: 'loading' } as const;
 const REUSE_MS = 30_000;
+export const accountResource = (deviceId?: string, accountId?: string) =>
+  deviceId && accountId ? `${deviceId}\u0000${accountId}` : deviceId;
 
 export function createDeviceResourceStore<T, D extends { id: string }>(
-  read: (deviceId: string, signal: AbortSignal) => Promise<T>,
+  read: (deviceId: string, signal: AbortSignal, accountId?: string) => Promise<T>,
   deviceKey: (device: D) => string,
 ) {
   const entries = new Map<string, Entry<T>>();
@@ -27,7 +29,8 @@ export function createDeviceResourceStore<T, D extends { id: string }>(
     const previous = clear ? undefined : entry.snapshot.value;
     publish(entry, previous === undefined ? loading : { status: 'loading', value: previous });
     try {
-      const value = await read(deviceId, request.signal);
+      const [id, accountId] = deviceId.split('\u0000');
+      const value = await (accountId ? read(id, request.signal, accountId) : read(id, request.signal));
       if (request.signal.aborted) return;
       entry.expiresAt = Date.now() + REUSE_MS;
       publish(entry, { status: 'ready', value });
@@ -64,10 +67,14 @@ export function createDeviceResourceStore<T, D extends { id: string }>(
       if (!entry.request && entry.expiresAt <= Date.now()) void load(deviceId, entry);
       return () => {
         entry.listeners.delete(listener);
-        if (!entry.listeners.size && !devicesById.has(deviceId)) discard(deviceId, entry);
+        if (!entry.listeners.size && !devicesById.has(deviceId.split('\u0000')[0])) discard(deviceId, entry);
       };
     },
-    refresh,
+    refresh(deviceId: string, clear = false) {
+      for (const key of entries.keys()) {
+        if (key === deviceId || key.startsWith(deviceId + '\u0000')) refresh(key, clear);
+      }
+    },
     invalidateAll() {
       for (const id of entries.keys()) refresh(id, true);
     },
@@ -76,8 +83,9 @@ export function createDeviceResourceStore<T, D extends { id: string }>(
       const previous = devicesById;
       devicesById = next;
       for (const [id, entry] of entries) {
-        const identityChanged = previous.get(id) !== next.get(id);
-        if (!next.has(id)) {
+        const owner = id.split('\u0000')[0];
+        const identityChanged = previous.get(owner) !== next.get(owner);
+        if (!next.has(owner)) {
           if (!entry.listeners.size) discard(id, entry);
           else {
             entry.request?.abort();

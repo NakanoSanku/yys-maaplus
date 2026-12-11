@@ -67,6 +67,81 @@ def test_returns_through_hub_for_another_task():
     ]
 
 
+def test_guild_breakthrough_returns_from_vehicle_workshop_before_entering_exploration():
+    back = (24, 18, 35, 38)
+    breakthrough = (270, 623, 63, 40)
+    guild_tab = (1209, 383, 42, 91)
+    explore = evidence(('加成管理', '探索主界面加成')) | {
+        id(locator('进入突破界面', '结界突破')): breakthrough,
+    }
+    vehicle = explore | {id(locator('explore', 'explore_back')): back}
+    personal = evidence(('personal_board', '达摩'), ('personal_board', '进入突破界面_个人突破')) | {
+        id(locator('进入突破界面', '寮突')): guild_tab,
+    }
+    device = FakeDevice([
+        Frame('workshop', vehicle | evidence(('vehicle_workshop', '标题')), 'library'),
+        Frame('library', vehicle | evidence(('vehicle_library', '标题')), 'vehicle_explore'),
+        Frame('vehicle_explore', vehicle | evidence(('vehicle_explore', '标题')), 'explore'),
+        Frame('explore', explore, 'personal'),
+        Frame('personal', personal, 'guild'),
+        Frame('guild', evidence(('personal_board', '进入突破界面_寮突一'))),
+    ], 'workshop')
+    nav = create_navigator(Settings())
+    context = ExecutionContext('寮突')
+
+    for _ in range(8):
+        assert nav.ensure(Scene.GUILD_BREAKTHROUGH, Tick(device, device.screenshot(), context)) is NavigationState.WAITING
+    assert nav.ensure(Scene.GUILD_BREAKTHROUGH, Tick(device, device.screenshot(), context)) is NavigationState.READY
+    assert device.actions == [
+        ('workshop', back), ('library', back), ('vehicle_explore', back),
+        ('explore', breakthrough), ('personal', guild_tab),
+    ]
+
+
+def test_guild_breakthrough_returns_from_a_confirmed_dojo_overview():
+    explore_marker = ('加成管理', '探索主界面加成')
+    device = FakeDevice([
+        Frame('dojo', evidence(('dojo_overview', '标题'), ('dojo_overview', '我的道馆'),
+                               ('dojo_overview', '返回'), explore_marker), 'shrine'),
+        Frame('shrine', evidence(('shrine', '功勋商店卡片'), ('每周商店', '一键返回')), 'guild_home'),
+        Frame('guild_home', evidence(('寄养', '进入结界'), ('庭院事务', '阴阳寮返回')), 'courtyard'),
+        Frame('courtyard', evidence(('庭院灯笼', '加成'), ('庭院灯笼', '庭院灯笼')), 'explore'),
+        Frame('explore', evidence(explore_marker, ('进入突破界面', '结界突破')), 'personal'),
+        Frame('personal', evidence(('personal_board', '达摩'), ('personal_board', '进入突破界面_个人突破'),
+                                   ('进入突破界面', '寮突')), 'guild_board'),
+        Frame('guild_board', evidence(('personal_board', '进入突破界面_寮突一'))),
+    ], 'dojo')
+    nav = create_navigator(Settings())
+    context = ExecutionContext('寮突')
+    assert nav.detect(Tick(device, device.screenshot(), context)) is Scene.DOJO_OVERVIEW
+    for _ in range(7):
+        assert nav.ensure(Scene.GUILD_BREAKTHROUGH, Tick(device, device.screenshot(), context)) is NavigationState.WAITING
+    assert nav.ensure(Scene.GUILD_BREAKTHROUGH, Tick(device, device.screenshot(), context)) is NavigationState.READY
+    assert device.actions[0] == ('dojo', (27, 15, 43, 41))
+    assert [scene for scene, _ in device.actions] == ['dojo', 'shrine', 'guild_home', 'courtyard', 'explore', 'personal']
+
+
+def test_mail_navigation_closes_an_agency_receipt_without_a_recognized_scene():
+    device = FakeDevice([
+        Frame('receipt', evidence(('reward_dialog', '庭院事务领取成功标题'),
+                                  ('reward_dialog', '庭院事务领取关闭提示')), 'agency'),
+        Frame('agency', evidence(('庭院事务', '日常已点击'), ('庭院事务', '返回')), 'courtyard'),
+        Frame('courtyard', evidence(('庭院灯笼', '加成'), ('领取邮箱', '邮箱入口图片')), 'mail'),
+        Frame('mail', evidence(('领取邮箱', '无邮件'))),
+    ], 'receipt')
+    nav = create_navigator(Settings())
+    context = ExecutionContext('一键领取邮箱奖励')
+
+    tick = Tick(device, device.screenshot(), context)
+    assert nav.detect(tick) is None
+    assert nav.ensure(Scene.MAIL, tick) is NavigationState.WAITING
+    for _ in range(2):
+        assert nav.ensure(Scene.MAIL, Tick(device, device.screenshot(), context)) is NavigationState.WAITING
+    assert nav.ensure(Scene.MAIL, Tick(device, device.screenshot(), context)) is NavigationState.READY
+    assert [scene for scene, _ in device.actions] == ['receipt', 'agency', 'courtyard']
+    assert device.actions[0][1] == (570, 678, 140, 28)
+
+
 def test_sougenbi_navigation_acknowledges_the_unlock_and_uses_the_confirmed_soul_tab():
     notice = evidence(('加成管理', '探索主界面加成'), ('业原火', '御魂入口'), ('soul_selection', '虚无大蛇开启'))
     tab = evidence(('单人挑战', SOLO_CHALLENGES[0]), ('soul_selection', '业原火页签'))
@@ -104,20 +179,23 @@ def test_foster_list_uses_the_friend_entry_only_for_a_friend_destination(target,
 
 
 def test_foster_reaches_own_panel_with_a_friends_foster_card_present():
-    barrier = evidence(('寄养', '结界换肤'))
+    sign = (601, 301, 25, 84)
+    barrier = evidence(('寄养', '结界换肤')) | {id(locator('barrier', '式神育成界面')): sign}
     panel = evidence(('寄养', '寄养界面'), ('寄养', '寄养成功_友'), ('寄养', '寄养返回'))
     device = FakeDevice([Frame('barrier', barrier, 'own-panel'), Frame('own-panel', panel)], 'barrier')
     nav = create_navigator(Settings())
     context = ExecutionContext('寄养')
 
     assert nav.ensure(Scene.FOSTER, Tick(device, device.screenshot(), context)) is NavigationState.WAITING
+    assert nav.ensure(Scene.FOSTER, Tick(device, device.screenshot(), context)) is NavigationState.WAITING
     assert nav.ensure(Scene.FOSTER, Tick(device, device.screenshot(), context)) is NavigationState.READY
-    assert device.actions == [('barrier', (599, 296, 31, 91))]
+    assert device.actions == [('barrier', sign)]
 
 
 def test_unknown_waits_and_manual_solo_has_no_invented_entry():
     nav = create_navigator(Settings())
-    device = FakeDevice([Frame('unknown'),Frame('home',evidence(('庭院灯笼','加成')))],'unknown')
+    device = FakeDevice([Frame('unknown', evidence(('explore', 'explore_back'))),
+                         Frame('home', evidence(('庭院灯笼', '加成')))], 'unknown')
     assert nav.ensure(Scene.SOLO,Tick(device,device.screenshot())) is NavigationState.WAITING
     device.current='home'
     assert nav.ensure(Scene.SOLO,Tick(device,device.screenshot())) is NavigationState.FAILED
@@ -148,6 +226,105 @@ def test_scene_detection_reuses_each_snapshot_and_refreshes_for_a_new_rule_or_fr
     fresh = Tick(device, device.screenshot())
     assert nav.detect(fresh) is Scene.COURTYARD
     assert seen == [1, 1, 2]
+
+
+def test_built_in_compound_scenes_declare_a_necessary_pixel_observation():
+    from maa.pipeline import JOCR
+
+    nav = create_navigator(Settings())
+    for scene, marker in nav._scenes.items():
+        if callable(marker):
+            assert nav._scene_anchors[scene] or getattr(marker, 'templates', ()), scene
+        elif isinstance(marker, JOCR):
+            assert marker.roi and any(marker.roi), scene
+
+
+def test_scene_ocr_requires_contrast_in_two_directions_and_the_actual_reader(monkeypatch):
+    import numpy as np
+    from maa.pipeline import JOCR
+    from maaplus import MatchResult
+    from yys.task_runtime import TaskRuntime
+
+    marker = JOCR(roi=(3, 3, 24, 17), expected=['庭院'])
+    runtime = TaskRuntime(tasker=None, controller=None, resource=None, trace=None, debug=None)
+    nav = SceneNavigator().scene(Scene.COURTYARD, lambda tick: bool(tick.match(marker)), anchors=(marker,))
+    called = []
+
+    def match(runtime, field, image, **options):
+        called.append(field)
+        return MatchResult(SimpleNamespace(hit=False, box=None), runtime.click_area)
+
+    monkeypatch.setattr(TaskRuntime, 'match', match)
+    # A solid ROI and a horizontal divider both lack two-dimensional glyphs.
+    frame = np.zeros((30, 50, 3), np.uint8)
+    for fill_row in (False, True):
+        if fill_row:
+            frame[8, :] = 233
+        runtime.observe_frame(frame, 'text')
+        assert nav.detect(Tick(runtime, frame)) is None
+    assert not called
+    frame[4:11, 12] = 221
+    runtime.observe_frame(frame, 'text')
+    assert nav.detect(Tick(runtime, frame)) is None and called == [marker]
+
+
+def test_template_aliases_share_misses_and_changes_search_every_affected_placement():
+    import numpy as np
+    from maa.pipeline import JTemplateMatch
+    from yys.task_runtime import TaskRuntime
+
+    art = SimpleNamespace(template=lambda _: np.zeros((3, 4, 3), np.uint8))
+    runtime = TaskRuntime(tasker=None, controller=None, resource=SimpleNamespace(color_templates=art), trace=None, debug=None)
+    frame = np.zeros((40, 60, 3), np.uint8)
+    region = (4, 2, 30, 25)
+    markers = tuple(JTemplateMatch(template=['same.png'], roi=region, threshold=[.9]) for _ in range(2))
+    calls = []
+
+    def match(batch, crop):
+        calls.append([(part['recognition']['param']['any_of'][0]['recognition']['param']['roi'], crop.shape)
+                      for part in batch.all_of])
+        branch = {'algorithm': 'Or', 'detail': [
+            {'algorithm': 'TemplateMatch', 'box': None}, {'algorithm': 'DirectHit', 'box': [0, 0, 1, 1]},
+        ]}
+        return SimpleNamespace(hit=True, detail=SimpleNamespace(raw_detail=[branch] * len(batch.all_of),
+                               raw_image=np.empty(0), draw_images=()))
+
+    runtime._recognizer = SimpleNamespace(match=match)
+    def scan():
+        runtime.observe_frame(frame, 'aliases')
+        result = runtime.match_template_groups(frame, tuple((marker,) for marker in markers), label='alias')
+        assert all(hit.index is None for hit in result)
+
+    scan()
+    frame[-1, -1] = 11
+    scan()
+    assert len(calls) == 1
+    # An arbitrary changed interior pixel can affect all four-by-three placements covering it.
+    frame[10, 16] = 25
+    scan()
+    assert len(calls) == 2 and all(shape == (5, 7, 3) for _, shape in calls[-1])
+    # A changed pixel at the real ROI edge must still be compared with a complete template.
+    frame[2, 4] = 44
+    scan()
+    assert len(calls) == 3 and all(shape == (3, 4, 3) for _, shape in calls[-1])
+
+
+def test_region_reuse_cannot_trust_a_read_only_view_with_a_mutable_owner():
+    import numpy as np
+    from yys.task_runtime import TaskRuntime
+
+    runtime = TaskRuntime(tasker=None, controller=None, resource=None, trace=None, debug=None)
+    owner = np.zeros((40, 60, 3), np.uint8)
+    view = owner.view()
+    view.setflags(write=False)
+    region = (4, 3, 12, 10, 0)
+    runtime.observe_frame(view, 'capture')
+    original = runtime._region_digest(view, region)
+    owner[6, 8] = 125
+    current = owner.copy()
+    current[-1, -1] = 230
+    runtime.observe_frame(current, 'capture')
+    assert runtime._region_digest(current, region) != original
 
 
 def test_scene_detection_reuses_identical_observed_frames_until_pixels_or_rules_change(tmp_path, monkeypatch):
@@ -400,3 +577,24 @@ def test_contract_map_popup_owns_inputs_until_it_closes(fake_clock, marker, dism
     assert nav.ensure(Scene.CONTRACT_SELECT, tick) is NavigationState.WAITING
     assert nav.ensure(Scene.CONTRACT_SELECT, Tick(device, device.screenshot(), context)) is NavigationState.READY
     assert device.actions == [('modal', dismiss)]
+
+
+@pytest.mark.parametrize('overlay,close_area', [
+    ('preset', (208, 668, 230, 48)), ('picker', (942, 617, 30, 22)),
+])
+def test_modal_exit_returns_to_underlying_route_before_next_input(fake_clock, overlay, close_area):
+    back = ('六道椒图', '左上角返回')
+    hub = evidence(('six_paths_selection', '六道标题'), back)
+    markers = (evidence(('preset', '阴界预设边框')) if overlay == 'preset'
+               else hub | evidence(('six_paths_picker', '更替标题')))
+    frames = [Frame('overlay', markers, 'hub'), Frame('hub', hub, 'explore'),
+              Frame('explore', evidence(('加成管理', '探索主界面加成')))]
+    device = FakeDevice(frames, 'overlay', fake_clock)
+    nav = create_navigator(Settings())
+    context = ExecutionContext('六道')
+    for _ in range(12):
+        if nav.ensure(Scene.EXPLORE, Tick(device, device.screenshot(), context)) is NavigationState.READY:
+            break
+    assert device.current == 'explore'
+    assert device.actions[0] == ('overlay', close_area)
+    assert [name for name, _ in device.actions] == ['overlay', 'hub']

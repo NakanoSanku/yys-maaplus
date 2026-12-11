@@ -1,0 +1,52 @@
+{
+  "device": {
+    "id": "demo-emulator",
+    "serial": "127.0.0.1:16384",
+    "config_file": "config.toml",
+    "confirm_account_switch": true,
+    "accounts": {
+      "main": {
+        "name": "主号",
+        "channel": "游戏渠道",
+        "login_id": "示例主号",
+        "server": "示例区服",
+        "role": "主号角色",
+        "config_file": "config.main.toml"
+      },
+      "alt": {
+        "name": "小号",
+        "channel": "游戏渠道",
+        "login_id": "示例小号",
+        "server": "示例区服",
+        "role": "小号角色",
+        "config_file": "config.alt.toml"
+      }
+    }
+  },
+  "preset": {
+    "name": "探索清票与次账号收菜",
+    "on_no_stamina": "skip_stamina_tasks",
+    "max_stamina_budget": 30,
+    "items": [
+      {
+        "task": "exploration",
+        "times": 10,
+        "account_id": "main",
+        "stamina_cost": 3
+      },
+      {
+        "task": "personal",
+        "account_id": "main",
+        "only_if": "tickets_full"
+      },
+      {
+        "task": "mail",
+        "account_id": "alt"
+      },
+      {
+        "task": "foster",
+        "account_id": "alt"
+      }
+    ]
+  }
+}

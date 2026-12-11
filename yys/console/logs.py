@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 from collections import deque
 from contextlib import contextmanager
 from datetime import datetime
 import json
 import logging
 from pathlib import Path
-import queue
 import threading
 import time
 import traceback
@@ -17,14 +17,14 @@ import uuid
 
 from ..logic import FailureReports
 from ..narration import TaskTraceSession, decision_name, diagnostic_record
-from .models import write_json
+from ..atomic_io import atomic_write_bytes
 
 
 _LOG_CONTEXT = threading.local()
 _THREAD_ROUTES_LOCK = threading.Lock()
 _THREAD_ROUTES: dict[int, tuple[str, str, 'DeviceLogStore', str]] = {}
 _LOGGER_NAMES = ('maaplus', 'yys')
-DEVELOPER_LOG_FILE = 'developer-log.json'
+DEVELOPER_LOG_FILE = 'developer-log.json.gz'
 MAX_ARCHIVED_LOGS = 2000
 _TRACEBACK_LIMIT = 16000
 _TRACE_SAMPLE_INTERVAL = 5
@@ -63,32 +63,78 @@ def _safe_json_value(value: Any) -> Any:
     return str(value)
 
 
+_SEARCH_KEYS = ('message', 'logger', 'task', 'event', 'run_id', 'device_id', 'kind', 'level', 'ts')
+_LEVEL_LABELS = {'DEBUG': '调试', 'INFO': '信息', 'WARNING': '警告', 'ERROR': '错误', 'CRITICAL': '严重'}
+
+
+def _entry_matches_needle(entry: dict[str, Any], needle: str, *, multiword: bool, in_empty_json: bool) -> bool:
+    localized_level = _LEVEL_LABELS.get(entry.get('level'), '')
+    if needle in localized_level:
+        return True
+    if not multiword:
+        for key in _SEARCH_KEYS:
+            value = entry.get(key)
+            if value is not None and needle in str(value).lower():
+                return True
+        fields = entry.get('fields')
+        if not fields:
+            return in_empty_json
+        return needle in json.dumps(fields, ensure_ascii=False, separators=(',', ':')).lower()
+    joined = ' '.join(str(entry.get(key, '')) for key in _SEARCH_KEYS[:-1]).lower()
+    joined += f' {localized_level} {entry.get("ts", "")}'
+    if needle in joined:
+        return True
+    fields = entry.get('fields')
+    context = '{}' if not fields else json.dumps(fields, ensure_ascii=False, separators=(',', ':')).lower()
+    return needle in (joined + ' ' + context)
+
+
 def filter_log_entries(entries: list[dict[str, Any]], *, after_seq: int = 0, limit: int = 500, level: str = '',
-                       task: str = '', search: str = '', run_id: str = '') -> list[dict[str, Any]]:
+                       task: str = '', search: str = '', run_id: str = '',
+                       kind: str = '',
+                       _monotonic_seq: bool = False) -> list[dict[str, Any]]:
     levels = {value for part in level.split(',') if (value := part.strip().upper())}
     task_filter = task.strip()
     needle = search.strip().lower()
     run_filter = run_id.strip()
+    multiword = ' ' in needle if needle else False
+    in_empty_json = (needle in '{}') if needle else False
     filtered: list[dict[str, Any]] = []
+    if limit > 0:
+        for entry in reversed(entries):
+            if entry['seq'] <= after_seq:
+                if _monotonic_seq:
+                    break
+                continue
+            if levels and entry['level'] not in levels:
+                continue
+            if kind == 'step' and entry.get('kind') != 'step' and entry['level'] not in ('WARNING', 'ERROR', 'CRITICAL'):
+                continue
+            if task_filter and entry['task'] != task_filter:
+                continue
+            if run_filter and entry.get('run_id') != run_filter:
+                continue
+            if needle and not _entry_matches_needle(entry, needle, multiword=multiword, in_empty_json=in_empty_json):
+                continue
+            filtered.append(entry)
+            if len(filtered) >= limit:
+                break
+        filtered.reverse()
+        return filtered
     for entry in entries:
         if entry['seq'] <= after_seq:
             continue
         if levels and entry['level'] not in levels:
             continue
+        if kind == 'step' and entry.get('kind') != 'step' and entry['level'] not in ('WARNING', 'ERROR', 'CRITICAL'):
+            continue
         if task_filter and entry['task'] != task_filter:
             continue
         if run_filter and entry.get('run_id') != run_filter:
             continue
-        if needle:
-            context = json.dumps(entry.get('fields', {}), ensure_ascii=False, separators=(',', ':'))
-            haystack = ' '.join(str(entry.get(key, '')) for key in (
-                'message', 'logger', 'task', 'event', 'run_id', 'device_id', 'kind', 'level', 'ts',
-            )) + ' ' + context
-            if needle not in haystack.lower():
-                continue
+        if needle and not _entry_matches_needle(entry, needle, multiword=multiword, in_empty_json=in_empty_json):
+            continue
         filtered.append(entry)
-    if limit > 0 and len(filtered) > limit:
-        return filtered[-limit:]
     return filtered
 
 
@@ -115,6 +161,7 @@ class EventBroadcaster:
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._clients: dict[str, tuple[asyncio.Queue[dict[str, Any]], str | None, bool]] = {}
+        self._log_subscriptions: dict[str, tuple[str, str, frozenset[str]]] = {}
         self._pending: deque[tuple[dict[str, Any], bool]] = deque(maxlen=2000)
         self._scheduled = False
         self._overflowed = False
@@ -137,6 +184,26 @@ class EventBroadcaster:
     def unsubscribe(self, client_id: str) -> None:
         with self._lock:
             self._clients.pop(client_id, None)
+            self._log_subscriptions.pop(client_id, None)
+
+    def subscribe_logs(self, client_id, subscription):
+        with self._lock:
+            if client_id in self._clients:
+                self._log_subscriptions[client_id] = subscription
+
+    @staticmethod
+    def accepts_log(subscription, event):
+        if subscription is None or event['type'] not in ('log', 'log_backlog'):
+            return True
+        device_id, mode, levels = subscription
+        if event.get('device_id') != device_id:
+            return False
+        if event['type'] == 'log_backlog':
+            return True
+        entry = event['entry']
+        level = entry.get('level')
+        return ((not levels or level in levels)
+                and (mode == 'all' or entry.get('kind') == 'step' or level in ('WARNING', 'ERROR', 'CRITICAL')))
 
     def client_count(self) -> int:
         with self._lock:
@@ -147,7 +214,7 @@ class EventBroadcaster:
             return any(not compact and device in (None, device_id) for _, device, compact in self._clients.values())
 
     @staticmethod
-    def _push_nonblocking(target: asyncio.Queue[dict[str, Any]], event: dict[str, Any]) -> None:
+    def push(target: asyncio.Queue[dict[str, Any]], event: dict[str, Any]) -> None:
         try:
             target.put_nowait(event)
         except asyncio.QueueFull:
@@ -164,6 +231,10 @@ class EventBroadcaster:
             loop = self._loop
             if not self._clients or loop is None or loop.is_closed():
                 return
+            if event['type'] == 'log' and not any(
+                self.accepts_log(self._log_subscriptions.get(client), event) for client in self._clients
+            ):
+                return
             if len(self._pending) == self._pending.maxlen:
                 self._overflowed = True
             self._pending.append((event, legacy_progress_only))
@@ -179,19 +250,21 @@ class EventBroadcaster:
         with self._lock:
             pending = list(self._pending)
             self._pending.clear()
-            clients = list(self._clients.values())
+            clients = [(*client, self._log_subscriptions.get(key)) for key, client in self._clients.items()]
             overflowed = self._overflowed
             self._overflowed = False
             self._scheduled = False
         for event, legacy_progress_only in pending:
-            for target, device, compact in clients:
+            for target, device, compact, logs in clients:
                 if compact and legacy_progress_only:
                     continue
+                if not self.accepts_log(logs, event):
+                    continue
                 if device is None or event.get('device_id') in (None, device):
-                    self._push_nonblocking(target, event)
+                    self.push(target, event)
         if overflowed:
-            for target, _device, _compact in clients:
-                self._push_nonblocking(target, {'type': 'resync_required'})
+            for target, _device, _compact, _logs in clients:
+                self.push(target, {'type': 'resync_required'})
 
 
 class DeviceLogStore:
@@ -203,6 +276,10 @@ class DeviceLogStore:
         self._max_entries = max_entries
         self._buffers: dict[str, deque[dict[str, Any]]] = {}
         self._seq = 0
+
+    def entry_count(self) -> int:
+        with self._lock:
+            return sum(len(buffer) for buffer in self._buffers.values())
 
     def append(
         self,
@@ -253,11 +330,12 @@ class DeviceLogStore:
         task: str = '',
         search: str = '',
         run_id: str = '',
+        kind: str = '',
     ) -> list[dict[str, Any]]:
         with self._lock:
             buf = list(self._buffers.get(device_id, ()))
         return filter_log_entries(buf, after_seq=after_seq, limit=limit, level=level,
-                                  task=task, search=search, run_id=run_id)
+                                  task=task, search=search, run_id=run_id, kind=kind, _monotonic_seq=True)
 
     def export_text(self, device_id: str, **filters: Any) -> str:
         return format_log_text(self.query(device_id, limit=0, **filters))
@@ -396,7 +474,8 @@ class ConsoleTraceSession(TaskTraceSession):
         self._samples: dict[tuple[str, str, str], tuple[Any, float]] = {}
         self._sample_lock = threading.Lock()
         self.reports = FailureReports(self._step)
-        super().__init__(root, emit=self.reports, task_name=task_name, run_id=run_id, emit_event=self._event)
+        super().__init__(root, emit=self.reports, task_name=task_name, run_id=run_id, emit_event=self._event,
+                         device_id=device_id)
 
     def _step(self, *, level: str, task: str, message: str, event: str, fields: dict[str, Any]) -> None:
         self._log_store.append(
@@ -478,8 +557,9 @@ class ConsoleTraceSession(TaskTraceSession):
             super().close()
         finally:
             entries = self._log_store.query(self._device_id, limit=MAX_ARCHIVED_LOGS, run_id=self.run_id)
-            if entries:
+            if entries and (getattr(self, 'archive_developer_log', False) or self.verbose or self._had_failure):
                 try:
-                    write_json(self.directory / DEVELOPER_LOG_FILE, entries, compact=True)
+                    data = json.dumps(entries, ensure_ascii=False, separators=(',', ':')).encode()
+                    atomic_write_bytes(self.directory / DEVELOPER_LOG_FILE, gzip.compress(data, compresslevel=6, mtime=0))
                 except OSError:
                     logging.getLogger(__name__).warning('保存开发日志归档失败', exc_info=True)

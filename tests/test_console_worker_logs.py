@@ -99,7 +99,8 @@ def test_worker_reuses_bundle_between_queue_starts_and_reloads_an_edit(tmp_path,
         adb = bootstrap.shutil.which(settings.device.adb_path) or settings.device.adb_path
         return controller, serial, adb
 
-    def build_app(settings, *, serial, debug_images, trace, resource_loader, connection_loader):
+    def build_app(settings, *, serial, debug_images, trace, resource_loader, connection_loader, workspace_dir):
+        assert workspace_dir == tmp_path
         runtime = _FakeRuntime(trace=trace)
         runtime.resource = resource_loader()
         used.append(runtime.resource)
@@ -294,7 +295,9 @@ def test_worker_stop_leaves_pending_and_skip_advances(tmp_path, monkeypatch):
     release_solo = threading.Event()
 
     def app_builder(*, device, settings, debug_images, trace):
-        return App.from_runtime(_FakeRuntime(trace=trace), trace=trace)
+        app = App.from_runtime(_FakeRuntime(trace=trace), trace=trace)
+        app.guard('截图尺寸', bootstrap.resolution_guard)
+        return app
 
     def fake_register_tasks(app, settings, overrides=None):
         def solo_tick(tick):
@@ -335,6 +338,10 @@ def test_worker_stop_leaves_pending_and_skip_advances(tmp_path, monkeypatch):
         assert items[q1['id']]['error'] == 'skipped by user'
         history = next(h for h in svc.list_history(device_id='d1') if h['task'] == 'solo')
         assert (history['outcome'], history['reason']) == ('skipped', 'skipped by user')
+        report = Path(items[q1['id']]['report_path'])
+        assert history['report_path'] == str(report)
+        image = svc.get_failure_image('d1', items[q1['id']]['run_id'], report.parent.name)
+        assert image is not None and 'last-frame' in image.name
         assert items[q2['id']]['status'] == 'done'
 
         # Test stop: stopping active task leaves remaining pending items intact
@@ -355,7 +362,7 @@ def test_worker_stop_leaves_pending_and_skip_advances(tmp_path, monkeypatch):
             run = tmp_path / '.maaplus/runs' / row['run_id']
             records = [json.loads(line) for line in (run / 'run.jsonl').read_text(encoding='utf-8').splitlines()]
             assert [r['event'] for r in records if r['event'] in ('task.failed', 'task.cancelled', 'task.skipped')] == [event]
-            assert not list((run / 'failures').glob('*/summary.md'))
+            assert list((run / 'skips').glob('*/summary.md')) == ([report] if event == 'task.skipped' else [])
 
         failure = svc.enqueue('d1', task='solo', times=5)
         svc.start_device('d1')

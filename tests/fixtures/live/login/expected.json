@@ -1,0 +1,16 @@
+{
+  "capture-1b1f111f37edfa35.png": {
+    "source": "04b476db7e1b49ebb7b0372a232fd857/images/frame-1-recent-8e97ffc0f1544a8abda0bdf47cac211230c853d2e1e03fbc6b8f9265b355544b.png",
+    "review": "游戏登录页读条叠层，右侧扫码和账号栏可见。未将读条当成可点击进入游戏的状态。",
+    "locators": {
+      "login/探索_游戏登录界面": {
+        "hit": true
+      },
+      "login/登录载入": {
+        "hit": true,
+        "box": [609, 329, 63, 64]
+      }
+    },
+    "scene": null
+  }
+}

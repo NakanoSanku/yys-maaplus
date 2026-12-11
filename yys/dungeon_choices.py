@@ -6,11 +6,29 @@ OROCHI_STAGE_ROWS = {
     **{f'第{number}层': f'{digit}层' for number, digit in enumerate('壹贰叁肆伍陆柒捌玖拾', 1)},
     '悲鸣': '悲鸣',
     '神罚': '神罚',
+    '虚无': '虚无',
 }
-SOLO_SOUL_STAGES = (SOLO_CURRENT_PAGE, *OROCHI_STAGE_ROWS)
+_SEA_AND_SUN_COSTS = {'永生之海': (18, 24, 30, 30), '日轮之陨': (6, 9, 12)}
+SOLO_SEA_AND_SUN_STAGES = {
+    f'{name}{number}层': (name, f'{digit}层')
+    for name, costs in _SEA_AND_SUN_COSTS.items()
+    for number, digit in enumerate('壹贰叁肆'[:len(costs)], 1)
+}
+SOLO_SEA_AND_SUN_STAMINA = {
+    f'{name}{number}层': cost
+    for name, costs in _SEA_AND_SUN_COSTS.items()
+    for number, cost in enumerate(costs, 1)
+}
+SOLO_SOUL_STAGES = (SOLO_CURRENT_PAGE, *OROCHI_STAGE_ROWS, *SOLO_SEA_AND_SUN_STAGES)
 TEAM_SOUL_DUNGEONS = {'魂十': '拾层', '魂土': '悲鸣', '魂王': '神罚', '虚无': '虚无'}
 TEAM_WAIT_SECONDS = (15, 30, 60, 90, 120)
 AWAKENING_KIRINS = ('火麒麟', '风麒麟', '水麒麟', '雷麒麟')
+TEAM_EXTRA_DUNGEONS = {
+    **{f'永生之海{i}层': ('永生之海', '', i) for i in range(1, 5)},
+    '日轮之陨3层': ('日轮之陨', '', 3),
+    **{f'觉醒·{kirin}{i}层': ('觉醒', kirin, i) for kirin in AWAKENING_KIRINS for i in range(1, 11)},
+}
+TEAM_DUNGEONS = {**TEAM_SOUL_DUNGEONS, **{name: name for name in TEAM_EXTRA_DUNGEONS}}
 AWAKENING_CURRENT_FLOOR = 0
 AWAKENING_MAX_FLOOR = 10
 SPIRIT_BOSSES = ('暗神龙', '暗白藏主', '暗黑豹', '暗孔雀')
@@ -23,26 +41,28 @@ BOUNTY_MODES = {
     'claim_only': '仅领取奖励',
     'fight_owned': '领奖并挑战已接委托',
 }
-BOUNTY_ROUTES = {'auto': '自动选择', 'fragment': '仅式神碎片', 'secret': '仅秘闻挑战'}
+BOUNTY_ROUTES = {'auto': '自动选择', 'fragment': '仅式神碎片', 'secret': '仅秘闻挑战',
+                 'exploration': '仅探索章节', 'soul': '仅御魂副本', 'awakening': '仅觉醒副本', 'all_routes': '所有路线'}
 SECRET_AUTO_DUNGEON = '按游戏选择'
 SECRET_CURRENT_RACE = '本期竞速'
+SECRET_CURRENT_BAIZHAN = '本期百战'
 SECRET_FLOOR_PREFIXES = '壹贰叁肆伍陆柒捌玖拾'
 SECRET_DUNGEONS = (
-    '棺中奇梦', '花赠我心人', '汪道伏魔', '蚀樱之羽', '溯间鲤踪', '且试新妆', '幽幡引魄',
+    '棺中奇梦', '花赠我心人', '汪道伏魔', '蚀樱之羽', '溯问鲤踪', '且试新妆', '幽幡引魄',
     '蚕食之蛊', '溃鸦泣咒', '流萤之夏', '拾花旧忆', '盛宴终刻', '逐路之争', '烽火寄情', '骁武浪升',
     '夜雪无声', '山巅之禁', '浪客远道', '安梦奇缘', '呱士无双', '征服世界', '雪之回忆', '道成夙怨',
     '黄泉彼岸', '狐生百魅', '鲜血之月', '青灯百物语',
     '海怪的温柔', '意志的觉醒', '夏之风物诗', '伞剑的守护', '暴风之巅', '荒川之怒', '雨女的等候',
     '河畔童谣', '妖刀之秘籍', '红叶的羁绊',
 )
-SECRET_CHOICES = (SECRET_AUTO_DUNGEON, SECRET_CURRENT_RACE, *SECRET_DUNGEONS)
+SECRET_CHOICES = (SECRET_AUTO_DUNGEON, SECRET_CURRENT_RACE, SECRET_CURRENT_BAIZHAN, *SECRET_DUNGEONS)
 QILING_HEIAN_TARGETS = ('镇墓兽', '火灵', '茨球', '小黑')
 QILING_TARGETS = (*QILING_HEIAN_TARGETS, '针女', '薙魂', '月魔兔', '狐火')
 QILING_TARGET_POLICIES = {'search': '未出现时探查', 'existing_only': '仅结契已有目标'}
 QILING_MAX_SEARCH_ATTACKS = 999_999
 INVESTIGATION_MODES = {'current': '按游戏选择', 'normal': '普通', 'fivefold': '五倍'}
 INVESTIGATION_NO_TARGET = 'none'
-INVESTIGATION_STOP_TARGETS = (INVESTIGATION_NO_TARGET, *QILING_HEIAN_TARGETS)
+INVESTIGATION_STOP_TARGETS = (INVESTIGATION_NO_TARGET, *QILING_TARGETS)
 HERO_EXPERIENCE_MODES = {'normal': '普通', 'fivefold': '五倍（每场 5 勾玉）', 'current': '按游戏选择'}
 HERO_SKILL_STAGE_LIMITS = tuple(range(100))
 DARK_DOMAINS = ('孔雀', '白藏主', '神龙', '黑豹')

@@ -70,5 +70,58 @@
       }
     },
     "review": "Visual review 2026-11-12; boxes measured with native MaaFramework after semantic labels were assigned."
+  },
+  "capture-wave5-bottom-new-badges.png": {
+    "scene": "EXPLORE",
+    "source": "Gemini ADB 2026-12-10 MuMu YYS-001 w5_back1.png",
+    "review": "三个入口右上均显示绿色新标。英杰、六道、契灵仍可独立确认底栏入口。",
+    "locators": {
+      "explore/英杰技能本_英杰试炼入口": {
+        "hit": true
+      },
+      "explore/六道之门入口": {
+        "hit": true
+      },
+      "explore/契灵_契灵之境入口": {
+        "hit": true
+      },
+      "explore/妖气探索入口": {
+        "hit": true
+      },
+      "explore/顶栏挑战券图标": {
+        "hit": true
+      },
+      "explore/英杰试炼入口文字": {
+        "hit": true
+      },
+      "explore/六道之门入口文字": {
+        "hit": true
+      },
+      "explore/契灵之境入口文字": {
+        "hit": true
+      }
+    }
+  },
+  "capture-wave5-wallet-red-flag.png": {
+    "scene": "EXPLORE",
+    "source": "Gemini ADB 2026-12-10 MuMu YYS-001 w5_cy_end.png",
+    "review": "地图红旗从 3871 挑战券数字右侧穿过。突破券 21/30，体力 3.9万，底栏没有绿色新标。",
+    "locators": {
+      "explore/英杰技能本_英杰试炼入口": {
+        "hit": true
+      },
+      "explore/六道之门入口": {
+        "hit": true
+      },
+      "explore/契灵_契灵之境入口": {
+        "hit": true
+      },
+      "explore/妖气探索入口": {
+        "hit": true
+      },
+      "explore/顶栏挑战券图标": {
+        "hit": true
+      }
+    }
   }
 }

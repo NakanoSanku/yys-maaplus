@@ -1,7 +1,4 @@
-"""战斗加成面板。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""战斗加成面板。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '战斗加成面板'
 SCENARIO = 'battle'
 SCENARIO_NAME = '公共战斗与结算'
 FIXTURES = ()
-
 
 class BuffPanelUI(UI):
     觉醒加成 = JTemplateMatch(template=['副本/加成管理/觉醒加成.png'], roi=(336, 102, 600, 451), threshold=[0.9])
@@ -30,24 +26,6 @@ LEGACY = {('加成管理', '封魔加成'): '封魔加成',
  ('加成管理', '觉醒加成'): '觉醒加成',
  ('加成管理', '金币一百'): '金币一百',
  ('加成管理', '金币五十'): '金币五十'}
-
-CLICK_AREAS = {}
-
-METADATA = {'封魔加成': {'disableGesture': True,
-          'region': [336, 102, 936, 553],
-          'silent': True,
-          'template': './img/副本/加成管理/封魔加成.bmp',
-          'threshold': 0.8},
- '御魂加成': {'region': [336, 102, 936, 553], 'template': './img/副本/加成管理/御魂加成.bmp', 'threshold': 0.9},
- '经验一百': {'region': [336, 102, 936, 553], 'template': './img/副本/加成管理/经验一百.bmp', 'threshold': 0.9},
- '经验五十': {'region': [336, 102, 936, 553], 'template': './img/副本/加成管理/经验五十.bmp', 'threshold': 0.9},
- '觉醒加成': {'region': [336, 102, 936, 553], 'template': './img/副本/加成管理/觉醒加成.bmp', 'threshold': 0.9},
- '金币一百': {'region': [336, 102, 936, 553], 'template': './img/副本/加成管理/金币一百.bmp', 'threshold': 0.9},
- '金币五十': {'region': [336, 102, 936, 553], 'template': './img/副本/加成管理/金币五十.bmp', 'threshold': 0.9}}
-
-SETTLEMENTS = {}
-
-DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 

@@ -68,10 +68,11 @@ def test_source_defaults_and_safe_profile():
     assert defaults.digui.normal_level == 1
     assert defaults.personal.strategy == 'auto'
     assert defaults.team.role == 'member' and not defaults.team.create_room
-    assert not defaults.team.accept_invites and not defaults.team.auto_invite
+    assert defaults.team.accept_invites == 'manual' and not defaults.team.auto_invite
     # 式盘 choice follows the in-game 结契设置 by user decision (2026-11-13): no compass clicks.
     assert defaults.qiling.auto_summon and not defaults.qiling.intermediate_compass
-    assert not any((defaults.qiling.invite_friends, defaults.qiling.auto_invite, defaults.qiling.accept_invites))
+    assert defaults.qiling.accept_invites == 'manual'
+    assert not any((defaults.qiling.invite_friends, defaults.qiling.auto_invite))
     assert not hasattr(defaults.qiling, 'max_searches')
     assert defaults.team.times == defaults.qiling.times == 520
     safe = load(SAFE_CONFIG)

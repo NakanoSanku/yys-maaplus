@@ -24,6 +24,15 @@
     "scene": "CONTRACT_SEARCH_SETTINGS",
     "review": "2026-11-18 MuMu。退出未保存的搜索设置使用左侧取消按钮。",
     "locators": {
+      "confirmation_dialog/取消按钮外观": {
+        "hit": true,
+        "box": [
+          506,
+          446,
+          94,
+          40
+        ]
+      },
       "qiling_search_settings/搜索设置取消": {
         "hit": true,
         "box": [

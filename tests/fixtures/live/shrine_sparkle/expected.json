@@ -1,0 +1,24 @@
+{
+  "merit-card-title.png": {
+    "scene": "SHRINE",
+    "crop": [
+      660,
+      410,
+      186,
+      64
+    ],
+    "review": "2026-12-06 12:09 live: sparkling card art failed the colour template; the title OCR still reads 功勋商店.",
+    "locators": {
+      "shrine/功勋商店标题": {
+        "hit": true,
+        "box": [
+          694,
+          421,
+          121,
+          39
+        ],
+        "text": "功勋商店"
+      }
+    }
+  }
+}

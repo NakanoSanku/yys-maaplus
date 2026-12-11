@@ -1,0 +1,17 @@
+{
+  "sources": ["https://yys.yysubs.com/qa", "https://game.udn.com/game/story/10449/2723932", "https://shouyou.3dmgame.com/gl/130967.html"],
+  "questions": [
+    {"contains": ["永久勾玉卡", "多少勾玉"], "answers": ["666", "666勾玉"]},
+    {"contains": ["悬赏封印", "每天", "刷新几次"], "answers": ["2", "2次", "两次"]},
+    {"contains": ["日和坊", "治疗", "时机"], "answers": ["敌方回合结束时"]},
+    {"contains": ["虫师", "追寻", "大人"], "answers": ["一目连"]},
+    {"contains": ["SSR", "碎片", "召唤", "多少"], "answers": ["50", "50个", "50片"]},
+    {"contains": ["山兔", "骑的", "什么"], "answers": ["山蛙"]},
+    {"contains": ["晴明", "八百比丘尼", "第一次见面"], "answers": ["凤凰林"]},
+    {"contains": ["式神", "坐在", "锅妖"], "answers": ["孟婆"]},
+    {"contains": ["茨木童子", "失去", "手"], "answers": ["右手"]},
+    {"contains": ["草薙剑", "碎片", "藏在"], "answers": ["冥府"]},
+    {"contains": ["式神", "从画中而生"], "answers": ["花鸟卷"]},
+    {"contains": ["生活在", "三途川边"], "answers": ["彼岸花"]}
+  ]
+}

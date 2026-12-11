@@ -3,10 +3,10 @@ from dataclasses import dataclass
 
 from maaplus import CONTINUE, NavigationState
 
-from ..navigation import Scene, detect_scene_among
+from ..navigation import Scene, detect_scene_among, navigation_overlay_suffix
 from ..steps import InputGate, now, transition
 from ..ui import click, locator
-from .common import Handler, HandlerResult, HandlerRun, Status, navigate
+from .common import REWARD_OVERLAY, Handler, HandlerResult, HandlerRun, Status, navigate
 
 
 BOOK_PAGES = (Scene.SHARE, Scene.PAINTING)
@@ -42,6 +42,9 @@ class ShareHandler(Handler):
     def start(self, s, run):
         started = now(s.tick)
         while now(s.tick) - started <= self.settings.wait_timeout_ms:
+            if click(s.tick, *REWARD_OVERLAY):
+                yield CONTINUE
+                continue
             if s.tick.match(CLIENT_MISSING) and detect_scene_among(self.navigator, s.tick, BOOK_PAGES):
                 return self.client_missing(run)
             if s.tick.match(WECHAT_QR):
@@ -55,7 +58,8 @@ class ShareHandler(Handler):
                     yield CONTINUE
                     return self.wait_feedback
             yield CONTINUE
-        return self.conclude(run, 'entry_unconfirmed', Status.FAILED, '未确认首领绘卷微信入口', leave=False)
+        reason = '未确认首领绘卷微信入口' + navigation_overlay_suffix(s.tick)
+        return self.conclude(run, 'entry_unconfirmed', Status.FAILED, reason, leave=False)
 
     def wait_feedback(self, s, run):
         started = now(s.tick)
@@ -121,5 +125,11 @@ class ShareHandler(Handler):
         return self.return_home if leave else run.outcome
 
     def return_home(self, s, run):
-        yield from navigate(s, self.navigator, Scene.COURTYARD, self.settings.wait_timeout_ms)
+        try:
+            yield from navigate(s, self.navigator, Scene.COURTYARD, self.settings.wait_timeout_ms)
+        except (RuntimeError, TimeoutError) as error:
+            run.outcome.details.update(returned_to_courtyard=False, cleanup_error=str(error))
+            run.outcome.reason += '，清理未能返回庭院'
+            if not run.outcome.details['rewarded']:
+                run.outcome.status = Status.FAILED
         return run.outcome

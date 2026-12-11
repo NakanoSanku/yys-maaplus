@@ -11,106 +11,62 @@ from yys.persistence import FosterDeadline
 from yys.settings import FOSTER_SEARCH_SCOPES, FOSTER_STRATEGIES
 from yys.ui import locator
 from yys.ui.ocr import remaining_text
-from yys.steps import now, stable, wait_for
+from yys.steps import now, ocr_rows, stable, wait_for
 from yys.ui.screens.foster.foster_countdown import FosterCountdownUI
 from yys.ui.screens.foster.foster_friends import FosterListUI, ROW_AREAS, ROW_CENTERS
 from yys.ui.screens.foster.foster_placement import FOSTER_ENTRY_AREA, FosterPlacementUI
+from .foster_policy import (
+    CARDS,
+    PREFERRED_TYPES as PREFERRED_TYPES,
+    PRIORITY as PRIORITY,
+    REQUIRED_TYPES,
+    REWARDS_BY_TYPE,
+    TAB_TEXT,
+    Candidate,
+    CandidateUnavailable,
+    _remaining_parts,
+    delay_seconds,
+    direct,
+    parse_remaining as parse_remaining,
+    rank,
+    where,
+)
 
 
-PRIORITY = ('太鼓76', '太鼓67', '斗鱼151', '太鼓59', '斗鱼143', '斗鱼134',
-            '太鼓50', '斗鱼126', '斗鱼118', '斗鱼109', '斗鱼101', '斗鱼84', '斗鱼67', '太鼓42')
-CARDS = PRIORITY + ('斗鱼92',)
-REWARDS_BY_TYPE = {prefix: tuple(reward for reward in CARDS if reward.startswith(prefix))
-                   for prefix in ('太鼓', '斗鱼')}
-PREFERRED_TYPES = {'taiko_only': '太鼓', 'douyu_only': '斗鱼'}
-REQUIRED_TYPES = {'taiko_required': '太鼓', 'douyu_required': '斗鱼'}
 PLACEMENT_PENDING = 'placement intent: outcome unknown'
 
 
-@dataclass(frozen=True)
-class Candidate:
-    reward: str
-    tab: int
-    page: int
-    slot: int
+def row_text(tick, marker, slot):
+    values = [text for text, (_, y, _, h) in ocr_rows(tick.match(marker)) if abs(y + h / 2 - ROW_CENTERS[slot]) <= 45]
+    return values[0] if len(values) == 1 else ''
 
 
-def rank(candidates, strategy='all_cards'):
-    if not isinstance(strategy, str) or strategy not in FOSTER_STRATEGIES:
-        raise ValueError('Unknown foster strategy')
-    candidates = [card for card in candidates if card.reward in CARDS]
-    required = REQUIRED_TYPES.get(strategy)
-    prefix = required or PREFERRED_TYPES.get(strategy)
-    preferred = [card for card in candidates if card.reward.startswith(prefix)] if prefix else candidates
-    # Old source falls back to the combined ranking; 斗鱼92 is recognized but
-    # omitted from its priority table, so remains last (stable discovery order).
-    selected = preferred if required else preferred or candidates
-    return sorted(selected, key=lambda card: PRIORITY.index(card.reward) if card.reward in PRIORITY else 999)
-
-
-def direct(card, strategy):
-    card_type = REQUIRED_TYPES.get(strategy) or PREFERRED_TYPES.get(strategy)
-    rewards = ('斗鱼151', '斗鱼143') if card_type == '斗鱼' else ('太鼓76', '太鼓67')
-    return card.reward in rewards
-
-
-def _remaining_parts(text):
-    text = re.sub(r'\s+', '', text).replace('：', ':')
-    # Live 2026-11-14 OCR: '剩余时间:5小时54分钟28秒999999' — seconds, then the shikigami card's
-    # 999999 star label inside the OCR region. Ignore characters after the countdown.
-    match = re.match(r'(?:剩余时间:?)?(\d{1,2})小时(\d{1,2})分(?:钟)?(?:(\d{1,2})秒)?', text)
-    if match is None:
-        match = re.fullmatch(r'(?:剩余时间[:：]?)?(\d{1,2}):(\d{2})(?::([0-5]\d))?', text)
-    if match is None:
-        raise ValueError(f'Unreadable foster countdown: {text!r}')
-    hours, minutes = map(int, match.group(1, 2))
-    if hours > 6 or minutes > 59 or hours * 60 + minutes > 360:
-        raise ValueError('Foster countdown outside 0..6 hours')
-    seconds = int(match[3]) if match[3] is not None else None
-    return hours * 60 + minutes, seconds if seconds is not None and seconds < 60 else None
-
-
-def parse_remaining(text):
-    return _remaining_parts(text)[0]
-
-
-def delay_seconds(readings):
-    if len(readings) != 2 or any(type(v) is not int or not 0 <= v <= 360 for v in readings):
-        raise ValueError('Two valid countdown readings required')
-    if abs(readings[0] - readings[1]) > 3:
-        raise ValueError('Foster countdown readings disagree by more than three minutes')
-    return min(360, min(readings) + 1) * 60
+def read_foster_timer(tick):
+    if not tick.match(FosterCountdownUI.剩余时间):
+        raise ValueError('寄养倒计时已不可见')
+    text = remaining_text(tick)
+    minutes, seconds = _remaining_parts(text)
+    return text, minutes, seconds
 
 
 def confirm_countdown(s, initial):
-    heading = locator('foster_countdown', '剩余时间')
-
-    def read(tick):
-        if not tick.match(heading):
-            raise ValueError('寄养倒计时已不可见')
-        text = remaining_text(tick)
-        minutes, seconds = _remaining_parts(text)
-        return text, minutes, seconds
-
     ready_at = now(s.tick) + 600
     yield CONTINUE
     if now(s.tick) < ready_at:
         try:
-            text, minutes, seconds = read(s.tick)
+            text, minutes, seconds = read_foster_timer(s.tick)
         except ValueError:
             pass  # The countdown may still be redrawing.
         else:
             # A nonzero seconds field keeps the minute stable through the ordinary 600ms window.
             if minutes == initial and seconds:
-                return text, minutes
+                return text, minutes, seconds
         yield CONTINUE
         while now(s.tick) < ready_at:
             yield CONTINUE
-    text, minutes, _ = read(s.tick)
-    return text, minutes
+    return read_foster_timer(s.tick)
 
 
-TAB_TEXT = ('好友', '跨区好友')
 SCAN_TABS = {'all': (0, 1), 'friends': (0,), 'cross_region': (1,)}
 TAB_AREAS = ((224, 95, 94, 61), (341, 94, 98, 61))
 TAB_MARKERS = (FosterListUI.好友选中, FosterListUI.跨区选中)
@@ -188,15 +144,14 @@ def row_shows_other_type(tick, tab, slot, required):
     return row_shows_card_type(tick, slot, other) and not row_shows_card_type(tick, slot, required)
 
 
-def where(card):
-    return f'{TAB_TEXT[card.tab]}第 {card.page + 1} 页第 {card.slot + 1} 个'
-
-
 @dataclass
 class FosterRun(HandlerRun):
     chosen: Candidate | None = None
+    alternates: list[Candidate] = field(default_factory=list)
+    friend_names: dict[Candidate, str] = field(default_factory=dict)
     tab: int | None = None
     page: int = 0
+    rejected: set[Candidate] = field(default_factory=set)
     candidate_pages: dict[tuple[int, int], tuple[bytes, bytes]] = field(default_factory=dict)
     scanned_rows: int = 0
     filtered_rows: int = 0
@@ -285,28 +240,56 @@ class FosterHandler(Handler):
     def record_empty(self, s, run):
         self.deadline.save(0, 'no active foster observed')
         self.explain(s, '已核对可寄养空位', reconciled_previous=run.reconciling)
-        yield from navigate(s, self.navigator, Scene.COURTYARD)
+        yield from navigate(s, self.navigator, Scene.COURTYARD, self.settings.wait_timeout_ms)
         return self.finish(reason='no active foster observed', reconciled_previous=run.reconciling)
 
     def read_countdown(self, s, run):
-        try:
-            first = remaining_text(s.tick)
-            initial = parse_remaining(first)
-            second, confirmed = yield from confirm_countdown(s, initial)
-            due = self.clock() + delay_seconds([initial, confirmed])
-        except ValueError as error:
-            raise RuntimeError('寄养倒计时读数未能核对') from error
-        texts = [first, second]
-        self.deadline.save(due, 'already fostering', readings=texts)
-        at = datetime.fromtimestamp(due).strftime('%m-%d %H:%M')
-        self.explain(s, f'已在寄养，到期 {at}', readings=texts, next_due=due, reconciled_previous=run.reconciling)
-        yield from navigate(s, self.navigator, Scene.COURTYARD)
-        return self.finish(reason='existing foster countdown read', next_due=due, readings=texts,
-                           reconciled_previous=run.reconciling)
+        started = now(s.tick)
+        timeout = min(self.settings.wait_timeout_ms, 5_000)
+        last_error = None
+        while now(s.tick) - started <= timeout:
+            try:
+                first, initial, initial_seconds = read_foster_timer(s.tick)
+                second, confirmed, seconds = yield from confirm_countdown(s, initial)
+                if abs(initial - confirmed) > 1:
+                    raise ValueError('寄养倒计时分钟读数不一致')
+                delay = delay_seconds([initial, confirmed])
+                if initial_seconds is not None and seconds is not None:
+                    measured = confirmed * 60 + seconds
+                    if abs(initial * 60 + initial_seconds - measured) <= 3:
+                        delay = measured + 1  # Wait through the last displayed second.
+                    elif initial != confirmed:
+                        raise ValueError('寄养倒计时跨分钟读数不一致')
+            except ValueError as error:
+                last_error = error
+                yield CONTINUE
+            else:
+                break
+        else:
+            raise RuntimeError('寄养倒计时读数未能核对') from last_error
+
+        due = self.clock() + delay
+        readings = [first, second]
+        at = datetime.fromtimestamp(due).strftime('%m-%d %H:%M:%S')
+        if run.chosen is not None:
+            candidate = run.chosen.__dict__
+            self.deadline.save(due, 'placement confirmed', readings=readings, candidate=candidate)
+            result = self.finish(reason='placement confirmed', candidate=candidate, next_due=due, readings=readings,
+                                 search_scope=self.settings.search_scope, **run.scan_counts())
+            message = f'寄养成功，到期 {at}'
+        else:
+            self.deadline.save(due, 'already fostering', readings=readings)
+            result = self.finish(reason='existing foster countdown read', next_due=due, readings=readings,
+                                 reconciled_previous=run.reconciling)
+            message = f'已在寄养，到期 {at}'
+        self.explain(s, message, readings=readings, next_due=due, reconciled_previous=run.reconciling)
+        yield from navigate(s, self.navigator, Scene.COURTYARD, self.settings.wait_timeout_ms)
+        return result
 
     def select_card(self, s, run):
         strategy = FOSTER_STRATEGIES[self.settings.strategy]
         scope = self.settings.search_scope
+        run.alternates = []
         try:
             candidates = yield from self.scan(s, run)
         finally:
@@ -317,41 +300,87 @@ class FosterHandler(Handler):
             self.explain(s, f'{FOSTER_SEARCH_SCOPES[scope]} · {rows} · 页签 {tab_ms}ms · 详情 {row_ms}ms · 翻页 {page_ms}ms',
                          search_scope=scope, rows=run.scanned_rows, filtered_rows=run.filtered_rows,
                          tab_ms=tab_ms, row_ms=row_ms, page_ms=page_ms)
-        ordered = rank(candidates, self.settings.strategy)
+        remaining = 3600 - self.clock() % 3600
+        relaxed = remaining <= self.settings.relax_before_hour_seconds
+        minimum = self.settings.relaxed_min_reward if relaxed else self.settings.min_reward
+        ordered = rank([c for c in candidates if int(re.search(r'\d+$', c.reward).group()) >= minimum],
+                       self.settings.strategy)
+        priority = self.settings.trusted_friends
+        if priority:
+            ordered.sort(key=lambda c: priority.index(run.friend_names[c]) if run.friend_names.get(c) in priority else len(priority))
         if not ordered:
             card_type = REQUIRED_TYPES.get(self.settings.strategy, '可确认的')
             self.explain(s, f'未找到{card_type}结界卡，{self.settings.retry_seconds // 60} 分钟后再试')
-            self.deadline.save(self.clock() + self.settings.retry_seconds, 'no usable cards')
-            yield from navigate(s, self.navigator, Scene.COURTYARD)
-            return self.finish(Status.SKIPPED, 'no usable friend barriers', search_scope=scope, **run.scan_counts())
+            due = self.clock() + self.settings.retry_seconds
+            if self.settings.relax_before_hour_seconds and not relaxed:
+                due = min(due, self.clock() + remaining - self.settings.relax_before_hour_seconds)
+            self.deadline.save(due, 'no usable cards')
+            yield from navigate(s, self.navigator, Scene.COURTYARD, self.settings.wait_timeout_ms)
+            return self.finish(Status.SKIPPED, 'no usable friend barriers', next_due=due,
+                               retry_source='no_usable_cards', search_scope=scope, **run.scan_counts())
         run.chosen = chosen = ordered[0]
+        run.alternates = (ordered[1:] + run.alternates)[:self.settings.candidate_limit - 1]
         self.explain(s, f'选中 {chosen.reward}（{where(chosen)}）', strategy=strategy, candidates=len(candidates))
         return self.verify_candidate
 
     def verify_candidate(self, s, run):
-        yield from self.select(s, run, run.chosen)
-        yield from navigate(s, self.navigator, Scene.FOSTER_FRIEND)
+        try:
+            yield from self.select(s, run, run.chosen)
+        except CandidateUnavailable as problem:
+            self.explain(s, str(problem), candidate=run.chosen.reward)
+            return self.next_candidate(run)
+        yield from navigate(s, self.navigator, Scene.FOSTER_FRIEND, self.settings.wait_timeout_ms)
         return self.confirm_placement
+
+    def next_candidate(self, run):
+        run.rejected.add(run.chosen)
+        run.tab = None  # Reestablish the saved list position before inspecting another row.
+        if run.alternates:
+            run.chosen = run.alternates.pop(0)
+            return self.verify_candidate
+        run.chosen = None
+        return self.select_card
 
     def confirm_placement(self, s, run):
         chosen = run.chosen
         yield from self.open_confirmation(s)
         self.deadline.save(self.clock() + 6 * 3600, PLACEMENT_PENDING, candidate=chosen.__dict__)
         self.explain(s, '寄养已记录待确认', candidate=chosen.reward)
-        yield from press(s, 'foster_placement', '结界卡确认')
+        yield from press(s, 'foster_placement', '结界卡确认', timeout=self.settings.wait_timeout_ms)
         return self.settlement
 
     def settlement(self, s, run):
-        chosen = run.chosen
-        yield from s.wait_any(locator('foster_wait_confirm', '候补确定'), locator('foster_success', '寄养成功_友'))
-        if s.tick.match(locator('foster_wait_confirm', '候补确定')):
-            yield from press(s, 'foster_wait_confirm', '候补确定')
-        yield from s.wait(locator('foster_success', '寄养成功_友'))
-        due = self.clock() + 6 * 3600
-        self.deadline.save(due, 'placement confirmed', candidate=chosen.__dict__)
-        yield from navigate(s, self.navigator, Scene.COURTYARD)
-        return self.finish(reason='placement confirmed', next_due=due, candidate=chosen.__dict__,
-                           search_scope=self.settings.search_scope, **run.scan_counts())
+        wait_confirm = locator('foster_wait_confirm', '候补确定')
+        success = locator('foster_success', '寄养成功_友')
+        empty_seen = False
+        confirmed = False
+        deadline = now(s.tick) + self.settings.wait_timeout_ms
+        while now(s.tick) <= deadline:
+            if s.tick.match(success):
+                break
+            if not confirmed and s.tick.match(wait_confirm):
+                yield from press(s, 'foster_wait_confirm', '候补确定', self.settings.wait_timeout_ms)
+                confirmed = True
+                continue
+            empty = ready_list(s.tick) and empty_foster_slot(s.tick)
+            if empty and empty_seen:
+                # Only a confirmed empty own slot permits another placement after an intent.
+                run.reused_list = True
+                self.deadline.save(0, 'placement unavailable')
+                self.explain(s, '本次寄养未占到位置，继续选择其他候选')
+                return self.next_candidate(run)
+            empty_seen = empty
+            yield CONTINUE
+        else:
+            raise TimeoutError('未确认寄养成功或自己的空位，保留待核对记录')
+        # Keep the intent until the actual timer is read, so a retry only checks the slot.
+        self.deadline.save(0, PLACEMENT_PENDING, candidate=run.chosen.__dict__)
+        yield from navigate(s, self.navigator, Scene.FOSTER, self.settings.wait_timeout_ms)
+        if not s.tick.click_area(FOSTER_ENTRY_AREA):
+            raise RuntimeError('寄养成功后未能打开倒计时')
+        yield CONTINUE
+        yield from s.wait(FosterCountdownUI.剩余时间, timeout=self.settings.wait_timeout_ms)
+        return self.read_countdown
 
     def open_confirmation(self, s):
         # Live 2026-11-14: the friend foster page slides in (结界好友位 at x=1143, later 974);
@@ -389,7 +418,7 @@ class FosterHandler(Handler):
                 return
         raise TimeoutError(f'未确认寄养列表切换到「{TAB_TEXT[tab]}」')
 
-    def row(self, s, tab, slot):
+    def row(self, s, tab, slot, *, expected_reward=None):
         if not (yield from wait_for(s, lambda tick: active_tab(tick, tab), 4_000)):
             raise TimeoutError(f'未确认「{TAB_TEXT[tab]}」列表')
         selected = selected_slot(s.tick)
@@ -399,7 +428,9 @@ class FosterHandler(Handler):
         if selected is None and before == '未配置':
             return before
 
-        before_type = before[:2] if before and row_shows_card_type(s.tick, selected, before[:2]) else None
+        before_type = (before or '').rstrip('0123456789')
+        if not before_type or not row_shows_card_type(s.tick, selected, before_type):
+            before_type = None
         saw_loading = False
         previous = None
 
@@ -412,14 +443,14 @@ class FosterHandler(Handler):
                 return False
             # Equal rewards need a loading/ready round trip to prove the details were replaced.
             reward = read_reward(tick) if selected_slot(tick) == slot else None
-            if not saw_loading and reward == before:
+            if not saw_loading and reward == before and reward != expected_reward:
                 reward = None
             # Don't fast-confirm if the previous detail was still lagging behind
             # its row. Both rows must agree with their detail's card type.
             confirmed = reward is not None and (
                 reward == previous or (
-                    before_type is not None and reward[:2] != before_type
-                    and row_shows_card_type(tick, slot, reward[:2])
+                    before_type is not None and reward.rstrip('0123456789') != before_type
+                    and row_shows_card_type(tick, slot, reward.rstrip('0123456789'))
                 )
             )
             previous = reward
@@ -478,8 +509,8 @@ class FosterHandler(Handler):
                 yield from self.tab(s, tab)
                 if run.reused_list and not list_at_top(s.tick):
                     # Switching tabs can restore an earlier scroll position.
-                    yield from navigate(s, self.navigator, Scene.FOSTER)
-                    yield from navigate(s, self.navigator, Scene.FOSTER_LIST)
+                    yield from navigate(s, self.navigator, Scene.FOSTER, self.settings.wait_timeout_ms)
+                    yield from navigate(s, self.navigator, Scene.FOSTER_LIST, self.settings.wait_timeout_ms)
                     yield from self.tab(s, tab)
                     run.reused_list = False
             run.tab = tab
@@ -492,14 +523,22 @@ class FosterHandler(Handler):
                         if row_shows_other_type(s.tick, tab, slot, required):
                             run.filtered_rows += 1
                             continue
+                        if self.settings.min_reward and row_text(s.tick, FosterListUI.列表卡星级, slot) in ('1星', '一星', '2星', '二星'):
+                            run.filtered_rows += 1
+                            continue
                         reward = yield from self.row(s, tab, slot)
                     if reward == '未配置':
                         end = True
                         break
                     if reward in CARDS:
                         card = Candidate(reward, tab, page, slot)
+                        if card in run.rejected:
+                            continue
                         candidates.append(card)
-                        if direct(card, self.settings.strategy):
+                        if self.settings.trusted_friends:
+                            run.friend_names[card] = row_text(s.tick, FosterListUI.好友昵称, slot)
+                        if not self.settings.trusted_friends and not self.settings.min_reward and direct(card, self.settings.strategy):
+                            run.alternates = rank(candidates[:-1], self.settings.strategy)[:self.settings.candidate_limit - 1]
                             return [card]
                         if (tab, page) not in run.candidate_pages:
                             run.candidate_pages[tab, page] = page_signature(s.tick)
@@ -523,14 +562,19 @@ class FosterHandler(Handler):
                 else:
                     reused_page = page_signature(s.tick) == scanned_page
             if not reused_page:
-                yield from navigate(s, self.navigator, Scene.FOSTER)
-                yield from navigate(s, self.navigator, Scene.FOSTER_LIST)
+                yield from navigate(s, self.navigator, Scene.FOSTER, self.settings.wait_timeout_ms)
+                yield from navigate(s, self.navigator, Scene.FOSTER_LIST, self.settings.wait_timeout_ms)
                 yield from self.tab(s, card.tab)
                 for _ in range(card.page):
                     if not (yield from self.next_page(s, card.tab)):
-                        raise RuntimeError('寄养好友列表在到达目标前结束')
-        if (yield from self.row(s, card.tab, card.slot)) != card.reward:
-            raise RuntimeError('Selected friend reward changed; placement refused')
+                        raise CandidateUnavailable('寄养好友列表在到达目标前结束')
+        scanned = run.candidate_pages.get((card.tab, card.page))
+        expected = card.reward if scanned is not None and scanned == page_signature(s.tick) else None
+        if (yield from self.row(s, card.tab, card.slot, expected_reward=expected)) != card.reward:
+            raise CandidateUnavailable('Selected friend reward changed; placement refused')
+        name = run.friend_names.get(card)
+        if name and row_text(s.tick, FosterListUI.好友昵称, card.slot) != name:
+            raise CandidateUnavailable('寄养名单发生变化，重新核对下一候选')
 
 
 def schedule(app, handle, handler, *, interval=300, max_duration=None):

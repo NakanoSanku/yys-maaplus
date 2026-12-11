@@ -1,0 +1,12 @@
+{
+  "capture-fac3678ca77e044c.png": {
+    "source": "7fe0ddfb99f74828aa5d93eef0c9c674/failures/20261204T094543129365Z-寮突/images/frame-1-last-input-last-hit-56f5c16add703978b6fd58e9ea2f20649235fd0121add168dc7fef199e4d7a51.png",
+    "review": "斗技首页一段、段级赛、右下战按钮均可见。",
+    "locators": {
+      "duel_match/斗技标题": {
+        "hit": true
+      }
+    },
+    "scene": "DUEL"
+  }
+}

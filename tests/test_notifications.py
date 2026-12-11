@@ -9,6 +9,7 @@ import pytest
 from yys import notifications
 from yys.console.api import create_app
 from yys.console.history import load_queue_history
+from yys.console.completions import completion_notice
 from yys.console.service import ConsoleService
 from yys.notifications import PushConfig, PushError, PushNotifications, TaskNotice, send_push
 
@@ -62,6 +63,7 @@ def test_config_is_write_only_and_test_uses_saved_credentials(tmp_path, monkeypa
         assert client.get(path).json() == {
             'enabled': False, 'provider': 'wxpusher', 'on_success': True, 'on_failure': True,
             'on_preview': True, 'task_keys': None, 'uid': '', 'has_token': False,
+            'quiet_hours': {'enabled': False, 'start': '23:00', 'end': '08:00'},
         }
         assert client.post(path + '/test').status_code == 400
         assert client.put(path, json={'enabled': True, 'token': 'first-secret'}).status_code == 400
@@ -254,7 +256,7 @@ def test_only_verified_empty_barrier_inventory_pushes_a_skip(tmp_path, monkeypat
 
 
 def test_completed_goal_notice_reports_why_investigation_stopped():
-    notice = ConsoleService._completion_notice({
+    notice = completion_notice({
         'task': 'investigation', 'task_name': '探查', 'status': 'done', 'error': '',
         'finished_at': 'now', 'completed': 0, 'progress_target': 3, 'device_name': 'MuMu', 'run_id': 'hunt-1',
         'result': {'reason': '已发现「火灵」×2', 'details': {'goal_met': True}},
@@ -265,7 +267,7 @@ def test_completed_goal_notice_reports_why_investigation_stopped():
 
 
 def test_card_preview_notice_names_the_operation_and_shows_the_reward():
-    notice = ConsoleService._completion_notice({
+    notice = completion_notice({
         'task': 'barrier_card', 'task_name': '放置结界卡', 'status': 'done', 'error': '',
         'finished_at': 'now', 'completed': 1, 'progress_target': 1, 'device_name': 'MuMu', 'run_id': 'preview-1',
         'result': {'reason': '已预览太鼓 24 小时，勾玉 +8/小时', 'details': {'previewed': True}},

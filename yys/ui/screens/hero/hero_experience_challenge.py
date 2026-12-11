@@ -1,7 +1,4 @@
-"""英杰经验挑战页。只定义此画面的识别与点击数据，不编排任务。
-
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
+"""英杰经验挑战页。"""
 from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
 from maaplus import UI
 
@@ -10,7 +7,6 @@ SCREEN_NAME = '英杰经验挑战页'
 SCENARIO = 'hero'
 SCENARIO_NAME = '英杰试炼'
 FIXTURES = ('tests/fixtures/live/hero_experience/expected.json',)
-
 
 class HeroExperienceChallengeUI(UI):
     队伍预设 = JTemplateMatch(template=['live/hero_preset_badge.png'], roi=(894, 546, 67, 66), threshold=[0.9])
@@ -24,52 +20,6 @@ LOCATORS = HeroExperienceChallengeUI.locators()
 LEGACY = {('英杰经验本', '式神录'): '式神录', ('英杰经验本', '挑战'): '挑战', ('英杰经验本', '经验本已上锁'): '经验本已上锁', ('英杰经验本', '经验本未上锁'): '经验本未上锁'}
 
 CLICK_AREAS = {'式神录': (998, 561, 36, 37)}
-
-METADATA = {'式神录': {'clickRegion': [998, 561, 1034, 598],
-         'disableGesture': True,
-         'region': [1063, 521, 1272, 712],
-         'template': './img/副本/英杰试炼/经验本/挑战.bmp',
-         'threshold': 0.8},
- '挑战': {'colorMatchRatio': 0.5,
-        'colorSampleCount': 9,
-        'colorThreshold': 20,
-        'disableGesture': True,
-        'isColor': True,
-        'region': [1063, 521, 1272, 712],
-        'template': './img/副本/英杰试炼/经验本/挑战.bmp',
-        'threshold': 0.8},
- '经验本已上锁': {'colorS': [[2, 19, '#73583d'],
-                       [7, 11, '#614e31'],
-                       [0, 3, '#826646'],
-                       [0, 14, '#7d6342'],
-                       [0, 9, '#836845'],
-                       [11, 1, '#896f49'],
-                       [4, 0, '#231b13'],
-                       [5, 19, '#b9a273'],
-                       [4, 7, '#826947']],
-            'firstColor': '#90734c',
-            'region': [739, 612, 885, 713],
-            'silent': True,
-            'template': '经验本已上锁_图色',
-            'threshold': 15},
- '经验本未上锁': {'colorS': [[10, 6, '#8d754e'],
-                       [6, 5, '#af8e60'],
-                       [9, 0, '#947950'],
-                       [8, 14, '#796041'],
-                       [7, 5, '#987c53'],
-                       [0, 6, '#987e54'],
-                       [2, 6, '#927950'],
-                       [0, 8, '#816b47'],
-                       [6, 1, '#16120b']],
-            'firstColor': '#a78656',
-            'region': [739, 612, 885, 713],
-            'silent': True,
-            'template': '经验本未上锁_图色',
-            'threshold': 15}}
-
-SETTLEMENTS = {}
-
-DATA = {}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 

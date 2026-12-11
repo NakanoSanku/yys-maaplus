@@ -1,13 +1,13 @@
 """庭院的活动总览与本期版本入口。"""
 from maa.pipeline import JOCR, JTemplateMatch
 from maaplus import UI
+from ...shared_locators import ACTIVITY_BACK_ARROW
 
 SCREEN_ID = 'activity_overview'
 SCREEN_NAME = '活动总览'
 SCENARIO = 'activities'
 SCENARIO_NAME = '活动与竞猜'
 FIXTURES = ()
-
 
 class ActivityOverviewUI(UI):
     标题 = JTemplateMatch(template=['live/activity_overview_title.png'], roi=(137, 6, 166, 60), threshold=[0.9])
@@ -19,13 +19,8 @@ class ActivityOverviewUI(UI):
     源氏秘造横幅 = JTemplateMatch(template=['live/activity_overview_genji_banner.png'],
                              roi=(761, 365, 377, 89), threshold=[0.89])
     前往活动 = JTemplateMatch(template=['live/activity_overview_enter.png'], roi=(1023, 610, 241, 95), threshold=[0.88])
-    返回 = JTemplateMatch(template=['live/activity_back.png'], roi=(3, 4, 77, 67), threshold=[0.87])
+    返回 = ACTIVITY_BACK_ARROW
     侧栏文字 = JOCR(roi=(4, 86, 206, 597), expected=['.+'], threshold=.70)
-
 
 LOCATORS = ActivityOverviewUI.locators()
 LEGACY = {}
-CLICK_AREAS = {}
-METADATA = {}
-SETTLEMENTS = {}
-DATA = {}

@@ -1,33 +1,36 @@
 """Shared CLI/scheduler registry, with independent handlers for each gameplay family."""
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from maaplus import Tick
 from .logic import traced_handler
-from .navigation import Scene, SOLO_CHALLENGES, spirit_challenge_page
-from .dungeon_choices import (
-    AWAKENING_CURRENT_FLOOR, AWAKENING_KIRINS, AWAKENING_MAX_FLOOR, BOUNTY_MODES, BOUNTY_ROUTES,
-    DARK_BATTLE_SECONDS, DARK_DOMAINS, DARK_ORDERS, DIGUI_HOT_RANKS, DIGUI_MAX_LEVEL, EXPLORATION_CHAPTERS,
-    EXPLORATION_DIFFICULTIES, EXPLORATION_FODDER_LIMIT, EXPLORATION_FODDER_MODES, GENJI_EVENT_TITLE,
-    HERO_EXPERIENCE_MODES, HERO_SKILL_STAGE_LIMITS, HYAKKI_BEAN_COUNTS, HYAKKI_GHOST_POSITIONS,
-    HYAKKI_MAX_TICKET_RESERVE, HYAKKI_THROW_INTERVALS_MS, INVESTIGATION_MODES, INVESTIGATION_NO_TARGET,
-    INVESTIGATION_STOP_TARGETS, OROCHI_STAGE_ROWS, QILING_HEIAN_TARGETS, QILING_MAX_SEARCH_ATTACKS,
-    QILING_TARGET_POLICIES, SECRET_AUTO_DUNGEON, SECRET_CHOICES, SECRET_FLOOR_PREFIXES,
-    SIX_PATHS_LOW_RATING_LIMITS, SOLO_SOUL_STAGES, SOUGENBI_FORMATIONS, SPIRIT_BOSSES, SPIRIT_CURRENT_FLOOR,
-    SPIRIT_MAX_FLOOR, TEAM_SOUL_DUNGEONS, TEAM_WAIT_SECONDS,
-)
+from .navigation import NavigationApp, Scene, SOLO_CHALLENGES, spirit_challenge_page
+from .dungeon_choices import GENJI_EVENT_TITLE, SECRET_AUTO_DUNGEON
 from .settings import (
-    BarrierCardSettings, DiguiSettings, FOSTER_MAX_PAGES, FOSTER_SEARCH_SCOPES, FOSTER_STRATEGIES,
-    GUILD_MAX_SCROLLS, MAIL_CONFIRM_WAIT_SECONDS, MAX_PAGE_TITLE_LENGTH, MAX_ROSTER_GROUP_LENGTH,
-    PERSONAL_STRATEGIES, RAID_MAX_ATTACKS, ROSTER_READ_MODES, SHARE_FEEDBACK_WAIT_SECONDS,
-    SOLO_START_WAIT_SECONDS, WEEKLY_SHOP_PAGES, WEEKLY_SHOP_SHELVES, valid_preset_reference, validate_page_title,
-    validate_roster_group,
+    BarrierCardSettings, DiguiSettings, WEEKLY_SHOP_PAGES, WEEKLY_SHOP_SHELVES, valid_preset_reference,
+    validate_page_title, validate_roster_group, validate_six_paths_presets,
 )
-from .shop_choices import (
-    ALL_SHOP_PRODUCTS, WEEKLY_SHOP_PRODUCT_GROUPS, WEEKLY_SHOP_PRODUCT_LABELS, validate_shop_products,
+from .settings.daily import OTHERWORLD_DAILY_MAX
+from .shop_choices import ALL_SHOP_PRODUCTS, DEFAULT_SHOP_PAGES, validate_shop_products
+from .task_options import (
+    ACTIVITY_TITLE_OPTIONS as ACTIVITY_TITLE_OPTIONS, BOUNTY_FIGHT_MODES as BOUNTY_FIGHT_MODES,
+    DARK_DOMAIN_OPTIONS as DARK_DOMAIN_OPTIONS, DUNGEON_START_WAIT_OPTION as DUNGEON_START_WAIT_OPTION,
+    RAID_OPTIONS as RAID_OPTIONS, SIX_PATHS_OPTIONS as SIX_PATHS_OPTIONS,
+    SOLO_START_WAIT_OPTION as SOLO_START_WAIT_OPTION, TASK_CHALLENGE_OPTIONS as TASK_CHALLENGE_OPTIONS,
+    TASK_DEVICE_OPTIONS as TASK_DEVICE_OPTIONS, TEAM_ROOM_OPTION as TEAM_ROOM_OPTION,
+    TEAM_WAIT_OPTION as TEAM_WAIT_OPTION,
 )
 from .ui import any_hit
+from .ui.screens.demon_encounter.otherworld_demon import otherworld_visible
 from .ui.screens.spirit.spirit_challenge import SPIRIT_CHALLENGE_BUTTONS
+
+
+# Each enabled key has reviewed game captures in tests/fixtures/live. New tasks start unverified.
+LIVE_VERIFIED_TASKS = frozenset({
+    'solo', 'sougenbi', 'spirit', 'awakening', 'personal', 'guild', 'exploration', 'agency',
+    'mail', 'shop', 'weekly_shop', 'foster', 'barrier_card', 'bounty', 'roster_catalog',
+    'secret', 'hero_experience', 'hero_skill', 'digui', 'qiling', 'investigation', 'liudao', 'hyakki', 'duel',
+})
 
 
 @dataclass(frozen=True)
@@ -45,8 +48,14 @@ class BattleSpec:
     preemptible: bool = True
     enabled_by_default: bool = True
     challenge_page: Callable[[Tick], bool] | None = None
+    live_verified: bool = field(init=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, 'live_verified', self.key in LIVE_VERIFIED_TASKS)
 
     def on_page(self, tick):
+        if self.key == 'solo' and otherworld_visible(tick):
+            return False
         if self.challenge_page is not None:
             return self.challenge_page(tick)
         return any_hit(tick, self.group, self.challenges)
@@ -79,23 +88,40 @@ ROUND2_REGISTRY = (
 # once due it takes the screen at the running task's next round boundary, then gives it back.
 INTERRUPT_PRIORITY = 50
 # Tasks that may run as a cut-in: they enter from anywhere through the navigation graph and end
-# on a page the graph can leave. Manual-entry tasks (单人副本, 六道) are not here; they wait their
-# turn at the front of the queue instead.
-CUT_IN_KEYS = frozenset({'sougenbi', 'spirit', 'awakening', 'personal', 'guild', 'exploration',
-                         'agency', 'mail', 'share', 'bond', 'shop', 'weekly_shop',
-                         'foster', 'bounty'})
+# on a page the graph can leave. Other scheduled tasks keep their place at the front of the queue.
+CUT_IN_CANDIDATES = frozenset({'sougenbi', 'spirit', 'awakening', 'personal', 'guild', 'exploration',
+                         'agency', 'mail', 'share', 'bond', 'shop', 'weekly_shop', 'flower',
+                         'foster', 'barrier_card', 'bounty', 'yinjie', 'kirin', 'demon_encounter',
+                         'guild_boss', 'guild_daily', 'guild_feast', 'delegation'})
+CUT_IN_KEYS = CUT_IN_CANDIDATES & LIVE_VERIFIED_TASKS
+DEFAULT_CUT_IN_KEYS = frozenset({'foster', 'barrier_card'})
 ROUND3_REGISTRY = tuple(
     BattleSpec(name, key, scene, group, (), (), (), (), (), preemptible=False,
                priority=INTERRUPT_PRIORITY if key == 'foster' else 10)
     for name, key, scene, group in (
         ('一键完成庭院事务', 'agency', Scene.COURTYARD_AGENCY, '庭院事务'),
+        ('庭院免费奖励', 'courtyard_sweep', Scene.COURTYARD_AGENCY, 'agency'),
         ('一键领取邮箱奖励', 'mail', Scene.MAIL, '领取邮箱'),
         ('分享首领绘卷领取每日蓝票', 'share', Scene.SHARE, '一键每日'),
         ('一键祝福吉闻', 'bond', Scene.JIWEN, '一键每日'),
+        ('花合战领奖', 'flower', Scene.FLOWER, 'flower'),
+        ('逢魔之时', 'demon_encounter', Scene.DEMON_ENCOUNTER, 'demon_encounter'),
+        ('鬼王麒麟', 'kirin', Scene.KIRIN, 'kirin_challenge'),
+        ('首领退治', 'guild_boss', Scene.GUILD_BOSS, 'guild_activities'),
+        ('阴阳寮宴会', 'guild_feast', Scene.GUILD_FEAST, 'guild_activities'),
+        ('寮祈愿与捐献', 'guild_daily', Scene.GUILD_WISH, 'guild_activities'),
+        ('御魂整理', 'soul_cleanup', Scene.SOUL_CLEANUP, 'soul_inventory'),
+        ('神龛返魂预览', 'shrine_return', Scene.SHIKIGAMI_RETURN, 'shikigami_return'),
         ('领取每日免费礼包', 'shop', Scene.SHOP_GIFT, '商店购买'),
         ('每周商店购买', 'weekly_shop', Scene.WEEKLY_SHOP, '每周商店'),
         ('寄养', 'foster', Scene.FOSTER, '寄养'),
         ('放置结界卡', 'barrier_card', Scene.BARRIER_CARDS, 'barrier_cards'),
+        ('领取体力食盒', 'stamina_box', Scene.BARRIER, 'barrier'),
+        ('领取经验酒壶', 'experience_box', Scene.BARRIER, 'barrier'),
+        ('式神委派', 'delegation', Scene.DELEGATION, 'delegation'),
+        ('切换账号', 'account_switch', Scene.COURTYARD, 'login'),
+        ('结界卡合成', 'barrier_synth', Scene.BARRIER_CARDS, 'barrier_cards'),
+        ('对弈竞猜', 'bet', Scene.COURTYARD, '对弈竞猜'),
         ('悬赏封印', 'bounty', Scene.BOUNTY, '悬赏封印'),
         ('读取队伍预设', 'roster_catalog', Scene.ROSTER_PRESETS, 'preset'),
         ('阴界之门', 'yinjie', Scene.YINJIE_CHALLENGE, 'yinjie_challenge'),
@@ -113,9 +139,9 @@ DUNGEON_REGISTRY = (
     BattleSpec('英杰技能本', 'hero_skill', Scene.HERO_SKILL, '英杰技能本', ('挑战',),
                ('秘境解锁', '梦墟解锁'), ('秘境上锁', '梦墟上锁'), ('梦虚秘境结算',)),
 )
-LIUDAO = BattleSpec('六道椒图', 'liudao', Scene.LIUDAO, '六道椒图', (), (), (), ('六道通关结算',), (), preemptible=False)
+LIUDAO = BattleSpec('六道椒图', 'liudao', Scene.LIUDAO, '六道椒图', (), (), (), ('六道通关结算',), ())
 ACTIVITY_REGISTRY = (
-    BattleSpec('六道觉', 'liudao_jue', Scene.LIUDAO_JUE, '六道觉', (), (), (), (), (), preemptible=False),
+    BattleSpec('六道觉', 'liudao_jue', Scene.LIUDAO_JUE, '六道觉', (), (), (), (), ()),
     BattleSpec('狭间暗域', 'dark_domain', Scene.DARK_REALM, '狭间暗域', (), (), (), (), (), preemptible=False),
     BattleSpec('探查', 'investigation', Scene.CONTRACT_SELECT, '探查', (), (), (), (), (), preemptible=False),
     BattleSpec('斗技', 'duel', Scene.DUEL, '斗技', (), (), (), (), (), preemptible=False),
@@ -124,345 +150,35 @@ ACTIVITY_REGISTRY = (
           for name, key, group in (
               ('超鬼王', 'ultra', '超鬼王'), ('自动道馆', 'dojo', '寮突'), ('LBS现世', 'lbs', 'LBS现世'),
               ('每月活动', 'monthly', '活动')))
+ADVANCED_BATTLES = (
+    BattleSpec('活动爬塔', 'event_tower', Scene.ACTIVITY, 'event_tower', (), (), (), (), enabled_by_default=False),
+    BattleSpec('真·八岐大蛇', 'true_orochi', Scene.EXPLORE, 'true_orochi', (), (), (), (), enabled_by_default=False),
+    BattleSpec('妖气封印', 'yokai_seal', Scene.YOKAI_SEAL, 'yokai_seal', (), (), (), (), enabled_by_default=False),
+    BattleSpec('六道进阶试炼', 'six_paths_realms', Scene.SIX_PATHS, 'six_paths_realm', (), (), (), (), enabled_by_default=False),
+    BattleSpec('彼世逢魔', 'otherworld_demon', Scene.OTHERWORLD_DEMON, 'otherworld_demon',
+               (), (), (), (), enabled_by_default=False, preemptible=False),
+)
+ADVANCED_KEYS = frozenset(spec.key for spec in ADVANCED_BATTLES)
 ACTIVITY_KEYS = tuple(spec.key for spec in ACTIVITY_REGISTRY)
-ALL_TASKS = REGISTRY + ROUND2_REGISTRY + ROUND3_REGISTRY + DUNGEON_REGISTRY + (LIUDAO,) + ACTIVITY_REGISTRY
+ALL_TASKS = REGISTRY + ROUND2_REGISTRY + ROUND3_REGISTRY + DUNGEON_REGISTRY + (LIUDAO,) + ACTIVITY_REGISTRY + ADVANCED_BATTLES
 NON_BATTLE_ONCE_KEYS = frozenset(spec.key for spec in ROUND3_REGISTRY if spec.key != 'bounty')
 BATTLE_OVERRIDE_KEYS = frozenset(
-    spec.key for spec in REGISTRY + ROUND2_REGISTRY + DUNGEON_REGISTRY + (LIUDAO,) + ACTIVITY_REGISTRY
+    spec.key for spec in REGISTRY + ROUND2_REGISTRY + DUNGEON_REGISTRY + (LIUDAO,) + ACTIVITY_REGISTRY + ADVANCED_BATTLES
 )
 # Device maintenance run from Settings, not a queue task: hidden from the add-task list and
 # schedules, and never looped.
 INTERNAL_TASK_KEYS = frozenset({'roster_catalog'})
+DUAL_TEAM_PRESET_KEYS = frozenset({'liudao', 'liudao_jue', 'six_paths_realms'})
 TEAM_PRESET_KEYS = frozenset({
+    'team',
     'solo', 'sougenbi', 'spirit', 'awakening', 'personal', 'guild', 'exploration', 'digui', 'secret', 'qiling',
     'hero_experience', 'hero_skill', 'investigation', 'monthly',
-    'yinjie',
-})
+    'yinjie', 'event_tower', 'kirin', 'demon_encounter', 'guild_boss', 'otherworld_demon', 'duel', 'dojo',
+}) | DUAL_TEAM_PRESET_KEYS
 # These tasks treat times as a count of confirmed wins or completed chapters.
 REMAINING_QUEUE_KEYS = frozenset({
     'solo', 'sougenbi', 'spirit', 'awakening', 'exploration', 'secret', 'hero_experience', 'hero_skill', 'investigation',
 })
-SIX_PATHS_OPTIONS = {'low_rating_limit': {
-    'label': '连续低评分上限', 'values': SIX_PATHS_LOW_RATING_LIMITS,
-    'value_labels': {str(limit): f'连续 {limit} 局未达「极」后停止' for limit in SIX_PATHS_LOW_RATING_LIMITS},
-}}
-TEAM_WAIT_OPTION = {
-    'label': '等候队友或邀请', 'values': TEAM_WAIT_SECONDS,
-    'value_labels': {str(seconds): f'{seconds} 秒' for seconds in TEAM_WAIT_SECONDS},
-}
-RAID_OPTIONS = {'attack_limit': {
-    'label': '进攻上限', 'values': tuple(range(RAID_MAX_ATTACKS + 1)),
-    'value_labels': {'0': '不限进攻次数', **{str(n): f'{n} 次进攻' for n in range(1, RAID_MAX_ATTACKS + 1)}},
-    'description': '按确认入战计，包含战败和主动退战',
-}}
-BOUNTY_FIGHT_MODES = {'field': 'mode', 'one_of': ('fight', 'fight_owned'), 'show_when_unset': True}
-ACTIVITY_TITLE_OPTIONS = {'page_title': {
-    'kind': 'text', 'label': '挑战页标题', 'max_length': MAX_PAGE_TITLE_LENGTH,
-    'description': '填写游戏挑战页显示的完整标题。',
-}}
-DARK_DOMAIN_OPTIONS = {
-    'first_domain': {'label': '首选区域', 'values': DARK_DOMAINS},
-    'second_domain': {'label': '次选区域', 'values': DARK_DOMAINS,
-                      'description': '与首选相同时只访问一次该区域。'},
-    'fallback_domains': {'label': '其余区域', 'values': (True, False),
-                         'value_labels': {'true': '允许候补区域', 'false': '仅首选和次选'}},
-    'order': {'label': '进攻顺序', 'values': tuple(DARK_ORDERS), 'value_labels': DARK_ORDERS},
-    'only_snake': {'label': '挑战目标', 'values': (False, True),
-                   'value_labels': {'false': '从普通目标开始', 'true': '仅蛇魔'}},
-    'enable_snake': {'label': '普通目标完成后', 'values': (False, True),
-                     'value_labels': {'false': '结束任务', 'true': '继续挑战蛇魔'},
-                     'visible_when': {'field': 'only_snake', 'equals': False, 'show_when_unset': True}},
-    'timed_battle': {'label': '普通战斗结束方式', 'values': (True, False),
-                     'value_labels': {'true': '到时退战', 'false': '等待自然结算'}},
-    **{key: {'kind': 'number', 'label': label, 'min_value': DARK_BATTLE_SECONDS[0],
-             'max_value': DARK_BATTLE_SECONDS[1], 'unit': '秒',
-             'visible_when': {'field': 'timed_battle', 'equals': True, 'show_when_unset': True}}
-       for key, label in (('elite_seconds', '精英退战时间'), ('deputy_seconds', '副将退战时间'),
-                          ('leader_seconds', '首领退战时间'))},
-}
-SOLO_START_WAIT_OPTION = {
-    'label': '入战等待时限', 'values': SOLO_START_WAIT_SECONDS,
-    'value_labels': {'0': '沿用任务等待时限',
-                     **{str(seconds): f'入战等待 {seconds} 秒' for seconds in SOLO_START_WAIT_SECONDS if seconds}},
-    'description': '从点击挑战开始，等待确认备战、战斗或结算画面。',
-}
-DUNGEON_START_WAIT_OPTION = {
-    **SOLO_START_WAIT_OPTION,
-    'value_labels': {**SOLO_START_WAIT_OPTION['value_labels'], '0': '沿用任务重试策略'},
-    'description': '指定秒数后每场只提交一次挑战。英杰出现「开始挑战」确认时，从确认后重新计时。',
-}
-
-
-TASK_CHALLENGE_OPTIONS = {
-    'mail': {
-        'confirm_wait_seconds': {
-            'label': '领取确认框等待时限', 'values': MAIL_CONFIRM_WAIT_SECONDS,
-            'value_labels': {'0': '沿用任务等待时限',
-                             **{str(seconds): f'等待 {seconds} 秒' for seconds in MAIL_CONFIRM_WAIT_SECONDS if seconds}},
-            'description': '从点击「一键领取」到看到确认框。每次只提交一次。',
-        },
-    },
-    'share': {
-        'feedback_wait_seconds': {
-            'label': '分享反馈等待时限', 'values': SHARE_FEEDBACK_WAIT_SECONDS,
-            'value_labels': {str(seconds): f'等待 {seconds} 秒' for seconds in SHARE_FEEDBACK_WAIT_SECONDS},
-            'description': '绘卷画面持续停留时，等候微信提示、二维码或奖励。',
-        },
-    },
-    'roster_catalog': {
-        'mode': {'label': '预设读取范围', 'values': tuple(ROSTER_READ_MODES), 'value_labels': ROSTER_READ_MODES},
-        'group': {'kind': 'text', 'label': '要读取的分组', 'max_length': MAX_ROSTER_GROUP_LENGTH,
-                  'visible_when': {'field': 'mode', 'equals': 'group'}},
-    },
-    'personal': {
-        'strategy': {'label': '个人突破策略', 'values': tuple(PERSONAL_STRATEGIES), 'value_labels': PERSONAL_STRATEGIES,
-                     'description': '自动策略按对手等级选择。保级和降级会主动退战。'},
-        'attack_limit': RAID_OPTIONS['attack_limit'],
-    },
-    'guild': {
-        'attack_limit': RAID_OPTIONS['attack_limit'],
-        'max_scrolls': {'label': '最多向下翻页', 'values': tuple(range(GUILD_MAX_SCROLLS + 1)),
-                        'value_labels': {'0': '仅当前屏', **{str(n): f'最多 {n} 次' for n in range(1, GUILD_MAX_SCROLLS + 1)}}},
-    },
-    'dark_domain': DARK_DOMAIN_OPTIONS,
-    'weekly_shop': {
-        'selected_products': {
-            'kind': 'multiple', 'label': '商品清单', 'all_value': ALL_SHOP_PRODUCTS,
-            'groups': WEEKLY_SHOP_PRODUCT_GROUPS, 'value_labels': WEEKLY_SHOP_PRODUCT_LABELS,
-            'group_labels': {'勋章': '杂货铺·勋章', '功勋商店': '阴阳寮·功勋商店'},
-            'description': '只购买勾选的商品，消耗各货架对应的货币。',
-        },
-    },
-    'bounty': {
-        'mode': {'label': '悬赏执行方式', 'values': tuple(BOUNTY_MODES), 'value_labels': BOUNTY_MODES},
-        'route': {
-            'label': '悬赏挑战路线', 'values': tuple(BOUNTY_ROUTES), 'value_labels': BOUNTY_ROUTES,
-            'description': '自动选择在同一画面优先式神碎片。',
-            'visible_when': BOUNTY_FIGHT_MODES,
-        },
-        'start_wait_seconds': {**SOLO_START_WAIT_OPTION, 'visible_when': BOUNTY_FIGHT_MODES},
-    },
-    'foster': {
-        'search_scope': {
-            'label': '寄养扫描范围', 'values': tuple(FOSTER_SEARCH_SCOPES), 'value_labels': FOSTER_SEARCH_SCOPES,
-            'description': '只在所选页签找卡，扫描上限按每个页签计算。',
-        },
-        'strategy': {
-            'label': '寄养选卡偏好', 'values': tuple(FOSTER_STRATEGIES), 'value_labels': FOSTER_STRATEGIES,
-            'description': '「优先」可改选其他卡种。「仅」只搜索指定卡种。',
-        },
-        'max_pages': {
-            'label': '每个页签最多扫描', 'values': tuple(range(1, FOSTER_MAX_PAGES + 1)),
-            'value_labels': {str(pages): f'{pages} 页' for pages in range(1, FOSTER_MAX_PAGES + 1)},
-        },
-    },
-    'solo': {
-        'soul_stage': {'label': '御魂关卡', 'values': SOLO_SOUL_STAGES,
-                       'value_labels': {stage: f'八岐大蛇 · {stage}' for stage in OROCHI_STAGE_ROWS}},
-        'start_wait_seconds': SOLO_START_WAIT_OPTION,
-    },
-    'team': {
-        'dungeon': {
-            'label': '自动建房关卡', 'values': tuple(TEAM_SOUL_DUNGEONS), 'value_labels': TEAM_SOUL_DUNGEONS,
-            'description': '设备开启队长自动建房时使用。通过邀请入队时沿用房间关卡。',
-        },
-        'teammate_wait_seconds': TEAM_WAIT_OPTION,
-    },
-    'sougenbi': {
-        'formation': {'label': '业原火关卡', 'values': SOUGENBI_FORMATIONS},
-        'start_wait_seconds': SOLO_START_WAIT_OPTION,
-    },
-    'spirit': {
-        'boss': {'label': '御灵种类', 'values': SPIRIT_BOSSES},
-        'difficulty': {
-            'label': '挑战层数', 'values': tuple(range(SPIRIT_CURRENT_FLOOR, SPIRIT_MAX_FLOOR + 1)),
-            'value_labels': {str(SPIRIT_CURRENT_FLOOR): '沿用当前层数'},
-            'description': '选「沿用当前层数」时，首战前确认所选御灵的层数，整次任务使用该层。',
-        },
-        'start_wait_seconds': SOLO_START_WAIT_OPTION,
-    },
-    'awakening': {
-        'kirin': {'label': '麒麟种类', 'values': AWAKENING_KIRINS},
-        'difficulty': {
-            'label': '挑战层数', 'values': tuple(range(AWAKENING_CURRENT_FLOOR, AWAKENING_MAX_FLOOR + 1)),
-            'value_labels': {str(AWAKENING_CURRENT_FLOOR): '沿用当前层数'},
-            'description': '选「沿用当前层数」时，首战前确认所选麒麟的层数，整次任务使用该层。',
-        },
-        'start_wait_seconds': SOLO_START_WAIT_OPTION,
-    },
-    'exploration': {
-        'chapter': {'label': '探索章节', 'values': EXPLORATION_CHAPTERS,
-                    'value_labels': {str(number): f'第{number}章' for number in EXPLORATION_CHAPTERS}},
-        'difficulty_mode': {'label': '探索难度', 'values': tuple(EXPLORATION_DIFFICULTIES),
-                            'value_labels': EXPLORATION_DIFFICULTIES},
-        'start_wait_seconds': {
-            **DUNGEON_START_WAIT_OPTION,
-            'description': '指定秒数后每次只点怪一次，等待备战、战斗或结算画面。',
-        },
-        'fodder': {'label': '探索阵容', 'values': tuple(EXPLORATION_FODDER_MODES),
-                   'value_labels': EXPLORATION_FODDER_MODES},
-        'fodder_limit': {
-            'label': '补充至候补人数', 'values': tuple(range(1, EXPLORATION_FODDER_LIMIT + 1)),
-            'value_labels': {str(count): f'{count} 位' for count in range(1, EXPLORATION_FODDER_LIMIT + 1)},
-            'description': '保留已有候补，人数达到目标便停止添加。',
-            'visible_when': {'field': 'fodder', 'one_of': ('n', 'material')},
-        },
-        'stop_when_tickets_full': {
-            'label': '突破券满时', 'values': (False, True),
-            'value_labels': {'false': '继续探索', 'true': '满券后结束'},
-            'description': '确认满券后返回探索列表，领取可见的地图宝箱。',
-        },
-    },
-    'digui': {
-        'hot_rank': {
-            'label': '热门榜名次', 'values': DIGUI_HOT_RANKS,
-            'value_labels': {'0': '自动选择', **{str(rank): f'第 {rank} 名' for rank in DIGUI_HOT_RANKS[1:]}},
-            'description': '以运行时的榜单为准。固定名次最多完成一场胜利。',
-        },
-        'extreme': {'label': '地域鬼王难度', 'values': (False, True),
-                    'value_labels': {'false': '普通', 'true': '极境'}},
-        'normal_level': {
-            'label': '普通等级', 'values': tuple(range(1, DIGUI_MAX_LEVEL + 1)),
-            'value_labels': {str(level): f'{level} 级' for level in range(1, DIGUI_MAX_LEVEL + 1)},
-            'visible_when': {'field': 'extreme', 'equals': False},
-        },
-        'start_wait_seconds': {
-            **DUNGEON_START_WAIT_OPTION,
-            'description': '选择秒数后每场只点一次挑战。等待备战、战斗或结算，超时保留画面。',
-        },
-    },
-    'secret': {
-        'dungeon': {'label': '副本选择', 'values': SECRET_CHOICES},
-        'floor': {'label': '秘闻层数', 'values': tuple(range(len(SECRET_FLOOR_PREFIXES) + 1)),
-                  'value_labels': {'0': '跟随游戏层数'}},
-        'start_wait_seconds': DUNGEON_START_WAIT_OPTION,
-    },
-    'hero_experience': {
-        'experience_mode': {'label': '经验倍率', 'values': tuple(HERO_EXPERIENCE_MODES),
-                            'value_labels': HERO_EXPERIENCE_MODES},
-        'start_wait_seconds': DUNGEON_START_WAIT_OPTION,
-    },
-    'hero_skill': {
-        'stage_limit': {
-            'label': '最高挑战关卡', 'values': HERO_SKILL_STAGE_LIMITS,
-            'value_labels': {'0': '不限', **{str(stage): f'第 {stage} 关' for stage in HERO_SKILL_STAGE_LIMITS[1:]}},
-            'description': '进度超过所选关卡时结束任务。',
-        },
-        'start_wait_seconds': DUNGEON_START_WAIT_OPTION,
-    },
-    'qiling': {
-        'teammate_wait_seconds': {
-            **TEAM_WAIT_OPTION,
-            'visible_when': {'field': 'mode', 'one_of': ('leader', 'member')},
-        },
-        'target': {'label': '契灵目标（单人）', 'values': QILING_HEIAN_TARGETS,
-                   'visible_when': {'field': 'mode', 'equals': 'single', 'show_when_unset': True}},
-        'target_policy': {
-            'label': '目标处理方式（单人）', 'values': tuple(QILING_TARGET_POLICIES),
-            'value_labels': QILING_TARGET_POLICIES,
-            'description': '仅结契已有目标时，数量为零便结束。',
-            'visible_when': {'field': 'mode', 'equals': 'single', 'show_when_unset': True},
-        },
-        'search_attack_limit': {
-            'label': '探查上限', 'kind': 'number', 'min_value': 0, 'max_value': QILING_MAX_SEARCH_ATTACKS, 'unit': '场',
-            'value_labels': {'0': '不限探查场数'},
-            'description': '0 为不限。普通和五倍探查均按确认入战计，每场计 1 次。',
-            'visible_when': {'all_of': (
-                {'field': 'mode', 'equals': 'single'}, {'field': 'target_policy', 'equals': 'search'},
-            ), 'show_when_unset': True},
-        },
-    },
-    'investigation': {
-        'search_mode': {
-            'label': '探查倍率', 'values': tuple(INVESTIGATION_MODES),
-            'value_labels': {**INVESTIGATION_MODES, 'normal': '普通 · 6 体力', 'fivefold': '五倍 · 30 体力 + 1 张符'},
-        },
-        'stop_target': {
-            'label': '发现目标即停', 'values': INVESTIGATION_STOP_TARGETS,
-            'value_labels': {INVESTIGATION_NO_TARGET: '按胜场停止',
-                             **{target: f'发现{target}即停' for target in QILING_HEIAN_TARGETS}},
-            'description': '开打前和每场结算后查看地图。发现指定契灵或达到目标胜场时结束。',
-        },
-        'start_wait_seconds': {
-            **DUNGEON_START_WAIT_OPTION,
-            'description': '指定秒数后每场只提交一次探查。出现提醒时，确认后重新计时。',
-        },
-    },
-    'duel': {'start_wait_seconds': {
-        'label': '匹配确认时限', 'values': SOLO_START_WAIT_SECONDS,
-        'value_labels': {'0': '沿用任务重试策略',
-                         **{str(seconds): f'匹配等待 {seconds} 秒' for seconds in SOLO_START_WAIT_SECONDS if seconds}},
-        'description': '指定时限后，每局只提交一次匹配，等待匹配成功、备战、战斗或结算画面。',
-    }},
-    'hyakki': {
-        'ticket_reserve': {
-            'label': '至少保留门票', 'kind': 'number', 'min_value': 0, 'max_value': HYAKKI_MAX_TICKET_RESERVE, 'unit': '张',
-            'description': '门票达到保留数量时停止入场。填 0 按设定局数执行。',
-        },
-        'ghost_position': {
-            'label': '鬼王位置', 'values': tuple(HYAKKI_GHOST_POSITIONS), 'value_labels': HYAKKI_GHOST_POSITIONS,
-            'description': '固定位置会核对每局押注。随机模式遇到已有押注时沿用当前选择。',
-        },
-        'beans_per_throw': {
-            'label': '每次投豆数量', 'values': HYAKKI_BEAN_COUNTS,
-            'value_labels': {'0': '沿用游戏', **{str(count): f'{count} 颗' for count in HYAKKI_BEAN_COUNTS[1:]}},
-            'description': '每局首次投豆前核对滑块上的数字。',
-        },
-        'throw_interval_ms': {
-            'label': '投豆间隔', 'values': HYAKKI_THROW_INTERVALS_MS,
-            'value_labels': {'0': '随机间隔', **{str(ms): f'{ms / 1000:g} 秒' for ms in HYAKKI_THROW_INTERVALS_MS[1:]}},
-        },
-    },
-    'ultra': {'page_title': {
-        **ACTIVITY_TITLE_OPTIONS['page_title'],
-        'description': '填写挑战页标题，或填「祸至无日」从庭院检查本期入口。',
-    }},
-    'dojo': {
-        'attack_limit': {
-            **RAID_OPTIONS['attack_limit'],
-            'description': '先在游戏内进入已开启的道馆挑战页。胜负都计入已确认进攻，达到上限后在结算完成时停止。',
-        },
-    },
-    'lbs': {'page_title': {
-        **ACTIVITY_TITLE_OPTIONS['page_title'],
-        'description': '先通过邀请进入现世挑战房间，再填写挑战页标题。',
-    }},
-    'monthly': {'page_title': {
-        **ACTIVITY_TITLE_OPTIONS['page_title'],
-        'description': '先在游戏内打开活动挑战页，再填写页标题。',
-    }},
-    'liudao': SIX_PATHS_OPTIONS,
-    'liudao_jue': SIX_PATHS_OPTIONS,
-}
-
-# Device defaults include participation settings that cannot be overridden per run.
-TEAM_ROOM_OPTION = {
-    'label': '房间创建方式', 'values': (False, True),
-    'value_labels': {'false': '沿用游戏内已有房间', 'true': '自动创建仅邀请房间'},
-}
-TASK_DEVICE_OPTIONS = {
-    'team': {
-        'role': {
-            'label': '组队角色', 'values': ('member', 'leader'),
-            'value_labels': {'member': '队员 · 在游戏内接受邀请', 'leader': '队长 · 在游戏内邀请队友'},
-        },
-        'create_room': {**TEAM_ROOM_OPTION, 'visible_when': {'field': 'role', 'equals': 'leader'}},
-        **TASK_CHALLENGE_OPTIONS['team'],
-    },
-    'qiling': {
-        'mode': {
-            'label': '契灵参与方式', 'values': ('single', 'leader', 'member'),
-            'value_labels': {'single': '单人', 'leader': '组队队长', 'member': '组队队员'},
-        },
-        'create_room': {**TEAM_ROOM_OPTION, 'visible_when': {'field': 'mode', 'equals': 'leader'}},
-        **TASK_CHALLENGE_OPTIONS['qiling'],
-        'target': {
-            **TASK_CHALLENGE_OPTIONS['qiling']['target'],
-            'label': '契灵目标',
-            'visible_when': {'field': 'mode', 'one_of': ('single', 'leader')},
-        },
-    },
-}
 
 
 def validate_task_times(task, times):
@@ -470,6 +186,8 @@ def validate_task_times(task, times):
         raise ValueError('执行次数必须为正整数，或留空使用配置')
     if task in NON_BATTLE_ONCE_KEYS and times not in (None, 1):
         raise ValueError('日常类任务每次执行一次')
+    if task == 'otherworld_demon' and times is not None and times > OTHERWORLD_DAILY_MAX:
+        raise ValueError(f'彼世逢魔单次任务最多 {OTHERWORLD_DAILY_MAX} 场')
 
 
 def task_option_keys(task):
@@ -516,7 +234,11 @@ def validate_task_options(task, options):
                     normalized[key] = list(card_settings.card_types)
                     continue
                 if key == 'team_preset':
-                    if value is not False and not valid_preset_reference(value):
+                    if value is False:
+                        continue
+                    if task in DUAL_TEAM_PRESET_KEYS:
+                        normalized[key] = list(validate_six_paths_presets(value))
+                    elif not valid_preset_reference(value):
                         raise ValueError('队伍预设请选择 1-1 至 8-4，或填写分组名/队伍名')
                     continue
                 if task == 'weekly_shop' and key in ('products', 'selected_products'):
@@ -552,13 +274,19 @@ def validate_task_options(task, options):
 
 def validate_task_run(settings, task, times):
     validate_task_times(task, times)
+    if task in ADVANCED_KEYS and not getattr(settings, task).enabled:
+        raise ValueError(f'{task}: 须在设备配置中显式设置 enabled=true')
+    if task == 'event_tower' and not settings.plugins.event_id and not settings.event_tower.page_title.strip():
+        raise ValueError('event_tower.page_title 须设为本期活动标题')
     if task == 'yinjie' and not settings.yinjie.preset_enabled:
         raise ValueError('请先为阴界之门选择队伍预设')
+    if task in ('barrier_synth', 'bet') and not getattr(settings, task).enabled:
+        raise ValueError(f'{task}: 须先在设备配置中开启')
     if task in ACTIVITY_KEYS:
         config = getattr(settings, task)
         if not getattr(config, 'enabled', True):
             raise ValueError(f'{task}: event disabled by default; set enabled=true explicitly')
-        if task == 'monthly' and not config.page_title.strip():
+        if task == 'monthly' and not settings.plugins.event_id and not config.page_title.strip():
             raise ValueError(f'{task}.page_title must be the current event title before connecting')
         if task == 'monthly' and config.page_title.strip() == GENJI_EVENT_TITLE:
             raise ValueError('源氏秘造挑战不支持自动挑战')
@@ -588,13 +316,24 @@ def task_run_settings(settings, task, times, *, options=None):
         if task == 'digui' and 'normal_level' in challenge:
             challenge.setdefault('extreme', False)
         if task == 'weekly_shop' and 'selected_products' in challenge:
+            selected = challenge.pop('selected_products')
+            # Pre-extension saved runs with the "all" token covered the original four shops.
+            # Extend those only for shelves explicitly enabled in the device's profile.
+            pages = (tuple(dict.fromkeys((*DEFAULT_SHOP_PAGES, *settings.weekly_shop.pages)))
+                     if tuple(selected) == (ALL_SHOP_PRODUCTS,) else WEEKLY_SHOP_PAGES)
             challenge.update(
-                products=challenge.pop('selected_products'), pages=WEEKLY_SHOP_PAGES, shelf='profile_pages',
+                products=selected, pages=pages, shelf='profile_pages',
             )
         if team_preset is not None:
             challenge['preset_enabled'] = team_preset is not False
             if team_preset is not False:
                 challenge['preset'] = team_preset
+            elif task in ('kirin', 'demon_encounter'):
+                challenge['weekday_presets'] = ('',) * len(getattr(settings, task).weekday_presets)
+                if task == 'demon_encounter':
+                    challenge.update(normal_weekday_presets=(), extreme_weekday_presets=())
+            if task == 'event_tower':
+                challenge.update((name + '_preset', '') for name in ('climb', 'ticket', 'stamina', 'boss'))
             explicit_keys |= {f'{task}.preset_enabled'}
         if challenge:
             settings = replace(settings, **{task: replace(getattr(settings, task), **challenge)})
@@ -609,7 +348,7 @@ TASK_NAME_ALIASES = {
     '组队副本': 'team', '英杰经验': 'hero_experience', '英杰技能': 'hero_skill',
     '领取邮箱': 'mail', '庭院事务': 'agency', '羁绊': 'bond', '商店购买': 'shop',
     '分享蓝票': 'share', '每日分享首领绘卷领取蓝票': 'share',
-    '每周商店': 'weekly_shop',
+    '每周商店': 'weekly_shop', '妖气探索': 'yokai_seal',
 }
 
 
@@ -621,10 +360,16 @@ def find_task(name):
     raise ValueError(f'未知任务: {name}')
 
 
-def register_tasks(app, settings, *, overrides=None):
+def _task_config(settings, key, overrides):
+    config = getattr(settings, key)
+    return replace(config, **overrides[key]) if overrides and key in overrides else config
+
+
+def register_tasks(app, settings, *, overrides=None, plugin_host=None):
     from .handlers.awakening import AwakeningHandler
     from .handlers.exploration import ExplorationHandler
     from .handlers.guild import GuildHandler
+    from .handlers.liudao import LiudaoHandler
     from .handlers.personal import PersonalHandler
     from .handlers.solo import SoloHandler
     from .handlers.sougenbi import SougenbiHandler
@@ -637,33 +382,46 @@ def register_tasks(app, settings, *, overrides=None):
     }
     result = {}
     for spec in REGISTRY + ROUND2_REGISTRY:
-        config = getattr(settings, spec.key)
-        if overrides and spec.key in overrides:
-            config = replace(config, **overrides[spec.key])
+        config = _task_config(settings, spec.key, overrides)
         args = (spec, config, app.navigator) if spec.key in ('exploration', 'solo', 'sougenbi', 'spirit') else (spec, config)
         handler = handlers[spec.key](*args)
-        # Solo handles either an explicit soul stage or the current supported challenge.
-        # Exploration confirms the requested chapter before accepting the generic map scene.
         context = None if spec.key in ('solo', 'exploration') else spec.scene
-        handle = app.task(spec.name, traced_handler(handler), context=context, priority=spec.priority,
-                          timeout=config.timeout_ms, navigation_timeout=config.wait_timeout_ms,
-                          navigation_max_steps=100, retries=0)
-        result[spec.key] = (handle, handler)
+        before_route = None
+        if spec.key == 'spirit':
+            before_route = lambda tick, h=handler: tick.state.__setitem__('spirit_boss', h.settings.boss)
+        elif spec.key == 'awakening':
+            before_route = lambda tick, h=handler: tick.state.__setitem__('awakening_kirin', h.settings.kirin)
+        extra = {'before_route': before_route} if before_route is not None and isinstance(app, NavigationApp) else {}
+        result[spec.key] = (app.task(spec.name, traced_handler(handler), context=context, priority=spec.priority,
+                                     timeout=config.timeout_ms, navigation_timeout=config.wait_timeout_ms,
+                                     navigation_max_steps=100, retries=0, **extra), handler)
     # submit/every/at belong to the caller; never launch unrequested work here.
     result.update(register_daily_tasks(app, settings))
     result.update(register_dungeon_tasks(app, settings, overrides))
-    from .handlers.liudao import LiudaoHandler
-    config = settings.liudao
-    if overrides and 'liudao' in overrides:
-        config = replace(config, **overrides['liudao'])
-    handler = LiudaoHandler(LIUDAO, config, getattr(app, 'navigator', None))
-    # The handler routes from public pages and can also resume on a private round screen.
-    result['liudao'] = (app.task(LIUDAO.name, traced_handler(handler), timeout=config.timeout_ms, retries=0), handler)
-    result.update(register_activity_tasks(app, settings, overrides))
+    liudao_cfg = _task_config(settings, 'liudao', overrides)
+    liudao_handler = LiudaoHandler(LIUDAO, liudao_cfg, getattr(app, 'navigator', None))
+    result['liudao'] = (app.task(LIUDAO.name, traced_handler(liudao_handler), timeout=liudao_cfg.timeout_ms, retries=0),
+                        liudao_handler)
+    result.update(register_activity_tasks(app, settings, overrides, plugin_host=plugin_host))
+    from .handlers.true_orochi import TrueOrochiHandler
+    from .handlers.yokai_seal import YokaiSealHandler
+    from .handlers.six_paths_realms import SixRealmHandler
+    from .handlers.event_tower import EventTowerHandler
+    from .handlers.otherworld_demon import OtherworldDemonHandler
+    advanced_handlers = {'true_orochi': TrueOrochiHandler, 'yokai_seal': YokaiSealHandler,
+                         'six_paths_realms': SixRealmHandler, 'otherworld_demon': OtherworldDemonHandler}
+    for spec in ADVANCED_BATTLES:
+        config = _task_config(settings, spec.key, overrides)
+        if spec.key == 'event_tower':
+            handler = EventTowerHandler(config, getattr(app, 'workspace_dir', None), plugin_host=plugin_host)
+            handler.profile = settings
+        else:
+            handler = advanced_handlers[spec.key](config, getattr(app, 'navigator', None))
+        result[spec.key] = (app.task(spec.name, traced_handler(handler), timeout=config.timeout_ms, retries=0), handler)
     return result
 
 
-def register_activity_tasks(app, settings, overrides=None):
+def register_activity_tasks(app, settings, overrides=None, *, plugin_host=None):
     from .handlers.dark_domain import DarkDomainHandler
     from .handlers.dojo import DojoHandler
     from .handlers.duel import DuelHandler
@@ -679,27 +437,45 @@ def register_activity_tasks(app, settings, overrides=None):
         'duel': DuelHandler, 'hyakki': HyakkiHandler, 'ultra': UltraHandler, 'dojo': DojoHandler,
         'lbs': LBSHandler, 'monthly': MonthlyHandler,
     }
+    navigator = getattr(app, 'navigator', None)
     result = {}
     for spec in ACTIVITY_REGISTRY:
-        config = getattr(settings, spec.key)
-        if overrides and spec.key in overrides:
-            config = replace(config, **overrides[spec.key])
-        navigator = getattr(app, 'navigator', None)
-        args = ((spec, config, navigator) if spec.key in ('liudao_jue', 'ultra', 'dark_domain', 'lbs', 'dojo')
-                else (spec, config))
-        handler = handlers[spec.key](*args)
-        automatic_route = spec.scene in (Scene.CONTRACT_SELECT, Scene.HYAKKI) or (
-            spec.scene is Scene.DUEL and config.page_title in ('', '斗技'))
-        route = ({'context': spec.scene, 'navigation_timeout': config.wait_timeout_ms, 'navigation_max_steps': 100}
-                 if automatic_route and getattr(app, 'navigator', None) is not None else {})
-        result[spec.key] = (app.task(spec.name, traced_handler(handler), timeout=config.timeout_ms,
-                                    retries=0, **route), handler)
+        config = _task_config(settings, spec.key, overrides)
+        args = (spec, config, navigator) if spec.key in ('liudao_jue', 'ultra', 'dark_domain', 'lbs', 'dojo') else (spec, config)
+        if spec.key == 'monthly' and settings.plugins.event_id:
+            # Non-monthly queues can register all built-ins without activating a configured plugin.
+            # Registration still defaults to a content check if a caller actually submits it.
+            if plugin_host is None:
+                from .handlers.declarative_event import PendingEventHandler
+                handler = PendingEventHandler(spec, config, settings, getattr(app, 'workspace_dir', None))
+            else:
+                handler = plugin_host.register_task(spec, config)
+        else:
+            handler = handlers[spec.key](*args)
+        auto = spec.scene in (Scene.CONTRACT_SELECT, Scene.HYAKKI) or (spec.scene is Scene.DUEL and config.page_title in ('', '斗技'))
+        route = {'context': spec.scene, 'navigation_timeout': config.wait_timeout_ms, 'navigation_max_steps': 100} if auto and navigator is not None else {}
+        result[spec.key] = (app.task(spec.name, traced_handler(handler), timeout=config.timeout_ms, retries=0, **route), handler)
     return result
 
 
 def register_daily_tasks(app, settings):
+    from .handlers.soul_cleanup import SoulCleanupHandler
+    from .handlers.shrine_return import ShrineReturnHandler
+    from .handlers.demon_encounter import DemonEncounterHandler
+    from .handlers.kirin import KirinHandler
+    from .handlers.guild_boss import GuildBossHandler
+    from .handlers.guild_feast import GuildFeastHandler
+    from .handlers.guild_daily import GuildDailyHandler
+    from .handlers.flower import FlowerHandler
     from .handlers.agency import AgencyHandler
+    from .handlers.courtyard_sweep import CourtyardSweepHandler
+    from .handlers.account_switch import AccountSwitchHandler
+    from .handlers.bet import BetHandler
+    from .handlers.barrier_synth import BarrierSynthHandler
     from .handlers.barrier_card import BarrierCardHandler
+    from .handlers.experience_box import ExperienceBoxHandler
+    from .handlers.stamina_box import StaminaBoxHandler
+    from .handlers.delegation import DelegationHandler
     from .handlers.bond import BondHandler
     from .handlers.bounty import BountyHandler
     from .handlers.foster import FosterHandler
@@ -711,23 +487,30 @@ def register_daily_tasks(app, settings):
     from .handlers.yinjie import YinjieHandler
 
     handlers = {
-        'agency': AgencyHandler, 'mail': MailHandler, 'share': ShareHandler,
+        'agency': AgencyHandler, 'courtyard_sweep': CourtyardSweepHandler,
+        'mail': MailHandler, 'share': ShareHandler, 'account_switch': AccountSwitchHandler,
+        'bet': BetHandler, 'barrier_synth': BarrierSynthHandler,
         'bond': BondHandler, 'shop': GiftHandler, 'weekly_shop': WeeklyShopHandler,
-        'foster': FosterHandler, 'barrier_card': BarrierCardHandler,
+        'foster': FosterHandler, 'barrier_card': BarrierCardHandler, 'stamina_box': StaminaBoxHandler,
+        'experience_box': ExperienceBoxHandler, 'delegation': DelegationHandler,
+        'flower': FlowerHandler, 'kirin': KirinHandler, 'demon_encounter': DemonEncounterHandler, 'soul_cleanup': SoulCleanupHandler,
+        'guild_boss': GuildBossHandler, 'guild_feast': GuildFeastHandler, 'guild_daily': GuildDailyHandler,
+        'shrine_return': ShrineReturnHandler,
         'bounty': BountyHandler, 'roster_catalog': RosterCatalogHandler, 'yinjie': YinjieHandler,
     }
-    # The weekly shop checks its journal before navigating to the first required shelf.
-    contexts = {'shop': None, 'weekly_shop': None, 'roster_catalog': None, 'foster': None,
-                'agency': None, 'share': None, 'bond': Scene.COURTYARD, 'yinjie': None}
+    contexts = {'account_switch': None, 'bet': None, 'barrier_synth': None, 'shop': None, 'weekly_shop': None, 'roster_catalog': None, 'foster': None,
+                'agency': None, 'courtyard_sweep': None, 'share': None, 'bond': Scene.COURTYARD,
+                'yinjie': None, 'kirin': None, 'demon_encounter': None, 'delegation': None,
+                'soul_cleanup': None, 'shrine_return': None, 'guild_boss': None, 'guild_feast': None, 'guild_daily': None}
     result = {}
     for spec in ROUND3_REGISTRY:
         config = getattr(settings, spec.key)
         handler = handlers[spec.key](config, app.navigator)
-        context = contexts.get(spec.key, spec.scene)
-        handle = app.task(spec.name, traced_handler(handler), context=context, priority=spec.priority,
-                          timeout=config.timeout_ms, navigation_timeout=config.wait_timeout_ms,
-                          navigation_max_steps=100, retries=0)
-        result[spec.key] = (handle, handler)
+        if spec.key == 'demon_encounter':
+            handler.workspace = getattr(app, 'workspace_dir', None)
+        result[spec.key] = (app.task(spec.name, traced_handler(handler), context=contexts.get(spec.key, spec.scene),
+                                     priority=spec.priority, timeout=None if spec.key == 'yinjie' else config.timeout_ms,
+                                     navigation_timeout=config.wait_timeout_ms, navigation_max_steps=100, retries=0), handler)
     return result
 
 
@@ -743,23 +526,18 @@ def register_dungeon_tasks(app, settings, overrides=None):
     dungeon_handlers = {'secret': SecretHandler, 'hero_experience': HeroExperienceHandler, 'hero_skill': HeroSkillHandler}
     result = {}
     for spec in DUNGEON_REGISTRY:
-        config = getattr(settings, spec.key)
-        if overrides and spec.key in overrides:
-            config = replace(config, **overrides[spec.key])
+        config = _task_config(settings, spec.key, overrides)
         if spec.key == 'qiling':
             handler = QilingHandler(config, app.navigator, settings.investigation)
         elif spec.key in handlers:
             handler = handlers[spec.key](config, app.navigator)
         else:
             handler = dungeon_handlers[spec.key](config, app.navigator, spec)
-        context = spec.scene
-        if spec.key == 'qiling':
-            context = None  # Resume a verified room or detail page, or navigate from the handler.
-        if spec.key == 'team' and not config.create_room:
-            context = None  # Observe manual invitations without navigating to the public list.
-        if spec.key == 'secret' and (config.dungeon != SECRET_AUTO_DUNGEON or config.floor):
-            context = None  # Select and verify the requested dungeon before going through the default entry.
-        handle = app.task(spec.name, traced_handler(handler), context=context, timeout=config.timeout_ms,
-                          navigation_timeout=config.wait_timeout_ms, navigation_max_steps=200, retries=0)
-        result[spec.key] = (handle, handler)
+        no_route = (spec.key == 'qiling'
+                    or (spec.key == 'team' and not config.create_room)
+                    or (spec.key in ('hero_experience', 'hero_skill') and config.target_hero)
+                    or (spec.key == 'secret' and (config.dungeon != SECRET_AUTO_DUNGEON or config.floor)))
+        result[spec.key] = (app.task(spec.name, traced_handler(handler), context=None if no_route else spec.scene,
+                                     timeout=config.timeout_ms, navigation_timeout=config.wait_timeout_ms,
+                                     navigation_max_steps=200, retries=0), handler)
     return result

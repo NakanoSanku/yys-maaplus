@@ -40,15 +40,16 @@ def test_native_foster_ocr_on_synthetic_countdown():
 
 
 @pytest.mark.native
-def test_native_foster_reads_the_real_countdown_from_the_share_followup():
-    path = Path('tests/fixtures/live/foster/remaining-time.png')
+@pytest.mark.parametrize(('name', 'minutes'), [('remaining-time.png', 103), ('noisy-live-countdown.png', 253)])
+def test_native_foster_reads_only_the_real_countdown(name, minutes):
+    path = Path('tests/fixtures/live/foster') / name
     record = json.loads((path.parent / 'expected.json').read_text(encoding='utf-8'))[path.name]
     frame = Image.new('RGB', (1280, 720))
     with Image.open(path) as countdown:
         frame.paste(countdown, tuple(record['crop'][:2]))
     with image_runtime() as runtime:
         pixels = np.asarray(frame)[:, :, ::-1].copy()
-        assert parse_remaining(remaining_text(Tick(runtime, pixels))) == 103
+        assert parse_remaining(remaining_text(Tick(runtime, pixels))) == minutes
 
 
 @pytest.mark.native

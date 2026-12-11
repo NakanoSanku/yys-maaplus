@@ -1,4 +1,7 @@
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector';
+import { VStack } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useMemo, useState } from 'react';
 import type { ChallengeField, ChallengeOptionValue, ChallengeValue, QueueItem, TaskCatalogEntry } from '../api/types';
@@ -21,6 +24,30 @@ const TEAM_PRESET_SLOTS = Array.from({ length: 8 }, (_, group) =>
 
 function readTeamPreset(value: unknown) {
   return typeof value === 'string' || value === false ? value : undefined;
+}
+
+export type TeamPresetValue = string | string[] | false;
+
+function readTeamPresetValue(task: TaskCatalogEntry | null | undefined, value: unknown) {
+  if (task?.team_preset_count !== 2) return readTeamPreset(value);
+  if (value === false) return value;
+  if (Array.isArray(value) && value.length === 2 && value.every((team) => typeof team === 'string')) {
+    return value as string[];
+  }
+}
+
+export function teamPresetError(value: unknown, pair = false) {
+  if (value === false || value === undefined) return '';
+  if (!pair) return typeof value === 'string' && isPresetReference(value) ? '' : '请填写有效的队伍预设';
+  if (!Array.isArray(value) || value.length !== 2
+    || !value.every((team) => typeof team === 'string' && isPresetReference(team))) return '请选择两套御魂方案';
+  const keys = value.map((team: string) => presetReferenceKey(team.trim()) || team.trim());
+  return keys[0] === keys[1] ? '请选择不同的预设。同名时可按编号分别选择。' : '';
+}
+
+function describePresetSelection(value?: TeamPresetValue) {
+  if (value === false) return '沿用当前御魂';
+  return Array.isArray(value) ? value.filter(Boolean).join(' + ') : value;
 }
 
 export function isPresetReference(value: string) {
@@ -49,6 +76,7 @@ export function TeamPresetField({
   disabled,
   label = '队伍预设',
   allowDeviceDefault = true,
+  allowCurrent = true,
   defaultPreset,
   layout = 'stacked',
   showCatalogMeta = true,
@@ -60,6 +88,7 @@ export function TeamPresetField({
   disabled?: boolean;
   label?: string;
   allowDeviceDefault?: boolean;
+  allowCurrent?: boolean;
   defaultPreset?: string | false;
   layout?: 'stacked' | 'columns';
   showCatalogMeta?: boolean;
@@ -84,13 +113,13 @@ export function TeamPresetField({
   const key = named && !manual ? presetReferenceKey(value) : '';
   const matches = key ? teams.filter((team) => team.key === key) : [];
   const known = matches.find((team) => team.value === value) ?? (matches.length === 1 ? matches[0] : undefined);
-  const showInput = named && !known;
-  const selected = value === undefined ? DEVICE_DEFAULT : value === false ? TEAM_PRESET_CURRENT
-    : showInput ? TEAM_PRESET_NAMED : known?.value ?? value;
+  const showInput = (named || manual) && !known;
+  const selected = showInput ? TEAM_PRESET_NAMED : value === undefined ? (allowDeviceDefault ? DEVICE_DEFAULT : undefined)
+    : value === false ? TEAM_PRESET_CURRENT : known?.value ?? value;
   const groupRead = Date.parse(known?.updatedAt ?? '');
   const lastRead = Date.parse(deviceCatalog?.updated_at ?? '');
   const lastReadDescription = !showCatalogMeta
-    ? (deviceCatalog && !Number.isFinite(lastRead) ? '同步游戏队伍预设后可按名称选择' : undefined)
+    ? undefined
     : Number.isFinite(groupRead) ? `该分组 · ${rosterDateFormat.format(groupRead)} 读取`
       : Number.isFinite(lastRead) ? `${teams.length} 支预设 · ${rosterDateFormat.format(lastRead)} 最近读取`
         : deviceCatalog ? '运行「读取队伍预设」后可按名称选择' : undefined;
@@ -103,13 +132,13 @@ export function TeamPresetField({
     ...(allowDeviceDefault ? [
       { value: DEVICE_DEFAULT, label: deviceDefaultLabel(defaultPreset === false ? '沿用当前阵容' : defaultPreset) },
     ] : []),
-    { value: TEAM_PRESET_CURRENT, label: '沿用当前阵容' },
+    ...(allowCurrent ? [{ value: TEAM_PRESET_CURRENT, label: '沿用当前阵容' }] : []),
     { value: TEAM_PRESET_NAMED, label: '按名称填写' },
     ...(known && !visibleTeams.includes(known)
       ? [{ type: 'section' as const, title: '当前已选', options: [known] }] : []),
     ...visibleTeams,
     { type: 'section', title: '预设编号', options: TEAM_PRESET_SLOTS },
-  ], [allowDeviceDefault, defaultPreset, known, visibleTeams]);
+  ], [allowCurrent, allowDeviceDefault, defaultPreset, known, visibleTeams]);
   const useColumns = !isPhone && layout === 'columns' && hasGroupFilter;
   return (
     <div className={useColumns ? 'team-preset-field team-preset-field-columns' : 'team-preset-field'}>
@@ -119,6 +148,7 @@ export function TeamPresetField({
         options={[{ value: 'all', label: '全部分组' }, ...groups]}
         onChange={(choice) => setGroupFilter({ deviceId, value: choice })} />}
       <Selector label={label} value={selected} width="100%" size={isPhone ? 'lg' : undefined}
+        placeholder="选择队伍"
         presentation={isPhone ? 'bottom-sheet' : undefined} isDisabled={disabled}
         hasSearch searchPlaceholder="搜索队伍名称或编号"
         description={description}
@@ -134,12 +164,42 @@ export function TeamPresetField({
         <div className={useColumns ? 'team-preset-manual-row' : undefined}>
           <TextInput label="分组名/队伍名" placeholder="例如 日常/觉醒5s"
             description={value && !isPresetReference(value) ? '请用 / 分隔分组名和队伍名' : undefined}
-            value={value} width="100%" size={isPhone ? 'lg' : undefined} isDisabled={disabled}
+            value={typeof value === 'string' ? value : ''} width="100%" size={isPhone ? 'lg' : undefined} isDisabled={disabled}
             onChange={onChange} />
         </div>
       )}
     </div>
   );
+}
+
+export function DualTeamPresetFields({ value, defaultPreset, allowDeviceDefault = true, onChange, isPhone, deviceId, disabled }: {
+  value?: string[] | false;
+  defaultPreset?: TeamPresetValue;
+  allowDeviceDefault?: boolean;
+  onChange: (value?: string[] | false) => void;
+  isPhone: boolean;
+  deviceId?: string;
+  disabled?: boolean;
+}) {
+  const pair = Array.isArray(value) ? value : undefined;
+  const custom = 'custom';
+  return <VStack gap={3}>
+    <Selector label="御魂方案" value={pair ? custom : value === false ? TEAM_PRESET_CURRENT : DEVICE_DEFAULT}
+      width="100%" size={isPhone ? 'lg' : undefined} presentation={isPhone ? 'bottom-sheet' : undefined} isDisabled={disabled}
+      description={pair ? '同名预设可按编号区分' : undefined}
+      options={[
+        ...(allowDeviceDefault ? [{ value: DEVICE_DEFAULT, label: deviceDefaultLabel(describePresetSelection(defaultPreset)) }] : []),
+        { value: TEAM_PRESET_CURRENT, label: '沿用当前御魂' },
+        { value: custom, label: '应用两套御魂方案' },
+      ]}
+      onChange={(choice) => onChange(choice === custom ? (Array.isArray(defaultPreset) ? [...defaultPreset] : ['', ''])
+        : choice === TEAM_PRESET_CURRENT ? false : undefined)} />
+    {pair && ['第一套御魂方案', '第二套御魂方案'].map((label, index) => (
+      <TeamPresetField key={label} value={pair[index] || undefined} label={label} isPhone={isPhone}
+        deviceId={deviceId} disabled={disabled} allowDeviceDefault={false} allowCurrent={false} showCatalogMeta={false}
+        onChange={(team) => onChange(pair.map((current, part) => part === index && typeof team === 'string' ? team : current))} />
+    ))}
+  </VStack>;
 }
 
 function RosterGroupField({ value, defaultGroup, onChange, isPhone, deviceId, disabled }: {
@@ -209,7 +269,7 @@ function storedChallengeOptions(task?: TaskCatalogEntry | null, options?: Record
   }
   // Older regional boss queue entries with just a level already selected ordinary mode.
   if (task?.key === 'digui' && 'normal_level' in choices && !('extreme' in choices)) choices.extreme = false;
-  const preset = task?.supports_team_preset ? readTeamPreset(options?.team_preset) : undefined;
+  const preset = task?.supports_team_preset ? readTeamPresetValue(task, options?.team_preset) : undefined;
   if (preset !== undefined) choices.team_preset = preset;
   return choices;
 }
@@ -238,8 +298,10 @@ function matchesCondition(field: ChallengeField, choices: ChallengeOptions, defa
 export function challengeValidationError(task?: TaskCatalogEntry | null, options?: Record<string, unknown>, allowDefault = true,
   defaults?: ChallengeOptions) {
   const preset = options?.team_preset;
-  if (usesTeamPreset(task, options, defaults) && preset !== undefined && preset !== false
-    && (typeof preset !== 'string' || !isPresetReference(preset))) return '请填写有效的队伍预设';
+  if (usesTeamPreset(task, options, defaults)) {
+    const error = teamPresetError(preset, task?.team_preset_count === 2);
+    if (error) return error;
+  }
   const choices = storedChallengeOptions(task, options);
   const mode = effectiveChoice('mode', choices, defaults);
   if (task?.key === 'roster_catalog' && mode === 'group') {
@@ -279,6 +341,7 @@ export function hasTaskCustomization(task?: TaskCatalogEntry) {
 }
 
 export function defaultMultiChoiceOptions(task: TaskCatalogEntry): Record<string, string[]> {
+  if (task.key === 'weekly_shop') return {};
   return Object.fromEntries(Object.entries(task.challenge_options ?? {}).flatMap(([key, field]) =>
     field.kind === 'multiple' ? [[key, Object.values(field.groups).flat()] as const] : []));
 }
@@ -299,9 +362,10 @@ export function readChallengeOptions(task?: TaskCatalogEntry | null, options?: R
       if (isValidChoiceList(value, field)) result[key] = value;
     } else result[key] = value;
   }
-  const preset = readTeamPreset(choices.team_preset);
+  const preset = readTeamPresetValue(task, choices.team_preset);
   if (preset !== undefined && usesTeamPreset(task, choices, defaults)) {
-    result.team_preset = typeof preset === 'string' ? preset.trim() : preset;
+    result.team_preset = Array.isArray(preset) ? preset.map((team) => team.trim())
+      : typeof preset === 'string' ? preset.trim() : preset;
   }
   return result;
 }
@@ -319,7 +383,10 @@ function legacyShopProductSelection(field: Extract<ChallengeField, { kind: 'mult
 }
 
 function describeChallengeValue(task: TaskCatalogEntry | null | undefined, key: string, value: ChallengeOptionValue) {
-  if (key === 'team_preset') return value === false ? '沿用当前阵容' : value ? `预设 ${value}` : '';
+  if (key === 'team_preset') {
+    if (task?.team_preset_count === 2) return Array.isArray(value) ? `御魂 ${describePresetSelection(value)}` : '沿用当前御魂';
+    return value === false ? '沿用当前阵容' : value ? `预设 ${value}` : '';
+  }
   const field = task?.challenge_options?.[key];
   if (field?.kind === 'number') return field.value_labels?.[String(value)] ?? `${field.label} ${value} ${field.unit}`;
   if (field?.kind === 'multiple') return Array.isArray(value) ? describeChoiceList(field, value) : '';
@@ -387,13 +454,6 @@ export function describeRunOptions(task: TaskCatalogEntry | undefined, item: Que
   return [...inherited, ...overrides];
 }
 
-export function InheritedTaskOptions({ values, unavailable = false }: { values: string[]; unavailable?: boolean }) {
-  if (values.length) return <span className="console-muted queue-row-options task-defaults-summary">
-    <span className="queue-row-option-source">设备默认</span>{values.join(' · ')}
-  </span>;
-  return unavailable ? <span className="console-muted task-defaults-summary">设备默认值暂不可用</span> : null;
-}
-
 export function TaskChallengeFields({
   task, options, defaults, onChange, isPhone, deviceId, disabled, allowDefault = true, inFormLayout = false,
 }: {
@@ -411,14 +471,24 @@ export function TaskChallengeFields({
   if (!task?.challenge_options && !showTeamPreset) return null;
   const selected = storedChallengeOptions(task, options);
   const fields = Object.entries(task?.challenge_options ?? {});
+  const setTeamPreset = (value?: TeamPresetValue) => {
+    const next = { ...selected };
+    if (value === undefined) delete next.team_preset;
+    else next.team_preset = value;
+    onChange(next);
+  };
   const qilingMode = task?.key === 'qiling' ? defaults?.mode : undefined;
   const controls = (
     <>
-      {qilingMode === 'leader' && <span className="console-muted">队长 · 在游戏内邀请指定队友</span>}
-      {qilingMode === 'member' && <span className="console-muted">队员 · 在游戏内接受指定队友邀请</span>}
+      {qilingMode === 'leader' && <Text type="supporting">队长 · 在游戏内邀请指定队友</Text>}
+      {qilingMode === 'member' && <Text type="supporting">队员 · 在游戏内接受指定队友邀请</Text>}
       {fields.filter(([, field]) => matchesCondition(field, selected, defaults) ?? field.visible_when?.show_when_unset).map(([key, field]) => {
         const { label, description } = field;
         const inherited = defaults?.[key];
+        if (!allowDefault && key === 'enabled') {
+          return <CheckboxInput key={key} label={label} value={Boolean(selected[key] ?? inherited)}
+            isDisabled={disabled} onChange={(enabled) => onChange({ ...selected, [key]: enabled })} />;
+        }
         if (task?.key === 'roster_catalog' && key === 'group') {
           const defaultGroup = selected.mode === undefined && typeof inherited === 'string' ? inherited : undefined;
           return <RosterGroupField key={key} value={String(selected.group ?? '')} defaultGroup={defaultGroup} deviceId={deviceId}
@@ -428,8 +498,8 @@ export function TaskChallengeFields({
           const text = selected[key];
           const value = typeof text === 'string' ? text : '';
           const hint = Array.from(value).length > field.max_length ? `最多 ${field.max_length} 个字符` : description;
-          return <TextInput key={key} label={label} description={hint} width="100%"
-            size={isPhone ? 'lg' : undefined} isDisabled={disabled}
+          return <TextInput key={key} label={label} labelTooltip={description} width="100%" isDisabled={disabled}
+            status={hint !== description ? { type: 'error', message: hint } : undefined}
             placeholder={allowDefault ? deviceDefaultLabel(typeof inherited === 'string' ? inherited : undefined) : undefined} value={value}
             onChange={(value) => onChange({ ...selected, [key]: value })} />;
         }
@@ -438,10 +508,8 @@ export function TaskChallengeFields({
           const invalid = (value.trim() || !allowDefault) && challengeNumber(value, field) === undefined;
           const defaultLabel = typeof inherited === 'number'
             ? field.value_labels?.[String(inherited)] ?? `${inherited} ${field.unit}` : undefined;
-          return <TextInput key={key} label={label} width="100%" inputMode="numeric"
-            description={invalid ? undefined : description ?? numberHint(field)}
-            controlClassName={isPhone ? 'queue-phone-number-control' : undefined}
-            size={isPhone ? 'lg' : undefined} isDisabled={disabled}
+          return <TextInput key={key} label={label} width="min(100%, 12rem)" inputMode="numeric"
+            labelTooltip={description ?? numberHint(field)} isDisabled={disabled}
             placeholder={allowDefault ? deviceDefaultLabel(defaultLabel) : undefined}
             value={value}
             status={invalid ? { type: 'error', message: `请填写 ${numberHint(field)}` } : undefined}
@@ -462,9 +530,10 @@ export function TaskChallengeFields({
         const currentChoice = !allowDefault && !(key in selected)
           && (typeof configured === 'string' || typeof configured === 'number' || typeof configured === 'boolean')
           ? String(configured) : undefined;
-        return <Selector key={key} label={label} description={description} width="100%" size={isPhone ? 'lg' : undefined}
+        return <Selector key={key} label={label} labelTooltip={description} width="100%"
           presentation={isPhone ? 'bottom-sheet' : undefined} isDisabled={disabled}
           hasSearch={values.length > 10} searchPlaceholder={`搜索${label}`}
+          emptyText="暂无可选项" emptySearchText="没有匹配的选项"
           options={[...(allowDefault ? [{ value: DEVICE_DEFAULT, label: deviceDefaultLabel(defaultChoice) }] : []),
             ...(currentChoice === undefined ? [] : [{ value: currentChoice, label: `当前配置 · ${currentChoice}` }]),
             ...values.map((choice) => ({ value: String(choice), label: choiceLabel(choice, value_labels) }))]}
@@ -490,15 +559,13 @@ export function TaskChallengeFields({
             onChange(next);
           }} />;
       })}
-      {showTeamPreset && <TeamPresetField key={`${task?.key}:${deviceId ?? ''}`} deviceId={deviceId}
+      {showTeamPreset && (task?.team_preset_count === 2 ? <DualTeamPresetFields key={`${task.key}:${deviceId ?? ''}`}
+        value={selected.team_preset === false ? false : Array.isArray(selected.team_preset) ? selected.team_preset : undefined}
+        defaultPreset={readTeamPresetValue(task, defaults?.team_preset)} deviceId={deviceId} isPhone={isPhone}
+        disabled={disabled} onChange={setTeamPreset} /> : <TeamPresetField key={`${task?.key}:${deviceId ?? ''}`} deviceId={deviceId}
         value={readTeamPreset(selected.team_preset)} defaultPreset={readTeamPreset(defaults?.team_preset)} isPhone={isPhone} disabled={disabled}
-        onChange={(value) => {
-          const next = { ...selected };
-          if (value === undefined) delete next.team_preset;
-          else next.team_preset = value;
-          onChange(next);
-        }} />}
+        onChange={setTeamPreset} />)}
     </>
   );
-  return inFormLayout ? controls : <div className="task-challenge-fields">{controls}</div>;
+  return inFormLayout ? controls : <VStack gap={3}>{controls}</VStack>;
 }

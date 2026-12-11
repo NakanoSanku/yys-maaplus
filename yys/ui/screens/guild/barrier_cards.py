@@ -8,25 +8,22 @@ SCENARIO = 'guild'
 SCENARIO_NAME = '阴阳寮与结界'
 FIXTURES = ('tests/fixtures/live/barrier_cards/expected.json',)
 
-
 def filter_item(asset, top):
     return JTemplateMatch(template=[f'live/own_barrier_select_{asset}.png'],
                           roi=(351, top, 170, 66), threshold=[0.94])
-
 
 def selected_filter(asset):
     return JTemplateMatch(template=[f'live/own_barrier_filter_{asset}.png'],
                           roi=(355, 94, 135, 56), threshold=[0.94])
 
-
 CARD_BONUS_TEXT = r'(?:勾玉|体力|金币|随机奖励)\s*[+＋]\s*[1-9][0-9]{0,5}\s*[/／]\s*h'
-
 
 class BarrierCardsUI(UI):
     标题 = JTemplateMatch(template=['live/own_barrier_cards_title.png'], roi=(562, 32, 149, 65), threshold=[0.90])
     配置选中 = JTemplateMatch(template=['live/own_barrier_cards_config.png'], roi=(1195, 144, 74, 134), threshold=[0.94])
     关闭 = JTemplateMatch(template=['live/own_barrier_cards_close.png'], roi=(1135, 76, 82, 80), threshold=[0.9])
-    空卡槽 = JTemplateMatch(template=['live/own_barrier_tray_empty.png'], roi=(676, 249, 91, 135), threshold=[0.96])
+    空卡槽 = JTemplateMatch(template=['live/own_barrier_tray_empty.png', 'live/own_barrier_tray_empty_alternate.png'],
+                         roi=(676, 249, 91, 135), threshold=[0.96, 0.96])
     可激活 = JCustomRecognition(roi=(1006, 529, 183, 145), custom_recognition='LegacyColorTemplate',
                              custom_recognition_param={'templates': ['live/own_barrier_activate_enabled.png'],
                                                        'thresholds': [0.9], 'tolerance': 35, 'samples': 36, 'ratio': 0.8})
@@ -68,10 +65,24 @@ class BarrierCardsUI(UI):
     运行中 = JOCR(roi=(901, 247, 128, 57), expected=[
         r'[0-9]+小时\s*[0-9]+分|[0-9]+分(?:钟)?\s*[0-9]+秒|[0-9]{1,2}\s*[:：]\s*[0-5][0-9]\s*[:：]\s*[0-5][0-9]'])
 
-
 LOCATORS = BarrierCardsUI.locators()
+class BarrierAccessUI(UI):
+    权限 = JOCR(roi=(487, 541, 600, 117), expected=['好友', '邀请'], threshold=0.78)
+    选中 = JTemplateMatch(template=['live/own_barrier_public_checked.png'], roi=(495, 540, 540, 123), threshold=[0.95])
+
+LOCATORS.update(BarrierAccessUI.locators())
 LEGACY = {}
 CLICK_AREAS = {'公开选项': (589, 588, 49, 46)}
-METADATA = {}
-SETTLEMENTS = {}
-DATA = {}
+
+
+class BarrierSynthesisUI(UI):
+    合成页签 = JOCR(roi=(1020, 90, 253, 547), expected=['^(?:合成|卡片合成)$'], threshold=.84)
+    合成标题 = JOCR(roi=(435, 10, 447, 160), expected=['^(?:结界卡合成|合成结界卡)$'], threshold=.84)
+    材料列表 = JOCR(roi=(83, 132, 498, 485), expected=['.+'], threshold=.82)
+    已选材料 = JOCR(roi=(572, 158, 609, 342), expected=['.+'], threshold=.82)
+    合成数量 = JOCR(roi=(565, 92, 623, 478), expected=[r'已选.{0,3}[0-3]\s*/\s*3'], threshold=.82)
+    提交合成 = JOCR(roi=(724, 455, 452, 210), expected=['^(?:合成|开始合成)$'], threshold=.85)
+    合成成功 = JOCR(roi=(353, 116, 590, 240), expected=['^(?:合成成功|合成结果)$'], threshold=.85)
+    领取合成结果 = JOCR(roi=(403, 370, 495, 272), expected=['^(?:领取|收下|确定)$'], threshold=.86)
+
+LOCATORS.update(BarrierSynthesisUI.locators())

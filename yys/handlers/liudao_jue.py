@@ -9,7 +9,8 @@ from ..steps import now, withdraw_stable, Withdrawal
 from ..ui import locator
 from ..ui.screens.liudao_jue.jue_entry import ObservedJueEntryUI
 from ..ui.screens.liudao_jue.jue_shop import JueShopUI
-from .liudao import BossAction, chest, finish_rating, in_battle, record_low, Round, Run
+from .liudao import between_rounds, BossAction, chest, finish_rating, in_battle, record_low, Round, Run
+from .six_paths_souls import equip_six_paths_souls
 
 
 # ── 判断规则 ────────────────────────────────────────────────────
@@ -86,8 +87,6 @@ class JueRound(Round):
 @dataclass
 class JueRun(Run):
     round: JueRound = field(default_factory=JueRound)
-    started: float | None = None
-    phase_at: float = 0
     phase: str = ''
 
     def reset_round(self):
@@ -103,7 +102,7 @@ class JueRun(Run):
 
 GROUP = '六道觉'
 REWARDS = ('六道轰雷一', '六道轰雷二', '六道轰雷三', '力量强化', '魅力强化', '舞技强化')
-POWER = tuple(f'力量强化{i}' for i in range(1, 6)) + ('力量强化0',)
+POWER = tuple(f'力量强化{level}' for level in range(6))
 
 
 CoinUI = JueShopUI  # Backward-compatible fixture import.
@@ -123,7 +122,7 @@ class Screens:
     def owned(self, phase):
         if self.run.phase != phase:
             self.run.phase = phase
-            self.run.phase_at = now(self.tick)
+            self.run.since = now(self.tick)
         return True
 
     def map(self):
@@ -188,7 +187,7 @@ class Screens:
     def abandoned(self):
         r = self.r
         if self.hit('放弃弹窗'):
-            if self.press('放弃前行确认'):
+            if self.press('放弃前行确认') and not r.abandoned:
                 r.abandoned = True
                 r.boss_started = None
                 record_low(self.run)
@@ -270,8 +269,10 @@ class Screens:
                 r.thunder = bool(self.hit('备战_六道轰雷'))
                 if self.press('备战界面'):
                     r.prep_detail = True
+                    r.prep_reads = 0
+                    r.prep_value = None
                 return self.owned('skills')
-            level = next((i for i, key in enumerate(POWER, 1) if self.hit(key)), None)
+            level = next((i for i, key in enumerate(POWER) if self.hit(key)), None)
             # Do not turn a failed recognition into Lv.0 (or Lv.6) before giving up/buying.
             if level is None:
                 return self.owned('skills')
@@ -297,7 +298,7 @@ class Screens:
         if self.hit('二次开启') and self.tick.match(ObservedJueEntryUI.上阵提示):
             if self.tick.match(ObservedJueEntryUI.开启灰色):
                 self.owned('formation_blocked')
-                if now(self.tick) - self.run.phase_at >= 800:
+                if now(self.tick) - self.run.since >= 800:
                     raise RuntimeError('孔雀国「开启」处于禁用状态，请检查阵容和体力')
                 return True
             if self.press('二次开启'):
@@ -473,7 +474,7 @@ class Screens:
         r = self.r
         if self.run.phase == 'give_up':
             if self.hit('确定按钮'):
-                if self.press('确定按钮'):
+                if self.press('确定按钮') and not r.abandoned:
                     r.abandoned = True
                     record_low(self.run)
                     self.run.give_ups += 1
@@ -543,13 +544,15 @@ class JueHandler:
 
     def __call__(self, tick):
         if 'liudao_jue' not in tick.state:
-            tick.state['liudao_jue'] = JueRun(low_rating_limit=self.settings.low_rating_limit)
+            tick.state['liudao_jue'] = JueRun(low_rating_limit=self.settings.low_rating_limit, since=now(tick))
         run = tick.state['liudao_jue']
         self.last_run = run
-        if run.started is None:
-            run.started = run.phase_at = now(tick)
-        if now(tick) - run.phase_at > self.settings.stuck_timeout_ms:
+        run.resume(tick)
+        if now(tick) - run.since > self.settings.stuck_timeout_ms:
             raise TimeoutError(f'六道觉: {run.phase} did not advance')
+        handoff = between_rounds(tick, run, self.spec, self.navigator, continue_key='继续')
+        if handoff is not None:
+            return handoff
         screen = Screens(tick, run, self.settings)
         if run.finishing:
             if navigate_six_paths(tick, self.navigator, Scene.EXPLORE):
@@ -559,7 +562,11 @@ class JueHandler:
             run.finishing = True
             run.finish_reason = ('requested 极 clears reached' if run.completed >= self.settings.times
                                  else run.low_rating_reason)
-            run.phase_at = now(tick)
+            run.since = now(tick)
+            return CONTINUE
+        if not run.stop_pending and equip_six_paths_souls(tick, run, self.settings, self.navigator, GROUP):
+            run.phase = 'preset_souls'
+            run.since = now(tick)
             return CONTINUE
         if self.navigator and other_six_paths_lobby(tick, Scene.LIUDAO_JUE):
             navigate_six_paths(tick, self.navigator, Scene.LIUDAO_JUE)

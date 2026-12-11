@@ -3,27 +3,65 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: '27 20 * * 1'
 
-# pyproject.toml depends on MaaPlus as the sibling folder ../MaaPlus, so both
-# repositories are checked out side by side. Set MAAPLUS_REF to the full SHA
-# of a compatible MaaPlus commit published upstream.
+permissions:
+  contents: read
+
 jobs:
   backend:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
-          path: yys-maaplus
-      - uses: actions/checkout@v4
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - run: uv sync --locked --extra console --extra desktop --extra cloud --extra observability --extra bots
+      - run: uv run --no-sync ruff check --select E9,F63,F7,F82 yys tools tests
+      - name: Strict lint for framework and release utilities
+        run: >-
+          uv run --no-sync ruff check --line-length 120 --select E,F,B,UP,SIM,S
+          yys/atomic_io.py yys/frame_stability.py yys/vault.py yys/version_info.py
+          yys/replay_device.py yys/preset_layout.py yys/step_buffs.py yys/soul_detail.py
+          yys/dungeon_routing.py yys/menu_routing.py yys/ui/screens/hero/hero_selection.py
+          yys/console/remote_frames.py yys/humanization.py tools/release/sign_release.py
+      - run: >-
+          uv run --no-sync pyright yys/accounts.py yys/atomic_io.py yys/adb.py yys/assets.py
+          yys/frame_stability.py yys/vault.py yys/version_info.py
+          yys/replay_device.py yys/preset_layout.py yys/step_buffs.py yys/soul_detail.py
+          yys/ui/screens/hero/hero_selection.py yys/capture_tour.py yys/fixture_promotion.py yys/console/roi.py
+          yys/humanization.py
+      - run: uv run --no-sync yys doctor --config config.example.toml
+      - name: Verify UI contract, assets and unique locator definitions
+        run: uv run --no-sync python tools/ui_contract.py --check-assets
+      - run: uv run --no-sync pytest -q tests/test_docs_and_config_parity.py
+      - run: uv run --locked --no-sync pytest -q -m 'not soak' --cov=yys --cov-report=term:skip-covered --cov-fail-under=82
+
+  soak:
+    if: github.event_name == 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
         with:
-          repository: NakanoSanku/MaaPlus
-          ref: ${{ vars.MAAPLUS_REF || 'main' }}
-          path: MaaPlus
-      - uses: astral-sh/setup-uv@v6
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
       - run: uv sync --locked --extra console
-        working-directory: yys-maaplus
-      - run: uv run --locked --no-sync pytest -q
-        working-directory: yys-maaplus
+      - run: uv run --locked --no-sync pytest -q -m soak
+
+  visual-regression:
+    if: github.event_name == 'schedule' || contains(github.event.pull_request.labels.*.name, 'visual-regression')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - run: uv sync --locked --extra console
+      - run: uv run --no-sync python tools/regression_harness.py --perturb --benchmark --jobs 2 --progress
 
   frontend:
     runs-on: ubuntu-latest
@@ -31,8 +69,10 @@ jobs:
       run:
         working-directory: console/web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
       - uses: pnpm/action-setup@v6.1.1
@@ -44,3 +84,34 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright test
+
+  wheel:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          package_json_file: console/web/package.json
+      - run: pnpm --dir console/web install --frozen-lockfile
+      - run: pnpm --dir console/web build
+      - run: uv build --out-dir dist
+      - name: Smoke test the installed wheel outside the checkout
+        shell: pwsh
+        run: |
+          $wheel = Get-ChildItem -LiteralPath dist -Filter '*.whl' | Select-Object -First 1
+          $script = (Resolve-Path tools/release/smoke-wheel.py).Path
+          $constraints = Join-Path $env:RUNNER_TEMP 'wheel-constraints.txt'
+          uv export --locked --no-dev --no-emit-project --no-hashes --extra console --output-file $constraints
+          Set-Location $env:RUNNER_TEMP
+          uv venv wheel-check
+          $python = Join-Path $env:RUNNER_TEMP 'wheel-check/Scripts/python.exe'
+          uv pip install --python $python --constraint $constraints "$($wheel.FullName)[console]"
+          & $python $script

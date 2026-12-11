@@ -34,14 +34,13 @@ class LBSScreens(Screens):
         super().__init__(tick, run, settings, spec, title)
         self.navigator = navigator
 
-    def finish(self, status, reason):
-        self.r.finish(status, reason)
+    def finish(self, reason):
+        self.r.finish(Status.COMPLETED if self.r.attacks else Status.SKIPPED, reason)
         self.stop(reason)
 
     def overlays(self):
         if self.hit('无次数') and (self.r.active or self.label()):
-            status = Status.COMPLETED if self.r.completed else Status.SKIPPED
-            self.finish(status, '现世挑战次数已用完')
+            self.finish('现世挑战次数已用完')
             return True
         return False
 
@@ -52,21 +51,21 @@ class LBSScreens(Screens):
         self.r.invite_only_room = False
         observed = detect_scene_among(self.navigator, self.tick, OUTSIDE_ROOMS) if self.navigator else None
         if observed is not None and observed is self.r.observed_outside:
-            self.finish(Status.SKIPPED, ROOM_REQUIRED)
+            self.finish(ROOM_REQUIRED)
         self.r.observed_outside = observed
         return observed is not None
 
     def lobby(self):
         if self.r.active or not any(self.hit(key) for key in ROOM_ACTIONS) or not self.label():
             return False
-        self.finish(Status.SKIPPED, ROOM_REQUIRED)
+        self.finish(ROOM_REQUIRED)
         return True
 
     def before_challenge(self):
         already_verified = self.r.invite_only_room
         self.r.invite_only_room = invite_only(self.tick)
         if not self.r.invite_only_room:
-            self.finish(Status.SKIPPED, PRIVATE_ROOM_REQUIRED)
+            self.finish(PRIVATE_ROOM_REQUIRED)
             return False
         return already_verified
 

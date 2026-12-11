@@ -3,12 +3,25 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
+import { NumberInput } from '@astryxdesign/core/NumberInput';
+import { HStack } from '@astryxdesign/core/Stack';
 import { Switch } from '@astryxdesign/core/Switch';
 import { ArrowRight, BookmarkPlus, Clock, GripVertical, ListChecks, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { QueueItem, ScheduleRule, TaskCatalogEntry } from '../api/types';
 import { cardTypesFromOptions } from './BarrierCardPriorityField';
+import { PanelHeader } from './Panel';
+import { ResponsiveConfirm } from './ResponsiveConfirm';
 import { describeChallengeOptions, describeConfirmedChallenge, describeRunOptions, hasTaskCustomization } from './TaskChallengeFields';
-import { QUEUE_STATUS_META, taskProgressUnit } from '../utils/labels';
+import { QUEUE_STATUS_META, queueProgressText, taskProgressUnit } from '../utils/labels';
+
+export function remainingCount(item: QueueItem, spec?: TaskCatalogEntry) {
+  if (!spec?.supports_queue_remaining || !['failed', 'cancelled', 'skipped'].includes(item.status)) return 0;
+  if (item.status === 'skipped' && item.error !== 'skipped by user') return 0;
+  if ((item.result?.details as { goal_met?: boolean } | undefined)?.goal_met) return 0;
+  const target = item.progress_target ?? item.run_parameters?.times ?? item.times ?? 0;
+  return item.completed > 0 ? Math.max(0, target - item.completed) : 0;
+}
 
 const TERMINAL_STATUSES = new Set<QueueItem['status']>(['done', 'failed', 'cancelled', 'skipped']);
 
@@ -26,13 +39,11 @@ function summarizeItem(item: QueueItem, spec?: TaskCatalogEntry): string {
   const cards = cardTypesFromOptions(item.options);
   if (cards?.length) parts.push(cards.join('→'));
 
-  const unit = taskProgressUnit(item.task);
   if (item.status === 'pending') {
-    if (item.times != null && item.times > 1) parts.push(`${item.times}${unit}`);
+    if (item.times != null && (item.times > 1 || spec?.takes_times)) parts.push(`${item.times}${taskProgressUnit(item.task)}`);
   } else {
-    const target = item.progress_target;
-    if (target != null && target > 0) parts.push(`${item.completed}/${target}${unit}`);
-    else if (item.completed > 0) parts.push(`${item.completed}${unit}`);
+    const progress = queueProgressText(item);
+    if (progress) parts.push(progress);
   }
 
   if (item.group_name && (item.rounds ?? 0) > 1) {
@@ -77,15 +88,23 @@ function formatClock(at: Date): string {
 }
 
 export interface QueueCardProps {
+  accountNames?: Record<string, string>;
   items: QueueItem[];
   currentItem: QueueItem | null;
   tasks: TaskCatalogEntry[];
   busy: boolean;
   /** New order of the pending items. */
   onReorder: (orderedPendingIds: string[]) => void;
+  onMove?: (itemId: string, target: number | 'first') => void;
+  isPhone?: boolean;
   onRemove: (itemId: string) => void;
   onEdit: (item: QueueItem) => void;
   onClearAll: () => void;
+  onClearFinished?: () => void;
+  onCreateSchedule?: (item: QueueItem) => void;
+  onRounds?: (ids: string[], rounds: number) => void;
+  onEndLoops?: () => void;
+  onRemaining?: (item: QueueItem) => void;
   looping: boolean;
   onLoopChange: (enabled: boolean) => void;
   onAddTask: () => void;
@@ -98,14 +117,17 @@ export interface QueueCardProps {
 }
 
 export function QueueCard({
+  accountNames = {},
   items,
   currentItem,
   tasks,
   busy,
   onReorder,
+  onMove,
+  isPhone,
   onRemove,
   onEdit,
-  onClearAll,
+  onClearAll, onClearFinished, onCreateSchedule, onRounds, onEndLoops, onRemaining,
   looping,
   onLoopChange,
   onAddTask,
@@ -118,6 +140,9 @@ export function QueueCard({
 }: QueueCardProps) {
   const taskByKey = useMemo(() => new Map(tasks.map((t) => [t.key, t])), [tasks]);
   const [dragId, setDragId] = useState('');
+  const [confirmClear, setConfirmClear] = useState<'all' | 'finished'>();
+  const [rounds, setRounds] = useState<number | undefined>(2);
+  const ended = items.filter((item) => TERMINAL_STATUSES.has(item.status) && !taskByKey.get(item.task)?.internal);
   const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null);
 
   // Device maintenance (读取队伍预设) runs through the queue but is not shown as a queue task.
@@ -130,6 +155,8 @@ export function QueueCard({
     [activeItems],
   );
   const canReorder = pendingIds.length > 1 && !busy;
+  const pendingPositions = useMemo(() => new Map(items.filter((item) => item.status === 'pending')
+    .map((item, index) => [item.id, index + 1])), [items]);
 
   const endDrag = () => {
     setDragId('');
@@ -166,10 +193,10 @@ export function QueueCard({
 
   return (
     <section className="yys-card yys-queue-card" data-testid="queue-card" aria-label="任务队列">
-      <div className="yys-card-header yys-compact-header">
-        <h3>队列{activeItems.length > 0 ? ` (${activeItems.length})` : ''}</h3>
-
-        <div className="yys-inline-actions">
+      <PanelHeader
+        title="队列"
+        meta={activeItems.length > 0 && <Badge label={activeItems.length} variant="neutral" />}
+        actions={<>
           <Switch
             label="循环"
             labelTooltip="开启后，每个任务做完会重新排到队尾；定时加入的任务只跑一次。任务失败会自动关闭循环。"
@@ -178,7 +205,7 @@ export function QueueCard({
             onChange={onLoopChange}
           />
           {pendingIds.length > 0 && (
-            <Button label="清空" size="sm" variant="ghost" isDisabled={busy} onClick={onClearAll} />
+            <Button label="清空" size="sm" variant="ghost" isDisabled={busy} onClick={() => setConfirmClear('all')} />
           )}
           {activeItems.some((item) => taskByKey.has(item.task)) && (
             <IconButton label="存为方案" tooltip="将当前队列存为方案" size="sm" variant="ghost"
@@ -188,12 +215,12 @@ export function QueueCard({
             label="添加任务"
             size="sm"
             variant="primary"
-            icon={<Plus size={14} />}
+            icon={<Plus size={16} />}
             data-testid="open-all-tasks"
             onClick={onAddTask}
           />
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="yys-queue-scroll">
         {activeItems.length === 0 ? (
@@ -216,6 +243,7 @@ export function QueueCard({
               const pending = item.status === 'pending';
               const running = item.status === 'running' || item.status === 'paused';
               const draggable = pending && canReorder;
+              const visibleIndex = pendingIds.indexOf(item.id);
               const rule = item.schedule_id ? schedulesById.get(item.schedule_id) : undefined;
               const scheduledCutIn = item.cut_in || rule?.cut_in;
               const scheduleTag = item.schedule_id ? (scheduledCutIn ? '定时插队' : '定时加入') : '';
@@ -261,6 +289,7 @@ export function QueueCard({
                   <div className="yys-queue-row-body">
                     <div className="yys-queue-row-head">
                       <strong>{item.task_name}</strong>
+                      {item.account_id && <span className="yys-muted">{accountNames[item.account_id] ?? item.account_id}</span>}
                       {scheduleTag && (
                         <span
                           className="yys-schedule-mark"
@@ -276,7 +305,19 @@ export function QueueCard({
                   </div>
 
                   <div className="yys-queue-row-actions">
-                    {pending && hasTaskCustomization(spec) && (
+                    {pending && onMove && pendingIds.length > 1 && (
+                      <MoreMenu label={`调整 ${item.task_name} 顺序`} size="sm"
+                        presentation={isPhone ? 'bottom-sheet' : 'adaptive'} items={[
+                          { label: '置顶', isDisabled: busy || visibleIndex === 0, onClick: () => onMove(item.id, 'first') },
+                          { label: '上移', isDisabled: busy || visibleIndex === 0,
+                            onClick: () => onMove(item.id, pendingPositions.get(pendingIds[visibleIndex - 1])!) },
+                          { label: '下移', isDisabled: busy || visibleIndex === pendingIds.length - 1,
+                            onClick: () => onMove(item.id, pendingPositions.get(pendingIds[visibleIndex + 1])!) },
+                        ]} />
+                    )}
+                    {onCreateSchedule && <IconButton label={`将 ${item.task_name} 设为定时`} tooltip="设为定时" size="sm" variant="ghost"
+                      icon={<Clock size={14} />} onClick={() => onCreateSchedule(item)} />}
+                    {pending && (hasTaskCustomization(spec) || Boolean(Object.keys(accountNames).length)) && (
                       <IconButton
                         label={`编辑 ${item.task_name}`}
                         tooltip="编辑"
@@ -306,14 +347,37 @@ export function QueueCard({
         )}
       </div>
 
+      {(onRounds || ended.length > 0) && items.length > 0 && <details className="yys-queue-management">
+        <summary>轮次与已结束任务</summary>
+        <HStack align="end" wrap="wrap" gap={2}>
+          {onRounds && pendingIds.length > 0 && <>
+            <NumberInput label="队列轮数（0 表示持续循环）" isIntegerOnly min={0} value={rounds} onChange={setRounds} />
+            <Button label="按轮次重新排队" size="sm" variant="secondary" isDisabled={busy || rounds == null || activeItems.some((row) => row.status !== 'pending')}
+              onClick={() => rounds != null && onRounds(pendingIds, rounds)} />
+          </>}
+          {onEndLoops && activeItems.some((row) => row.group_id && (row.rounds === 0 || (row.rounds ?? 0) > (row.round ?? 0))) &&
+            <Button label="跑完本轮后停止" size="sm" variant="secondary" isDisabled={busy} onClick={onEndLoops} />}
+          {ended.length > 0 && onClearFinished && <Button label="清除已结束条目" size="sm" variant="secondary"
+            onClick={() => setConfirmClear('finished')} isDisabled={busy} />}
+        </HStack>
+        {ended.slice().reverse().map((row) => {
+          const left = remainingCount(row, taskByKey.get(row.task));
+          return <HStack key={row.id} gap={2} align="center" wrap="wrap">
+            <span>{row.task_name}</span><Badge label={QUEUE_STATUS_META[row.status].label} variant={QUEUE_STATUS_META[row.status].badgeVariant} />
+            {left > 0 && onRemaining && <Button label={`续刷剩余 ${left} ${taskProgressUnit(row.task)}`} size="sm" variant="secondary" isDisabled={busy} onClick={() => onRemaining(row)} />}
+          </HStack>;
+        })}
+      </details>}
+      <ResponsiveConfirm isOpen={Boolean(confirmClear)} onOpenChange={(open) => { if (!open) setConfirmClear(undefined); }} title={confirmClear === 'finished' ? '清除已结束条目？' : '清空队列？'}
+        description={confirmClear === 'finished' ? '归档执行记录仍可在执行记录页查看。' : '将移除所有等待中的任务及已结束的队列记录。当前正在执行的任务会继续运行。'}
+        actionLabel={confirmClear === 'finished' ? '清除已结束条目' : '清空队列'} cancelLabel="取消" actionVariant="destructive"
+        onAction={() => { if (confirmClear === 'finished') onClearFinished?.(); else onClearAll(); setConfirmClear(undefined); }} />
       {upcoming.length > 0 && (
         <div className="yys-upcoming" data-testid="upcoming-schedules" aria-label="即将到点">
           <div className="yys-upcoming-head">
             <span>即将到点</span>
-            <button type="button" className="yys-link-btn" onClick={onOpenAllSchedules}>
-              全部计划
-              <ArrowRight size={12} aria-hidden="true" />
-            </button>
+            <Button label="全部计划" variant="ghost" size="sm" endContent={<ArrowRight size={16} />}
+              onClick={onOpenAllSchedules} />
           </div>
           {upcoming.map((entry) => (
             <button

@@ -1,0 +1,61 @@
+{
+  "before-submit.png": {
+    "scene": null,
+    "crop": [426, 229, 425, 276],
+    "review": "2026-12-05 19:24，一键祝福吉闻失败报告 frame-1（5cdab138341c40cb83b31b24f45395a2）。祝福按钮已命中，输入框仍显示占位文字。",
+    "locators": {
+      "blessing_dialog/标题": {"hit": true, "box": [527, 237, 223, 31]},
+      "blessing_dialog/赠言占位": {"hit": true, "box": [447, 322, 220, 29]},
+      "blessing_dialog/赠言内容": {"hit": true, "text": "点此输入祝福赠言"},
+      "blessing_dialog/祝福按钮": {"hit": true, "box": [575, 448, 25, 25]}
+    }
+  },
+  "focused-empty.png": {
+    "scene": "JIWEN_BLESSING_DIALOG",
+    "review": "2026-12-05 19:55 吉闻失败 frame-4（05f4a52fff4e422db245a8410157103b）。聚焦后弹窗上移约 199 像素，赠言框为空、无软键盘，顶部粉叉被跑马灯部分遮挡。",
+    "locators": {
+      "blessing_dialog/标题": {"hit": false},
+      "blessing_dialog/上移标题": {"hit": true, "box": [527, 38, 223, 31]},
+      "blessing_dialog/赠言占位": {"hit": false},
+      "blessing_dialog/上移赠言内容": {"hit": false},
+      "blessing_dialog/上移赠言深色像素": {"hit": false},
+      "blessing_dialog/编辑确认": {"hit": false},
+      "blessing_dialog/祝福按钮": {"hit": false},
+      "blessing_dialog/上移祝福按钮": {"hit": true, "box": [557, 238, 165, 53]},
+      "blessing_dialog/关闭": {"hit": false}
+    }
+  },
+  "focused-caret.png": {
+    "scene": null,
+    "crop": [430, 31, 420, 185],
+    "review": "同次吉闻故障的 frame-2。空框内可见青色插入光标，仍无赠言。",
+    "locators": {
+      "blessing_dialog/上移标题": {"hit": true, "box": [527, 38, 223, 31]},
+      "blessing_dialog/上移赠言内容": {"hit": false},
+      "blessing_dialog/上移赠言深色像素": {"hit": false}
+    }
+  },
+  "central-empty-caret.png": {
+    "scene": null,
+    "crop": [444, 315, 391, 90],
+    "source": "2026-12-10 MuMu 吉闻输入失败复验",
+    "review": "硬件键盘模式下输入框留在中央。青色插入光标出现，占位文字消失，赠言仍为空。",
+    "locators": {
+      "blessing_dialog/中央赠言光标": {"hit": true},
+      "blessing_dialog/中央赠言深色像素": {"hit": false},
+      "blessing_dialog/赠言占位": {"hit": false}
+    }
+  },
+  "gift-navigation-blocked.png": {
+    "visible_underlays": ["JIWEN"],
+    "scene": "JIWEN_BLESSING_DIALOG",
+    "review": "2026-12-05 19:25，领取每日免费礼包导航失败报告 frame-4（436c42ceb95b4c28bb8bcb3287320b3f）。吉闻页标题仍可见，前景弹窗的粉叉与后方两个返回叉分开。",
+    "locators": {
+      "blessing_dialog/标题": {"hit": true, "box": [527, 237, 223, 31]},
+      "blessing_dialog/上移标题": {"hit": false},
+      "blessing_dialog/关闭": {"hit": true, "box": [823, 194, 43, 40]},
+      "blessing_dialog/赠言占位": {"hit": true, "box": [447, 322, 220, 29]},
+      "jiwen/吉闻标题": {"hit": true, "box": [605, 53, 126, 63]}
+    }
+  }
+}

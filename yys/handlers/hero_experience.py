@@ -3,14 +3,33 @@ from maaplus import CONTINUE
 
 from ..dungeon_choices import HERO_EXPERIENCE_MODES
 from ..logic import explain
-from ..steps import HERO_EXPERIENCE_PRESET_ENTRY, wait_for
+from ..navigation import Scene, scene_is
+from ..presets import HERO_EXPERIENCE_PRESET_ENTRY
+from ..steps import wait_for
 from ..ui import any_hit, click, locator
-from .dungeon import DungeonHandler, HeroHook, Hook, PRE_BATTLE
-
+from .common import navigate
+from .dungeon import PRE_BATTLE, DungeonHandler, HeroHook, Hook
 
 CHALLENGE = 'hero_experience_challenge'
 COST = 'hero_experience_cost'
 MODE_TOGGLES = {'normal': '五倍未选', 'fivefold': '五倍已选'}
+
+
+def prepare_configured_hero(s, navigator, scene, config):
+    target = config.target_hero
+    if not target:
+        return
+    s.state['hero_target'] = target
+    s.state.pop('hero_verified', None)
+    try:
+        if scene_is(navigator, scene, s.tick):
+            yield from navigate(s, navigator, Scene.HERO_TRIAL, config.wait_timeout_ms)
+        yield from navigate(s, navigator, scene, config.wait_timeout_ms)
+        if s.state.get('hero_verified') != target:
+            raise RuntimeError(f'进入挑战前未能核对目标英杰「{target}」')
+        explain(s.tick, f'已核对目标英杰「{target}」', hero=target)
+    finally:
+        s.state.pop('hero_target', None)
 
 
 def observed_experience_mode(tick):
@@ -65,6 +84,10 @@ class ExperienceHook(HeroHook):
 
 class HeroExperienceHandler(DungeonHandler):
     preset_entry = HERO_EXPERIENCE_PRESET_ENTRY
+
+    def start(self, s, run):
+        yield from prepare_configured_hero(s, self.navigator, Scene.HERO_EXPERIENCE, self.settings)
+        return (yield from super().start(s, run))
 
     def battle(self, s, run):
         config = self.settings

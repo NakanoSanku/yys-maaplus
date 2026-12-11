@@ -1,0 +1,12 @@
+{
+  "capture-4a7ba3984e16bd1d.png": {
+    "source": "92709f705fea4dbfbab208871bcd1809/failures/20261205T040856077431Z-寮突/images/frame-1-defeat-03d1ecfb50600be31a012e601b602ffcd4cf12962c9acf5088ecf17dcbfe0291.png",
+    "review": "战斗失败结算，失败文字、三个建议按钮可见。",
+    "locators": {
+      "failure_result/imageTemplates_失败结算通用": {
+        "hit": true
+      }
+    },
+    "scene": null
+  }
+}

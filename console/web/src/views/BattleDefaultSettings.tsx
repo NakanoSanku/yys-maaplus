@@ -1,13 +1,17 @@
 import { useId, useMemo } from 'react';
 import { Button } from '@astryxdesign/core/Button';
-import { Heading } from '@astryxdesign/core/Heading';
+import { Card } from '@astryxdesign/core/Card';
+import { CheckboxList, CheckboxListItem } from '@astryxdesign/core/CheckboxList';
+import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Section } from '@astryxdesign/core/Section';
 import { Selector, type SelectorOptionType } from '@astryxdesign/core/Selector';
 import { HStack, VStack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { RotateCcw } from 'lucide-react';
 import type { ChallengeField, TaskCatalogEntry } from '../api/types';
+import { PanelHeader } from '../components/Panel';
 import { TaskChallengeFields } from '../components/TaskChallengeFields';
 import { TASK_GROUP_LABELS, taskProgressUnit } from '../utils/labels';
 
@@ -37,7 +41,7 @@ export function battleDefaultsPatch(task: string, values: Record<string, unknown
   if (task === 'qiling' && (next.mode === 'leader' || next.mode === 'member') && next.target_policy !== undefined) {
     next.target_policy = 'search';
   }
-  return Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== stored?.[key]));
+  return Object.fromEntries(Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(stored?.[key])));
 }
 
 export interface BattleDefaultSettingsProps {
@@ -102,41 +106,38 @@ export function BattleDefaultSettings({
   return (
     <Section variant="transparent" padding={4} dividers={['bottom']} role="region" aria-labelledby={headingId}>
       <VStack gap={3}>
-        <HStack justify="between" align="start" gap={2} wrap="wrap">
-          <VStack gap={0.5}>
-            <Heading level={3} id={headingId}>战斗默认选项</Heading>
-            <Text type="supporting">任务选择「按设备配置」时使用这里的值。</Text>
-          </VStack>
-
-          {!isPhone && categories.length > 1 && (
-            <div className="yys-chip-row" role="group" aria-label="战斗任务分类">
+        <PanelHeader title="战斗默认选项" id={headingId}
+          description="任务选择「按设备配置」时使用这里的值。"
+          actions={!isPhone && categories.length > 1 && (
+            <HStack gap={1.5} wrap="wrap" role="group" aria-label="战斗任务分类">
               {categories.map((group) => {
                 const isActive = activeCategory?.category === group.category;
                 const groupDirtyCount = group.items.filter((entry) => dirtyKeys?.has(entry.key)).length;
                 const groupHasError = group.items.some((entry) => errorKeys?.has(entry.key));
                 return (
-                  <button
+                  <ToggleButton
                     key={group.category}
-                    type="button"
-                    className={`yys-chip is-small${isActive ? ' is-active' : ''}`}
-                    aria-pressed={isActive}
-                    onClick={() => {
+                    label={`${group.label} ${group.items.length}`}
+                    size="sm"
+                    isPressed={isActive}
+                    onPressedChange={() => {
                       if (!isActive && group.items[0]) onSelect(group.items[0].key);
                     }}
                   >
-                    <span>{group.label}</span>
-                    <span className="yys-chip-count">{group.items.length}</span>
-                    {groupHasError ? (
-                      <span className="yys-battle-chip-dot is-error" aria-hidden="true" />
-                    ) : groupDirtyCount > 0 ? (
-                      <span className="yys-battle-chip-dot is-dirty" aria-hidden="true" />
-                    ) : null}
-                  </button>
+                    <HStack gap={1} align="center">
+                      <span>{group.label} {group.items.length}</span>
+                      {groupHasError ? (
+                        <span className="yys-battle-chip-dot is-error" aria-hidden="true" />
+                      ) : groupDirtyCount > 0 ? (
+                        <span className="yys-battle-chip-dot is-dirty" aria-hidden="true" />
+                      ) : null}
+                    </HStack>
+                  </ToggleButton>
                 );
               })}
-            </div>
+            </HStack>
           )}
-        </HStack>
+        />
 
         {tasks.length > 1 && (
           isPhone ? (
@@ -147,6 +148,8 @@ export function BattleDefaultSettings({
                 options={taskOptions}
                 hasSearch
                 searchPlaceholder="搜索战斗任务"
+                emptyText="暂无可配置的任务"
+                emptySearchText="没有匹配的任务"
                 width="100%"
                 presentation="bottom-sheet"
                 onChange={onSelect}
@@ -167,67 +170,78 @@ export function BattleDefaultSettings({
               )}
             </VStack>
           ) : activeCategory ? (
-            <div className="yys-battle-task-chips" role="group" aria-label="选择战斗任务">
+            <HStack gap={1.5} wrap="wrap" role="group" aria-label="选择战斗任务">
               {activeCategory.items.map((entry) => {
                 const isSelected = entry.key === task.key;
                 const isDirty = Boolean(dirtyKeys?.has(entry.key));
                 const isError = Boolean(errorKeys?.has(entry.key));
                 return (
-                  <button
+                  <ToggleButton
                     key={entry.key}
-                    type="button"
-                    className={`yys-chip is-small${isSelected ? ' is-active' : ''}`}
-                    aria-pressed={isSelected}
-                    title={isError ? `${entry.name}（存在校验错误）` : isDirty ? `${entry.name}（已修改未保存）` : undefined}
-                    onClick={() => onSelect(entry.key)}
+                    label={entry.name}
+                    size="sm"
+                    isPressed={isSelected}
+                    tooltip={isError ? `${entry.name}（存在校验错误）` : isDirty ? `${entry.name}（已修改未保存）` : undefined}
+                    onPressedChange={() => onSelect(entry.key)}
                   >
-                    <span>{entry.name}</span>
-                    {isError ? (
-                      <span className="yys-battle-chip-dot is-error" aria-hidden="true" />
-                    ) : isDirty ? (
-                      <span className="yys-battle-chip-dot is-dirty" aria-hidden="true" />
-                    ) : null}
-                  </button>
+                    <HStack gap={1} align="center">
+                      <span>{entry.name}</span>
+                      {isError ? (
+                        <span className="yys-battle-chip-dot is-error" aria-hidden="true" />
+                      ) : isDirty ? (
+                        <span className="yys-battle-chip-dot is-dirty" aria-hidden="true" />
+                      ) : null}
+                    </HStack>
+                  </ToggleButton>
                 );
               })}
-            </div>
+            </HStack>
           ) : null
         )}
 
-        <div className="yys-battle-panel">
-          <HStack justify="between" align="center" gap={2} wrap="wrap" className="yys-battle-panel-head">
-            <HStack gap={1.5} align="center" wrap="wrap">
-              <Text type="label" weight="semibold">{task.name}</Text>
-              {currentError ? (
-                <Token size="sm" color="red" label="需修正" />
-              ) : currentDirty ? (
-                <Token size="sm" color="blue" label="已修改" />
-              ) : null}
+        <Card variant="muted" padding={3}>
+          <VStack gap={3}>
+            <HStack justify="between" align="center" gap={2} wrap="wrap">
+              <HStack gap={1.5} align="center" wrap="wrap">
+                <Text type="label" weight="semibold">{task.name}</Text>
+                {currentError ? (
+                  <Token size="sm" color="red" label="需修正" />
+                ) : currentDirty ? (
+                  <Token size="sm" color="blue" label="已修改" />
+                ) : null}
+              </HStack>
+              {!disabled && currentDirty && onResetTask && (
+                <Button
+                  label="撤销此项"
+                  size="sm"
+                  variant="ghost"
+                  icon={<RotateCcw size={16} />}
+                  onClick={() => onResetTask(task.key)}
+                />
+              )}
             </HStack>
-            {!disabled && currentDirty && onResetTask && (
-              <Button
-                label="撤销此项"
-                size="sm"
-                variant="ghost"
-                icon={<RotateCcw size={13} />}
-                onClick={() => onResetTask(task.key)}
-              />
-            )}
-          </HStack>
 
-          <div className="yys-settings-field-grid">
-            <TaskChallengeFields
-              key={task.key}
-              task={task}
-              options={values}
-              isPhone={isPhone}
-              allowDefault={false}
-              inFormLayout
-              disabled={disabled}
-              onChange={onChange}
-            />
-          </div>
-        </div>
+            <FormLayout>
+              <div className="yys-form-columns">
+                <TaskChallengeFields
+                  key={task.key}
+                  task={task}
+                  options={values}
+                  isPhone={isPhone}
+                  allowDefault={false}
+                  inFormLayout
+                  disabled={disabled}
+                  onChange={onChange}
+                />
+              </div>
+              {Array.isArray(values.buffs) && <CheckboxList label="本任务加成" density="compact" isDisabled={disabled} value={values.buffs}
+                onChange={(buffs) => onChange({ ...values, buffs })}>
+                {['觉醒加成', '御魂加成', '经验加成', '金币加成', '金币经验加成', '封魔加成'].map((label) =>
+                  <CheckboxListItem key={label} value={label} label={label} />)}
+              </CheckboxList>}
+            </FormLayout>
+          </VStack>
+        </Card>
       </VStack>
     </Section>
   );

@@ -1,7 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from '@astryxdesign/core/Layout';
 import { Section } from '@astryxdesign/core/Section';
@@ -9,13 +11,16 @@ import { HStack, VStack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { ChevronDown, ChevronUp, Clock, Layers, LayoutList, RefreshCw, RotateCcw, Search } from 'lucide-react';
-import type { ConfigView, Device, TaskCatalogEntry } from '../api/types';
-import { isPresetReference, TeamPresetField } from '../components/TaskChallengeFields';
+import { consoleApi } from '../api/client';
+import type { ConfigView, Device, RosterAudit, TaskCatalogEntry } from '../api/types';
+import { PanelHeader } from '../components/Panel';
+import { DualTeamPresetFields, teamPresetError, TeamPresetField, type TeamPresetValue } from '../components/TaskChallengeFields';
 import { useDeviceRosterCatalog } from '../hooks/useDeviceRosterCatalog';
 import { classifyTaskGroup, TASK_GROUP_LABELS, TASK_GROUP_ORDER, type TaskGroupKey } from '../utils/labels';
 
-export type PresetDrafts = Record<string, string | false>;
+export type PresetDrafts = Record<string, TeamPresetValue>;
 
 type PresetFilter = 'all' | 'configured' | 'default' | 'dirty';
 
@@ -27,8 +32,11 @@ const compactDateFormat = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 });
 
-export function configuredTeamPreset(settings?: Record<string, unknown>): string | false {
-  return settings?.preset_enabled === true && typeof settings.preset === 'string' ? settings.preset : false;
+export function configuredTeamPreset(settings?: Record<string, unknown>): TeamPresetValue {
+  if (settings?.preset_enabled !== true) return false;
+  const preset = settings.preset;
+  if (typeof preset === 'string') return preset;
+  return Array.isArray(preset) && preset.every((team) => typeof team === 'string') ? preset : false;
 }
 
 function formatPresetDisplay(value: string): string {
@@ -42,6 +50,7 @@ function formatPresetDisplay(value: string): string {
 }
 
 export interface TeamPresetSettingsProps {
+  accountId?: string;
   device: Device | null;
   tasks: TaskCatalogEntry[];
   settings?: ConfigView['settings'];
@@ -53,9 +62,9 @@ export interface TeamPresetSettingsProps {
   notice?: ReactNode;
   actions?: ReactNode;
   dirtySummary?: string;
-  onChange: (taskKey: string, value: string | false) => void;
+  onChange: (taskKey: string, value: TeamPresetValue) => void;
   onResetTask: (taskKey: string) => void;
-  onRunRosterSync: (deviceId: string) => Promise<void>;
+  onRunRosterSync: (deviceId: string, accountId?: string) => Promise<void>;
 }
 
 export function TeamPresetSettings({
@@ -72,13 +81,28 @@ export function TeamPresetSettings({
   dirtySummary,
   onChange,
   onResetTask,
-  onRunRosterSync,
+  onRunRosterSync, accountId,
 }: TeamPresetSettingsProps) {
-  const { catalog, status } = useDeviceRosterCatalog(device?.id);
+  const { catalog, status } = useDeviceRosterCatalog(device?.id, accountId);
   const [expandedTask, setExpandedTask] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<PresetFilter>('all');
   const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [audit, setAudit] = useState<RosterAudit | null>(null);
+  const [auditError, setAuditError] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const deviceId = device?.id;
+  useEffect(() => {
+    setAudit(null);
+    setAuditError(false);
+    setAuditOpen(false);
+    if (!deviceId) return;
+    const controller = new AbortController();
+    consoleApi.getRosterAudit(deviceId, controller.signal, accountId).then((report) => {
+      if (!controller.signal.aborted) setAudit(report);
+    }).catch(() => { if (!controller.signal.aborted) setAuditError(true); });
+    return () => controller.abort();
+  }, [deviceId, accountId, catalog?.updated_at, settings]);
 
   const presetTasks = useMemo(
     () => tasks.filter((task) => task.supports_team_preset && !task.internal),
@@ -102,7 +126,7 @@ export function TeamPresetSettings({
       const stored = configuredTeamPreset(settings?.[task.key]);
       const hasDraft = Object.prototype.hasOwnProperty.call(drafts, task.key);
       const value = hasDraft ? drafts[task.key] : stored;
-      const isInvalid = value !== false && !isPresetReference(value);
+      const isInvalid = Boolean(teamPresetError(value, task.team_preset_count === 2));
       const isConfigured = value !== false;
       return {
         task,
@@ -133,7 +157,8 @@ export function TeamPresetSettings({
       if (effectiveFilter === 'default' && row.isConfigured) continue;
       if (effectiveFilter === 'dirty' && !row.hasDraft) continue;
       if (query) {
-        const displayValue = row.value === false ? '沿用当前阵容' : row.value;
+        const displayValue = row.value === false
+          ? (row.task.team_preset_count === 2 ? '沿用当前御魂' : '沿用当前阵容') : row.value;
         const haystack = `${row.task.name} ${row.task.key} ${displayValue}`.toLowerCase();
         if (!haystack.includes(query)) continue;
       }
@@ -162,23 +187,20 @@ export function TeamPresetSettings({
         header={(
           <LayoutHeader padding={4}>
             <VStack gap={2}>
-              <HStack justify="between" align="start" gap={3} wrap="wrap">
-                <VStack gap={0.5} className="yys-settings-header-main">
-                  <Heading level={2}>队伍预设</Heading>
-                  <Text type="supporting" role="status">{catalogStatusLine}</Text>
-                </VStack>
-                {device && (
+              <PanelHeader title="队伍预设" level={1} icon={<LayoutList />}
+                description={<span role="status">{catalogStatusLine}</span>}
+                actions={device && (
                   <Button
                     label="同步游戏队伍预设"
                     size="sm"
                     variant="secondary"
-                    icon={<RefreshCw size={14} />}
+                    icon={<RefreshCw size={16} />}
                     isDisabled={!canSync || rosterSyncBusy}
                     isLoading={rosterSyncBusy}
                     onClick={() => void onRunRosterSync(device.id)}
                   />
                 )}
-              </HStack>
+              />
 
               {device && (
                 <HStack gap={1.5} align="center" wrap="wrap">
@@ -219,20 +241,39 @@ export function TeamPresetSettings({
                 </Section>
               )}
 
+              {device && (auditError || (audit && audit.rows.length > 0)) && (
+                <Section variant="transparent" padding={4} dividers={['bottom']} role="region" aria-label="战前阵容体检">
+                  <VStack gap={3}>
+                    {auditError ? <Banner status="warning" title="暂时无法读取阵容体检" /> : audit && (
+                      <>
+                        <Banner status={audit.errors ? 'error' : audit.warnings ? 'warning' : 'success'}
+                          title={audit.errors ? `阵容体检发现 ${audit.errors} 条异常引用` : audit.warnings ? `阵容体检有 ${audit.warnings} 条提醒` : '阵容体检通过'}
+                          description={`已核对 ${audit.rows.length} 条预设引用`}
+                          endContent={(audit.errors > 0 || audit.warnings > 0) && (
+                            <Button size="sm" variant="secondary" label={auditOpen ? '收起详情' : '查看详情'}
+                              aria-expanded={auditOpen} onClick={() => setAuditOpen(!auditOpen)} />
+                          )} />
+                        {auditOpen && audit.rows.filter((row) => row.issues.length > 0).map((row) => (
+                          <div key={`${row.origin}-${row.source}-${row.task}-${row.reference}`}>
+                            <HStack gap={2} align="center" wrap="wrap">
+                              <Token size="sm" color={row.level === 'error' ? 'red' : 'orange'} label={row.level === 'error' ? '异常' : '提醒'} />
+                              <strong>{formatPresetDisplay(row.reference)}</strong>
+                            </HStack>
+                            <Text type="supporting" display="block">{row.origin === 'plan' ? '方案 · ' : row.origin === 'schedule' ? '定时 · ' : ''}{row.source} · {tasks.find((task) => task.key === row.task)?.name ?? row.task}</Text>
+                            {row.issues.map((issue) => <Text key={issue.code} display="block">{issue.message}</Text>)}
+                          </div>
+                        ))}
+                      </>
+                    )}
+                  </VStack>
+                </Section>
+              )}
+
               {device && directoryOpen && groups.length > 0 && (
                 <Section variant="transparent" padding={4} dividers={['bottom']} role="region" aria-label="已同步队伍目录">
                   <VStack gap={3}>
-                    <HStack justify="between" align="center" gap={2} wrap="wrap">
-                      <Text type="label" weight="semibold">
-                        已同步队伍目录（{groupCount > groups.length ? `${groups.length} 个有效分组` : `${groups.length} 个分组`} · {teamCount} 支队伍）
-                      </Text>
-                      <Button
-                        label="收起"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setDirectoryOpen(false)}
-                      />
-                    </HStack>
+                    <PanelHeader title="已同步队伍目录"
+                      description={`${groups.length} 个${groupCount > groups.length ? '有效' : ''}分组 · ${teamCount} 支队伍`} />
                     <div className="yys-roster-dir-grid">
                       {groups.map((group) => (
                         <div key={group.name} className="yys-roster-dir-group">
@@ -263,7 +304,7 @@ export function TeamPresetSettings({
                 </Section>
               ) : settings ? (
                 presetTasks.length === 0 ? (
-                  <Section variant="transparent" padding={5}>
+                  <Section variant="transparent" padding={4}>
                     <EmptyState
                       icon={<LayoutList size={22} aria-hidden="true" />}
                       title="暂无支持队伍预设的任务"
@@ -273,7 +314,7 @@ export function TeamPresetSettings({
                   </Section>
                 ) : (
                   <>
-                    <Section variant="transparent" padding={4} dividers={['bottom']}>
+                    <Section className="yys-sticky-search" variant="transparent" padding={4} dividers={['bottom']}>
                       <div className="yys-team-toolbar">
                         <div className="yys-team-search">
                           <TextInput
@@ -287,42 +328,18 @@ export function TeamPresetSettings({
                             onChange={setSearch}
                           />
                         </div>
-                        <div className="yys-chip-row" role="group" aria-label="筛选队伍预设状态">
-                          <button
-                            type="button"
-                            className={`yys-chip is-small${effectiveFilter === 'all' ? ' is-active' : ''}`}
-                            aria-pressed={effectiveFilter === 'all'}
-                            onClick={() => setFilter('all')}
-                          >
-                            全部 {presetTasks.length}
-                          </button>
-                          <button
-                            type="button"
-                            className={`yys-chip is-small${effectiveFilter === 'configured' ? ' is-active' : ''}`}
-                            aria-pressed={effectiveFilter === 'configured'}
-                            onClick={() => setFilter('configured')}
-                          >
-                            已配置 {configuredCount}
-                          </button>
-                          <button
-                            type="button"
-                            className={`yys-chip is-small${effectiveFilter === 'default' ? ' is-active' : ''}`}
-                            aria-pressed={effectiveFilter === 'default'}
-                            onClick={() => setFilter('default')}
-                          >
-                            未配置 {unconfiguredCount}
-                          </button>
+                        <HStack gap={1.5} wrap="wrap" role="group" aria-label="筛选队伍预设状态">
+                          <ToggleButton label={`全部 ${presetTasks.length}`} size="sm" isPressed={effectiveFilter === 'all'}
+                            onPressedChange={() => setFilter('all')} />
+                          <ToggleButton label={`已配置 ${configuredCount}`} size="sm" isPressed={effectiveFilter === 'configured'}
+                            onPressedChange={() => setFilter('configured')} />
+                          <ToggleButton label={`未配置 ${unconfiguredCount}`} size="sm" isPressed={effectiveFilter === 'default'}
+                            onPressedChange={() => setFilter('default')} />
                           {dirtyCount > 0 && (
-                            <button
-                              type="button"
-                              className={`yys-chip is-small${effectiveFilter === 'dirty' ? ' is-active' : ''}`}
-                              aria-pressed={effectiveFilter === 'dirty'}
-                              onClick={() => setFilter('dirty')}
-                            >
-                              待保存 {dirtyCount}
-                            </button>
+                            <ToggleButton label={`待保存 ${dirtyCount}`} size="sm" isPressed={effectiveFilter === 'dirty'}
+                              onPressedChange={() => setFilter('dirty')} />
                           )}
-                        </div>
+                        </HStack>
                       </div>
                     </Section>
 
@@ -337,14 +354,15 @@ export function TeamPresetSettings({
                       ) : (
                         <VStack gap={4}>
                           {groupedRows.map((section) => (
-                            <div key={section.key} className="yys-all-group">
-                              <div className="yys-all-group-title">{section.label}</div>
+                            <VStack key={section.key} gap={2}>
+                              <Heading level={4} accessibilityLevel={2} color="secondary">{section.label}</Heading>
                               <div className="yys-team-preset-list" role="list" aria-label={section.label}>
                                 {section.rows.map(({ task, value, hasDraft, isInvalid, isConfigured }) => {
                                   const isExpanded = expandedTask === task.key;
                                   const displayValue = value === false
-                                    ? '沿用当前阵容'
-                                    : formatPresetDisplay(value) || '待填写阵容';
+                                    ? (task.team_preset_count === 2 ? '沿用当前御魂' : '沿用当前阵容')
+                                    : (Array.isArray(value) ? value.map(formatPresetDisplay).filter(Boolean).join(' + ')
+                                      : formatPresetDisplay(value)) || (task.team_preset_count === 2 ? '待选择御魂方案' : '待填写阵容');
                                   return (
                                     <div
                                       key={task.key}
@@ -388,48 +406,60 @@ export function TeamPresetSettings({
 
                                       {isExpanded && (
                                         <div className="yys-team-preset-editor">
-                                          <TeamPresetField
-                                            key={task.key}
-                                            deviceId={device.id}
-                                            isPhone={isPhone}
-                                            disabled={disabled}
-                                            label="默认阵容"
-                                            allowDeviceDefault={false}
-                                            layout="columns"
-                                            showCatalogMeta={false}
-                                            value={value}
-                                            onChange={(next) => {
-                                              if (next !== undefined) onChange(task.key, next);
-                                            }}
-                                          />
-                                          {!disabled && (isConfigured || hasDraft) && (
-                                            <div className="yys-team-preset-editor-actions">
-                                              {isConfigured && (
-                                                <Button
-                                                  label="恢复沿用当前阵容"
-                                                  size="sm"
-                                                  variant="ghost"
-                                                  onClick={() => onChange(task.key, false)}
-                                                />
-                                              )}
-                                              {hasDraft && (
-                                                <Button
-                                                  label="撤销此项"
-                                                  size="sm"
-                                                  variant="ghost"
-                                                  icon={<RotateCcw size={13} />}
-                                                  onClick={() => onResetTask(task.key)}
-                                                />
-                                              )}
-                                            </div>
-                                          )}
+                                          <FormLayout>
+                                            {task.team_preset_count === 2 ? <DualTeamPresetFields
+                                              key={task.key}
+                                              deviceId={device.id}
+                                              isPhone={isPhone}
+                                              disabled={disabled}
+                                              allowDeviceDefault={false}
+                                              value={Array.isArray(value) ? value : false}
+                                              onChange={(next) => {
+                                                if (next !== undefined) onChange(task.key, next);
+                                              }}
+                                            /> : <TeamPresetField
+                                              key={task.key}
+                                              deviceId={device.id}
+                                              isPhone={isPhone}
+                                              disabled={disabled}
+                                              label="默认阵容"
+                                              allowDeviceDefault={false}
+                                              layout="columns"
+                                              showCatalogMeta={false}
+                                              value={Array.isArray(value) ? undefined : value}
+                                              onChange={(next) => {
+                                                if (next !== undefined) onChange(task.key, next);
+                                              }}
+                                            />}
+                                            {!disabled && (hasDraft || (isConfigured && task.team_preset_count !== 2)) && (
+                                              <div className="yys-footer-actions">
+                                                {isConfigured && task.team_preset_count !== 2 && (
+                                                  <Button
+                                                    label="恢复沿用当前阵容"
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() => onChange(task.key, false)}
+                                                  />
+                                                )}
+                                                {hasDraft && (
+                                                  <Button
+                                                    label="撤销此项"
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    icon={<RotateCcw size={16} />}
+                                                    onClick={() => onResetTask(task.key)}
+                                                  />
+                                                )}
+                                              </div>
+                                            )}
+                                          </FormLayout>
                                         </div>
                                       )}
                                     </div>
                                   );
                                 })}
                               </div>
-                            </div>
+                            </VStack>
                           ))}
                         </VStack>
                       )}
@@ -441,12 +471,12 @@ export function TeamPresetSettings({
           </LayoutContent>
         )}
         footer={actions && (
-          <LayoutFooter padding={4} className="yys-settings-sticky-footer">
+          <LayoutFooter padding={4} className="yys-sticky-footer">
             <HStack justify="between" align="center" gap={2} wrap="wrap">
               <Text type="supporting">{dirtySummary ?? '存在未保存的修改'}</Text>
-              <HStack gap={2} align="center" className="yys-plan-footer-actions">
+              <div className="yys-footer-actions">
                 {actions}
-              </HStack>
+              </div>
             </HStack>
           </LayoutFooter>
         )}

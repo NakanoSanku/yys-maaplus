@@ -1,8 +1,7 @@
-"""英杰技能升级选择页。只定义此画面的识别与点击数据，不编排任务。
+"""英杰技能升级选择页。"""
+from dataclasses import asdict
 
-旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。
-"""
-from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR
+from maa.pipeline import JOCR, JAnd, JCustomRecognition, JOr, JTemplateMatch
 from maaplus import UI
 
 SCREEN_ID = 'hero_skill_upgrade'
@@ -10,7 +9,6 @@ SCREEN_NAME = '英杰技能升级选择页'
 SCENARIO = 'hero'
 SCENARIO_NAME = '英杰试炼'
 FIXTURES = ()
-
 
 class HeroSkillUpgradeUI(UI):
     技能确定 = JTemplateMatch(template=['副本/英杰试炼/技能本/技能确定.png'], roi=(520, 606, 247, 93), threshold=[0.8])
@@ -27,21 +25,19 @@ LEGACY = {('英杰技能本', '取消'): '取消',
  ('英杰技能本', '梦墟确定'): '梦墟确定',
  ('英杰技能本', '红叉'): '红叉'}
 
-CLICK_AREAS = {}
-
-METADATA = {'取消': {'region': [399, 331, 885, 531], 'template': './img/副本/英杰试炼/技能本/取消.bmp', 'threshold': 0.8},
- '技能满级': {'region': [422, 256, 862, 331], 'template': './img/副本/英杰试炼/技能本/技能满级.bmp', 'threshold': 0.8},
- '技能确定': {'region': [520, 606, 767, 699], 'template': './img/副本/英杰试炼/技能本/技能确定.bmp', 'threshold': 0.8},
- '梦墟确定': {'region': [516, 600, 765, 699], 'template': './img/副本/英杰试炼/技能本/确定.bmp', 'threshold': 0.8},
- '红叉': {'region': [1025, 98, 1181, 220], 'template': './img/副本/英杰试炼/技能本/红叉.bmp', 'threshold': 0.8}}
-
-SETTLEMENTS = {}
-
 DATA = {('英杰技能本', '技能选择区域'): [88, 426, 278, 576]}
 
 # BEGIN SCREEN CUSTOMIZATIONS
 
 class HeroSkillUpgradeUI(HeroSkillUpgradeUI):
+    技能卡名称 = JAnd(all_of=[
+        {'recognition': {'type': 'Or', 'param': asdict(JOr(any_of=[
+            {'recognition': {'type': 'TemplateMatch', 'param': asdict(marker)}}
+            for marker in (HeroSkillUpgradeUI.技能确定, HeroSkillUpgradeUI.梦墟确定)
+        ]))}},
+        {'recognition': {'type': 'OCR', 'param': asdict(JOCR(roi=(42, 125, 1200, 427), threshold=.81))}},
+    ], box_index=1)
+    选中标记 = JOCR(roi=(42, 122, 1200, 478), expected=['^(?:已选|已选择|已选中)$'], threshold=0.8)
     # The four-card reward sheet uses a gold outline to acknowledge the first card tap.
     首张奖励未选 = JCustomRecognition(
         roi=(45, 256, 7, 9), custom_recognition='LegacyMultiColor',

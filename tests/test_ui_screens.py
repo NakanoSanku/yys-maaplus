@@ -1,7 +1,5 @@
 """Architecture and migration contracts for screen-owned recognition resources."""
 import ast
-from dataclasses import asdict
-import hashlib
 import json
 from pathlib import Path
 
@@ -14,22 +12,45 @@ from yys.ui import GROUPS, SCREENS, click, locator, owning_screen
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def digest(value):
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-
-
 def test_legacy_recognition_and_actions_match_pre_refactor_contract():
-    contract = json.loads((ROOT / 'tests/fixtures/ui_contract.json').read_text(encoding='utf-8'))
-    assert set(GROUPS) == set(contract)
-    for name, group in GROUPS.items():
-        assert digest({k: asdict(v) for k, v in group.LOCATORS.items()}) == contract[name]['locators'], name
-        assert digest(group.CLICK_AREAS) == contract[name]['click_areas'], name
-        assert digest(group.SETTLEMENTS) == contract[name]['settlements'], name
-        assert digest(group.DATA) == contract[name]['data'], name
+    from tools.ui_contract import CONTRACT
+    from yys.ui.audit import contract, differences
+    changes = list(differences(json.loads(CONTRACT.read_text('utf-8')), contract()))
+    assert not changes, '\n' + '\n'.join(changes)
 
 
-def test_every_alias_has_exactly_one_page_owner_and_no_duplicate_definitions():
-    aliases, identities = set(), {}
+def test_recognition_assets_are_valid():
+    from yys.ui.audit import audit_assets
+    review = audit_assets(ROOT / 'resource')
+    assert not review.errors, '\n' + '\n'.join(review.errors)
+    assert not review.warnings['duplicate_locator'], review.warnings['duplicate_locator']
+
+
+def test_recorded_locator_names_resolve_after_a_marker_becomes_shared():
+    from yys.ui import locator_symbols
+    names = locator_symbols()
+    assert names['GuildActivitiesUI.返回'] is names['KirinUI.返回']
+    assert names['SougenbiChallengeUI.业原火挑战'] is names['SougenbiChallengeUI.sougenbi_title']
+
+
+def test_locator_audit_rejects_copied_specs_but_accepts_the_same_object(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from maa.pipeline import JOCR
+
+    from yys.ui import audit
+
+    title = JOCR(expected=['^标题$'])
+    left = SimpleNamespace(LOCATORS={'label': title})
+    right = SimpleNamespace(LOCATORS={'alias': title})
+    monkeypatch.setattr(audit, 'SCREENS', {'left': left, 'right': right})
+    assert audit.audit_assets(tmp_path).warnings['duplicate_locator'] == []
+    right.LOCATORS['copy'] = JOCR(expected=['^标题$'])
+    assert audit.audit_assets(tmp_path).warnings['duplicate_locator'] == [['left/label', 'right/alias', 'right/copy']]
+
+
+def test_every_legacy_alias_has_exactly_one_page_owner():
+    aliases = set()
     for screen_id, screen in SCREENS.items():
         assert Path(screen.__file__).stem == screen_id == screen.SCREEN_ID
         assert screen.SCREEN_NAME
@@ -37,7 +58,6 @@ def test_every_alias_has_exactly_one_page_owner_and_no_duplicate_definitions():
             assert (ROOT / path).is_file(), (screen_id, path)
         for marker in screen.LOCATORS.values():
             assert locator_name(marker)
-            assert identities.setdefault(id(marker), screen_id) == screen_id
         for pair, attr in screen.LEGACY.items():
             assert pair not in aliases
             aliases.add(pair)
@@ -93,8 +113,9 @@ def test_ui_definitions_are_only_in_page_modules():
     for path in (ROOT / 'yys').rglob('*.py'):
         if path.is_relative_to(ROOT / 'yys/ui/screens'):
             continue
-        if path == ROOT / 'yys/recognition.py':
-            continue  # Generic native recognition backend, no game-specific page definitions.
+        if path in (ROOT / 'yys/recognition.py', ROOT / 'yys/event_template.py',
+                    ROOT / 'yys/fixture_promotion.py', ROOT / 'yys/ui/shared_locators.py'):
+            continue  # Shared definitions and recognition constructors that consume runtime parameters.
         for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 assert node.func.id not in constructors, (path, node.lineno)

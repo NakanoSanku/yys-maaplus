@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { consoleApi } from '../api/client';
 import { MAX_LOG_BUFFER, mergeLogEntries } from '../api/logBuffer';
 import type { LogEntry } from '../api/types';
@@ -18,33 +18,108 @@ interface ArchiveRead {
   error?: string;
 }
 
-export function useConsoleLogs(deviceId: string, open: boolean, runId = '', task = '') {
-  const [logsByDevice, setLogsByDevice] = useState<Record<string, LogEntry[]>>({});
-  const [loaded, setLoaded] = useState(() => new Map<string, string>());
+const NO_ENTRIES: LogEntry[] = [];
+
+export function createConsoleLogStore() {
+  const buffers = new Map<string, LogEntry[]>();
+  const pending = new Map<string, LogEntry[]>();
+  const scopes = new Map<string, string>();
+  const versions = new Map<string, number>();
+  const listeners = new Set<() => void>();
+  let epoch = 0;
+  let bootId = '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cursors = new Map<string, number>();
+  const lastScope = new Map<string, string>();
+  const highWater = new Map<string, number>();
+  let subscription: { device_id: string; mode: 'step' | 'all'; level?: string } = { device_id: '', mode: 'step' };
+  let sender: ((value: typeof subscription) => void) | undefined;
+  const emit = () => { for (const listener of listeners) listener(); };
+  const merge = (id: string, incoming: LogEntry[], replace = false) => {
+    if (replace) { pending.delete(id); versions.set(id, (versions.get(id) ?? 0) + 1); scopes.delete(id); }
+    buffers.set(id, mergeLogEntries(replace ? [] : buffers.get(id) ?? [], incoming));
+  };
+  return {
+    getEntries: (id: string) => buffers.get(id) ?? NO_ENTRIES,
+    scope: (id: string) => scopes.get(id),
+    cursor: (scope: string) => cursors.get(scope),
+    bookmark: (id: string, scope: string, entries: LogEntry[]) => { lastScope.set(id, scope); cursors.set(scope, entries.at(-1)?.seq ?? cursors.get(scope) ?? 0); },
+    markLoaded: (id: string, scope: string) => { scopes.set(id, scope); emit(); },
+    version: (id: string) => versions.get(id) ?? 0,
+    epoch: () => epoch,
+    disconnect: () => {
+      for (const [scope, seq] of highWater) cursors.set(scope, Math.max(seq, cursors.get(scope) ?? 0));
+      highWater.clear();
+    },
+    reconnect: (value?: string) => {
+      if (value && bootId && bootId !== value) {
+        clearTimeout(timer); timer = undefined;
+        for (const id of new Set([...buffers.keys(), ...lastScope.keys(), ...versions.keys()])) {
+          versions.set(id, (versions.get(id) ?? 0) + 1);
+        }
+        buffers.clear(); pending.clear(); scopes.clear(); lastScope.clear(); cursors.clear(); highWater.clear();
+      }
+      if (value) bootId = value;
+      epoch++; emit();
+    },
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    append(id: string, entry: LogEntry) {
+      const scope = lastScope.get(id);
+      if (scope && subscription.device_id === id && cursors.has(scope)) highWater.set(scope, entry.seq);
+      const batch = pending.get(id) ?? [];
+      batch.push(entry);
+      if (batch.length > MAX_LOG_BUFFER) batch.shift();
+      pending.set(id, batch);
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        for (const [device, entries] of pending) merge(device, entries);
+        pending.clear();
+        emit();
+      }, 100);
+    },
+    applyBacklog(id: string, entries: LogEntry[], replace: boolean) {
+      // A WS subscription snapshot may arrive after or during the focused HTTP request.
+      // Merge snapshots by sequence instead of invalidating that scoped request.
+      if (replace && !entries.length) { merge(id, [], true); epoch++; }
+      else merge(id, entries);
+      emit();
+    },
+    async clear(id: string) {
+      const previous = versions.get(id);
+      await consoleApi.clearLogs(id);
+      if (previous === versions.get(id)) { merge(id, [], true); epoch++; emit(); }
+    },
+    setSubscription(id: string, mode: 'step' | 'all', level = '') {
+      if (id) lastScope.delete(id);
+      subscription = { device_id: id, mode, level };
+      sender?.(subscription);
+    },
+    bind(send?: typeof sender) { sender = send; send?.(subscription); },
+    dispose() { clearTimeout(timer); timer = undefined; pending.clear(); },
+  };
+}
+export type ConsoleLogStore = ReturnType<typeof createConsoleLogStore>;
+
+export function useConsoleLogs(store: ConsoleLogStore, deviceId: string, runId = '', task = '', mode: 'step' | 'all' = 'step', level = '') {
+  const deviceLogs = useSyncExternalStore(store.subscribe, () => store.getEntries(deviceId));
+  const epoch = useSyncExternalStore(store.subscribe, store.epoch);
+  const loadedScope = useSyncExternalStore(store.subscribe, () => store.scope(deviceId));
+  const lastRead = useRef<{ scope: string; epoch: number; readVersion: number }>(undefined);
   const [failure, setFailure] = useState<{ deviceId: string; runId: string; message: string } | null>(null);
   const [archive, setArchive] = useState<ArchiveRead>();
   const [readVersion, setReadVersion] = useState(0);
-  const pending = useRef<Record<string, LogEntry[]>>({});
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const activeRead = useRef<{ deviceId: string; controller: AbortController } | null>(null);
-  const replacements = useRef(new Map<string, symbol>());
-  // A device-wide response covers every run in its retained history.
-  const loadedRunId = loaded.get(deviceId);
-  const historyLoaded = loadedRunId === '' || loadedRunId === runId;
-  const deviceLogs = logsByDevice[deviceId];
+  const historyLoaded = loadedScope === JSON.stringify([deviceId, runId, mode, level]);
   const needsArchive = useMemo(
     () => Boolean(runId && historyLoaded && !deviceLogs?.some((entry) => entry.run_id === runId && (!task || entry.task === task))),
     [deviceLogs, historyLoaded, runId, task],
   );
   const archiveRead = needsArchive && archive?.deviceId === deviceId && archive.runId === runId ? archive : undefined;
 
-  const markLoaded = useCallback((id: string, scope = '') => {
-    setLoaded((previous) => {
-      const current = previous.get(id);
-      return current === '' || current === scope ? previous : new Map(previous).set(id, scope);
-    });
-  }, []);
-
+  useEffect(() => {
+    store.setSubscription(deviceId, mode, level);
+    return () => store.setSubscription('', 'step');
+  }, [store, deviceId, mode, level]);
   const retry = useCallback(() => {
     setFailure(null);
     setArchive(undefined);
@@ -52,36 +127,36 @@ export function useConsoleLogs(deviceId: string, open: boolean, runId = '', task
   }, []);
 
   useEffect(() => {
-    if (!open || !deviceId || historyLoaded) return;
+    if (!deviceId) return;
+    const previous = lastRead.current;
+    const scope = JSON.stringify([deviceId, runId, mode, level]);
+    if (previous?.scope === scope && previous.epoch === epoch && previous.readVersion === readVersion) return;
+    const afterSeq = store.cursor(scope);
+    const replacement = store.version(deviceId);
     const controller = new AbortController();
-    const read = { deviceId, controller };
-    activeRead.current = read;
+
     setFailure(null);
     void (async () => {
       try {
         const { entries } = await consoleApi.getLogs(
-          deviceId, { limit: MAX_LOG_BUFFER, ...(runId ? { run_id: runId } : {}) }, controller.signal,
+          deviceId, { limit: MAX_LOG_BUFFER, ...(afterSeq ? { after_seq: afterSeq } : {}), ...(level ? { level } : {}), ...(mode === 'step' ? { kind: 'step' } : {}), ...(runId ? { run_id: runId } : {}) }, controller.signal,
         );
-        if (controller.signal.aborted) return;
-        setLogsByDevice((previous) => ({
-          ...previous,
-          [deviceId]: mergeLogEntries(previous[deviceId] ?? [], entries),
-        }));
-        markLoaded(deviceId, runId);
+        if (controller.signal.aborted || store.version(deviceId) !== replacement) return;
+        lastRead.current = { scope, epoch, readVersion };
+        store.bookmark(deviceId, scope, entries);
+        store.applyBacklog(deviceId, entries, false);
+        store.markLoaded(deviceId, scope);
       } catch (error) {
         if (!controller.signal.aborted) {
           setFailure({ deviceId, runId, message: formatActionableError(error, '历史日志读取失败') });
         }
       }
     })();
-    return () => {
-      controller.abort();
-      if (activeRead.current === read) activeRead.current = null;
-    };
-  }, [deviceId, historyLoaded, markLoaded, open, readVersion, runId]);
+    return () => controller.abort();
+  }, [deviceId, store, epoch, readVersion, runId, mode, level]);
 
   useEffect(() => {
-    if (!open || !deviceId || !needsArchive || archiveRead) return;
+    if (!deviceId || !needsArchive || archiveRead) return;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -94,66 +169,7 @@ export function useConsoleLogs(deviceId: string, open: boolean, runId = '', task
       }
     })();
     return () => controller.abort();
-  }, [archiveRead, deviceId, needsArchive, open, readVersion, runId]);
-
-  const append = useCallback((id: string, entry: LogEntry) => {
-    const batch = pending.current[id] ?? [];
-    batch.push(entry);
-    if (batch.length > MAX_LOG_BUFFER) batch.shift();
-    pending.current[id] = batch;
-    if (timer.current !== null) return;
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      const batches = Object.entries(pending.current);
-      pending.current = {};
-      if (!batches.length) return;
-      setLogsByDevice((previous) => {
-        const next = { ...previous };
-        for (const [device, entries] of batches) {
-          next[device] = mergeLogEntries(next[device] ?? [], entries);
-        }
-        return next;
-      });
-    }, 100);
-  }, []);
-
-  useEffect(() => () => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-    pending.current = {};
-  }, []);
-
-  const applyBacklog = useCallback((id: string, entries: LogEntry[], replace: boolean) => {
-    if (replace) {
-      if (activeRead.current?.deviceId === id) activeRead.current.controller.abort();
-      delete pending.current[id];
-      replacements.current.set(id, Symbol());
-      markLoaded(id);
-    }
-    setLogsByDevice((previous) => ({
-      ...previous,
-      [id]: mergeLogEntries(replace ? [] : (previous[id] ?? []), entries),
-    }));
-  }, [markLoaded]);
-
-  const reset = useCallback(() => {
-    activeRead.current?.controller.abort();
-    pending.current = {};
-    replacements.current = new Map();
-    setLoaded(new Map());
-    setLogsByDevice({});
-    retry();
-  }, [retry]);
-
-  const clear = useCallback(async (id: string) => {
-    const version = replacements.current;
-    const lastReplacement = version.get(id);
-    await consoleApi.clearLogs(id);
-    // Keep new live entries if the WebSocket already applied the clear.
-    if (version === replacements.current && lastReplacement === version.get(id)) {
-      applyBacklog(id, [], true);
-    }
-  }, [applyBacklog]);
+  }, [archiveRead, deviceId, needsArchive, readVersion, runId]);
 
   const history: LogHistoryState = {
     loaded: historyLoaded && (!needsArchive || Boolean(archiveRead?.entries)),
@@ -162,5 +178,5 @@ export function useConsoleLogs(deviceId: string, open: boolean, runId = '', task
     archive: archiveRead?.entries?.length ? archiveRead.entries : undefined,
   };
 
-  return { logsByDevice, history, append, applyBacklog, reset, clear };
+  return { entries: history.archive ?? deviceLogs, history };
 }

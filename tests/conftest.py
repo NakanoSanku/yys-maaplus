@@ -3,7 +3,7 @@ import sys
 import os
 import pytest
 
-sys.dont_write_bytecode = True  # editable MaaPlus is read-only
+sys.dont_write_bytecode = True
 
 
 def pytest_collection_modifyitems(items):
@@ -23,6 +23,9 @@ def forbid_devices(monkeypatch):
         raise AssertionError('Tests may not discover/connect any device or ADB')
     monkeypatch.setattr(Toolkit, 'find_adb_devices', forbidden)
     monkeypatch.setattr(AdbController, '__init__', forbidden)
+    # Test devices use in-memory images. Tests of display and vendor management inject their own transports.
+    monkeypatch.setattr('yys.emulators.adapters', lambda: [])
+    monkeypatch.setattr('yys.bootstrap.check_and_repair_display', lambda *args, **kwargs: None)
 
 
 @pytest.fixture
@@ -30,7 +33,9 @@ def fake_clock(monkeypatch):
     import time
     import maaplus.scripts
     import yys.steps
+    import yys.guards
     clock = [time.monotonic()]
     monkeypatch.setattr(maaplus.scripts, 'monotonic', lambda: clock[0])
     monkeypatch.setattr(yys.steps, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(yys.guards, 'monotonic', lambda: clock[0])
     return clock

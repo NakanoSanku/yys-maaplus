@@ -177,3 +177,16 @@ def test_static_scanner_catches_literal_and_tuple_typos():
     assert list(static_references("locator(group='typo', key='missing')")) == [('typo', 'missing')]
     assert list(static_references("click(tick, '准备', 'yes' if flag else 'no')")) == [('准备', 'yes'), ('准备', 'no')]
     assert list(static_references("definitions = ((Scene.EXPLORE, 'typo', 'bad'),)")) == [('typo', 'bad')]
+
+
+def test_auto_discovery_locks_identity_before_constructing_controller(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(bootstrap, 'ROOT', tmp_path)
+    device = SimpleNamespace(address='emulator-5554', adb_path='adb')
+    monkeypatch.setattr(bootstrap, 'discover_device', lambda: device)
+    monkeypatch.setattr(bootstrap, 'resolve_device_identity', lambda *_: 'physical-id')
+    monkeypatch.setattr(bootstrap, '_build_app', lambda *_a, **_kw: pytest.fail('built a leased controller'))
+    with bootstrap.device_lease('physical-id'):
+        with pytest.raises(bootstrap.DeviceLeaseBusy), bootstrap.create_app(Settings(), workspace_dir=tmp_path):
+            pass

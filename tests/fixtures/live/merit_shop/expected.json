@@ -21,7 +21,7 @@
       "merit_shop/弹窗后货架标题": {
         "hit": false
       },
-      "shrine/功勋商店": {
+      "shrine/神社页签": {
         "hit": true
       },
       "shrine/功勋商店卡片": {
@@ -72,7 +72,7 @@
       "shrine/功勋商店卡片": {
         "hit": false
       },
-      "shrine/功勋商店": {
+      "shrine/神社页签": {
         "hit": true
       }
     }
@@ -216,7 +216,7 @@
     ],
     "review": "Shrine after closing the shelf with the pink X. The 功勋商店 guild card is visible at the bottom.",
     "locators": {
-      "shrine/功勋商店": {
+      "shrine/神社页签": {
         "hit": true
       }
     }

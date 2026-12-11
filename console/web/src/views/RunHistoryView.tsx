@@ -1,25 +1,31 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@astryxdesign/core/Badge';
-import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { Heading } from '@astryxdesign/core/Heading';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Pagination } from '@astryxdesign/core/Pagination';
 import { Selector } from '@astryxdesign/core/Selector';
-import { Spinner } from '@astryxdesign/core/Spinner';
 import { HStack, VStack } from '@astryxdesign/core/Stack';
+import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { ChevronRight, History, RefreshCw, Search } from 'lucide-react';
+import { ChevronRight, History, RefreshCw, Search, X } from 'lucide-react';
 import type { Device, QueueItem, TaskCatalogEntry } from '../api/types';
 import { FailureScreenshotButton, failureScreenshotSource } from '../components/FailureScreenshotButton';
+import { InlineError, LoadingState, PanelHeader } from '../components/Panel';
 import { describeChallengeOptions, describeConfirmedChallenge, describeRunOptions } from '../components/TaskChallengeFields';
+import { useDeviceResource, type createDeviceResourceStore } from '../hooks/useDeviceResource';
 import { formatTaskError, QUEUE_STATUS_META, taskProgressUnit } from '../utils/labels';
+import { consoleApi } from '../api/client';
+import { remainingCount } from '../components/QueueCard';
+import { accountLabel } from '../components/AccountSelector';
+import { RunInspection } from './RunInspection';
+import { DailyDigest } from './DailyDigest';
+import { HistoryStatsView } from './HistoryStatsView';
 
 const PAGE_SIZE = 20;
 const RESULT_OPTIONS = [
@@ -74,20 +80,28 @@ function optionsFor(item: QueueItem, task?: TaskCatalogEntry) {
   return { configured, confirmed };
 }
 
-function RunDetail({ item, device, task, isPhone, onClose, onOpenLogs }: {
+function RunDetail({ item, device, task, isPhone, onClose, onOpenLogs, onReplay, onRemaining }: {
+  onReplay?: RunHistoryProps['onReplay'];
+  onRemaining?: RunHistoryProps['onRemaining'];
   item: QueueItem;
-  device: Device;
+  device?: Device;
   task?: TaskCatalogEntry;
   isPhone: boolean;
   onClose: () => void;
-  onOpenLogs: (runId: string, task?: string) => void;
+  onOpenLogs: (runId: string, task?: string, deviceId?: string) => void;
 }) {
   const result = QUEUE_STATUS_META[item.status];
   const { configured, confirmed } = optionsFor(item, task);
   const reason = resultReason(item);
   const progress = runProgress(item);
   const runId = item.run_id;
-  const shot = failureScreenshotSource(device.id, runId, item.report_path);
+  const left = remainingCount(item, task);
+  const [busy, setBusy] = useState(false);
+  const submit = async (act: (id: string, row: QueueItem) => Promise<unknown>) => {
+    setBusy(true);
+    try { if (device) await act(device.id, item); } finally { setBusy(false); }
+  };
+  const shot = device && failureScreenshotSource(device.id, runId, item.report_path);
   const changeOpen = (open: boolean) => { if (!open) onClose(); };
   return (
     <Dialog
@@ -100,11 +114,12 @@ function RunDetail({ item, device, task, isPhone, onClose, onOpenLogs }: {
       <Layout
         height={isPhone ? 'fill' : 'auto'}
         defaultHasDividers
-        header={<DialogHeader title={item.task_name || task?.name || item.task} subtitle={device.name} onOpenChange={changeOpen} />}
+        header={<DialogHeader title={item.task_name || task?.name || item.task} subtitle={device?.name || item.device_name || '已移除模拟器'} onOpenChange={changeOpen} />}
         content={
           <LayoutContent padding={4} isScrollable label="执行详情">
             <dl className="yys-run-detail">
               <div><dt>执行结果</dt><dd><Badge label={result.label} variant={result.badgeVariant} /></dd></div>
+              {item.account_id && <div><dt>运行账号</dt><dd>{accountLabel(device, item.account_id)}</dd></div>}
               <div><dt>耗时</dt><dd>{duration(item) || '—'}</dd></div>
               <div><dt>开始时间</dt><dd>{formatTimestamp(item.started_at) || '—'}</dd></div>
               <div><dt>结束时间</dt><dd>{formatTimestamp(item.finished_at) || '—'}</dd></div>
@@ -115,34 +130,127 @@ function RunDetail({ item, device, task, isPhone, onClose, onOpenLogs }: {
               {reason && <div className="yys-run-detail-wide"><dt>结果说明</dt><dd>{reason}</dd></div>}
               {runId && <div className="yys-run-detail-wide"><dt>运行编号</dt><dd className="yys-mono">{runId}</dd></div>}
             </dl>
+            {runId && <RunInspection runId={runId} deviceId={device?.id || item.device_id} />}
           </LayoutContent>
         }
-        footer={runId ? (
+        footer={(
           <LayoutFooter padding={4}>
             <HStack gap={2} justify="end" wrap="wrap">
               {shot && <FailureScreenshotButton source={shot} closeLabel="返回执行详情" isPhone={isPhone} />}
-              <Button label="查看日志" className="touch-target-btn" onClick={() => onOpenLogs(runId, item.task_name || undefined)} />
+              {device && task && onReplay && <Button label="再跑一次" size="sm" variant="secondary" isDisabled={busy} onClick={() => void submit(onReplay)} />}
+              {device && left > 0 && onRemaining && <Button label={`续刷剩余 ${left} ${taskProgressUnit(item.task)}`} size="sm"
+                variant="secondary" isDisabled={busy} onClick={() => void submit(onRemaining)} />}
+              {device && runId && <Button label="查看日志" variant="primary" onClick={() => onOpenLogs(runId, item.task_name || undefined, device.id)} />}
             </HStack>
           </LayoutFooter>
-        ) : undefined}
+        )}
       />
     </Dialog>
   );
 }
 
 interface RunHistoryProps {
+  devices?: Device[];
+  onReplay?: (deviceId: string, item: QueueItem) => Promise<unknown>;
+  onRemaining?: (deviceId: string, item: QueueItem) => Promise<unknown>;
   device: Device | null;
   tasks: TaskCatalogEntry[];
-  items?: QueueItem[];
-  status: 'idle' | 'loading' | 'ready' | 'error';
+  history: ReturnType<typeof createDeviceResourceStore<QueueItem[], Device>>;
   isPhone: boolean;
-  onRefresh: () => void;
-  onOpenLogs: (runId: string, task?: string) => void;
+  canAdmin?: boolean;
+  onOpenLogs: (runId: string, task?: string, deviceId?: string) => void;
 }
 
-export default function RunHistoryView({ device, tasks, items, status, isPhone, onRefresh, onOpenLogs }: RunHistoryProps) {
+type TaskFilter = { task: string; task_name: string; reason: string };
+
+export default function RunHistoryView({ device, devices = [], tasks, history, isPhone, canAdmin, onOpenLogs, onReplay, onRemaining }: RunHistoryProps) {
+  const [tab, setTab] = useState('list');
+  const [drilldown, setDrilldown] = useState<(TaskFilter & { deviceId: string })>();
+  const [all, setAll] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [epoch, setEpoch] = useState(0);
+  const [globalRows, setGlobalRows] = useState<QueueItem[]>();
+  const [canLoad, setCanLoad] = useState(false);
+  const [globalStatus, setGlobalStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const filter = drilldown?.deviceId === (all ? '' : device?.id) ? drilldown : undefined;
+  useEffect(() => {
+    if (!all || tab !== 'list') return;
+    const request = new AbortController();
+    setGlobalStatus('loading');
+    if (!offset) setGlobalRows(undefined);
+    void consoleApi.getQueueHistoryPage(offset, filter?.task, filter?.reason, request.signal).then(({ items }) => {
+      if (request.signal.aborted) return;
+      setGlobalRows((old) => {
+        const known = new Map((offset ? old || [] : []).map((row) => [row.id, row]));
+        for (const row of items) known.set(row.id, row);
+        return [...known.values()];
+      });
+      setCanLoad(items.length === 100); setGlobalStatus('ready');
+    }).catch(() => { if (!request.signal.aborted) setGlobalStatus('error'); });
+    return () => request.abort();
+  }, [all, tab, offset, epoch, filter]);
+  const listTab = useRef<HTMLButtonElement>(null);
+  const historyState = useDeviceResource(history, tab === 'list' && !all ? device?.id : undefined);
+  const refreshHistory = () => { if (all) { setOffset(0); setEpoch((n) => n + 1); } else if (device) history.refresh(device.id); };
+
+  return (
+    <div className="yys-content-column yys-history-page">
+      <div className="yys-history-heading">
+        <PanelHeader title="执行记录" level={1}
+          actions={tab === 'list' && device && (
+            <IconButton label="刷新执行记录" tooltip="刷新执行记录" variant="ghost" size="sm"
+              icon={<RefreshCw size={16} />} isDisabled={(all ? globalStatus : historyState.status) === 'loading'} onClick={refreshHistory} />
+          )} />
+        {devices.length > 0 && tab !== 'digest' && <Selector label="执行记录范围" value={all ? 'all' : 'device'}
+          options={[{ value: 'device', label: device?.name || '当前模拟器' }, { value: 'all', label: '全部模拟器' }]}
+          onChange={(val) => { setAll(val === 'all'); setOffset(0); setDrilldown(undefined); }} />}
+        <TabList aria-label="执行记录视图" value={tab} role="tablist" hasDivider onChange={(value) => {
+          setDrilldown(undefined);
+          setOffset(0);
+          setTab(value);
+        }}>
+          <Tab id="history-list-tab" ref={listTab} value="list" label="记录列表" panelId="history-list-panel" />
+          {device && <Tab id="history-digest-tab" value="digest" label="每日战报" panelId="history-digest-panel" />}
+          <Tab id="history-stats-tab" value="stats" label="统计" panelId="history-stats-panel" />
+        </TabList>
+      </div>
+      {tab === 'digest' && device && <div id="history-digest-panel" role="tabpanel" aria-labelledby="history-digest-tab"><DailyDigest device={device} tasks={tasks} isPhone={isPhone} canAdmin={canAdmin} /></div>}
+      <div id="history-list-panel" role="tabpanel" aria-labelledby="history-list-tab" hidden={tab !== 'list'}>
+        {tab === 'list' && (
+          <RunHistoryList key={all ? 'all' : device?.id} device={device} devices={all ? devices : []} tasks={tasks} items={all ? globalRows : historyState.value}
+            status={all ? globalStatus : historyState.status} isPhone={isPhone} onReplay={onReplay} onRemaining={onRemaining} onRefresh={refreshHistory} onOpenLogs={onOpenLogs}
+            taskFilter={filter}
+            onClearTaskFilter={() => { setOffset(0); setDrilldown(undefined); }} />
+        )}
+      </div>
+      {all && tab === 'list' && canLoad && <Button label="载入更早记录" variant="secondary" isDisabled={globalStatus === 'loading'} onClick={() => setOffset((n) => n + 100)} />}
+      <div id="history-stats-panel" role="tabpanel" aria-labelledby="history-stats-tab" hidden={tab !== 'stats'}>
+        {tab === 'stats' && (
+          <HistoryStatsView deviceId={all ? '' : device?.id} accounts={all?undefined:device?.accounts} isPhone={isPhone} onShowFailures={({ task, task_name, reason }) => {
+            if (!device) return;
+            setOffset(0); setDrilldown({ task, task_name, reason, deviceId: all ? '' : device.id });
+            setTab('list');
+            listTab.current?.focus();
+          }} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface RunHistoryListProps extends Pick<RunHistoryProps, 'device' | 'devices' | 'tasks' | 'isPhone' | 'onOpenLogs' | 'onReplay' | 'onRemaining'> {
+  items?: QueueItem[];
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  taskFilter?: TaskFilter;
+  onClearTaskFilter: () => void;
+  onRefresh: () => void;
+}
+
+function RunHistoryList({
+  device, devices = [], tasks, items, status, isPhone, onReplay, onRemaining, taskFilter, onClearTaskFilter, onRefresh, onOpenLogs,
+}: RunHistoryListProps) {
   const [query, setQuery] = useState('');
-  const [result, setResult] = useState('all');
+  const [result, setResult] = useState(taskFilter ? 'failed' : 'all');
   const [page, setPage] = useState(1);
   const [openId, setOpenId] = useState('');
   const panel = useRef<HTMLDivElement>(null);
@@ -154,54 +262,55 @@ export default function RunHistoryView({ device, tasks, items, status, isPhone, 
     const needle = query.trim().toLocaleLowerCase();
     return sorted.filter((item) => {
       if (result !== 'all' && item.status !== result) return false;
+      if (taskFilter && (item.task !== taskFilter.task || (item.failure_group ?? resultReason(item)).toLocaleLowerCase()
+        !== taskFilter.reason.toLocaleLowerCase())) return false;
       if (!needle) return true;
       const task = taskByKey.get(item.task);
       const { configured, confirmed } = optionsFor(item, task);
       return [item.task_name, task?.name, item.task, item.run_id, item.group_name, resultReason(item),
         ...configured, ...confirmed].some((text) => text?.toLocaleLowerCase().includes(needle));
     });
-  }, [query, result, sorted, taskByKey]);
+  }, [query, result, sorted, taskByKey, taskFilter]);
   const currentPage = Math.min(page, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)));
   const from = (currentPage - 1) * PAGE_SIZE;
   const selected = items?.find((item) => item.id === openId);
-  const padding = isPhone ? 3 : 4;
-
+  const source = devices.find((dev) => dev.id === selected?.device_id) ?? (!devices.length && (!selected?.device_id || device?.id === selected.device_id) ? device ?? undefined : undefined);
   return (
-    <div ref={panel} className="yys-run-history">
+    <div ref={panel}>
       <Card padding={0}>
         <Layout
           height="auto"
           defaultHasDividers
-          header={
-            <LayoutHeader padding={padding}>
+          header={(Boolean(items?.length) || taskFilter) && (
+            <LayoutHeader padding={4}>
               <VStack gap={2}>
-                <HStack justify="between" align="center" gap={2}>
-                  <Heading level={2} accessibilityLevel={1}>执行记录</Heading>
-                  {device && <IconButton label="刷新执行记录" tooltip="刷新执行记录" variant="ghost" size="sm"
-                    icon={<RefreshCw size={16} />} isDisabled={status === 'loading'} onClick={onRefresh} />}
-                </HStack>
-                {Boolean(items?.length) && <div className="yys-run-history-filters">
+                <div className="yys-run-history-filters">
                   <TextInput label="搜索执行记录" isLabelHidden width="100%" placeholder="搜索任务或编号"
                     startIcon={<Search size={16} aria-hidden="true" />} value={query} hasClear
                     onChange={(value) => { setQuery(value); setPage(1); }} />
                   <Selector label="筛选执行结果" isLabelHidden width="100%" options={RESULT_OPTIONS} value={result}
                     presentation={isPhone ? 'bottom-sheet' : undefined}
                     onChange={(value) => { setResult(value); setPage(1); }} />
-                </div>}
+                </div>
+                {taskFilter && (
+                  <HStack>
+                    <Button label={taskFilter.task_name} aria-label={`清除任务筛选 ${taskFilter.task_name}`}
+                      tooltip="清除任务筛选" icon={<X size={14} />} variant="secondary" size="sm"
+                      onClick={() => { onClearTaskFilter(); setPage(1); }} />
+                  </HStack>
+                )}
               </VStack>
             </LayoutHeader>
-          }
+          )}
           content={
-            <LayoutContent padding={padding} isScrollable={false}>
-              {status === 'error' && <Banner status="error" title="读取执行记录失败"
-                endContent={<Button label="重试" size="sm" onClick={onRefresh} />} />}
+            <LayoutContent padding={4} isScrollable={false}>
+              {status === 'error' && <InlineError title="读取执行记录失败"
+                endContent={<Button label="重试" size="sm" variant="secondary" onClick={onRefresh} />} />}
               {!device ? (
                 <EmptyState icon={<History size={22} aria-hidden="true" />} title="暂无模拟器"
                   description="添加模拟器后可查看它的执行记录。" isCompact />
               ) : !items ? (
-                status === 'loading' && <div className="yys-center-status" role="status">
-                  <Spinner size="sm" aria-label="正在读取执行记录" /><span>正在读取执行记录…</span>
-                </div>
+                status === 'loading' && <LoadingState>正在读取执行记录…</LoadingState>
               ) : items.length === 0 ? (
                 <EmptyState icon={<History size={22} aria-hidden="true" />} title="暂无执行记录"
                   description="该模拟器的任务结束后，结果会显示在这里。" isCompact />
@@ -209,11 +318,11 @@ export default function RunHistoryView({ device, tasks, items, status, isPhone, 
                 <EmptyState icon={<Search size={22} aria-hidden="true" />} title="没有匹配的记录"
                   description="试试其他关键词或执行结果。" isCompact />
               ) : (
-                <List hasDividers density="balanced" edge="outset" aria-label="任务执行记录">
+                <List hasDividers density="balanced" edge="flush" aria-label="任务执行记录">
                   {filtered.slice(from, from + PAGE_SIZE).map((item) => {
                     const state = QUEUE_STATUS_META[item.status];
                     const name = item.task_name || taskByKey.get(item.task)?.name || item.task;
-                    const summary = [formatTimestamp(endTime(item)), duration(item), runProgress(item)].filter(Boolean);
+                    const summary = [devices.length ? item.device_name || item.device_id : undefined, item.account_id ? accountLabel(devices.find((dev) => dev.id === item.device_id) || device, item.account_id) : undefined, formatTimestamp(endTime(item)), duration(item), runProgress(item)].filter(Boolean);
                     return (
                       <ListItem key={item.id} label={<Text weight="semibold">{name}</Text>}
                         description={summary.length > 0 ? (
@@ -233,7 +342,7 @@ export default function RunHistoryView({ device, tasks, items, status, isPhone, 
             </LayoutContent>
           }
           footer={filtered.length > 0 && (
-            <LayoutFooter padding={padding}>
+            <LayoutFooter padding={4}>
               <HStack gap={2} justify="between" align="center" wrap="wrap">
                 <Text type="supporting">共 {filtered.length} 条</Text>
                 {filtered.length > PAGE_SIZE && <Pagination label="执行记录分页" variant={isPhone ? 'compact' : 'count'}
@@ -246,7 +355,7 @@ export default function RunHistoryView({ device, tasks, items, status, isPhone, 
           )}
         />
       </Card>
-      {device && selected && <RunDetail item={selected} device={device} task={taskByKey.get(selected.task)}
+      {selected && <RunDetail item={selected} device={source} onReplay={onReplay} onRemaining={onRemaining} task={taskByKey.get(selected.task)}
         isPhone={isPhone} onClose={() => setOpenId('')} onOpenLogs={onOpenLogs} />}
     </div>
   );

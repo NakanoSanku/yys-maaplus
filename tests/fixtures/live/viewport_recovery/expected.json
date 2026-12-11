@@ -1,0 +1,30 @@
+{
+  "capture-viewport-black.png": {
+    "scene": "COURTYARD",
+    "locators": {
+      "courtyard/庭院灯笼_加成": {
+        "hit": true
+      },
+      "courtyard/式神录入口": {
+        "hit": true
+      }
+    },
+    "source": "adb/2026-12-09/MuMu-1280x720/live_final_cy.png",
+    "source_sha256": "b3a591d47d09fa4d0d837d08576894f7e4896e67e1b29399fd25de22117e8f7e",
+    "review": "2026-12-09 ADB 实拍。仅遮盖账号信息和跑马灯，取样视口与定位区域保留原像素。"
+  },
+  "capture-viewport-night.png": {
+    "scene": "COURTYARD",
+    "locators": {
+      "courtyard/庭院灯笼_加成": {
+        "hit": true
+      },
+      "courtyard/式神录入口": {
+        "hit": true
+      }
+    },
+    "source": "adb/2026-12-09/MuMu-1280x720/live_courtyard.png",
+    "source_sha256": "a6dccddefcc87172358cd54e5c8bf35a8a2e2d256baf9994e796b18a31bb525e",
+    "review": "2026-12-09 ADB 实拍。仅遮盖账号信息和跑马灯，取样视口与定位区域保留原像素。"
+  }
+}

@@ -11,26 +11,74 @@ from starlette.websockets import WebSocketDisconnect
 from yys.console import auth as auth_module, server
 from yys.console.api import create_app, OPERATOR_WRITES, require_admin
 from yys.console.auth import LanAuthManager, SESSION_COOKIE_NAME, is_allowed_origin
+from yys.console.cluster import PEER_PATH, VERSION
+from yys.console.shortcuts import SCOPED_ROUTES
 from tests.test_console_lan_auth import _make_service
 
 
 ADMIN = {
+    ('GET', '/api/bots'), ('PUT', '/api/bots/{provider}'),
+    ('GET', '/api/packs'), ('POST', '/api/packs/preview'), ('POST', '/api/packs/install'),
+    ('POST', '/api/packs/{pack_id}/rollback'), ('GET', '/api/packs/{pack_id}/assets/{asset}'),
+    ('GET', '/api/auth/shortcuts'), ('POST', '/api/auth/shortcuts'), ('DELETE', '/api/auth/shortcuts/{token_id}'),
+    ('POST', '/api/mcp/tool'),
+    ('GET', '/api/audit'),
+    ('POST', '/api/devices/{device_id}/guided-smoke'), ('POST', '/api/devices/{device_id}/recordings'),
+    ('POST', '/api/devices/{device_id}/recordings/{session_id}/steps'),
+    ('PUT', '/api/devices/{device_id}/recordings/{session_id}/steps/{index}'),
+    ('GET', '/api/devices/{device_id}/recordings/{session_id}/steps/{index}/{phase}'),
+    ('POST', '/api/devices/{device_id}/recordings/{session_id}/export'),
+    ('GET', '/api/devices/{device_id}/recordings/{session_id}/exports/{name}'),
+    ('DELETE', '/api/devices/{device_id}/recordings/{session_id}'),
+    ('GET', '/api/studio/tour-batches'), ('GET', '/api/studio/tour-batches/{kind}/{name}/{filename}'),
+    ('POST', '/api/studio/tour-promotion'), ('POST', '/api/devices/{device_id}/capture-tour'),
+    ('PUT', '/api/stats/daily-goals'),
+    ('GET', '/api/version'),
+    ('POST', '/api/emulators/windows'), ('GET', '/api/emulators/power'), ('PUT', '/api/emulators/power'),
+    ('GET', '/api/emulators/power/standby'), ('DELETE', '/api/emulators/power/standby/{device_id}'),
+    ('GET', '/api/devices/{device_id}/journals/pending'), ('POST', '/api/devices/{device_id}/journals/pending'),
+    ('GET', '/api/devices/{device_id}/skin-profile'), ('PUT', '/api/devices/{device_id}/skin-profile'),
+    ('DELETE', '/api/devices/{device_id}/skin-profile'), ('POST', '/api/devices/{device_id}/skin-profile/test-frame'),
+    ('POST', '/api/emulators/{vendor}/{index}/stop'), ('POST', '/api/emulators/{vendor}/{index}/restart'),
+    ('POST', '/api/emulators/{vendor}/{index}/repair-display'),
+    ('POST', '/api/emulators/{vendor}/{index}/hide'), ('GET', '/api/devices/{device_id}/diagnostics'),
+    ('POST', '/api/devices/{device_id}/repair-display'), ('POST', '/api/devices/{device_id}/repair-adb'),
+    ('GET', '/api/accounts/matrix'),
+    ('POST', '/api/config/migrate'), ('POST', '/api/config/profiles'),
+    ('GET', '/api/plugins/events'), ('DELETE', '/api/plugins/events/{event_id}'),
+    ('POST', '/api/plugins/events/{event_id}/test-frame'),
+    ('POST', '/api/backup/export'), ('GET', '/api/backup/cloud'), ('PUT', '/api/backup/cloud'),
+    ('POST', '/api/backup/cloud/push'), ('POST', '/api/backup/cloud/restore'),
+    ('GET', '/api/plugins/events/{event_id}'), ('PUT', '/api/plugins/events/{event_id}'),
+    ('POST', '/api/plugins/events/{event_id}/approve'),
+    ('GET', '/api/emulators'), ('POST', '/api/emulators/{vendor}/{index}/launch'),
+    ('POST', '/api/squads/launch'),
+    ('GET', '/api/cluster'), ('PUT', '/api/cluster'),
+    ('GET', '/api/cluster/fleet'), ('POST', '/api/cluster/squads'),
+    ('POST', '/api/schedules/guild-week'),
+    ('POST', '/api/devices/{device_id}/calibrate-courtyard'),
     ('GET', '/api/auth/lan-info'), ('POST', '/api/auth/revoke-all'),
     ('POST', '/api/devices'), ('POST', '/api/devices/discover'),
     ('PATCH', '/api/devices/{device_id}'), ('DELETE', '/api/devices/{device_id}'),
-    ('POST', '/api/config'), ('POST', '/api/config/from-example'), ('PUT', '/api/ui-config'),
+    ('POST', '/api/config/apply-profile'), ('POST', '/api/config'), ('POST', '/api/config/from-example'), ('PUT', '/api/ui-config'),
     ('PUT', '/api/maintenance'), ('POST', '/api/maintenance/run'),
     ('GET', '/api/notifications'), ('PUT', '/api/notifications'), ('POST', '/api/notifications/test'),
+    ('GET', '/api/backup/export'), ('POST', '/api/backup/import'), ('GET', '/api/config/backup'),
 }
 READS = {
+    '/api/runs/{run_id}/replay-frames', '/api/runs/{run_id}/replay-frame/{index}', '/api/runs/{run_id}/profile',
     '/api/auth/status', '/api/health', '/api/snapshot', '/api/tasks', '/api/devices',
-    '/api/devices/{device_id}/queue', '/api/devices/{device_id}/history', '/api/presets', '/api/devices/{device_id}/screenshot',
+    '/api/stats/anomalies', '/api/history/stats', '/api/config/profiles', '/api/stats/daily-digest',
+    '/api/stats/daily-goals',
+    '/api/stats/roi', '/api/stats/roi/projection',
+    '/api/runs/{run_id}/replay-bundle', '/api/history', '/api/devices/{device_id}/queue', '/api/devices/{device_id}/history', '/api/presets', '/api/devices/{device_id}/screenshot',
     '/api/devices/{device_id}/screenshot/gift',
-    '/api/devices/{device_id}/roster-presets', '/api/devices/{device_id}/task-defaults',
+    '/api/devices/{device_id}/roster-presets', '/api/devices/{device_id}/roster-audit', '/api/devices/{device_id}/task-defaults',
     '/api/devices/{device_id}/logs', '/api/devices/{device_id}/logs/download', '/api/feedback/{filename}',
     '/api/devices/{device_id}/logs/failure-image', '/api/devices/{device_id}/logs/failure-images',
     '/api/schedules', '/api/config', '/api/ui-config', '/api/maintenance',
 }
+PEER_ROUTES = {('POST', PEER_PATH)}
 
 
 @pytest.fixture
@@ -69,12 +117,16 @@ def test_every_api_route_requires_auth_and_writes_are_classified(console):
             for method in route.methods:
                 key = method, route.path
                 inventory.add(key)
-                assert key in ADMIN or key in OPERATOR_WRITES or (method == 'GET' and route.path in READS), key
+                assert (key in ADMIN or key in OPERATOR_WRITES or key in SCOPED_ROUTES or key in PEER_ROUTES
+                        or (method == 'GET' and route.path in READS)), key
                 if route.path in ('/api/auth/pair', '/api/auth/status'):
                     continue
                 assert phone.request(method, path, json={}).status_code == 401, key
         assert ADMIN <= inventory
         assert OPERATOR_WRITES <= inventory
+        assert SCOPED_ROUTES <= inventory
+        assert PEER_ROUTES <= inventory
+        assert PEER_ROUTES.isdisjoint(ADMIN | OPERATOR_WRITES | SCOPED_ROUTES)
         assert phone.post('/api/auth/pair', json={'token': auth.pairing_token}).status_code == 200
         for route in routes:
             if not isinstance(route, APIRoute):
@@ -94,6 +146,46 @@ def test_every_api_route_requires_auth_and_writes_are_classified(console):
             path = re.sub(r'\{[^}]+\}', 'missing', path_template)
             # Invalid/absent targets may be 400/404, but never authorization failures.
             assert local.request(method, path, json={}).status_code not in (401, 403), (method, path)
+
+
+def test_cluster_exchange_requires_the_bound_peer_even_for_paired_clients(console):
+    app, auth, service = console
+    peer_address = '192.168.1.50'
+    token = 'offline-cluster-contract-peer-token'
+    fleet_request = {'version': VERSION, 'fleet': True}
+    with TestClient(app, client=('127.0.0.1', 1234)) as local:
+        config = {'node_id': 'local', 'peers': [{'node_id': 'peer', 'host': peer_address, 'port': 8765, 'token': token}]}
+        response = local.put('/api/cluster', json=config)
+        assert response.status_code == 200 and token not in response.text
+        assert local.post(PEER_PATH, json=fleet_request).status_code == 401
+    with TestClient(app, client=(peer_address, 1234)) as phone:
+        assert phone.post('/api/auth/pair', json={'token': auth.pairing_token}).status_code == 200
+        denied = phone.post(PEER_PATH, json=fleet_request)
+        assert denied.status_code == 401 and denied.headers['WWW-Authenticate'] == 'Bearer'
+        headers = {'Authorization': 'Bearer ' + token, 'X-YYS-Node': 'peer'}
+        allowed = phone.post(PEER_PATH, json=fleet_request, headers=headers)
+        assert allowed.status_code == 200 and allowed.json() == {'version': VERSION, 'devices': []}
+        for method, path in (('GET', '/api/cluster'), ('GET', '/api/cluster/fleet'), ('PUT', '/api/cluster'),
+                             ('POST', '/api/cluster/squads'), ('POST', '/api/global/start'), ('GET', '/api/audit')):
+            assert phone.request(method, path, json={}, headers=headers).status_code == 403, (method, path)
+    rows = service.audit.page()['items']
+    assert [(row['source'], row['action']) for row in rows] == [('loopback', 'cluster.configure')]
+
+
+def test_countdown_run_now_claims_displayed_occurrence_once(console, monkeypatch):
+    from datetime import datetime, timedelta
+    app, _, service = console
+    service.add_device({'id': 'd1', 'serial': 'fake'})
+    monkeypatch.setattr(service, 'start_device', lambda *_: None)
+    rule = service.upsert_schedule({'id': 'renewal-d1-foster', 'name': '寄养续排', 'kind': 'once',
+                                    'target_type': 'task', 'target_key': 'foster', 'device_id': 'd1',
+                                    'run_at': (datetime.now().astimezone() + timedelta(hours=2)).isoformat()})
+    with TestClient(app) as client:
+        url = '/api/schedules/renewal-d1-foster/run-now'
+        assert client.post(url, json={'next_run_at': '旧的时间'}).status_code == 409
+        assert client.post(url, json={'next_run_at': rule['next_run_at']}).status_code == 200
+        assert client.post(url, json={'next_run_at': rule['next_run_at']}).status_code == 409
+        assert [row['task'] for row in client.get('/api/devices/d1/queue').json()['items']] == ['foster']
 
 
 def test_paired_phone_moves_only_pending_slots_when_prioritizing(console, monkeypatch):
@@ -231,6 +323,23 @@ def test_default_host_list_and_origin_rules_unchanged(tmp_path):
             assert local.get('/api/snapshot', headers={'Origin': 'null'}).status_code == 403
             assert local.get('/api/snapshot', headers={'Origin': 'https://evil.example'}).status_code == 403
             assert local.get('/api/snapshot', headers={'Host': 'evil.example'}).status_code == 400
+    finally:
+        service.close()
+
+
+def test_lan_pairing_and_trusted_host_follow_the_active_interface(tmp_path, monkeypatch):
+    addresses = ['192.168.1.10']
+    monkeypatch.setattr('yys.console.api.discover_private_ipv4_addresses', lambda **kwargs: addresses)
+    service = _make_service(tmp_path)
+    try:
+        app = create_app(service, lan=True)
+        with TestClient(app, client=('127.0.0.1', 1)) as local:
+            assert addresses[0] in local.get('/api/auth/lan-info').json()['urls'][0]
+            addresses[:] = ['192.168.2.20']
+            assert addresses[0] in local.get('/api/auth/lan-info').json()['urls'][0]
+        with TestClient(app, base_url='http://192.168.2.20', client=('192.168.2.21', 1)) as lan:
+            assert lan.get('/api/auth/status').status_code == 200
+            assert lan.get('/api/auth/status', headers={'Host': '192.168.1.10'}).status_code == 400
     finally:
         service.close()
 
@@ -392,3 +501,31 @@ def test_real_uvicorn_lan_request_query_never_reaches_logs(tmp_path, monkeypatch
     server.serve(config_dir=tmp_path, lan=True)
     # The single explicitly permitted terminal print is separate from logging.
     assert '?pair=' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('task,options', [('hero_experience', {'experience_mode': 'fivefold'}),
+                                          ('exploration', {'fodder': 'n'})])
+def test_operator_options_use_the_device_profile_before_writing(console, tmp_path, task, options):
+    app, auth, service = console
+    (tmp_path / 'config.toml').write_text('', encoding='utf-8')
+    service.add_device({'id': 'd1', 'serial': '127.0.0.1:16384'})
+    entry = {'task': task, 'times': 1, 'options': options}
+    queue = '/api/devices/d1/queue'
+    rule = {'device_id': 'd1', 'target_type': 'task', 'target_key': task, 'options': options, 'auto_start': False}
+    with TestClient(app, client=('192.168.1.5', 9000)) as phone:
+        assert phone.post('/api/auth/pair', json={'token': auth.pairing_token}).status_code == 200
+        for url, body in ((queue, entry), ('/api/presets', {'name': '方案', 'items': [entry]}), ('/api/schedules', rule)):
+            response = phone.post(url, json=body)
+            assert response.status_code == 403, response.text
+            assert '本机' in response.json()['detail']
+        assert service.get_queue('d1') == []
+        result = phone.post(queue, json={'task': task, 'times': 2})
+        assert result.status_code == 200, result.text
+        item = result.json()['item']
+        assert phone.patch(f"{queue}/{item['id']}", json={'options': options}).status_code == 403
+        assert service.get_queue('d1')[0]['options'] == {}
+        preset = service.save_preset('本机方案', [entry])
+        assert phone.post(f"/api/devices/d1/presets/{preset['id']}/apply").status_code == 403
+    with TestClient(app, client=('127.0.0.1', 9000)) as local:
+        result = local.post(queue, json=entry)
+        assert result.status_code == 200, result.text

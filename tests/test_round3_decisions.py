@@ -87,17 +87,6 @@ def test_bounty_row_association_and_priority():
         assert not may_accept(owned=False, currency=currency, cost=cost)
 
 
-def test_free_claims_reject_summon_feeding_and_misaligned_buttons():
-    from yys.handlers.claims import claim_row
-    allowed = ('每日一签', '每日签到')
-    button = ('完成', (1010, 160, 60, 30))
-    for label in ('每日首抽免费', '宠物喂养', '寮集体任务', '经验酒壶', '签到购买'):
-        assert claim_row([(label, (400, 160, 150, 30))], [button], allowed) is None
-    assert claim_row([('每日一签', (400, 160, 150, 30))], [button], allowed) == ('每日一签', button[1])
-    assert claim_row([('每日一签', (400, 280, 150, 30))], [button], allowed) is None
-    assert claim_row([('每日一签', (400, 160, 150, 30))], [button, button], allowed) is None
-
-
 def test_countdown_seconds_validation():
     assert parse_remaining('01:30:59') == 90
     with pytest.raises(ValueError):

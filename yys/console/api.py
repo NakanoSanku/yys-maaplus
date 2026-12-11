@@ -3,34 +3,62 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+import json
+import logging
+import os
+import re
+import sqlite3
 from pathlib import Path
 from typing import Any, Sequence
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import HTTPConnection
+from starlette.types import Receive, Scope, Send
 
-from ..bootstrap import ROOT
+from ..assets import web_directory
+from ..cloud_sync import CloudConflict
+from .. import metrics
 from .auth import (
     ADMIN_ONLY_DETAIL,
     LanAuthManager,
     SESSION_COOKIE_NAME,
     SESSION_IDLE_TTL_SECONDS,
     discover_private_ipv4_addresses,
-    format_pairing_urls,
     is_allowed_origin,
     is_loopback_client,
+    is_private_ipv4_str,
 )
+from .backup import BackupApplyError
+from .cluster import PEER_PATH
+from .device_input import DeviceInputConflict, DeviceInputRateLimited
+from .safety import OperatorOptionsDenied
+from .shortcuts import SCOPED_ROUTES, ShortcutTokens, presented_bearer, register_shortcuts, request_scope
 from .service import ConsoleService, QueueEditConflict
+
+
+class ListenerTrustedHostMiddleware(TrustedHostMiddleware):
+    """Also admit the private local IP of this accepted LAN connection after DHCP changes."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        server = scope.get('server')
+        if server and is_private_ipv4_str(server[0]):
+            middleware = TrustedHostMiddleware(self.app, [*self.allowed_hosts, server[0]], www_redirect=False)
+            await middleware(scope, receive, send)
+        else:
+            await super().__call__(scope, receive, send)
 
 
 # All other writes default to administrator-only, including routes added later.
 OPERATOR_WRITES = frozenset({
     ('POST', '/api/auth/pair'),
+    ('POST', '/api/devices/{device_id}/manual-hold/dismiss'),
     ('POST', '/api/devices/{device_id}/queue'),
     ('POST', '/api/devices/{device_id}/queue/reorder'),
     ('POST', '/api/devices/{device_id}/queue/clear'),
+    ('POST', '/api/devices/{device_id}/queue/catch-up'),
+    ('POST', '/api/devices/{device_id}/manual-hold/dismiss'),
     ('PATCH', '/api/devices/{device_id}/queue/{item_id}'),
     ('POST', '/api/devices/{device_id}/queue/repeat'),
     ('POST', '/api/devices/{device_id}/queue/end-loops'),
@@ -47,10 +75,12 @@ OPERATOR_WRITES = frozenset({
     *(( 'POST', f'/api/global/{action}')
       for action in ('start', 'pause', 'resume', 'stop', 'skip')),
     ('POST', '/api/devices/{device_id}/screenshot/capture'),
+    ('POST', '/api/devices/{device_id}/input'),
     ('DELETE', '/api/devices/{device_id}/logs'),
     ('POST', '/api/devices/{device_id}/feedback'),
     ('POST', '/api/schedules'), ('DELETE', '/api/schedules/{rule_id}'),
     ('PATCH', '/api/schedules/{rule_id}/enabled'),
+    ('POST', '/api/schedules/{rule_id}/run-now'),
     ('POST', '/api/schedules/missed/clear'),
 })
 
@@ -65,13 +95,17 @@ def require_write_permission(request: HTTPConnection) -> None:
         return
     route = request.scope['route']
     method = request.scope['method']
+    if (method, route.path) == ('POST', PEER_PATH) and getattr(request.state, 'cluster_peer', None) is not None:
+        return
+    if (method, route.path) in SCOPED_ROUTES and getattr(request.state, 'shortcut', None) is not None:
+        return
     if (route.path.startswith('/api/') and method not in ('GET', 'HEAD', 'OPTIONS')
             and (method, route.path) not in OPERATOR_WRITES):
         require_admin(request)
 
 
 def _default_dist_dir() -> Path:
-    return ROOT / 'console/web/dist'
+    return web_directory()
 
 
 def _request_is_loopback(connection: Request | WebSocket) -> bool:
@@ -99,24 +133,19 @@ def create_app(
 ) -> FastAPI:
     """Create the FastAPI application exposing REST, WebSocket, and built SPA UI."""
     if service is None:
-        from .discovery import adb_idle_capture
-        # Idle devices have no task controller; the preview takes one screencap under the lease.
-        service = ConsoleService(workspace_dir=workspace_dir, idle_capture_fn=adb_idle_capture)
+        from .discovery import adb_idle_capture, adb_idle_input
+        # Idle devices have no task controller; the worker uses ADB under the lease.
+        service = ConsoleService(workspace_dir=workspace_dir, idle_capture_fn=adb_idle_capture,
+                                 idle_input_fn=adb_idle_input)
         owns_service = True if owns_service is None else owns_service
     resolved_service = service
     should_close_service = (service is None) if owns_service is None else owns_service
     web_dist = (dist_dir or _default_dist_dir()).resolve()
     resolved_lan = bool(auth_manager.lan_enabled) if auth_manager is not None else bool(lan)
     resolved_auth = auth_manager or LanAuthManager(lan=resolved_lan)
-    resolved_lan_ips = (
-        list(lan_ips)
-        if lan_ips is not None
-        else (discover_private_ipv4_addresses(bind_host=bind_host) if resolved_lan else [])
-    )
-
     base_allowed_hosts = ['127.0.0.1', 'localhost', '[::1]', 'testserver']
     if resolved_lan:
-        extra_hosts = list(resolved_lan_ips)
+        extra_hosts = list(lan_ips or ())
         if bind_host:
             stripped = bind_host.strip()
             if stripped not in ('0.0.0.0', '::', '[::]'):
@@ -124,26 +153,72 @@ def create_app(
                 if ':' in stripped and not stripped.startswith('['):
                     extra_hosts.append(f'[{stripped}]')
         allowed_hosts = list(dict.fromkeys([*base_allowed_hosts, *extra_hosts]))
+        if extra_hosts:
+            from ipaddress import ip_address
+            for host in extra_hosts:
+                try:
+                    address = ip_address(host.strip('[]'))
+                except ValueError:
+                    continue
+                if address.is_private and not address.is_loopback and not address.is_unspecified:
+                    host = f'[{address}]' if address.version == 6 else str(address)
+                    resolved_service.notifications.lan_base_url = f'http://{host}:{port}'
+                    break
     else:
         allowed_hosts = base_allowed_hosts
 
     active_remote_websockets: set[WebSocket] = set()
+    metrics_mode = os.environ.get('YYS_METRICS', '')
+    otlp_endpoint = os.environ.get('YYS_OTLP_ENDPOINT', '')
+    otlp_allow_private = os.environ.get('YYS_OTLP_ALLOW_PRIVATE') == '1'
+    if metrics_mode not in ('', 'local', 'lan'):
+        raise ValueError('YYS_METRICS 请选择 local 或 lan')
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         loop = asyncio.get_running_loop()
+        tracer = metrics.otlp_tracing(otlp_endpoint, allow_private=otlp_allow_private) if otlp_endpoint else None
+        previous_collector = metrics.active
+        previous_service_collector = resolved_service.metrics_collector
+        collector = metrics.Metrics(traces=tracer) if metrics_mode or tracer else None
+        if collector is not None:
+            metrics.active = collector
+            resolved_service.metrics_collector = collector
+        _app.state.metrics = collector
         resolved_service.broadcaster.attach_loop(loop)
         try:
             yield
         finally:
             resolved_service.broadcaster.attach_loop(None)
-            if should_close_service:
-                await asyncio.to_thread(resolved_service.close)
+            try:
+                if should_close_service:
+                    await asyncio.to_thread(resolved_service.close)
+            finally:
+                if metrics.active is collector:
+                    metrics.active = previous_collector
+                if resolved_service.metrics_collector is collector:
+                    resolved_service.metrics_collector = previous_service_collector
+                if collector:
+                    await asyncio.to_thread(collector.close)
 
     app = FastAPI(title='YYS MaaPlus Console', lifespan=lifespan,
                   dependencies=[Depends(require_write_permission)])
     app.state.console_service = resolved_service
     app.state.lan_auth = resolved_auth
+    app.state.metrics = None
+    shortcuts = ShortcutTokens(resolved_service.workspace_dir)
+
+    @app.get('/metrics')
+    def prometheus_metrics(request: Request):
+        collector = app.state.metrics
+        if not metrics_mode or collector is None:
+            raise HTTPException(status_code=404, detail='指标导出未启用')
+        if not _request_is_loopback(request) and (metrics_mode != 'lan' or not resolved_lan):
+            raise HTTPException(status_code=404, detail='指标导出未启用')
+        if not _request_is_loopback(request) and not resolved_auth.validate_session(request.cookies.get(SESSION_COOKIE_NAME)):
+            raise HTTPException(status_code=403, detail=ADMIN_ONLY_DETAIL)
+        return Response(collector.exposition(), media_type='text/plain; version=0.0.4',
+                        headers={'Cache-Control': 'no-store'})
 
     @app.middleware('http')
     async def reject_foreign_origin_and_require_session(request: Request, call_next):
@@ -153,7 +228,29 @@ def create_app(
             return JSONResponse(status_code=403, content={'detail': 'Foreign origin is not allowed'})
 
         path = request.url.path
-        if (path == '/api' or path.startswith('/api/')) and path not in ('/api/auth/pair', '/api/auth/status'):
+        bearer = presented_bearer(request.headers.get('authorization'))
+        if path == PEER_PATH:
+            address = request.client.host if request.client else None
+            peer = resolved_service.cluster.authorize(address, request.headers.get('x-yys-node'),
+                                                       request.headers.get('authorization'))
+            if peer is None or (not resolved_lan and not _request_is_loopback(request)):
+                return JSONResponse(status_code=401, content={'detail': '请求需要可信同伴令牌'},
+                                    headers={'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'})
+            request.state.cluster_peer = peer
+        elif request.headers.get('x-yys-node') is not None:
+            return JSONResponse(status_code=403, content={'detail': '可信同伴仅可访问协作接口'})
+        elif bearer:
+            expected = request_scope(request.method, path)
+            try:
+                grant = await asyncio.to_thread(shortcuts.authorize, bearer, expected) if expected else None
+            except (OSError, ValueError, TypeError, KeyError):
+                grant = None
+            if not grant or (not resolved_lan and not _request_is_loopback(request)):
+                return JSONResponse(status_code=403, content={'detail': '快捷令牌无权执行此操作'})
+            request.state.shortcut = grant
+        elif path.startswith('/api/quick/'):
+            return JSONResponse(status_code=401, content={'detail': '请求需要快捷令牌'})
+        elif (path == '/api' or path.startswith('/api/')) and path not in ('/api/auth/pair', '/api/auth/status'):
             if not _request_is_loopback(request):
                 session_id = request.cookies.get(SESSION_COOKIE_NAME)
                 if not resolved_auth.validate_session(session_id):
@@ -162,10 +259,25 @@ def create_app(
                         content={'detail': '未配对或登录已过期，请在电脑端打开配对链接重新配对'},
                     )
         response = await call_next(request)
+        from .audit_log import HTTP_ACTIONS, source_from_session
+        template = getattr(request.scope.get('route'), 'path', '')
+        action = getattr(request.state, 'audit_action', None) or HTTP_ACTIONS.get((request.method, template))
+        if action and not getattr(request.state, 'skip_audit', False) and 200 <= response.status_code < 300:
+            source = getattr(request.state, 'audit_source', None) or (
+                'loopback' if _request_is_loopback(request) else source_from_session(
+                    request.cookies.get(SESSION_COOKIE_NAME, '')))
+            target = ':'.join(str(value) for key, value in request.path_params.items()
+                              if key in ('device_id', 'item_id', 'event_id', 'index', 'vendor', 'preset_id', 'token_id', 'pack_id'))
+            try:
+                await asyncio.to_thread(resolved_service.audit.record, source, action,
+                                        target=target, status=response.status_code)
+            except (OSError, ValueError):
+                logging.getLogger(__name__).warning('无法写入管理操作审计记录')
         if resolved_lan:
             # Do not cache auth responses or propagate the landing URL's token
             # as a Referer while the SPA is still loading.
-            response.headers['Cache-Control'] = 'no-store'
+            if response.headers.get('Cache-Control') != 'public, max-age=31536000, immutable':
+                response.headers['Cache-Control'] = 'no-store'
             response.headers['Referrer-Policy'] = 'no-referrer'
             if path.startswith('/api/') and path != '/api/auth/pair' and not _request_is_loopback(request):
                 session_id = request.cookies.get(SESSION_COOKIE_NAME)
@@ -175,83 +287,74 @@ def create_app(
                     _set_session_cookie(response, session_id)
         return response
 
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+    if resolved_lan and lan_ips is None:
+        app.add_middleware(ListenerTrustedHostMiddleware, allowed_hosts=allowed_hosts)
+    else:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+
+    def operator_request(request: Request) -> bool:
+        return resolved_lan and not _request_is_loopback(request)
 
     def _call(fn, *args, **kwargs):
         try:
             return fn(*args, **kwargs)
+        except OperatorOptionsDenied as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except QueueEditConflict as exc:
+            detail = str(exc.args[0]) if exc.args else ''
+            labels = {'Unknown device': '模拟器不存在', 'Unknown queue item': '队列项不存在',
+                      'Unknown preset': '任务方案不存在', 'Unknown rule': '定时规则不存在'}
+            label, _, identifier = detail.partition(': ')
+            message = f'{labels[label]}：{identifier}' if label in labels else '请求的记录不存在'
+            raise HTTPException(status_code=404, detail=message) from exc
+        except (QueueEditConflict, DeviceInputConflict, CloudConflict) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except DeviceInputRateLimited as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        except BackupApplyError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        except sqlite3.Error as exc:
+            logging.getLogger(__name__).warning('执行记录暂时无法读取', exc_info=True)
+            raise HTTPException(status_code=503, detail='执行记录暂时不可用，请稍后重试') from exc
         except (ValueError, RuntimeError, TypeError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.get('/api/auth/status')
-    def get_auth_status(request: Request) -> dict[str, Any]:
-        is_local = _request_is_loopback(request)
-        paired = True if is_local else resolved_auth.validate_session(request.cookies.get(SESSION_COOKIE_NAME))
-        return {
-            'lan': resolved_auth.lan_enabled,
-            'remote': not is_local,
-            'paired': paired,
-            'can_admin': is_local,
-        }
-
-    @app.post('/api/auth/pair')
-    def pair_remote_client(
-        request: Request,
-        response: Response,
-        payload: dict[str, Any] = Body(...),
-    ) -> dict[str, Any]:
-        token = payload.get('token') if isinstance(payload, dict) else None
-        client_host = request.client.host if request.client else None
-        result = resolved_auth.attempt_pair(token, client_host)
-        if not result.ok:
-            raise HTTPException(status_code=result.status_code, detail=result.detail)
-        assert result.session_id is not None
-        _set_session_cookie(response, result.session_id)
-        is_local = _request_is_loopback(request)
-        return {
-            'ok': True,
-            'lan': resolved_auth.lan_enabled,
-            'remote': not is_local,
-            'paired': True,
-            'can_admin': is_local,
-        }
-
-    @app.get('/api/auth/lan-info', dependencies=[Depends(require_admin)])
-    def get_lan_info() -> dict[str, Any]:
-        urls = (
-            format_pairing_urls(resolved_lan_ips, port, resolved_auth.pairing_token)
-            if resolved_auth.lan_enabled
-            else []
-        )
-        return {
-            'lan': resolved_auth.lan_enabled,
-            'urls': urls,
-            'session_count': resolved_auth.session_count(),
-        }
-
-    @app.post('/api/auth/revoke-all', dependencies=[Depends(require_admin)])
-    async def revoke_all_sessions() -> dict[str, Any]:
-        new_token = resolved_auth.revoke_all()
-        for ws in list(active_remote_websockets):
-            try:
-                await ws.close(code=1008)
-            except Exception:
-                pass
-        active_remote_websockets.clear()
-        urls = format_pairing_urls(resolved_lan_ips, port, new_token) if resolved_auth.lan_enabled else []
-        return {
-            'lan': resolved_auth.lan_enabled,
-            'urls': urls,
-            'session_count': resolved_auth.session_count(),
-        }
+    from .routes_auth import register_auth_routes
+    register_auth_routes(app, require_admin, _request_is_loopback, _set_session_cookie,
+                         resolved_auth, resolved_lan, lan_ips, bind_host, port,
+                         active_remote_websockets, discover_private_ipv4_addresses)
 
     @app.get('/api/health')
     def health() -> dict[str, Any]:
-        return {'status': 'ok', 'clients': resolved_service.broadcaster.client_count()}
+        return {'status': 'ok', 'clients': resolved_service.broadcaster.client_count(),
+                **_call(resolved_service.health.sample)}
+
+    @app.get('/api/audit', dependencies=[Depends(require_admin)])
+    def audit_log(source: str = '', action: str = '', since: str = '', until: str = '',
+                  limit: int = 100, offset: int = 0, format: str = 'json'):
+        if format not in ('json', 'jsonl'):
+            raise HTTPException(400, '审计导出格式无效')
+        page = _call(resolved_service.audit.page, source=source, action=action, since=since, until=until,
+                     limit=limit, offset=offset)
+        if format == 'jsonl':
+            export = ''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in page['items'])
+            return Response(export, media_type='application/x-ndjson',
+                            headers={'Content-Disposition': 'attachment; filename="yys-audit.jsonl"',
+                                     'Cache-Control': 'no-store'})
+        return page
+
+    @app.get('/api/bots', dependencies=[Depends(require_admin)])
+    def remote_bot_status():
+        return _call(resolved_service.remote_bots.status)
+
+    @app.put('/api/bots/{provider}', dependencies=[Depends(require_admin)])
+    def configure_remote_bot(provider: str, payload: dict = Body(...)):
+        return _call(resolved_service.remote_bots.configure, provider, payload)
+
+    @app.get('/api/version', dependencies=[Depends(require_admin)])
+    def console_version(check: bool = False):
+        from ..version_info import release_version
+        return _call(release_version, check=check)
 
     @app.get('/api/snapshot')
     def snapshot() -> dict[str, Any]:
@@ -261,430 +364,51 @@ def create_app(
     def list_tasks() -> dict[str, Any]:
         return {'tasks': resolved_service.list_tasks()}
 
-    @app.get('/api/devices')
-    def list_devices() -> dict[str, Any]:
-        return {'devices': resolved_service.list_devices()}
+    @app.post('/api/squads/launch', dependencies=[Depends(require_admin)])
+    def launch_squad(payload: Any = Body()):
+        return _call(resolved_service.launch_squad, payload)
 
-    @app.post('/api/devices/discover', dependencies=[Depends(require_admin)])
-    def discover(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-        adb_path = str(payload.get('adb_path') or 'adb')
-        return {'groups': _call(resolved_service.discover, adb_path=adb_path)}
+    from .routes_schedules import register_schedules_routes
+    register_schedules_routes(app, resolved_service, _call, require_admin, operator_request)
 
-    @app.post('/api/devices', dependencies=[Depends(require_admin)])
-    def add_device(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return _call(resolved_service.add_device, payload)
+    from .routes_devices import register_devices_routes
+    register_devices_routes(app, resolved_service, _call, require_admin)
 
-    @app.patch('/api/devices/{device_id}', dependencies=[Depends(require_admin)])
-    def update_device(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return _call(resolved_service.update_device, device_id, payload)
+    from .routes_queue import register_queue_routes
+    register_queue_routes(app, resolved_service, _call, operator_request)
 
-    @app.delete('/api/devices/{device_id}', dependencies=[Depends(require_admin)])
-    def delete_device(device_id: str) -> dict[str, Any]:
-        _call(resolved_service.delete_device, device_id)
-        return {'ok': True}
+    from .routes_history import register_history_routes
+    register_history_routes(app, resolved_service, _call, require_admin, _request_is_loopback)
 
-    @app.get('/api/devices/{device_id}/roster-presets')
-    def get_roster_presets(device_id: str) -> dict[str, Any]:
-        return _call(resolved_service.get_roster_presets, device_id)
+    from .routes_config import register_config_routes
+    register_config_routes(app, resolved_service, _call, require_admin)
 
-    @app.get('/api/devices/{device_id}/task-defaults')
-    def get_task_defaults(device_id: str) -> dict[str, Any]:
-        return {'defaults': _call(resolved_service.get_task_defaults, device_id)}
+    from .routes_backup import register_backup_routes
+    register_backup_routes(app, resolved_service, _call, require_admin)
 
-    @app.get('/api/devices/{device_id}/queue')
-    def get_queue(device_id: str) -> dict[str, Any]:
-        return {'items': _call(resolved_service.get_queue, device_id)}
+    from .routes_ws import register_ws_routes
+    register_ws_routes(app, resolved_service, _request_is_loopback, resolved_auth,
+                       resolved_lan, active_remote_websockets)
 
-    @app.get('/api/devices/{device_id}/history')
-    def get_device_history(device_id: str, response: Response) -> dict[str, Any]:
-        response.headers['Cache-Control'] = 'no-store'
-        return {'items': _call(resolved_service.list_device_history, device_id)}
-
-    @app.post('/api/devices/{device_id}/queue')
-    def enqueue(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        item = _call(
-            resolved_service.enqueue,
-            device_id,
-            task=str(payload.get('task') or ''),
-            times=payload.get('times'),
-            options=payload.get('options'),
-        )
-        return {'item': item}
-
-    @app.post('/api/devices/{device_id}/queue/reorder')
-    def reorder_queue(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        ordered = [str(x) for x in payload.get('ordered_ids') or []]
-        return {'items': _call(resolved_service.reorder_queue, device_id, ordered)}
-
-    @app.post('/api/devices/{device_id}/queue/clear')
-    def clear_queue(device_id: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-        only_finished = bool(payload.get('only_finished', False))
-        return {'items': _call(resolved_service.clear_queue, device_id, only_finished=only_finished)}
-
-    @app.post('/api/devices/{device_id}/queue/{item_id}/prioritize')
-    def prioritize_queue_item(device_id: str, item_id: str) -> dict[str, Any]:
-        return {'items': _call(resolved_service.prioritize_queue_item, device_id, item_id)}
-
-    @app.post('/api/devices/{device_id}/queue/{item_id}/move')
-    def move_queue_item(device_id: str, item_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return {'items': _call(resolved_service.move_queue_item, device_id, item_id, payload.get('position'))}
-
-    @app.post('/api/devices/{device_id}/queue/{item_id}/retry')
-    def retry_queue_item(device_id: str, item_id: str) -> dict[str, Any]:
-        return {'items': _call(resolved_service.retry_queue_item, device_id, item_id)}
-
-    @app.post('/api/devices/{device_id}/queue/{item_id}/remaining')
-    def queue_remaining(device_id: str, item_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return {'item': _call(resolved_service.queue_remaining, device_id, item_id, payload.get('result_id'))}
-
-    @app.patch('/api/devices/{device_id}/queue/{item_id}')
-    def update_queue_item(device_id: str, item_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return {'items': _call(resolved_service.update_queue_item, device_id, item_id, payload)}
-
-    @app.post('/api/devices/{device_id}/queue/repeat')
-    def repeat_queue(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return {'items': _call(resolved_service.repeat_queue, device_id, payload.get('item_ids'),
-                               rounds=payload.get('rounds', 1))}
-
-    @app.post('/api/devices/{device_id}/queue/loop')
-    def set_queue_loop(device_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return _call(resolved_service.set_queue_loop, device_id, payload.get('enabled'))
-
-    @app.post('/api/devices/{device_id}/queue/end-loops')
-    def end_queue_loops(device_id: str) -> dict[str, Any]:
-        return {'items': _call(resolved_service.end_queue_loops, device_id)}
-
-    @app.delete('/api/devices/{device_id}/queue/{item_id}')
-    def remove_queue_item(device_id: str, item_id: str) -> dict[str, Any]:
-        return {'items': _call(resolved_service.remove_queue_item, device_id, item_id)}
-
-    @app.get('/api/presets')
-    def list_presets() -> dict[str, Any]:
-        return {'presets': resolved_service.list_presets()}
-
-    @app.post('/api/presets')
-    def save_preset(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return _call(
-            resolved_service.save_preset,
-            str(payload.get('name') or ''),
-            list(payload.get('items') or []),
-            preset_id=str(payload.get('id') or ''),
-            rounds=payload.get('rounds', 1),
-            rest=payload.get('rest', False),
-            description=str(payload.get('description') or ''),
-        )
-
-    @app.delete('/api/presets/{preset_id}')
-    def delete_preset(preset_id: str) -> dict[str, Any]:
-        _call(resolved_service.delete_preset, preset_id)
-        return {'ok': True}
-
-    @app.post('/api/devices/{device_id}/presets/{preset_id}/apply')
-    def apply_preset(device_id: str, preset_id: str) -> dict[str, Any]:
-        return {'items': _call(resolved_service.apply_preset, device_id, preset_id)}
-
-    @app.post('/api/devices/{device_id}/start')
-    def start_device(device_id: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-        manual_run_id = payload.get('manual_run_id')
-        if manual_run_id is not None and (not isinstance(manual_run_id, str) or not manual_run_id):
-            raise HTTPException(status_code=400, detail='manual_run_id 必须是运行编号')
-        return _call(resolved_service.start_device, device_id, manual_run_id=manual_run_id)
-
-    @app.post('/api/devices/{device_id}/pause')
-    def pause_device(device_id: str) -> dict[str, Any]:
-        return _call(resolved_service.pause_device, device_id)
-
-    @app.post('/api/devices/{device_id}/resume')
-    def resume_device(device_id: str) -> dict[str, Any]:
-        return _call(resolved_service.resume_device, device_id)
-
-    @app.post('/api/devices/{device_id}/stop')
-    def stop_device(device_id: str) -> dict[str, Any]:
-        return _call(resolved_service.stop_device, device_id)
-
-    @app.post('/api/devices/{device_id}/skip')
-    def skip_device(device_id: str) -> dict[str, Any]:
-        return _call(resolved_service.skip_device, device_id)
-
-    @app.post('/api/global/start')
-    def start_all() -> dict[str, Any]:
-        return {'started': _call(resolved_service.start_all)}
-
-    @app.post('/api/global/pause')
-    def pause_all() -> dict[str, Any]:
-        resolved_service.pause_all()
-        return {'ok': True}
-
-    @app.post('/api/global/resume')
-    def resume_all() -> dict[str, Any]:
-        resolved_service.resume_all()
-        return {'ok': True}
-
-    @app.post('/api/global/stop')
-    def stop_all() -> dict[str, Any]:
-        resolved_service.stop_all(wait=False)
-        return {'ok': True}
-
-    @app.post('/api/global/skip')
-    def skip_all() -> dict[str, Any]:
-        return {'results': _call(resolved_service.skip_all)}
-
-    @app.post('/api/devices/{device_id}/screenshot/capture')
-    def capture_screenshot(device_id: str, use_task_frame: bool = Query(False),
-                           defer_encode: bool = Query(False)) -> dict[str, Any]:
-        return _call(resolved_service.capture_screenshot, device_id, use_task_frame=use_task_frame,
-                     defer_encode=defer_encode)
-
-    @app.get('/api/devices/{device_id}/screenshot')
-    def get_screenshot(device_id: str, preview: bool = Query(False)) -> Response:
-        loader = resolved_service.get_screenshot_preview if preview else resolved_service.get_screenshot_png
-        image, captured_at = _call(loader, device_id)
-        if image is None:
-            raise HTTPException(status_code=404, detail='No screenshot available yet')
-        return Response(
-            content=image,
-            media_type='image/jpeg' if preview else 'image/png',
-            headers={'Cache-Control': 'no-store', 'X-Captured-At': captured_at},
-        )
-
-    @app.get('/api/devices/{device_id}/logs')
-    def get_logs(
-        device_id: str,
-        after_seq: int = Query(0, ge=0),
-        limit: int = Query(500, ge=0, le=20000),
-        level: str = Query(''),
-        task: str = Query(''),
-        search: str = Query(''),
-        run_id: str = Query(''),
-        archive: bool = Query(False),
-    ) -> dict[str, Any]:
-        entries = _call(
-            resolved_service.query_logs,
-            device_id,
-            after_seq=after_seq,
-            limit=limit,
-            level=level,
-            task=task,
-            search=search,
-            run_id=run_id,
-            archive=archive,
-        )
-        return {'entries': entries}
-
-    @app.get('/api/devices/{device_id}/logs/failure-images')
-    def get_failure_images(device_id: str, run_id: str, report_id: str) -> JSONResponse:
-        images = _call(resolved_service.get_failure_images, device_id, run_id, report_id)
-        return JSONResponse({'images': images}, headers={'Cache-Control': 'no-store'})
-
-    @app.get('/api/devices/{device_id}/logs/failure-image')
-    def get_failure_image(device_id: str, run_id: str, report_id: str, image_index: int | None = Query(None, ge=0)) -> Response:
-        path = _call(resolved_service.get_failure_image, device_id, run_id, report_id, image_index)
-        missing = HTTPException(status_code=404, detail='没有可预览的故障截图')
-        if path is None:
-            raise missing
-        try:
-            image = path.read_bytes()
-        except FileNotFoundError as error:
-            raise missing from error
-        suffix = path.suffix.lower()
-        media_type = 'image/jpeg' if suffix in ('.jpg', '.jpeg') else f'image/{suffix[1:]}'
-        return Response(image, media_type=media_type,
-                        headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
-
-    @app.get('/api/devices/{device_id}/logs/download')
-    def download_logs(
-        device_id: str,
-        level: str = Query(''),
-        task: str = Query(''),
-        search: str = Query(''),
-        run_id: str = Query(''),
-        archive: bool = Query(False),
-    ) -> PlainTextResponse:
-        text = _call(resolved_service.export_logs, device_id, level=level, task=task, search=search, run_id=run_id,
-                     archive=archive)
-        headers = {'Content-Disposition': f'attachment; filename="yys-logs-{device_id}.txt"'}
-        return PlainTextResponse(content=text, headers=headers)
-
-    @app.delete('/api/devices/{device_id}/logs')
-    def clear_logs(device_id: str) -> dict[str, Any]:
-        _call(resolved_service._ensure_device, device_id)
-        resolved_service.log_store.clear(device_id)
-        return {'ok': True}
-
-    @app.post('/api/devices/{device_id}/feedback')
-    def create_feedback(device_id: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-        from .feedback import build_feedback
-        description = str(payload.get('description') or '')[:5000]
-        return _call(build_feedback, resolved_service, device_id, description)
-
-    @app.get('/api/feedback/{filename}')
-    def download_feedback(filename: str) -> FileResponse:
-        from .feedback import resolve_feedback_file
-        target = _call(resolve_feedback_file, resolved_service.workspace_dir, filename)
-        return FileResponse(target, media_type='application/zip', filename=filename)
-
-    @app.get('/api/schedules')
-    def list_schedules() -> dict[str, Any]:
-        return resolved_service.list_schedules()
-
-    @app.post('/api/schedules')
-    def upsert_schedule(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return _call(resolved_service.upsert_schedule, payload)
-
-    @app.patch('/api/schedules/{rule_id}/enabled')
-    def set_schedule_enabled(rule_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return _call(resolved_service.set_schedule_enabled, rule_id, payload.get('enabled'))
-
-    @app.delete('/api/schedules/{rule_id}')
-    def delete_schedule(rule_id: str) -> dict[str, Any]:
-        _call(resolved_service.delete_schedule, rule_id)
-        return {'ok': True}
-
-    @app.post('/api/schedules/missed/clear')
-    def clear_missed() -> dict[str, Any]:
-        resolved_service.clear_missed_schedules()
-        return {'ok': True}
-
-    @app.get('/api/config')
-    def get_config(device_id: str = Query(''), config_file: str = Query('')) -> dict[str, Any]:
-        return _call(resolved_service.get_config, device_id=device_id, config_file=config_file)
-
-    @app.post('/api/config', dependencies=[Depends(require_admin)])
-    def save_config(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return _call(
-            resolved_service.save_config,
-            device_id=str(payload.get('device_id') or ''),
-            config_file=str(payload.get('config_file') or ''),
-            raw_toml=payload.get('raw_toml'),
-            patch=payload.get('patch'),
-            confirmed=payload.get('confirmed') is True,
-        )
-
-    @app.post('/api/config/from-example', dependencies=[Depends(require_admin)])
-    def create_config_from_example(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-        config_file = payload.get('config_file')
-        if config_file is not None and not isinstance(config_file, str):
-            raise HTTPException(status_code=400, detail='config_file must be a string')
-        return _call(
-            resolved_service.create_config_from_example,
-            config_file=config_file or 'config.toml',
-        )
-
-    @app.get('/api/notifications', dependencies=[Depends(require_admin)])
-    def get_notifications(response: Response) -> dict[str, Any]:
-        response.headers['Cache-Control'] = 'no-store'
-        return _call(resolved_service.notifications.view)
-
-    @app.put('/api/notifications', dependencies=[Depends(require_admin)])
-    def save_notifications(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return _call(resolved_service.notifications.save, payload)
-
-    @app.post('/api/notifications/test', dependencies=[Depends(require_admin)])
-    def test_notification() -> dict[str, Any]:
-        return _call(resolved_service.notifications.test)
-
-    @app.get('/api/maintenance')
-    def get_maintenance() -> dict[str, Any]:
-        return _call(resolved_service.cleanup.status)
-
-    @app.put('/api/maintenance', dependencies=[Depends(require_admin)])
-    def save_maintenance(payload: Any = Body(...)) -> dict[str, Any]:
-        return _call(resolved_service.cleanup.save_settings, payload)
-
-    @app.post('/api/maintenance/run', dependencies=[Depends(require_admin)])
-    async def run_maintenance(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-        dry_run = payload.get('dry_run', False)
-        if not isinstance(dry_run, bool):
-            raise HTTPException(status_code=400, detail='dry_run 必须是 true 或 false')
-        try:
-            return await asyncio.to_thread(resolved_service.cleanup.run_now, dry_run=dry_run)
-        except RuntimeError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    @app.get('/api/ui-config')
-    def get_ui_config() -> dict[str, Any]:
-        return _call(resolved_service.get_ui_config)
-
-    @app.put('/api/ui-config', dependencies=[Depends(require_admin)])
-    def save_ui_config(payload: Any = Body(...)) -> dict[str, Any]:
-        return _call(resolved_service.save_ui_config, payload)
-
-    @app.websocket('/api/ws')
-    async def websocket_endpoint(
-        websocket: WebSocket, device_id: str | None = Query(default=None), log_backlog: bool = Query(True),
-        compact_progress: bool = Query(False),
-    ) -> None:
-        origin = websocket.headers.get('origin')
-        if not is_allowed_origin(origin, host_header=websocket.headers.get('host'), lan=resolved_lan,
-                                 scheme=websocket.url.scheme):
-            await websocket.close(code=1008)
-            return
-        is_remote = not _request_is_loopback(websocket)
-        if is_remote:
-            session_id = websocket.cookies.get(SESSION_COOKIE_NAME)
-            if not resolved_auth.validate_session(session_id):
-                await websocket.close(code=1008)
-                return
-        await websocket.accept()
-        if is_remote:
-            active_remote_websockets.add(websocket)
-        client_id, queue = resolved_service.broadcaster.subscribe(device_id=device_id, compact_progress=compact_progress)
-        try:
-            async def send_snapshot() -> None:
-                snapshot = resolved_service.snapshot()
-                await websocket.send_json({'type': 'snapshot', **snapshot})
-                if not log_backlog:
-                    return
-                ids = [device_id] if device_id else [dev['id'] for dev in snapshot['devices']]
-                for dev_id in ids:
-                    backlog = resolved_service.log_store.query(dev_id, limit=20000)
-                    await websocket.send_json({'type': 'log_backlog', 'device_id': dev_id,
-                                               'entries': backlog, 'replace': True})
-
-            await send_snapshot()
-
-            async def _reader() -> None:
-                try:
-                    while True:
-                        msg = await websocket.receive_text()
-                        if msg == 'ping':
-                            resolved_service.broadcaster._push_nonblocking(queue, {'type': 'pong'})
-                except (WebSocketDisconnect, RuntimeError):
-                    pass
-
-            reader_task = asyncio.create_task(_reader())
-            try:
-                while True:
-                    wait_next = asyncio.create_task(queue.get())
-                    done, _pending = await asyncio.wait(
-                        {reader_task, wait_next},
-                        timeout=30,
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    if is_remote and not resolved_auth.validate_session(session_id, touch=False):
-                        wait_next.cancel()
-                        await websocket.close(code=1008)
-                        break
-                    if not done:
-                        wait_next.cancel()
-                        continue
-                    if reader_task in done:
-                        wait_next.cancel()
-                        break
-                    event = wait_next.result()
-                    if event['type'] == 'resync_required':
-                        await send_snapshot()
-                    else:
-                        await websocket.send_json(event)
-            finally:
-                reader_task.cancel()
-                if 'wait_next' in locals():
-                    wait_next.cancel()
-        except (WebSocketDisconnect, RuntimeError):
-            pass
-        finally:
-            active_remote_websockets.discard(websocket)
-            resolved_service.broadcaster.unsubscribe(client_id)
+    from .studio_api import register_studio_routes
+    from .roster_audit_api import register_roster_audit
+    register_roster_audit(app, resolved_service, _call)
+    register_studio_routes(app, resolved_service)
+    from .mcp_api import register_mcp_routes
+    register_mcp_routes(app, resolved_service)
+    from .daily_goals import register_daily_goals
+    register_daily_goals(app, resolved_service, _call, require_admin)
+    from .roi import register_roi
+    register_roi(app, resolved_service, _call)
+    register_shortcuts(app, resolved_service, shortcuts, _call, require_admin)
+    from .pack_api import register_pack_routes
+    register_pack_routes(app, resolved_service, _call, require_admin)
+    from .recorder_api import register_recorder_routes
+    register_recorder_routes(app, resolved_service, _call)
+    from .tour_api import register_tour_routes
+    register_tour_routes(app, resolved_service, _call, require_admin)
+    from .cluster_api import register_cluster_routes
+    register_cluster_routes(app, resolved_service, _call, require_admin)
 
     @app.get('/')
     @app.get('/{full_path:path}')
@@ -694,7 +418,9 @@ def create_app(
         if web_dist.is_dir() and full_path:
             candidate = (web_dist / full_path).resolve()
             if candidate.is_relative_to(web_dist) and candidate.is_file():
-                return FileResponse(candidate)
+                headers = {'Cache-Control': 'public, max-age=31536000, immutable'} if re.fullmatch(
+                    r'assets/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2?|svg|png|webp)', full_path) else None
+                return FileResponse(candidate, headers=headers)
         index_html = web_dist / 'index.html'
         if index_html.is_file():
             return FileResponse(index_html)

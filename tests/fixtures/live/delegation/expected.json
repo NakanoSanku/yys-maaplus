@@ -1,0 +1,275 @@
+{
+  "capture-wave4-explore.png": {
+    "source": "Gemini ADB 2026-12-09 MuMu YYS-001 live_01.png",
+    "scene": "EXPLORE",
+    "review": "探索三栏，自左至右为挑战券 3871、突破券 21/30、体力 3.9万。底栏有式神委派和六道之门，地图中另有可移动的委派招牌。",
+    "locators": {
+      "explore/顶栏挑战券图标": {
+        "hit": true,
+        "box": [
+          496,
+          13,
+          24,
+          33
+        ]
+      },
+      "explore/顶栏突破券图标": {
+        "hit": true,
+        "box": [
+          688,
+          14,
+          25,
+          30
+        ]
+      },
+      "explore/顶栏体力图标": {
+        "hit": true,
+        "box": [
+          880,
+          17,
+          25,
+          25
+        ]
+      },
+      "explore/六道之门入口": {
+        "hit": true,
+        "box": [
+          925,
+          642,
+          45,
+          40
+        ]
+      },
+      "delegation/探索入口": {
+        "hit": true,
+        "box": [
+          451,
+          643,
+          31,
+          31
+        ]
+      },
+      "delegation/探索入口文字": {
+        "hit": true,
+        "text": "式神委派"
+      },
+      "delegation/标题": {
+        "hit": false
+      }
+    }
+  },
+  "capture-wave4-delegation-list.png": {
+    "source": "Gemini ADB 2026-12-09 MuMu YYS-001 live_delegation.png",
+    "scene": "DELEGATION",
+    "review": "式神委派右侧四张木牌，任务分别为捡到的宝石、接送弥助、奇怪的痕迹、伊吹的藤球。红色勾玉图案代表星级。",
+    "locators": {
+      "delegation/标题": {
+        "hit": true,
+        "box": [
+          166,
+          23,
+          122,
+          28
+        ]
+      },
+      "delegation/列表标识": {
+        "hit": true,
+        "box": [
+          840,
+          130,
+          41,
+          51
+        ]
+      },
+      "delegation/任务卡": {
+        "hit": true,
+        "box": [
+          1232,
+          229,
+          22,
+          18
+        ]
+      },
+      "delegation/任务名称": {
+        "hit": true,
+        "text": "捡到的宝石"
+      },
+      "delegation/任务体力图标": {
+        "hit": true,
+        "box": [
+          1172,
+          207,
+          18,
+          19
+        ]
+      },
+      "delegation/任务人数图标": {
+        "hit": true,
+        "box": [
+          1173,
+          175,
+          18,
+          25
+        ]
+      },
+      "delegation/奖励达摩": {
+        "hit": true,
+        "box": [
+          1093,
+          186,
+          24,
+          22
+        ]
+      },
+      "delegation/奖励碎片": {
+        "hit": true,
+        "box": [
+          1087,
+          438,
+          35,
+          36
+        ]
+      },
+      "delegation/新任务标记": {
+        "hit": true,
+        "box": [
+          1243,
+          128,
+          19,
+          20
+        ]
+      },
+      "delegation/详情任务名": {
+        "hit": false
+      }
+    }
+  },
+  "capture-wave4-delegation-story.png": {
+    "source": "Codex ADB 2026-12-09 MuMu YYS-001 live-wave4-delegation-detail.png",
+    "scene": "DELEGATION",
+    "review": "打开任务后播放弥助剧情，列表折叠，中下方文字为跳过。",
+    "locators": {
+      "delegation/折叠列表": {
+        "hit": true,
+        "box": [
+          1183,
+          132,
+          24,
+          46
+        ]
+      },
+      "delegation/剧情跳过": {
+        "hit": true,
+        "text": "跳过"
+      },
+      "delegation/委派式神": {
+        "hit": false
+      }
+    }
+  },
+  "capture-wave4-delegation-detail.png": {
+    "source": "Codex ADB 2026-12-09 MuMu YYS-001 live-wave4-delegation-task.png",
+    "scene": "DELEGATION",
+    "review": "跳过剧情后的详情有推荐的达摩、金币与经验回报，以及需派四个式神、体力200和退出详情的再考虑下。",
+    "locators": {
+      "delegation/详情标题": {
+        "hit": true,
+        "text": "我觉得这些式神比较合适"
+      },
+      "delegation/详情取消": {
+        "hit": true,
+        "text": "再考虑下"
+      },
+      "delegation/委派式神": {
+        "hit": true,
+        "text": "委派式神"
+      },
+      "delegation/详情体力图标": {
+        "hit": true,
+        "box": [
+          416,
+          452,
+          33,
+          32
+        ]
+      },
+      "delegation/详情人数图标": {
+        "hit": true,
+        "box": [
+          328,
+          443,
+          27,
+          43
+        ]
+      },
+      "delegation/详情奖励金币": {
+        "hit": true,
+        "box": [
+          427,
+          311,
+          44,
+          40
+        ]
+      },
+      "delegation/详情奖励经验": {
+        "hit": true,
+        "box": [
+          346,
+          313,
+          46,
+          38
+        ]
+      },
+      "delegation/详情任务名": {
+        "hit": false
+      }
+    }
+  },
+  "capture-wave4-delegation-candidates.png": {
+    "source": "Codex ADB 2026-12-09 MuMu YYS-001 live-wave4-delegation-candidates.png",
+    "scene": "DELEGATION",
+    "review": "未派遣的选人页，四个空位，底栏角色卡的六颗勾玉显示星级。右下出发显示花费200体力。",
+    "locators": {
+      "delegation/标题": {
+        "hit": true,
+        "box": [
+          166,
+          23,
+          122,
+          28
+        ]
+      },
+      "delegation/空上阵位": {
+        "hit": true,
+        "box": [
+          230,
+          379,
+          26,
+          35
+        ]
+      },
+      "delegation/开始": {
+        "hit": true,
+        "text": "出发"
+      },
+      "delegation/出发体力图标": {
+        "hit": true,
+        "box": [
+          1134,
+          678,
+          23,
+          22
+        ]
+      },
+      "delegation/候选式神": {
+        "hit": false
+      },
+      "delegation/已选式神": {
+        "hit": false
+      },
+      "delegation/详情任务名": {
+        "hit": false
+      }
+    }
+  }
+}

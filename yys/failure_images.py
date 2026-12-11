@@ -16,6 +16,29 @@ FRAME_LIMIT = 4
 FRAME_SAMPLE_STEP = 4096
 
 
+def snapshot_pixels(image):
+    # MaaFramework's owned, read-only captures can be retained directly.
+    if image.flags.owndata and not image.flags.writeable and image.flags.c_contiguous:
+        return image
+    pixels = image.copy(order='C')
+    pixels.setflags(write=False)
+    return pixels
+
+
+def write_frame(path, pixels, note):
+    if path.suffix.lower() == '.webp':
+        Image.fromarray(pixels[..., ::-1]).save(
+            path, format='WEBP', quality=92, method=4, xmp=json.dumps(note, ensure_ascii=False).encode('utf-8'))
+    else:
+        write_raw_png(path, pixels, note)
+
+
+def write_raw_png(path, pixels, note):
+    metadata = PngImagePlugin.PngInfo()
+    metadata.add_itxt('maaplus', json.dumps(note, ensure_ascii=False))
+    Image.fromarray(pixels[..., ::-1]).save(path, pnginfo=metadata)
+
+
 @dataclass(eq=False)
 class _Frame:
     pixels: np.ndarray
@@ -36,7 +59,7 @@ class _TaskFrames:
     source: ReferenceType | None = None
 
     def remember(self, image):
-        if self.source is not None and self.source() is image:
+        if self.source is not None and self.source() is image and image.flags.owndata and not image.flags.writeable:
             return self.current
         return self.capture(image)
 
@@ -51,12 +74,7 @@ class _TaskFrames:
                                      and np.array_equal(previous, image)):
                 self.source = ref(image)
                 return current
-        # MaaFramework's captures are owned and read-only. Snapshot other sources before hashing.
-        if image.flags.owndata and not image.flags.writeable and image.flags.c_contiguous:
-            pixels = image
-        else:
-            pixels = image.copy(order='C')
-            pixels.setflags(write=False)
+        pixels = snapshot_pixels(image)
         digest = sha256(pixels).hexdigest()
         key = (shape, dtype, digest)
         frame = self.recent.pop(key, None)
@@ -148,7 +166,7 @@ class FailureFrames(Debug):
             task = self._tasks.get(self._active_task)
             return len(task.recent) if task else 0
 
-    def flush(self):
+    def flush(self, destination=None):
         with self._frames_lock:
             task_name = getattr(self._trace, 'reporting_task', '') or self._active_task
             task = self._tasks.pop(task_name, None)
@@ -163,7 +181,9 @@ class FailureFrames(Debug):
         frames = [*(frame for frame in anchors if frame not in recent), *recent]
         unanchored = [frame for frame in frames if frame not in anchors]
         dropped = set(unanchored[:max(0, len(frames) - FRAME_LIMIT)])
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        destination = self.output_dir if destination is None else destination
+        destination.mkdir(parents=True, exist_ok=True)
+        image_format = getattr(self._trace, 'failure_image_format', 'webp')
         paths = []
         for index, frame in enumerate((frame for frame in frames if frame not in dropped), start=1):
             roles = []
@@ -176,20 +196,20 @@ class FailureFrames(Debug):
             if frame is latest:
                 roles.append('last-frame')
             role = '-'.join(roles) or 'recent'
-            path = self.output_dir / f'frame-{index}-{role}-{frame.digest}.png'
+            path = destination / f'frame-{index}-{role}-{frame.digest}.{image_format}'
             note = {**self.metadata, 'task': task_name, 'image_sha256': frame.digest, 'last_frame': frame is latest,
                     'last_input': frame is task.last_input, 'last_hit': frame.last_hit,
                     'hit_box': frame.hit_box, 'raw': True}
             if frame is task.defeat:
                 note.update(defeat_marker=frame.defeat_marker, defeat_box=frame.defeat_box)
-            metadata = PngImagePlugin.PngInfo()
-            metadata.add_itxt('maaplus', json.dumps(note, ensure_ascii=False))
-            Image.fromarray(frame.pixels[..., ::-1]).save(path, pnginfo=metadata)
+            write_frame(path, frame.pixels, note)
             paths.append(path)
         return paths
 
 
 def create_task_debug(trace, policy):
+    if policy == 'off':
+        return None
     if policy != 'on_failure':
         return trace.create_debug(max_images=200, save=policy)
     debug = FailureFrames(trace)

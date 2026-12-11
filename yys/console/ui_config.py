@@ -71,6 +71,15 @@ def _require_non_empty_str(value: Any, field: str, *, max_length: int) -> str:
     return cleaned
 
 
+def _validate_quick_action(raw: Any, field: str) -> dict[str, Any]:
+    if isinstance(raw, dict) and 'preset_id' in raw:
+        if set(raw) - {'preset_id', 'label'}:
+            raise ValueError('方案快捷操作仅支持方案编号和名称')
+        return {'preset_id': _require_non_empty_str(raw['preset_id'], '方案编号', max_length=128),
+                'label': _require_non_empty_str(raw.get('label'), '快捷名称', max_length=MAX_LABEL_LENGTH)}
+    return _validate_task_action(raw, field)
+
+
 def _validate_task_action(raw: Any, field: str) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f'{field} must be an object')
@@ -171,7 +180,7 @@ def validate_and_normalize_ui_config(payload: Any) -> dict[str, Any]:
         if len(raw_actions) > MAX_QUICK_ACTIONS:
             raise ValueError(f'quick_actions may contain at most {MAX_QUICK_ACTIONS} items')
         quick_actions = [
-            _validate_task_action(item, f'quick_actions[{idx}]')
+            _validate_quick_action(item, f'quick_actions[{idx}]')
             for idx, item in enumerate(raw_actions)
         ]
     else:

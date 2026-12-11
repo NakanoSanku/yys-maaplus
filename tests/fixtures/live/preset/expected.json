@@ -1,0 +1,25 @@
+{
+  "capture-f0429bf664e16076.png": {
+    "source": "df0dc93874a749b4a2f0268df046d20f/failures/20261202T055123485729Z-六道御魂验证/images/frame-1-last-input-8409feb2bec0a9edad2150a207946f08c7f4ae8eaa2bc2af4e8ef1a006bca66a.png",
+    "review": "式神录覆盖队伍预设面板，右侧标签六道已选，左侧式神列表可见。",
+    "locators": {
+      "preset/预设组名": {
+        "hit": true
+      },
+      "preset/预设队名": {
+        "hit": true
+      },
+      "preset/式神录空式神槽": {
+        "hit": true,
+        "box": [711, 357, 40, 40]
+      },
+      "preset/式神录缺魂文字": {
+        "hit": false
+      }
+    },
+    "scene": "ROSTER_PRESETS",
+    "visible_underlays": [
+      "ROSTER"
+    ]
+  }
+}

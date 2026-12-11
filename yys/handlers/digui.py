@@ -5,12 +5,13 @@ from maaplus import CONTINUE
 from ..decisions import choose_digui, daily_target
 from ..dungeon_choices import DIGUI_MAX_LEVEL
 from ..navigation import Scene
-from ..steps import DIGUI_PRESET_ENTRY, apply, boxes, now, Outcome, panel, share, stable_row, wait_for
+from ..steps import boxes, Marking, now, ocr_rows, Outcome, require_transition, share, stable_reading, stable_row, wait_for
+from ..presets import DIGUI_PRESET_ENTRY, apply, panel
 from ..ui import any_hit, click, click_any, locator
 from ..ui.digui import CARDS, marker
 from ..ui.screens.digui.digui_challenge import DiguiChallengeUI
 from .common import center, CountedHandler, navigate, Status
-from .dungeon import BattleResult, BattleRun, challenge, fight, lock
+from .dungeon import BattleResult, BattleRun, Hook, Phase, challenge, fight, lock
 
 
 # ── 地鬼选择 ────────────────────────────────────────────────────
@@ -220,6 +221,16 @@ class ExtremeUnavailable(RuntimeError):
     """The current boss is on its ordinary page and has no extreme entry."""
 
 
+def challenge_modifiers(tick):
+    lines = tuple(text for text, _ in ocr_rows(tick.match(DiguiChallengeUI.挑战词条))
+                  if text.strip(' ：:') not in ('挑战条件', '条件'))
+    return lines or None
+
+
+def allowed_modifiers(lines, excluded):
+    return bool(lines and not any(word in text for word in excluded for text in lines))
+
+
 def mode_switch(tick, extreme):
     entry, other = (DiguiChallengeUI.极, DiguiChallengeUI.普) if extreme else (DiguiChallengeUI.普, DiguiChallengeUI.极)
     return bool(tick.match(entry)) and not tick.match(other)
@@ -318,6 +329,8 @@ class DiguiRun(BattleRun):
     progress_target: int | None = None
     selection: Selection | None = None
     card_index: int | None = None
+    filtered: int = 0
+    favorites_added: int = 0
     retries: int = 0
     unavailable_extreme: int = 0
     preset_done: bool = False
@@ -373,7 +386,14 @@ class DiguiHandler(CountedHandler):
             yield from navigate(s, self.navigator, Scene.DIGUI, config.wait_timeout_ms)
             return self.prepare_challenge
         if run.card_index in run.selection.bounties:
-            run.selection.bounty_checked = True
+            if run.selection.bounties <= (run.selection.selected | run.selection.rejected):
+                run.selection.bounty_checked = True
+        if config.avoid_modifiers:
+            lines = yield from stable_reading(s, challenge_modifiers, config.wait_timeout_ms)
+            if not allowed_modifiers(lines, config.avoid_modifiers):
+                run.filtered += 1
+                yield from navigate(s, self.navigator, Scene.DIGUI, config.wait_timeout_ms)
+                return self.prepare_challenge
         rank = run.card_index + 1
         if config.extreme:
             self.explain(s, f'已确认热门榜第 {rank} 名 · 极境', extreme=True, hot_rank=rank)
@@ -387,7 +407,8 @@ class DiguiHandler(CountedHandler):
             if not (yield from wait_for(s, preset_challenge_page, config.wait_timeout_ms)):
                 raise TimeoutError('预设出战后未确认返回地域鬼王挑战页')
             run.preset_done = True
-        yield from lock(s, '地域鬼王', ('地鬼解锁',), ('地鬼上锁',), config.wait_timeout_ms)
+        if config.lock_team:
+            yield from lock(s, '地域鬼王', ('地鬼解锁',), ('地鬼上锁',), config.wait_timeout_ms)
         run.retries = 0
         return self.battle
 
@@ -396,10 +417,13 @@ class DiguiHandler(CountedHandler):
 
         def submit(tick, group, keys):
             level = verify_difficulty(tick, config.extreme, config.normal_level)
+            if config.avoid_modifiers and not allowed_modifiers(challenge_modifiers(tick), config.avoid_modifiers):
+                raise RuntimeError('挑战前未能确认地域鬼王词条仍符合筛选条件')
             selected = {'hot_rank': run.card_index + 1, 'extreme': config.extreme}
             if level is not None:
                 selected['normal_level'] = level
-            title = (tick.match(DiguiChallengeUI.地点标题).text or '').strip().rstrip('!！')
+            names = ocr_rows(tick.match(DiguiChallengeUI.地点标题))
+            title = names[0][0].strip().rstrip('!！') if len(names) == 1 else ''
             if fullmatch(r'[\u3400-\u9fff·]{2,18}', title):
                 selected['location'] = title
             if not click_any(tick, group, keys):
@@ -408,14 +432,28 @@ class DiguiHandler(CountedHandler):
             return True
 
         s.tick.state['battle_attacks'] = run.attacks
+        marker = Marking(config.mark, config.mark_position)
+        started = now(s.tick)
+
+        def mark_target(session, phase):
+            if (phase is Phase.BATTLE and session.tick.match(locator('battle', '准备_检测在战斗场景'))
+                    and marker.step(session.tick)):
+                yield CONTINUE
+                return Hook.HANDLED
+            return Hook.NONE
+
         run.active_battle = BattleResult()
         result = yield from fight(s, config,
             page=lambda tick: any_hit(tick, 'digui_challenge', ('地鬼挑战按钮', '地鬼上锁')),
             start=lambda session: challenge(session, '地域鬼王', ('地鬼挑战按钮',), submit=submit),
-            success=('通用达摩奖励',), max_misses=3,
+            success=('通用达摩奖励',), max_misses=3, hook=mark_target if config.mark else None,
             progress=run.active_battle, entry_timeout_ms=config.start_wait_seconds * 1000)
         run.record_battle(result)
         if result.outcome is Outcome.SUCCESS:
+            if (config.favorite_fast and now(s.tick) - started <= 30_000 and s.tick.match(DiguiChallengeUI.地鬼挑战按钮)
+                    and not s.tick.match(DiguiChallengeUI.已收藏) and s.tick.match(DiguiChallengeUI.收藏)):
+                yield from require_transition(s, 'digui_challenge', '收藏', lambda tick: tick.match(DiguiChallengeUI.已收藏))
+                run.favorites_added += 1
             if config.share_reward and not run.shared:
                 run.shared = yield from share(s, '地域鬼王', '分享战绩', config.wait_timeout_ms)
         elif result.outcome is Outcome.FAILURE and run.retries < config.failure_retries:
@@ -459,9 +497,10 @@ class DiguiHandler(CountedHandler):
             reason = f'今日剩余 {run.remaining} 个可挑战位' if run.remaining else '今日可用挑战位已用完'
             if run.third_slot_locked:
                 reason += '，第三个挑战位需 10000 声望'
-        return self.finish(status, reason,
-                           completed=run.completed, attacks=run.attacks,
-                           remaining=run.remaining, target=run.progress_target)
+        details = {'completed': run.completed, 'attacks': run.attacks, 'remaining': run.remaining, 'target': run.progress_target}
+        if self.settings.favorite_fast or self.settings.avoid_modifiers:
+            details.update(filtered=run.filtered, favorites_added=run.favorites_added)
+        return self.finish(status, reason, **details)
 
     def select(self, s, selection):
         for _ in range(5):

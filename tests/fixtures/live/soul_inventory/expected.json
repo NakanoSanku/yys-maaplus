@@ -1,0 +1,412 @@
+{
+  "capture-274a7d5bc6a069df.png": {
+    "source": "4f4bc33508e7461aa2185dd40f4ae149/images/frame-1-recent-5f702c0e41fc930f2d447a0a93ef14ab7f36d3811b52b53386517eefacf97b4a.png",
+    "review": "当前处于御魂奉纳，中央显示神赐奖励弹窗，未标注被遮挡格子的锁定或弃置状态。",
+    "locators": {
+      "soul_inventory/奉纳神赐": {
+        "hit": true,
+        "box": [
+          585,
+          151,
+          110,
+          62
+        ]
+      }
+    },
+    "scene": "SOUL_CLEANUP"
+  },
+  "capture-organizer-2026.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/gemini/live_soul_organize.png",
+    "review": "御魂整理未选择。可见 6 个锁定徽标和 3 个方案中徽标，第三行左首为红框变体。",
+    "sha256": "a56749cf4e9537ca2b31fd5ff0f3ffe5e2d1a73ee53d81c88a30c31138d10775",
+    "scene": "SOUL_CLEANUP",
+    "locators": {
+      "soul_inventory/御魂标题": {
+        "hit": true
+      },
+      "soul_inventory/库容数值": {
+        "hit": true,
+        "text": "3615/7000"
+      },
+      "soul_inventory/装配灯笼": {
+        "hit": true
+      },
+      "soul_inventory/装配已选": {
+        "hit": false
+      },
+      "soul_inventory/整理已选": {
+        "hit": true
+      },
+      "soul_inventory/待整理已选": {
+        "hit": true
+      },
+      "soul_inventory/筛选已选": {
+        "hit": true
+      },
+      "soul_inventory/方案标签": {
+        "hit": true
+      },
+      "soul_inventory/全选未勾": {
+        "hit": true
+      },
+      "soul_inventory/重置筛选": {
+        "hit": true
+      },
+      "soul_inventory/格内锁定": {
+        "hit": true
+      },
+      "soul_inventory/格内方案中": {
+        "hit": true
+      },
+      "soul_inventory/格内方案中红框": {
+        "hit": true
+      }
+    }
+  },
+  "capture-inventory-2026.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/gemini/live_soul1.png",
+    "review": "御魂装配页，顶栏库容 3615/7000，右栏整理尚未打开。",
+    "sha256": "44cfe225b39f986bfe93246c6968e6612e9e7d82d78233209bb0037ac930cb96",
+    "scene": "SOUL_INVENTORY",
+    "locators": {
+      "soul_inventory/御魂标题": {
+        "hit": true
+      },
+      "soul_inventory/库容图标": {
+        "hit": true
+      },
+      "soul_inventory/库容数值": {
+        "hit": true,
+        "text": "3615/7000"
+      },
+      "soul_inventory/主页返回": {
+        "hit": true
+      },
+      "soul_inventory/装配已选": {
+        "hit": true
+      },
+      "soul_inventory/整理灯笼": {
+        "hit": true
+      },
+      "soul_inventory/奉纳灯笼": {
+        "hit": true
+      },
+      "soul_inventory/贪吃鬼入口": {
+        "hit": true
+      },
+      "soul_inventory/整理已选": {
+        "hit": false
+      },
+      "soul_inventory/格内锁定": {
+        "hit": false
+      },
+      "soul_inventory/格内方案中": {
+        "hit": false
+      }
+    }
+  },
+  "capture-filter-star-one.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-star-one.png",
+    "review": "1 星筛选已启用，暂无符合条件的御魂。 保留已核对控件的原图区域。",
+    "sha256": "baa1ccf27042fbfeeb3fe71e1325e1b3a559cd4ad98d43d1d925cbe79c4dd70d",
+    "scene": null,
+    "locators": {
+      "soul_inventory/筛选已选": {
+        "hit": true
+      }
+    },
+    "crop": [
+      626,
+      95,
+      501,
+      401
+    ]
+  },
+  "capture-filter-star-and-level.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-star-and-level.png",
+    "review": "1 星与 0–2 级筛选同时启用，暂无符合条件的御魂。",
+    "sha256": "d4995502d65611768096035949ae9aee0f66a4097fe89a3556f47c68b94fbd33",
+    "scene": "SOUL_CLEANUP",
+    "locators": {
+      "soul_inventory/筛选已选": {
+        "hit": true
+      },
+      "soul_inventory/无匹配御魂": {
+        "hit": true
+      }
+    }
+  },
+  "capture-filter-clear-star.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-clear-star.png",
+    "review": "已经清除 1 星筛选，0–2 级筛选保持启用。 保留已核对控件的原图区域。",
+    "sha256": "d8a66192aa9c62d8a8c823e97662350dbfb535a6ac436676da1f0e2dcbaeb97d",
+    "scene": null,
+    "locators": {
+      "soul_inventory/筛选已选": {
+        "hit": true
+      }
+    },
+    "crop": [
+      626,
+      95,
+      501,
+      401
+    ]
+  },
+  "capture-slot-and-low.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-slot-and-low.png",
+    "review": "槽位壹与 0–2 级同时高亮，左侧列表超过完整一屏。",
+    "sha256": "2423c8df7fd647f47a95019c16908fa33d4b0f49f9a3a1ae2017bf0279c546a2",
+    "scene": "SOUL_CLEANUP",
+    "locators": {
+      "soul_inventory/筛选已选": {
+        "hit": true
+      }
+    }
+  },
+  "capture-small-filter.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-small-filter.png",
+    "review": "贝吹坊、壹位、0–2级筛出四件，均为六星且未选中。其余完整槽位均空。",
+    "sha256": "5fc58f69658060f07623085eed6e7436b4982af1b6dcc5af69c5059a92278604",
+    "scene": "SOUL_CLEANUP",
+    "locators": {
+      "soul_inventory/筛选已选": {
+        "hit": true
+      },
+      "soul_inventory/全选未勾": {
+        "hit": true
+      },
+      "soul_inventory/全选已勾": {
+        "hit": false
+      },
+      "soul_inventory/格内勾选": {
+        "hit": false
+      },
+      "soul_inventory/格内字段": {
+        "hit": true
+      }
+    }
+  },
+  "capture-four-preview.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-four-preview.png",
+    "review": "同一四件临时选择。四个格子有蓝勾，全选也有蓝勾，客户端没有选中总数。",
+    "sha256": "2cbb6c342475aaa51d7229680d77cf1ace640f996e987bdc05a8f667413e384b",
+    "scene": "SOUL_CLEANUP",
+    "locators": {
+      "soul_inventory/筛选已选": {
+        "hit": true
+      },
+      "soul_inventory/全选已勾": {
+        "hit": true
+      },
+      "soul_inventory/全选未勾": {
+        "hit": false
+      },
+      "soul_inventory/格内勾选": {
+        "hit": true
+      },
+      "soul_inventory/原生弃置可按": {
+        "hit": true
+      },
+      "soul_inventory/格内字段": {
+        "hit": true
+      }
+    }
+  },
+  "capture-preview-cleared.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-preview-cleared.png",
+    "review": "取消小批全选后，四件同框、四个蓝勾消失。",
+    "sha256": "51eaf113be71df4d0a249d8c55430ffc67b9b8247f669ab303b1a86a98a34ce4",
+    "scene": "SOUL_CLEANUP",
+    "locators": {
+      "soul_inventory/筛选已选": {
+        "hit": true
+      },
+      "soul_inventory/全选未勾": {
+        "hit": true
+      },
+      "soul_inventory/格内勾选": {
+        "hit": false
+      }
+    }
+  },
+  "capture-plans.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-plans.png",
+    "review": "原生方案页保存一个名为无差别弃置的方案，显示 3262 件，未启用。",
+    "sha256": "4f3fd8530085d7e4dcb2b60ffb41704fcbc987b6ec1bbcf20ad97135abf38ad2",
+    "scene": "SOUL_CLEANUP",
+    "locators": {
+      "soul_inventory/方案已选": {
+        "hit": true
+      },
+      "soul_inventory/方案标签": {
+        "hit": true
+      },
+      "soul_inventory/全选未勾": {
+        "hit": true
+      }
+    }
+  },
+  "capture-offer-page.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-offer-page.png",
+    "review": "奉纳页已弃置材料状态，当前选择计数及金币收益均为零。 保留已核对控件的原图区域。",
+    "sha256": "2cbdc1a88dbef2d544fabb569bc8a6c73b3d96a99567787a78ff29a882f4e85f",
+    "scene": null,
+    "locators": {
+      "soul_inventory/奉纳已选": {
+        "hit": true
+      },
+      "soul_inventory/奉纳零件": {
+        "hit": true
+      }
+    },
+    "crop": [
+      802,
+      185,
+      440,
+      515
+    ]
+  },
+  "capture-glutton-entry.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-glutton-entry.png",
+    "review": "贪吃鬼小屋与进食习惯入口，玩家库存未发生变化。 保留已核对控件的原图区域。",
+    "sha256": "b07820e122e817b0a45da33c3e6b9a1a764f95e8bc9ee1b14170cfbffadb15b3",
+    "scene": null,
+    "locators": {
+      "soul_inventory/贪吃鬼小屋": {
+        "hit": true
+      },
+      "soul_inventory/贪吃鬼关闭": {
+        "hit": true
+      },
+      "soul_inventory/贪吃鬼进食习惯": {
+        "hit": true
+      }
+    },
+    "crop": [
+      220,
+      137,
+      833,
+      492
+    ]
+  },
+  "capture-before-offer-select.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-before-offer-select.png",
+    "review": "奉纳页无选中、确认已弃置列表及首格五星材料。",
+    "sha256": "2a51da261b58f89709acf500e2f64fe2b438dbac45d2e1cf4d704e5ed20d0a46",
+    "scene": "SOUL_OFFER",
+    "locators": {
+      "soul_inventory/奉纳零件": {
+        "hit": true
+      },
+      "soul_inventory/奉纳弃置徽标": {
+        "hit": true
+      },
+      "soul_inventory/原生奉纳可按": {
+        "hit": false
+      }
+    }
+  },
+  "capture-offer-single-preview.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-offer-single-preview.png",
+    "review": "原生奉纳预览选中一件树妖，左首蓝勾、右栏同一头像和已弃置标识、预计收益1000金币。未奉纳。",
+    "sha256": "aa19552fbefc7ba6256a8591726b5e77f77073092af780d02445b45be2276062",
+    "scene": "SOUL_OFFER",
+    "locators": {
+      "soul_inventory/奉纳单件已勾": {
+        "hit": true
+      },
+      "soul_inventory/奉纳详情已弃置": {
+        "hit": true
+      },
+      "soul_inventory/奉纳详情未锁": {
+        "hit": true
+      },
+      "soul_inventory/原生奉纳可按": {
+        "hit": true
+      }
+    }
+  },
+  "capture-offer-single-clear.png": {
+    "source": "adb/2026-12-09/MuMu-1280x720/live-wave4-inventory-offer-single-clear.png",
+    "review": "取消奉纳预览后选中和金币恢复零，库容始终 3615/7000。",
+    "sha256": "f79164008444c48e535dd75436fcf671f8b66b5a956d20d92f3b3c5d024d1604",
+    "scene": "SOUL_OFFER",
+    "locators": {
+      "soul_inventory/奉纳零件": {
+        "hit": true
+      },
+      "soul_inventory/奉纳单件已勾": {
+        "hit": false
+      },
+      "soul_inventory/库容数值": {
+        "hit": true,
+        "text": "3615/7000"
+      }
+    }
+  },
+  "wave5-equipped-detail-1.png": {
+    "scene": null,
+    "visible_underlays": [
+      "SOUL_INVENTORY"
+    ],
+    "source": "adb/MuMu-1280x720/live-wave5-soul-equipment-detail.png",
+    "review": "装配御魂预览，确认第 1 位为六星 +15 破势，包含主属性与四项副属性；裁片省略操作区。",
+    "crop": [
+      809,
+      41,
+      340,
+      324
+    ],
+    "sha256": "06f12448c584f1baa0996c180b7b3a722ca876bbfddda572f848f93e27cb5c6b",
+    "locators": {
+      "soul_inventory/装配详情卷边": {
+        "hit": true
+      },
+      "soul_inventory/装配详情六星": {
+        "hit": true
+      },
+      "soul_inventory/装配详情位": {
+        "hit": true
+      },
+      "soul_inventory/装配详情套装": {
+        "hit": true
+      },
+      "soul_inventory/装配详情强化等级": {
+        "hit": true
+      }
+    }
+  },
+  "wave5-equipped-detail-2.png": {
+    "scene": null,
+    "visible_underlays": [
+      "SOUL_INVENTORY"
+    ],
+    "source": "adb/MuMu-1280x720/live-wave5-soul-detail-second.png",
+    "review": "装配御魂预览，确认第 2 位为六星 +15 破势，包含主属性与四项副属性；裁片省略操作区。",
+    "crop": [
+      809,
+      41,
+      340,
+      324
+    ],
+    "sha256": "371421d740fe96451ec92f5b53b350eca1d619b1ddfe6f3e09aa051c194e790d",
+    "locators": {
+      "soul_inventory/装配详情卷边": {
+        "hit": true
+      },
+      "soul_inventory/装配详情六星": {
+        "hit": true
+      },
+      "soul_inventory/装配详情位": {
+        "hit": true
+      },
+      "soul_inventory/装配详情套装": {
+        "hit": true
+      },
+      "soul_inventory/装配详情强化等级": {
+        "hit": true
+      }
+    }
+  }
+}

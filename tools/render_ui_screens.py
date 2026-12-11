@@ -23,11 +23,30 @@ def catalog_files(paths, scenarios):
     modules = {Path(path).stem: Path(path).parent.as_posix() for path in paths}
     if len(modules) != len(paths):
         raise ValueError('UI 画面 ID 不能在不同场景重复')
+    header = (
+        '"""Screen catalog, grouped by task scenario; one file per screen (loaded on demand)."""\n'
+        'from collections.abc import Mapping\n'
+        'from importlib import import_module as _import_module\n\n\n'
+        'class _LazyScreenCatalog(Mapping):\n'
+        '    def __init__(self, modules):\n'
+        '        self._modules = modules\n'
+        '        self._loaded = {}\n\n'
+        '    def __getitem__(self, key):\n'
+        '        if key not in self._loaded:\n'
+        '            self._loaded[key] = _import_module(self._modules[key], __name__)\n'
+        '        return self._loaded[key]\n\n'
+        '    def __iter__(self):\n'
+        '        return iter(self._modules)\n\n'
+        '    def __len__(self):\n'
+        '        return len(self._modules)\n\n'
+        '    def __contains__(self, key):\n'
+        '        return key in self._modules\n\n\n'
+        'SCREENS = _LazyScreenCatalog({\n'
+    )
     return {
-        '__init__.py': ('"""Screen catalog, grouped by task scenario; one file per screen."""\n'
-            + 'from importlib import import_module as _import_module\n\nSCREENS = {\n'
-            + ''.join(f'    {name!r}: _import_module({("." + folder + "." + name)!r}, __name__),\n'
-                      for name, folder in sorted(modules.items())) + '}\n'),
+        '__init__.py': (header
+            + ''.join(f'    {name!r}: {("." + folder + "." + name)!r},\n'
+                      for name, folder in sorted(modules.items())) + '})\n'),
         **{f'{folder}/__init__.py': f'"""{scenarios[folder]}：一个文件对应一个画面或弹窗。"""\n'
            for folder in sorted(set(modules.values()))},
     }
@@ -77,7 +96,7 @@ def render_screens(records, output, *, screen_map=None, customization_root=None)
                  for g, k in pairs}
         if len(set(attrs.values())) != len(attrs):
             raise ValueError(f'UI attribute collision: {screen}')
-        declarations, aliases, areas, metadata, settlements = [], {}, {}, {}, {}
+        declarations, aliases, areas, settlements = [], {}, {}, {}
         data = { (g, k): records[g]['DATA'][k]
                  for g, mapping in owners.items() if g in records
                  for k, owner in mapping.items()
@@ -90,22 +109,21 @@ def render_screens(records, output, *, screen_map=None, customization_root=None)
                 declarations.append(f'    {attr} = {record["locators"][key]}')
             if key in record['CLICK_AREAS']:
                 areas[attr] = tuple(record['CLICK_AREAS'][key])
-            if key in record['METADATA']:
-                metadata[attr] = record['METADATA'][key]
             if group == '结算' and key.startswith('settlements/'):
                 action = record['SETTLEMENTS'][key.split('/', 1)[1]]
                 settlements[attr] = {**action, 'areas': [tuple(area) for area in action['areas']]}
             module_paths[f'src/config/{group}.json'].add(f'yys/ui/screens/{relative_path}')
-        content = f'"""{meta["title"]}。只定义此画面的识别与点击数据，不编排任务。\n\n'
-        content += '旧资源由 tools/migrate_legacy.py 按显式归属生成；实测修正在文件末尾。\n"""\n'
+        content = f'"""{meta["title"]}。"""\n'
         content += 'from maa.pipeline import JTemplateMatch, JCustomRecognition, JOCR\nfrom maaplus import UI\n\n'
         content += f'SCREEN_ID = {screen!r}\nSCREEN_NAME = {meta["title"]!r}\n'
         content += f'SCENARIO = {meta["scenario"]!r}\nSCENARIO_NAME = {scenarios[meta["scenario"]]!r}\n'
         content += f'FIXTURES = {tuple(meta.get("fixtures", ()))!r}\n'
         content += f'\n\nclass {cls}(UI):\n' + ('\n'.join(declarations) or '    pass') + '\n\n'
         content += f'LOCATORS = {cls}.locators()\n'
-        for name, value in [('LEGACY', aliases), ('CLICK_AREAS', areas), ('METADATA', metadata), ('SETTLEMENTS', settlements), ('DATA', data)]:
-            content += f'\n{name} = {pformat(value, width=110, sort_dicts=True)}\n'
+        content += f'\nLEGACY = {pformat(aliases, width=110, sort_dicts=True)}\n'
+        for name, value in [('CLICK_AREAS', areas), ('SETTLEMENTS', settlements), ('DATA', data)]:
+            if value:
+                content += f'\n{name} = {pformat(value, width=110, sort_dicts=True)}\n'
         previous = customization_root / relative_path
         custom = ''
         if previous.exists():

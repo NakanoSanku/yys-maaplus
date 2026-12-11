@@ -13,3 +13,7 @@ if (rootEl) {
     </StrictMode>,
   );
 }
+
+if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => { void navigator.serviceWorker.register('/sw.js').catch(() => {}); }, { once: true });
+}

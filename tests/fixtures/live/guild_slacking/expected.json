@@ -1,0 +1,165 @@
+{
+  "capture-guild-slacking-empty.png": {
+    "scene": "GUILD",
+    "source": "adb/2026-12-09/MuMu-1280x720/gemini/live_guild.png",
+    "review": "阴阳寮主厅左侧狩猎战与摸鱼行动（0/8），底栏神社、祈愿、结界。中间昵称属于玩家角色。",
+    "sha256": "30fdf8136b32fbfcca72ee872e3a048213ed097c23c57922a314fae714cd3a3f",
+    "locators": {
+      "guild/摸鱼行动": {
+        "hit": true
+      },
+      "guild/摸鱼存储": {
+        "hit": true,
+        "text": "本周已存储奖励(0/8)"
+      },
+      "guild_activities/狩猎战入口": {
+        "hit": true,
+        "box": [
+          33,
+          165,
+          63,
+          23
+        ]
+      },
+      "guild_activities/神社入口": {
+        "hit": true,
+        "box": [
+          869,
+          672,
+          60,
+          29
+        ]
+      },
+      "guild_activities/祈愿入口": {
+        "hit": true,
+        "box": [
+          968,
+          674,
+          57,
+          28
+        ]
+      },
+      "guild_activities/结界入口": {
+        "hit": true,
+        "box": [
+          1070,
+          676,
+          58,
+          29
+        ]
+      },
+      "guild_activities/清单": {
+        "hit": false
+      },
+      "guild_activities/确认详情": {
+        "hit": false
+      }
+    }
+  },
+  "capture-moyu-empty.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-moyu-panel-town.png",
+    "review": "町中入口打开的摸鱼页。福运御守 14/14，本周暂无存储奖励，右侧储存按钮带福运御守消耗。",
+    "sha256": "ece6d8e6442ac848455ae9a723dca4040604a5e0e9f75a36444eef3a19b765a0",
+    "scene": "MOYU_PANEL",
+    "locators": {
+      "slacking/活动标题": {
+        "hit": true
+      },
+      "slacking/福运御守图标": {
+        "hit": true
+      },
+      "slacking/福运御守数量": {
+        "hit": true,
+        "text": "14/14"
+      },
+      "slacking/暂无存储": {
+        "hit": true
+      }
+    }
+  },
+  "capture-moyu-rules.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-moyu-rules.png",
+    "review": "规则说明储存消耗福运御守，储存真蛇奖励在次周完成时额外消耗60体力，掉落通过邮件发放。",
+    "sha256": "b462c5008ece0d25261d3afa54db24a05e52d7e4f8e2546dca122556c87553ac",
+    "scene": null,
+    "locators": {
+      "slacking/规则说明": {
+        "hit": true
+      }
+    },
+    "crop": [
+      80,
+      106,
+      1119,
+      505
+    ]
+  },
+  "capture-moyu-town.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-moyu-town.png",
+    "review": "町中的「摸鱼行动」入口。",
+    "sha256": "0ae9db38a1224993138a8d1fb76d1a313aa02b2a872ffe2aa7b238b2034b74dc",
+    "scene": "TOWN",
+    "locators": {
+      "slacking/町中摸鱼入口": {
+        "hit": true
+      }
+    }
+  },
+  "capture-guild-slacking-entry.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-guild-for-moyu.png",
+    "review": "阴阳寮主厅条目随待办变化上移，右侧箭头进入摸鱼页。",
+    "sha256": "7efe8609c13afabb0a0468b427dc4a5122f0f4e3c9b3416ae096a3f5545bbf0b",
+    "scene": "GUILD",
+    "locators": {
+      "guild/摸鱼行动": {
+        "hit": true
+      },
+      "guild/摸鱼箭头": {
+        "hit": true
+      },
+      "guild/摸鱼存储": {
+        "hit": true,
+        "text": "本周已存储奖励(0/8)"
+      },
+      "guild/寮庭院返回": {
+        "hit": true
+      }
+    }
+  },
+  "capture-guild-slacking-panel.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-moyu-panel-guild.png",
+    "review": "从阴阳寮打开的摸鱼页，御守 14/14，暂无存储奖励。",
+    "sha256": "2a0602ef8a023d051f753713340f2bbe48d5887ec5f5a78ca459682ce4903a53",
+    "scene": "MOYU_PANEL",
+    "locators": {
+      "slacking/活动标题": {
+        "hit": true
+      },
+      "slacking/福运御守数量": {
+        "hit": true,
+        "text": "14/14"
+      },
+      "slacking/暂无存储": {
+        "hit": true
+      }
+    }
+  },
+  "capture-guild-slacking-back.png": {
+    "source": "adb/2026-12-10/MuMu-1280x720/live-wave4-moyu-back-guild.png",
+    "review": "从摸鱼页返回阴阳寮，存储仍为 0/8。",
+    "sha256": "787d98a7514542865a1dfb7081b847de15fe5123c402899c280b4ff034c0559f",
+    "scene": "GUILD",
+    "locators": {
+      "guild/摸鱼行动": {
+        "hit": true
+      },
+      "guild/摸鱼存储": {
+        "hit": true,
+        "text": "本周已存储奖励(0/8)"
+      },
+      "guild/寮庭院返回": {
+        "hit": true
+      }
+    }
+  }
+}

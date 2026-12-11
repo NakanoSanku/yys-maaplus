@@ -105,7 +105,7 @@ def test_mail_handler_uses_fresh_phase_state_on_resubmission(fake_clock, loaded_
     [
         ('already_open', 'CHECK_MAIL', False, []),
         ('mail', 'WAIT_CONFIRM', False, ['mail']),
-        ('confirm', 'WAIT_REWARD', None, ['mail', 'confirm']),
+        ('confirm', 'WAIT_REWARD', None, ['mail', 'confirm', 'confirm']),
         ('still_claimable', 'WAIT_REWARD', None, ['mail', 'confirm']),
         ('transient_miss', 'WAIT_REWARD', None, ['mail', 'confirm']),
         ('partial_toolbar', 'WAIT_REWARD', None, ['mail', 'confirm']),
@@ -228,14 +228,65 @@ def test_agency_resumes_existing_reward_without_bulk_action(fake_clock):
     assert [name for name, _ in device.actions] == ['reward', 'agency']
 
 
-@pytest.mark.parametrize(('texts', 'offsets', 'minutes'), [
-    (['1:46:24', '1:46:23'], [0, 1], 107),
-    (['1:46:00', '1:45:59', '1:45:59'], [0, 1, 2], 106),
-    (['1:46:00', '1:46:00', '1:45:59'], [0, 1, 2], 106),
-    (['1:46:00', '1小时46分钟', '1:45:59'], [0, 1, 2], 106),
-    (['1:46:00', '正在加载', '1:45:59'], [0, 1, 2], 106),
+def test_agency_closes_signin_then_confirms_the_new_reward_receipt(fake_clock):
+    from yys.ui import locator
+    settings = Settings()
+    daily = evidence(('agency', '日常已点击'), ('agency', '返回'))
+    ready = daily | evidence(('agency', '庭院事务完成')) | {id(locator('agency', '一键完成')): (1100, 600, 80, 80)}
+    footer = evidence(('reward_dialog', '庭院事务领取关闭提示'))
+    receipt = footer | evidence(('reward_dialog', '庭院事务领取成功标题'))
+    device = FakeDevice([
+        Frame('agency', ready, 'confirm'),
+        Frame('confirm', evidence(('agency_confirm', '一键完成取消')), 'sign-in'),
+        Frame('sign-in', footer | evidence(('庭院事务', '签到界面红叉')), 'receipt'),
+        Frame('receipt', receipt, 'claimed'),
+        Frame('claimed', daily, 'home'),
+        Frame('home', evidence(('庭院灯笼', '加成'))),
+    ], 'agency', fake_clock)
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handle, handler = register_tasks(app, settings)['agency']
+        handle.submit()
+        app.run(interval=0, raise_on_failure=True)
+        assert handler.result.details == {'reward_seen': True, 'cancels': 1, 'receipt': 'agency_success'}
+    assert [name for name, _ in device.actions] == ['agency', 'confirm', 'sign-in', 'receipt', 'claimed']
+    assert device.actions[3] == ('receipt', (570, 678, 140, 28))
+
+
+@pytest.mark.parametrize('signin', [True, False])
+def test_agency_reports_the_popup_that_remains_open(fake_clock, signin):
+    from yys.ui import locator
+
+    ready = evidence(('agency', '日常已点击'), ('agency', '庭院事务完成'), ('agency', '一键完成'))
+    covered = evidence(('reward_dialog', '领取成功界面'))
+    if signin:
+        cross = (852, 89, 39, 40)
+        covered.update(evidence(('signin', '签文累计奖励')))
+        covered[id(locator('signin', '签文关闭红叉'))] = cross
+        expected = [cross, (625, 55, 30, 12)]
+        error = '签文弹窗未能关闭'
+    else:
+        expected = [(570, 678, 140, 28), (708, 55, 30, 12)] * 2
+        error = '庭院事务领取成功弹窗未能关闭'
+    device = FakeDevice([Frame('agency', ready, 'stalled'), Frame('stalled', covered)], 'agency', fake_clock)
+    settings = Settings()
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handle, _ = register_tasks(app, settings)['agency']
+        handle.submit()
+        with pytest.raises(TaskFailedError, match=error):
+            app.run(interval=0, raise_on_failure=True)
+    assert device.actions == [('agency', (10, 20, 30, 40)), *[('stalled', area) for area in expected]]
+    assert device.captures <= 10
+
+
+@pytest.mark.parametrize(('texts', 'offsets', 'seconds'), [
+    (['1:46:24', '1:46:23'], [0, 1], 6384),
+    (['1:46:00', '1:45:59', '1:45:59'], [0, 1, 2], 6360),
+    (['1:46:00', '1:46:00', '1:45:59'], [0, 1, 2], 6360),
+    (['1:46:00', '1小时46分钟', '1:45:59'], [0, 1, 2], 6360),
+    (['1:46:00', '正在加载', '1:45:59'], [0, 1, 2], 6360),
+    (['1小时46分钟', '1小时46分钟', '1小时46分钟'], [0, 1, 2], 6420),
 ])
-def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_path, monkeypatch, texts, offsets, minutes):
+def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_path, monkeypatch, texts, offsets, seconds):
     settings = Settings()
     from yys.handlers.foster import FosterHandler
     from yys.persistence import FosterDeadline
@@ -268,9 +319,40 @@ def test_existing_foster_two_readings_persist_and_graph_exit(fake_clock, tmp_pat
         app.task('foster', handler).submit()
         app.run(interval=0, raise_on_failure=True)
         assert handler.result.status is Status.COMPLETED
-        assert FosterDeadline(tmp_path).due() == 1000 + minutes * 60
+        assert FosterDeadline(tmp_path).due() == 1000 + seconds
         assert deadline.read()['readings'] == [texts[0], texts[-1]]
     assert device.current == 'home'
     assert [capture - read_at[0] for capture in read_at] == offsets
     assert saved_at == [read_at[-1]]
     assert [name for name, _ in device.actions] == ['foster', 'time', 'foster_return', 'barrier', 'guild']
+
+
+@pytest.mark.parametrize('disconnect', ['pending', 'claimed', None])
+def test_mail_reward_recovers_from_lost_confirmation_or_relogin(fake_clock, disconnect):
+    from maaplus import ExecutionContext, Tick
+    from yys.handlers.mail import MailHandler
+    settings = Settings()
+    home = evidence(('庭院灯笼', '加成'), ('领取邮箱', '邮箱入口图片'))
+    mailbox = evidence(('mail', '红叉'), ('mail', '一键领取'))
+    confirm = mailbox | evidence(('mail_claim_confirm', '全部领取确定'))
+    frames = [Frame('mail', mailbox, 'confirm'), Frame('confirm', confirm, 'stuck'),
+              Frame('stuck', confirm, 'reward'), Frame('home', home, 'empty' if disconnect == 'claimed' else 'mail'),
+              Frame('empty', evidence(('mail', '无邮件'), ('mail', '红叉')), 'done'),
+              Frame('reward', mail_reward_evidence(('领取邮箱', '获得奖励')), 'read'),
+              Frame('read', evidence(('mail', '删除已读'), ('mail', '红叉')), 'done'), Frame('done', home)]
+    device = FakeDevice(frames, 'mail', fake_clock)
+    context = ExecutionContext('邮箱')
+    with App.from_runtime(device, navigator=create_navigator(settings)) as app:
+        handler = MailHandler(settings.mail, app.navigator)
+        for _ in range(20):
+            handler(Tick(device, device.screenshot(), context))
+            if disconnect and device.current == 'stuck':
+                device.current = 'home'
+                device.frames['confirm'].next_click = 'reward'
+                context.state['recovered_to_home'] = True
+            if handler.result:
+                break
+        assert handler.result.details == {'claimed': True, 'receipt': 'mailbox' if disconnect == 'claimed' else 'reward'}
+    actions = [name for name, _ in device.actions]
+    assert actions.count('stuck') == int(not disconnect)
+    assert actions.count('home') == int(bool(disconnect))

@@ -1,0 +1,87 @@
+{
+  "hunt-header.png": {
+    "scene": null,
+    "source": "MuMu 2026-12-10 本地故障回放",
+    "review": "MuMu 实机麒麟挑战页。狩猎战题头与地图共用，需结合血条及首领竖牌。",
+    "locators": {
+      "kirin_challenge/狩猎战标题": {
+        "hit": true,
+        "text": "狩猎战"
+      }
+    },
+    "crop": [
+      138,
+      9,
+      134,
+      55
+    ]
+  },
+  "hunt-health.png": {
+    "scene": null,
+    "source": "MuMu 2026-12-10 本地故障回放",
+    "review": "MuMu 实机麒麟挑战页顶部血条。首领血量为 0 时仍显示残影挑战入口。",
+    "locators": {
+      "kirin_challenge/狩猎血条": {
+        "hit": true,
+        "text": "剩余生命值：0"
+      }
+    },
+    "crop": [
+      529,
+      32,
+      290,
+      39
+    ]
+  },
+  "hunt-boss-sign.png": {
+    "scene": null,
+    "source": "MuMu 2026-12-10 本地故障回放",
+    "review": "MuMu 实机麒麟挑战页左侧竖排首领铭牌。",
+    "locators": {
+      "kirin_challenge/首领竖牌": {
+        "hit": true,
+        "text": "雷麒麟"
+      }
+    },
+    "crop": [
+      343,
+      198,
+      53,
+      122
+    ]
+  },
+  "hunt-challenge.png": {
+    "scene": null,
+    "source": "MuMu 2026-12-10 本地故障回放",
+    "review": "MuMu 实机麒麟挑战页右下角挑战按钮的文字。",
+    "locators": {
+      "kirin_challenge/挑战": {
+        "hit": true,
+        "text": "挑战"
+      }
+    },
+    "crop": [
+      1116,
+      588,
+      122,
+      71
+    ]
+  },
+  "hunt-preset.png": {
+    "scene": null,
+    "source": "MuMu 2026-12-10 本地故障回放",
+    "review": "MuMu 实机麒麟挑战页下方，队伍预设文字位于旧搜索范围以外。",
+    "locators": {
+      "kirin_challenge/狩猎队伍预设": {
+        "hit": true,
+        "text": "队伍预设"
+      }
+    },
+    "crop": [
+      910,
+      676,
+      120,
+      43
+    ]
+  }
+}

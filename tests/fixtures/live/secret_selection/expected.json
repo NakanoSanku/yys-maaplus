@@ -1,0 +1,40 @@
+{
+  "capture-wave5-race-opening-banner.png": {
+    "scene": "SECRET_WEEKLY_OPENING",
+    "source": "Gemini ADB 2026-12-10 MuMu YYS-001 w5_secret.png",
+    "review": "本周竞速开屏遮罩覆盖整个下层列表，退出前不允许识别为可用目录。",
+    "locators": {
+      "secret_selection/每周挑战开启": {
+        "hit": true
+      },
+      "secret_selection/进入秘闻": {
+        "hit": false
+      },
+      "secret_selection/副本名称": {
+        "hit": false
+      }
+    }
+  },
+  "capture-wave5-clean-race-list.png": {
+    "scene": "SECRET_SELECT",
+    "source": "Gemini ADB 2026-12-10 MuMu YYS-001 w5_digui.png",
+    "review": "竞速开屏遮罩消失后，红叶的羁绊高亮，列表其余七张可读，右下角的进入按钮可用。",
+    "locators": {
+      "secret_selection/进入秘闻": {
+        "hit": true
+      },
+      "secret_selection/副本名称": {
+        "hit": true
+      },
+      "secret_selection/返回": {
+        "hit": true
+      },
+      "secret_selection/竞速卡片": {
+        "hit": true
+      },
+      "secret_selection/每周挑战开启": {
+        "hit": false
+      }
+    }
+  }
+}

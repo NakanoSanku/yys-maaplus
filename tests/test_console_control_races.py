@@ -84,7 +84,7 @@ def test_concurrent_double_start_and_close_while_running(tmp_path, monkeypatch):
             outcomes = list(executor.map(lambda _: worker.start(), range(8)))
         assert outcomes.count(True) == 1
         assert entered.wait(3)
-        with pytest.raises(ValueError, match='Stop'):
+        with pytest.raises(ValueError, match='停止'):
             svc.update_device('d1', {'serial': 'different'})
         with ThreadPoolExecutor(max_workers=1) as executor:
             closing = executor.submit(svc.close)
@@ -99,6 +99,29 @@ def test_concurrent_double_start_and_close_while_running(tmp_path, monkeypatch):
             worker.start()
     finally:
         release.set()
+        svc.close()
+
+
+def test_dismiss_manual_queue_hold_persists_and_leaves_waiting_items_idle(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from yys.console.api import create_app
+
+    svc = build_service(tmp_path, monkeypatch)
+    try:
+        svc.enqueue('d1', task='mail')
+        with svc._lock:
+            svc._manual_holds['d1'] = {'run_id': 'current', 'task_name': '庭院事务', 'reason': '需要选择'}
+            svc._save_queues_locked()
+        path = '/api/devices/d1/manual-hold/dismiss'
+        with TestClient(create_app(svc)) as client:
+            assert client.post(path, json={'manual_run_id': 'older'}).status_code == 409
+            assert client.post(path, json={'manual_run_id': 'current'}).json() == {'ok': True}
+            assert client.post(path, json={'manual_run_id': 'current'}).status_code == 409
+        device = svc.list_devices()[0]
+        assert device['manual_hold'] is None and device['worker']['state'] == 'idle'
+        assert svc.get_queue('d1')[0]['status'] == 'pending'
+        assert read_json(tmp_path / '.maaplus/console/queues.json', {})['manual_holds'] == {}
+    finally:
         svc.close()
 
 

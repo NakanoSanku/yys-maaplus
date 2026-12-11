@@ -1,0 +1,15 @@
+{
+  "guild-chat-open.png": {
+    "scene": "GUILD",
+    "review": "2026-12-05 20:01 监工截图。保留原坐标下的频道、送信、收起箭头、被覆盖的首行和结界图标像素，其余区域置黑。左侧可见活动列表的收起箭头，但无法识别被聊天遮住的阴界之门标题。",
+    "locators": {
+      "chat_panel/频道系统": {"hit": true, "box": [14, 54, 66, 45]},
+      "chat_panel/频道队伍": {"hit": true, "box": [14, 649, 66, 46]},
+      "chat_panel/送信": {"hit": true, "box": [490, 653, 116, 50]},
+      "chat_panel/收起": {"hit": true, "box": [650, 390, 28, 31]},
+      "guild/进入结界": {"hit": true},
+      "guild/活动列表已展开": {"hit": true, "box": [261, 153, 22, 25]},
+      "guild/阴界之门入口": {"hit": false}
+    }
+  }
+}

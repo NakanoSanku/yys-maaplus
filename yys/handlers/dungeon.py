@@ -5,19 +5,8 @@ from enum import auto, Enum
 from maaplus import CONTINUE, Tick
 from ..decisions import steady_box
 from ..navigation import Scene
-from ..steps import (
-    apply,
-    auto_battle_step,
-    lock_team_step,
-    now,
-    Outcome,
-    prepare_step,
-    share,
-    stable,
-    StableButton,
-    step,
-    switch_buffs,
-)
+from ..steps import auto_battle_step, lock_team_step, now, Outcome, prepare_step, share, stable, StableButton, step, switch_buffs
+from ..presets import apply
 from ..ui import any_hit, click, click_any, locator
 from .common import CountedHandler, HandlerRun, navigate, Status
 
@@ -64,6 +53,7 @@ class BattleResult:
     next_challenge: tuple[Tick, ChallengeButton] | None = None
     phase: Phase = Phase.START
     entry_timed_out: bool = False
+    recovered_to_home: bool = False
     selection: dict[str, str | int | bool] = field(default_factory=dict)
 
 
@@ -95,6 +85,10 @@ def fight(s, settings, *, page, start, success, max_misses=6,
 
     while True:
         s.tick.state['battle_phase'] = phase.name
+        if s.tick.state.pop('recovered_to_home', False):
+            result.recovered_to_home = True
+            result.reason = '战斗期间断线重启返回庭院，本场结果未知'
+            return result
         paused_at = s.tick.state.pop('network_resumed_from', None)
         if paused_at is not None:
             started += max(0, now(s.tick) - max(started, paused_at))
@@ -103,6 +97,8 @@ def fight(s, settings, *, page, start, success, max_misses=6,
         waiting = phase is Phase.STARTING and entry_timeout_ms > 0
         limit = (entry_timeout_ms if waiting else
                  settings.wait_timeout_ms if phase is Phase.RESULT else settings.battle_timeout_ms)
+        if member and phase is Phase.START:
+            limit = settings.teammate_wait_seconds * 1000
         expired = now(s.tick) - started > limit
         if expired and not waiting:
             raise TimeoutError(f'Battle {phase.name} timed out')
@@ -110,7 +106,7 @@ def fight(s, settings, *, page, start, success, max_misses=6,
         outcome = step(s.tick, success=success, intermediate=intermediate, defeat_marker=defeat_marker)
         if outcome is Outcome.INTERMEDIATE and phase is not Phase.RESULT:
             victory_seen = True
-            if phase is Phase.STARTING:
+            if phase is Phase.STARTING or (phase is Phase.START and (last_click is not None or member)):
                 result.entered = True
                 enter(Phase.BATTLE, reset_clock=waiting)
         if outcome is not Outcome.NONE:
@@ -178,9 +174,6 @@ def fight(s, settings, *, page, start, success, max_misses=6,
                 enter(Phase.BATTLE)
             yield CONTINUE
             continue
-        if member:
-            yield CONTINUE
-            continue
         if phase is Phase.BATTLE:
             if victory_seen:
                 # Live 2026-11-13 秘闻 first clear: 胜利 screen, then straight back to the
@@ -194,6 +187,9 @@ def fight(s, settings, *, page, start, success, max_misses=6,
                 yield CONTINUE
                 continue
             raise RuntimeError('Battle returned without a recognized settlement')
+        if member:
+            yield CONTINUE
+            continue
         if last_click is not None and (entry_timeout_ms or now(s.tick) - last_click < 3000):
             yield CONTINUE
             continue
@@ -339,8 +335,9 @@ class DungeonHandler(CountedHandler):
         config = self.settings
         if config.preset_enabled and (yield from apply(s, config.preset, entry=self.preset_entry)):
             run.applied_preset = config.preset
-        yield from lock(s, spec.group, spec.unlocked, spec.locked, config.wait_timeout_ms,
-                        allow_missing=self.allow_missing_lock)
+        if config.lock_team:
+            yield from lock(s, spec.group, spec.unlocked, spec.locked, config.wait_timeout_ms,
+                            allow_missing=self.allow_missing_lock)
         yield from switch_buffs(s, config.buffs, True, config.wait_timeout_ms)
         return self.battle
 
@@ -386,6 +383,9 @@ class DungeonHandler(CountedHandler):
                 return self.finish_run(run)
             return self.cleanup
         run.completed += 1
+        if hook.stop_reason:
+            run.reason = hook.stop_reason
+            return self.cleanup
         if run.completed < config.times:
             run.next_challenge = result.next_challenge
         return self.battle
@@ -399,6 +399,7 @@ class DungeonHandler(CountedHandler):
         return self.finish_run(run)
 
     def finish_run(self, run):
-        return self.finish(Status.FAILED if run.failed else Status.COMPLETED, run.reason,
+        status = Status.FAILED if run.failed else (Status.COMPLETED if run.completed else Status.SKIPPED)
+        return self.finish(status, run.reason,
                            completed=run.completed, attacks=run.attacks, challenge_clicks=run.clicks,
                            target=self.settings.times)

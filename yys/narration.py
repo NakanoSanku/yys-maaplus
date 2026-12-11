@@ -1,10 +1,9 @@
 """Project framework events into a compact, task-scoped diagnostic log."""
 from __future__ import annotations
 
-from collections import deque
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from hashlib import sha256
 import logging
 import json
 from pathlib import Path
@@ -15,36 +14,19 @@ import time
 import traceback
 
 from maaplus.dev import JsonlTrace, TraceSession
-
-
-WAIT_NOTICE_S = 10
-WAIT_NOTICES_BY_PHASE = {
-    'BATTLE': (45, ('检测在战斗场景', '战斗界面鬼火8')),
-    'BOSS_BATTLE': (75, ('检测在战斗场景', '战斗界面鬼火8')),
-    'OPENING': (25, ('椒图开启', '椒图开启一', '椒图确定一', '开局跳过', '开局柔风')),
-    'THROW': (45, ('百鬼豆袋',)),
-}
-WAIT_NOTICES_BY_TASK_PHASE = {'契灵': {'battle.BATTLE': 70}}
-PROGRESS_INTERVAL = 10
-EVIDENCE_LIMIT = 64
-VISIBLE_LIMIT = 4
-_SCENE = re.compile(r"context <[\w.]+: '([^']+)'> exceeded navigation timeout (\d+) ms")
-_NAV_NAME = re.compile(r'Navigation to (\w+) timed out')
-_SUBTASK = re.compile(r"^Tasks failed: '([^']+)': (?:\w+: )?")
-_FRAMEWORK_DUPLICATES = ('task tick failed', 'task failed', 'failure report task=', 'invalid task result')
-_PROGRESS_UNITS = {'探索': '章', '个人突破': '胜', '寮突': '胜', '探查': '胜',
-                   '百鬼夜行': '局', '六道椒图': '轮极评分', '六道觉': '轮极评分', '契灵': '次捕获'}
-_TARGET_REACHED = {'requested victories reached', 'requested games reached', 'requested 极 clears reached',
-                   'requested count reached', 'requested challenge count reached'}
-_RESULT_TEXT = {'no claimable mail': '邮箱没有可领取的邮件', 'claimed': '已领取',
-                'nothing claimable': '没有可领取的奖励', 'free tasks claimed': '已领取免费任务奖励',
-                'no individually recognized free row': '没有识别到可领取的免费项目',
-                'individual free row reward observed': '已确认单项免费奖励',
-                'no guild attempts': '寮突次数已用完', 'no guild selected': '未选择对手寮',
-                'placement confirmed': '已确认寄养成功', 'existing foster countdown read': '已读取寄养倒计时',
-                'no active foster observed': '已核对可寄养空位',
-                'no usable friend barriers': '没有可寄养的好友结界',
-                'three low ratings in a row': '连续三轮未获「极」评分'}
+from .atomic_io import atomic_write_bytes
+from .profiler import RunProfiler
+from .failure_images import FailureFrames, snapshot_pixels, write_frame
+from .narration_details import (
+    EVIDENCE_LIMIT as EVIDENCE_LIMIT,
+    PROGRESS_INTERVAL, VISIBLE_LIMIT,
+    WAIT_NOTICE_S as WAIT_NOTICE_S,
+    WAIT_NOTICES_BY_PHASE as WAIT_NOTICES_BY_PHASE,
+    WAIT_NOTICES_BY_TASK_PHASE as WAIT_NOTICES_BY_TASK_PHASE,
+    _FRAMEWORK_DUPLICATES, _PROGRESS_UNITS, _RESULT_TEXT, _TARGET_REACHED,
+    _NAV_NAME as _NAV_NAME, _SCENE as _SCENE, _SUBTASK as _SUBTASK,
+    _TaskEvidence, _TaskLog, _active_wait_notice, _context_text as _format_context, decision_name, friendly_error,
+)
 
 
 def diagnostic_record(record):
@@ -63,57 +45,6 @@ def filter_framework_log():
         logger.removeFilter(diagnostic_record)
 
 
-def decision_name(value):
-    return str(getattr(value, 'name', value) or '').rsplit('.', 1)[-1].upper()
-
-
-def _active_wait_notice(task, phase, visible):
-    name = phase.rsplit('.', 1)[-1].upper()
-    seconds, markers = WAIT_NOTICES_BY_PHASE.get(name, (WAIT_NOTICE_S, ()))
-    if any(marker.endswith(markers) for marker in visible):
-        return WAIT_NOTICES_BY_TASK_PHASE.get(task, {}).get(phase, seconds)
-    return WAIT_NOTICE_S
-
-
-def friendly_error(error):
-    kind = ''
-    if isinstance(error, BaseException):
-        kind = type(error).__name__
-    elif isinstance(error, dict):
-        kind, error = str(error.get('type') or ''), error.get('message')
-    text = str(error or '').strip()
-    text = _SUBTASK.sub(lambda m: f'子任务「{m.group(1)}」失败：', text)
-    match = _SCENE.search(text)
-    if match:
-        text = _SCENE.sub(f'前往「{match.group(1)}」超时（{int(match.group(2)) / 1000:g} 秒）', text)
-    elif _NAV_NAME.search(text):
-        text = _NAV_NAME.sub(lambda m: f'前往 {m.group(1)} 超时', text)
-    elif kind and kind not in text:
-        text = f'{kind}: {text}' if text else kind
-    return text or '未知错误'
-
-
-@dataclass
-class _TaskLog:
-    last_progress: float
-    phase: str = ''
-    phases_seen: set[str] = field(default_factory=set)
-    waits_seen: set[str] = field(default_factory=set)
-    guards_seen: set[tuple[str, str]] = field(default_factory=set)
-    last_logic: str = ''
-    last_action: str = ''
-    last_hit: str = ''
-    guard: str = ''
-    scene: str = ''
-    preset_step: str = ''
-    wait_notice: int = WAIT_NOTICE_S
-    remaining_seconds: int | None = None
-    completed: int | None = None
-    target: int | None = None
-    counts: dict = field(default_factory=dict)
-    outcome: dict = field(default_factory=dict)
-
-
 class StepNarrator:
     """One shared projection for live logs, command-line output and old traces."""
 
@@ -121,7 +52,7 @@ class StepNarrator:
         self._emit = emit
         self._clock = clock
         self._default_task = task_name
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._task = ''
         self._running = {}
         self._finished = {}
@@ -130,12 +61,18 @@ class StepNarrator:
 
     @property
     def current_task(self):
-        return self._task
+        with self._lock:
+            return self._task
 
     def preset_step(self, task):
         with self._lock:
             if state := self._running.get(task):
                 return state.preset_step or None
+
+    def latest_step(self, task):
+        with self._lock:
+            if state := self._running.get(task):
+                return state.last_logic or None
 
     def feed(self, event, fields):
         handler = getattr(self, '_on_' + event.replace('.', '_'), None)
@@ -207,6 +144,7 @@ class StepNarrator:
         if state is None or not phase or state.phase == phase:
             return
         state.phase = phase
+        state.waits_seen.discard(phase)
         state.wait_notice = _active_wait_notice(task, phase, self._visible)
         state.remaining_seconds = None
         state.preset_step = ''
@@ -239,6 +177,7 @@ class StepNarrator:
                              if key in fields})
         if completed is not None and completed != state.completed:
             state.completed = completed
+            state.waits_seen.clear()
             self._progress(state)
             if completed > 0 and completed != state.target and (completed == 1 or completed % PROGRESS_INTERVAL == 0):
                 progress = f'{completed}/{state.target}' if state.target else str(completed)
@@ -333,26 +272,7 @@ class StepNarrator:
             context['last_hit'] = state.last_hit
         return context
 
-    @staticmethod
-    def _context_text(context):
-        parts = []
-        if context.get('phase'):
-            parts.append(f"阶段 {context['phase']}")
-        if context.get('scene'):
-            parts.append(f"最近确认页面 {context['scene']}")
-        if context.get('preset_step'):
-            parts.append(context['preset_step'])
-        if 'remaining_seconds' in context:
-            parts.append(f"游戏倒计时 {context['remaining_seconds']} 秒")
-        if context.get('visible'):
-            parts.append('最近识别 ' + '、'.join(context['visible']))
-        elif context.get('last_hit'):
-            parts.append('此前命中 ' + context['last_hit'])
-        if context.get('last_action'):
-            parts.append('最近输入 ' + context['last_action'])
-        if context.get('guard'):
-            parts.append('守卫 ' + context['guard'])
-        return '（' + '，'.join(parts) + '）' if parts else ''
+    _context_text = staticmethod(_format_context)
 
     def _wait(self, task):
         state = self._running.get(task)
@@ -362,6 +282,8 @@ class StepNarrator:
         if seconds >= state.wait_notice:
             state.waits_seen.add(state.phase)
             context = self._context(task)
+            if state.completed is not None:
+                context.update(completed=state.completed, target=state.target)
             self._say('task.waiting', task, f'已等待 {seconds} 秒' + self._context_text(context),
                       level='WARNING', waited_s=seconds, **context)
 
@@ -448,39 +370,22 @@ class StepNarrator:
             self._visible.clear()
 
 
-@dataclass
-class _TaskEvidence:
-    recent: deque = field(default_factory=lambda: deque(maxlen=EVIDENCE_LIMIT))
-    last_input: tuple | None = None
-    last_hit: tuple | None = None
-    defeat: tuple | None = None
-
-    def append(self, event, fields):
-        record = (time.time(), event, fields)
-        self.recent.append(record)
-        if event == 'battle.defeat':
-            self.defeat = record
-        elif event == 'controller.action':
-            self.last_input = record
-        elif fields.get('hit'):
-            self.last_hit = record
-
-    def records(self):
-        anchors = [r for r in (self.defeat, self.last_input, self.last_hit) if r is not None]
-        remaining = [r for r in self.recent if all(r is not anchor for anchor in anchors)]
-        return sorted(anchors + remaining[-(EVIDENCE_LIMIT - len(anchors)):], key=lambda r: r[0])
-
-
 class TaskTraceSession(TraceSession):
     """Persist key diagnostics and retain a bounded window of raw failure evidence."""
 
-    def __init__(self, root, *, emit, task_name='', verbose=False, run_id=None, emit_event=None):
+    def __init__(self, root, *, emit, task_name='', verbose=False, run_id=None, emit_event=None,
+                 failure_image_format='webp', device_id=''):
         super().__init__(root, run_id=run_id)
         self._emit = emit
         self._emit_event = emit_event
         self._default_task = task_name
+        self.profiler = RunProfiler(device_id=device_id)
+        self.failure_image_format = failure_image_format
         self._verbose = verbose
+        self._had_failure = False
         self._evidence = {}
+        self._latest_frames = {}
+        self._frame_keys = {}
         self.reporting_task = None
         self._evidence_lock = threading.Lock()
         self._report_lock = threading.Lock()
@@ -493,27 +398,63 @@ class TaskTraceSession(TraceSession):
     def preset_step(self, task):
         return self._narrator.preset_step(task)
 
+    def latest_step(self, task):
+        return self._narrator.latest_step(task)
+
+    def observe_frame(self, image, task, *, digest=None):
+        self.profiler.frame(image)
+        pixels = snapshot_pixels(image)
+        with self._evidence_lock:
+            self._latest_frames[task] = pixels
+            self._frame_keys[task] = digest or sha256(pixels).hexdigest()
+
     def _record(self, *, event, task, level, message, fields):
-        if event == 'task.failed' and not fields.get('report_path'):
+        if event == 'task.waiting':
+            fields = {**fields, 'classification': self.profiler.stall()}
+        if event in ('task.failed', 'task.skipped') and not fields.get('report_path'):
             # A handler can return a business failure without a scheduler exception.
             try:
-                report = self.failure_report(task, RuntimeError(fields.get('reason') or message), attempts=1)
-                fields = {**fields, 'report_path': str(report)}
-                message += ' · 报告 ' + str(report)
+                reason = fields.get('reason') or message
+                report = (self._skip_report(task, reason) if event == 'task.skipped' else
+                          self.failure_report(task, RuntimeError(reason), attempts=1))
+                if report is not None:
+                    fields = {**fields, 'report_path': str(report)}
+                    message += ' · 报告 ' + str(report)
             except OSError:
-                logging.getLogger(__name__).warning('写入失败报告时遇到错误', exc_info=True)
+                logging.getLogger(__name__).warning('写入任务报告时遇到错误', exc_info=True)
         super().write(event, **fields, task=task, level=level, message=message, key_log=True)
         self._emit(event=event, task=task, level=level, message=message, fields=fields)
         if event in ('task.done', 'task.failed', 'task.skipped', 'task.cancelled', 'task.retry'):
             with self._evidence_lock:
                 self._evidence.pop(task, None)
+                self._latest_frames.pop(task, None)
+                self._frame_keys.pop(task, None)
             for debug in tuple(self._debugs):
                 if discard := getattr(debug, 'discard_task', None):
                     discard(task)
 
+    def close(self):
+        if self._closed:
+            return
+        try:
+            self.profiler.save(self.directory / 'profile.json')
+        finally:
+            super().close()
+        from .console.history import refresh_run_index
+        try:
+            refresh_run_index(self.directory)
+        except Exception:
+            logging.getLogger(__name__).warning('无法更新运行索引', exc_info=True)
+
     def write(self, event, **fields):
-        is_evidence = event in ('recognition', 'controller.action', 'battle.defeat')
-        if is_evidence and not fields.get('task') and self._narrator.current_task:
+        self.profiler.event(event, fields)
+        if event == 'profile.scene':
+            return
+        aborted = event == 'guard.checked' and decision_name(fields.get('decision')) == 'ABORT'
+        is_evidence = aborted or event in ('recognition', 'controller.action', 'battle.defeat', 'task.phase',
+                                'task.progress', 'navigation.scene', 'guard.handled', 'task.guard', 'logic.step')
+        is_cleanup = event == 'logic.step' and fields.get('cleanup')
+        if (is_evidence or is_cleanup) and not fields.get('task') and self._narrator.current_task:
             fields['task'] = self._narrator.current_task
         if event == 'controller.action' and fields.get('action') in ('click', 'swipe'):
             for debug in tuple(self._debugs):
@@ -524,21 +465,55 @@ class TaskTraceSession(TraceSession):
         if self._verbose:
             super().write(event, **fields)
         if is_evidence:
-            keys = ('name', 'hit', 'box', 'debug_path', 'image_sha256', 'elapsed_ms', 'action', 'point', 'duration_ms')
+            keys = ('name', 'hit', 'box', 'debug_path', 'image_sha256', 'elapsed_ms', 'action', 'point', 'duration_ms',
+                    'phase', 'scene', 'guard', 'decision', 'message', 'completed', 'target', 'roi', 'score')
             entry = {key: fields[key] for key in keys if key in fields}
             if fields.get('points'):
                 entry['points'] = [fields['points'][0], fields['points'][-1]]
+        if is_evidence or is_cleanup:
             owner = fields.get('task') or ''
             with self._evidence_lock:
                 evidence = self._evidence.get(owner)
                 if evidence is None:
                     evidence = self._evidence[owner] = _TaskEvidence()
-                evidence.append(event, entry)
+                if is_evidence and owner in self._frame_keys and not entry.get('image_sha256'):
+                    entry['image_sha256'] = self._frame_keys[owner]
+                if is_cleanup:
+                    evidence.cleanup_steps.append(fields['message'])
+                if is_evidence:
+                    if aborted:
+                        entry['decision'] = 'ABORT'
+                    evidence.append('task.guard' if aborted else event, entry)
         self._narrator.feed(event, fields)
         if self._emit_event is not None:
             self._emit_event(event, fields, self._narrator.current_task or self._default_task)
 
+    def _report_path(self, task_name):
+        safe_name = re.sub(r'[^\w.-]+', '-', task_name).strip('.-') or 'task'
+        return self.failures_dir / f'{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{safe_name}' / 'summary.md'
+
+    def _skip_report(self, task_name, reason):
+        with self._evidence_lock:
+            pixels = self._latest_frames.get(task_name)
+        if pixels is None:
+            return None
+        report = self.directory / 'skips' / self._report_path(task_name).parent.name / 'summary.md'
+        digest = sha256(pixels).hexdigest()
+        extension = getattr(self, 'failure_image_format', 'webp')
+        image = report.parent / 'images' / f'frame-1-last-frame-{digest}.{extension}'
+        image.parent.mkdir(parents=True, exist_ok=True)
+        write_frame(image, pixels, {'run_id': self.run_id, 'task': task_name, 'last_frame': True,
+                                      'image_sha256': digest, 'raw': True})
+        payload = {'schema': 1, 'run_id': self.run_id, 'task': task_name, 'status': 'skipped',
+                   'reason': reason, 'trace_path': str(self.path), 'debug_paths': [str(image)]}
+        atomic_write_bytes(report.with_suffix('.json'), json.dumps(payload, indent=2, ensure_ascii=False).encode())
+        link = image.relative_to(report.parent).as_posix()
+        summary = f'# {task_name}已跳过\n\n- 运行 `{self.run_id}`\n- 原因 {reason}\n- [最后一帧截图](<{link}>)\n'
+        atomic_write_bytes(report, summary.encode())
+        return report
+
     def failure_report(self, task_name, error, *, attempts):
+        self._had_failure = True
         with self._report_lock:
             self.reporting_task = task_name
             try:
@@ -547,6 +522,8 @@ class TaskTraceSession(TraceSession):
                 self.reporting_task = None
 
     def _write_failure_report(self, task_name, error, attempts):
+        from .game_login import LOGIN_VERIFICATION, LoginVerificationRequired
+
         with self._evidence_lock:
             evidence = self._evidence.pop(task_name, None)
             if evidence is None and not self._narrator.current_task:
@@ -554,14 +531,13 @@ class TaskTraceSession(TraceSession):
             records = evidence.records() if evidence else []
         # A verbose run can be hundreds of MB and include other tasks' annotated images.
         # Build the report from the failed task's window without reopening the shared log.
-        safe_name = re.sub(r'[^\w.-]+', '-', task_name).strip('.-') or 'task'
-        directory = self.failures_dir / f'{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{safe_name}'
+        report = self._report_path(task_name)
+        directory = report.parent
         directory.mkdir(parents=True, exist_ok=True)
-        report = directory / 'summary.md'
         paths = [fields['debug_path'] for _, _, fields in records if fields.get('debug_path')]
         for debug in tuple(self._debugs):
             try:
-                paths.extend(debug.flush())
+                paths.extend(debug.flush(directory / 'images') if isinstance(debug, FailureFrames) else debug.flush())
             except Exception:
                 logging.getLogger(__name__).warning('保存故障截图时遇到错误', exc_info=True)
         retained = []
@@ -569,15 +545,31 @@ class TaskTraceSession(TraceSession):
             if source.is_file():
                 target = directory / 'images' / source.name
                 target.parent.mkdir(exist_ok=True)
-                shutil.copy2(source, target)
+                if source != target:
+                    shutil.copy2(source, target)
                 retained.append(str(target))
                 self.write('evidence.retained', task=task_name, source_path=source, path=target, retained=True)
+        if isinstance(error, LoginVerificationRequired) and getattr(error.image, 'shape', None) == (720, 1280, 3):
+            target = directory / 'images/login-last-frame.png'
+            try:
+                target.parent.mkdir(exist_ok=True)
+                write_frame(target, error.image, {'task': task_name, 'reason': LOGIN_VERIFICATION})
+                retained.append(str(target))
+            except OSError:
+                logging.getLogger(__name__).warning('保存登录验证画面失败', exc_info=True)
         kind = type(error).__name__
         payload = {'schema': 1, 'run_id': self.run_id, 'task': task_name, 'attempts': attempts,
+                   'classification': LOGIN_VERIFICATION if isinstance(error, LoginVerificationRequired) else self.profiler.stall(),
+                   'scene': next((fields.get('scene') for _, event, fields in reversed(records)
+                                  if event in ('navigation.scene', 'profile.scene') and fields.get('scene')), ''),
+                   'phase': next((fields.get('phase') for _, event, fields in reversed(records)
+                                  if event == 'task.phase' and fields.get('phase')), ''),
                    'error': {'type': kind, 'message': str(error)}, 'trace_path': str(self.path), 'debug_paths': retained}
-        report.with_suffix('.json').write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8')
+        if evidence and evidence.cleanup_steps:
+            payload['cleanup_steps'] = list(evidence.cleanup_steps)
+        atomic_write_bytes(report.with_suffix('.json'), json.dumps(payload, indent=2, ensure_ascii=False).encode())
         stack = ''.join(traceback.format_exception(type(error), error, error.__traceback__))
-        (directory / 'traceback.txt').write_text(stack, encoding='utf-8')
+        atomic_write_bytes(directory / 'traceback.txt', stack.encode())
         lines = [f'# {task_name}失败', '', f'- 运行 `{self.run_id}`', f'- 尝试次数 {attempts}',
                  f'- 原因 `{kind}: {error}`', '- [异常堆栈](traceback.txt)']
         for path in retained:
@@ -585,7 +577,7 @@ class TaskTraceSession(TraceSession):
             lines.append(f'- [{image.name}](<{image.relative_to(directory).as_posix()}>)')
         if records:
             raw_frames = {p.stem.rsplit('-', 1)[-1]: p.relative_to(report.parent).as_posix()
-                          for p in (report.parent / 'images').glob('frame-*.png')}
+                          for p in (report.parent / 'images').glob('frame-*') if p.is_file()}
             with JsonlTrace(report.with_name('evidence.jsonl'), run_id=self.run_id) as evidence:
                 for when, event, fields in records:
                     if fields.get('debug_path'):
@@ -597,5 +589,7 @@ class TaskTraceSession(TraceSession):
                         fields = {**fields, 'raw_path': raw_frames[digest]}
                     evidence.write(event, timestamp=datetime.fromtimestamp(when, timezone.utc).isoformat(), **fields)
             lines.append('- [故障前的识别与输入](evidence.jsonl)')
-        report.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        if cleanup_steps := payload.get('cleanup_steps'):
+            lines.extend(['', '## 清理步骤', '', *(f'- {message}' for message in cleanup_steps)])
+        atomic_write_bytes(report, ('\n'.join(lines) + '\n').encode())
         return report

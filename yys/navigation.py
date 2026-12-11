@@ -2,12 +2,20 @@
 from yys.ui.screens.courtyard.skin_promotion import SkinPromotionUI
 from yys.ui.screens.spirit.spirit_challenge import SPIRIT_CHALLENGE_BUTTONS, SpiritChallengeUI
 from enum import Enum
-from maaplus import GraphNavigator, NavigationState, Tick
+from maaplus import App, GraphNavigator, NavigationError, NavigationState, Tick, routed, timing
 from .logic import scene_observed
+from .steps import clear_navigation_overlays
 from .task_runtime import TaskRuntime
+from time import perf_counter
+from maa.pipeline import JOCR, JTemplateMatch
 from .ui import any_hit, click, click_any, locator
+from .ui.screens.common.chat_panel import chat_panel_visible
+from .ui.screens.common.reward_dialog import agency_reward_visible
 from .ui.screens.courtyard.skin_promotion import close_skin_promotion
-from .ui.screens.dungeons.dojo_overview import is_overview as dojo_overview
+from .ui.screens.daily.blessing_dialog import blessing_dialog_visible
+from .ui.screens.daily.signin import signin_card_visible
+from .ui.screens.demon_encounter.otherworld_demon import otherworld_visible
+from .ui.screens.dungeons.dojo_overview import _COURTYARD_ICON as DOJO_COURTYARD_ICON, is_overview as dojo_overview
 from .ui.screens.liudao.liudao_entry import ObservedLiudaoEntryUI
 from .ui.screens.liudao.six_paths_picker import SixPathsPickerUI
 from .ui.screens.liudao.six_paths_selection import ObservedSixPathsSelectionUI
@@ -20,6 +28,9 @@ from .ui.screens.spirit.spirit_selection import SPIRIT_BOSS_PANELS
 class Scene(Enum):
     COURTYARD = '庭院'
     EXPLORE = '探索主界面'
+    VEHICLE_EXPLORE = '胧车探索'
+    VEHICLE_LIBRARY = '载具库'
+    VEHICLE_WORKSHOP = '呱太工坊'
     SOUL_SELECTION = '御魂选择界面'
     SOUGENBI = '业原火挑战'
     SPIRIT_SELECTION = '御灵选择界面'
@@ -44,9 +55,16 @@ class Scene(Enum):
     HYAKKI = '百鬼夜行入口'
     SHOP = '商店'
     WEEKLY_SHOP = '每周商店'
+    HONOR_SHOP = '荣誉商店'
+    CHARM_SHOP = '魅力商店'
+    SOUL_SHOP = '秘魂屋'
+    MYSTERY_SHOP = '神秘商店'
     COURTYARD_AGENCY = '庭院事务'
+    PET_HOUSE = '宠物小屋'
+    PET_BACKYARD = '宠物后院'
     BOUNTY = '悬赏封印'
     GUILD = '阴阳寮'
+    MOYU_PANEL = '惠比寿的摸鱼行动'
     YINJIE_MAP = '狩猎战·阴界之门'
     YINJIE_CHALLENGE = '阴界之门挑战'
     BARRIER = '结界'
@@ -62,6 +80,9 @@ class Scene(Enum):
     SHOP_DIALOG = '购买弹窗'
     GUILD_INFO = '寮信息'
     SHRINE = '神社'
+    SUMMON_ROOM = '式神召唤'
+    SHIKIGAMI_SHRINE = '神龛换取'
+    SHIKIGAMI_RETURN = '神龛返魂'
     MERIT_SHOP = '功勋商店'
     MERIT_SHOP_DIALOG = '功勋商品详情'
     BOUNTY_LOCATION = '悬赏发现地点'
@@ -72,12 +93,27 @@ class Scene(Enum):
     SHARE = '绘卷分享'
     FRIENDS = '好友'
     JIWEN = '吉闻'
+    JIWEN_BLESSING_DIALOG = '吉闻赠言弹窗'
     FLOWER = '花合战'
     SIGNIN = '每日一签'
     PRESET = '预设阵容'
     ROSTER = '式神录'
     ROSTER_PRESETS = '式神录队伍预设'
+    SOUL_INVENTORY = '御魂装配'
     SOUL_CLEANUP = '清理御魂'
+    SOUL_OFFER = '御魂奉纳'
+    DELEGATION = '式神委派'
+    KIRIN = '鬼王麒麟挑战'
+    GUILD_BOSS = '首领退治'
+    GUILD_FEAST = '阴阳寮宴会'
+    GUILD_WISH = '碎片祈愿'
+    GUILD_DONATION = '阴阳寮捐献'
+    DEMON_PROLOGUE = '逢魔之时过场'
+    DEMON_HUB = '逢魔之时双入口'
+    DEMON_UNLOCK_OVERLAY = '逢魔·极开启提示'
+    DEMON_ENCOUNTER = '逢魔之时'
+    DEMON_BOSS_ROOM = '逢魔首领集结房间'
+    OTHERWORLD_DEMON = '彼世逢魔'
     SECRET = '秘闻副本'
     LIUDAO = '月之海'
     LIUDAO_JUE = '孔雀国'
@@ -91,9 +127,11 @@ class Scene(Enum):
     MONTHLY_GENJI = '源氏秘造挑战'
     DIGUI = '地域鬼王首页'
     DIGUI_CHALLENGE = '地域鬼王挑战'
+    SECRET_WEEKLY_OPENING = '秘闻挑战开启'
     SECRET_SELECT = '秘闻选择'
     SECRET_STORY = '秘闻剧情'
     HERO_TRIAL = '英杰试炼'
+    HERO_PICKER = '选择英杰'
     HERO_EXPERIENCE = '英杰经验挑战'
     HERO_EXPERIENCE_COST = '英杰五倍勾玉确认'
     HERO_SKILL = '英杰技能挑战'
@@ -103,6 +141,7 @@ class Scene(Enum):
     CONTRACT_MAP_OVERLAY = '契灵地图弹窗'
     CONTRACT_SUMMON = '契灵召唤'
     CONTRACT_TEAM = '契灵队伍'
+    YOKAI_SEAL = '妖气探索'
     TEAM_SELECT = '组队副本选择'
     TEAM_CREATE = '创建队伍确认'
     TEAM_ROOM = '组队房间'
@@ -144,13 +183,106 @@ def navigate_six_paths(tick, navigator, target):
             and navigator.ensure(target, tick) is NavigationState.WAITING)
 
 
+def navigation_overlays(tick):
+    """Name possible route blockers on the current screenshot."""
+    if chat_panel_visible(tick):
+        yield '聊天面板'
+    if signin_card_visible(tick):
+        yield '签文弹窗'
+    if blessing_dialog_visible(tick):
+        yield Scene.JIWEN_BLESSING_DIALOG.value
+    if agency_reward_visible(tick):
+        yield '庭院事务领取成功回执'
+    for group, key in (('一键每日', '获得奖励'), ('监听游戏异常', '正在连接'), ('监听游戏异常', '过场插画')):
+        if tick.match(locator(group, key)):
+            yield key
+
+
+def navigation_overlay_suffix(tick):
+    overlays = '、'.join(f'「{name}」' for name in navigation_overlays(tick))
+    return f'（疑似有{overlays}遮挡）' if overlays else ''
+
+
+class NavigationApp(App[Scene]):
+    """Keep MaaPlus routing limits and add current-frame evidence to route failures."""
+
+    def task(self, name, handler=None, *, context=None, navigation_max_steps=100,
+             navigation_timeout=30_000, yield_on_wait=False, before_route=None, **options):
+        if handler is None or context is None:
+            return super().task(name, handler, context=context, navigation_max_steps=navigation_max_steps,
+                                navigation_timeout=navigation_timeout, yield_on_wait=yield_on_wait, **options)
+
+        if self.navigator is None:
+            raise ValueError('context requires App(navigator=...)')
+        timeout = (None if navigation_timeout is None else
+                   timing.milliseconds(navigation_timeout, name='navigation_timeout', positive=True))
+        route = routed(handler, target=context, navigator=self.navigator,
+                       max_steps=navigation_max_steps, timeout=timeout, yield_on_wait=yield_on_wait)
+
+        def with_overlay_evidence(tick):
+            if before_route is not None:
+                before_route(tick)
+            try:
+                return route(tick)
+            except NavigationError as error:
+                if suffix := navigation_overlay_suffix(tick):
+                    raise NavigationError(f'{error}{suffix}') from error
+                raise
+
+        return super().task(name, with_overlay_evidence, **options)
+
+
+class _UnreadableText:
+    hit = False
+    box = None
+    boxes = ()
+    text = ''
+    texts = ()
+
+    def __bool__(self):
+        return False
+
+
+class _SceneObservation:
+    """Only run scene OCR when the region contains possible text strokes."""
+    unreadable = _UnreadableText()
+
+    def __init__(self, tick):
+        self.tick = tick
+        self.runtime = tick.runtime
+        self.image = tick.image
+
+    def __getattr__(self, name):
+        return getattr(self.tick, name)
+
+    def match(self, marker, **options):
+        if type(marker) is JOCR and not self.runtime.scene_text_possible(self.image, marker):
+            return self.unreadable
+        return self.tick.match(marker, **options)
+
+
+def screen_markers(group, *keys):
+    return tuple(locator(group, key) for key in keys)
+
+
 class SceneNavigator(GraphNavigator[Scene]):
+    def any_scene(self, scene, group, keys):
+        def marker(tick):
+            return any_hit(tick, group, keys)
+        markers = tuple(locator(group, key) for key in keys)
+        if all(type(item) is JTemplateMatch for item in markers):
+            marker.templates = markers
+        return self.scene(scene, marker, anchors=markers)
+
     _last_scan: tuple[Tick, Scene | None, tuple | None] | None = None
     _pixel_only_scenes = False
 
-    def scene(self, scene, marker):
+    def scene(self, scene, marker, *, anchors=()):
         self._last_scan = None
         self._pixel_only_scenes = False
+        if not hasattr(self, '_scene_anchors'):
+            self._scene_anchors = {}
+        self._scene_anchors[scene] = tuple(anchors)
         return super().scene(scene, marker)
 
     def _observed_key(self, tick):
@@ -171,10 +303,24 @@ class SceneNavigator(GraphNavigator[Scene]):
             return scan
         return None
 
-    def _has_scene_marker(self, scene, tick):
+    def _has_scene_marker(self, scene, tick, template_hits=None):
         marker = self._scenes.get(scene)
         if marker is None:
             return False
+        if isinstance(getattr(tick, 'runtime', None), TaskRuntime):
+            if not isinstance(tick, _SceneObservation):
+                tick = _SceneObservation(tick)
+            anchors = self._scene_anchors[scene]
+            if anchors:
+                template_hits = template_hits or {}
+                def possible(anchor):
+                    if id(anchor) in template_hits:
+                        return template_hits[id(anchor)]
+                    if type(anchor) is JOCR:
+                        return tick.runtime.scene_text_possible(tick.image, anchor)
+                    return bool(tick.match(anchor))
+                if not any(possible(anchor) for anchor in anchors):
+                    return False
         return bool(marker(tick) if callable(marker) else tick.match(marker))
 
     def is_scene(self, scene, tick):
@@ -195,10 +341,46 @@ class SceneNavigator(GraphNavigator[Scene]):
         return current if current in scenes else None
 
     def detect(self, tick):
+        profiler = getattr(getattr(tick.runtime, 'trace', None), 'profiler', None)
+        start = perf_counter() if profiler is not None else None
         # The guards, router and handler can all ask about the same observation.
         if (last_scan := self._cached_scan(tick)) is not None:
+            if profiler is not None:
+                profiler.event('profile.scene', {'scene': getattr(last_scan[1], 'name', None), 'elapsed_ms': (perf_counter()-start)*1000})
             return last_scan[1]
-        scene = super().detect(tick)
+        batch = getattr(tick.runtime, 'match_template_groups', None)
+        if batch is None:
+            scene = super().detect(tick)
+        else:
+            previous = tick.state.get('last_observed_scene')
+            candidates = [previous, *(neighbor for neighbor, _ in self._links.get(previous, ()))]
+            contender = next((item for item in candidates if self._has_scene_marker(item, tick)), None)
+            # Every higher-priority predicate still gets a vote, including overlays on an unchanged page.
+            ordered = list(self._scenes)
+            if contender is not None:
+                ordered = ordered[:ordered.index(contender)]
+            templates = {}
+            unique = {}
+            for item in ordered:
+                marker = self._scenes[item]
+                group = (marker,) if type(marker) is JTemplateMatch else getattr(marker, 'templates', ())
+                if group:
+                    templates[item] = group
+                for anchor in group or self._scene_anchors.get(item, ()):
+                    if type(anchor) is JTemplateMatch:
+                        unique[id(anchor)] = anchor
+            singles = tuple((anchor,) for anchor in unique.values())
+            hits = batch(tick.image, singles, label='场景标记') if singles else NotImplemented
+            template_hits = {} if hits is NotImplemented else {
+                key: hit.index is not None for key, hit in zip(unique, hits)
+            }
+            observation = _SceneObservation(tick) if isinstance(tick.runtime, TaskRuntime) else tick
+            scene = next((item for item in ordered if (
+                any(template_hits[id(marker)] for marker in templates[item]) if item in templates and template_hits
+                else self._has_scene_marker(item, observation, template_hits)
+            )), contender)
+        if profiler is not None:
+            profiler.event('profile.scene', {'scene': getattr(scene, 'name', None), 'elapsed_ms': (perf_counter()-start)*1000})
         self._last_scan = (tick, scene, self._observed_key(tick))
         if scene is not None and scene is not tick.state.get('last_observed_scene'):
             tick.state['last_observed_scene'] = scene
@@ -206,9 +388,24 @@ class SceneNavigator(GraphNavigator[Scene]):
         return scene
 
     def ensure(self, target, tick):
+        if target not in self._scenes:
+            return super().ensure(target, tick)
+        # The global popup guard shares this cleanup. Direct navigation also waits
+        # for a fresh screenshot before looking behind an overlay.
+        if clear_navigation_overlays(tick):
+            return NavigationState.WAITING
+        if tick.state.get('await_preset_close'):
+            if self.detect(tick) is Scene.PRESET:
+                tick.state.pop('preset_close_seen', None)
+            elif not tick.state.pop('preset_close_seen', False):
+                tick.state['preset_close_seen'] = True
+                return NavigationState.WAITING
+            else:
+                tick.state.pop('await_preset_close')
+                tick.state.pop('close_battle_preset', None)
         # Entering a friend's barrier requires a selected card. An empty tab
         # still shows the entry control, so that branch cannot be a shortcut home.
-        if (target in self._scenes and Scene.FOSTER in self._scenes
+        if (Scene.FOSTER in self._scenes
                 and target not in (Scene.FOSTER_LIST, Scene.FOSTER_FRIEND, Scene.FRIEND_BARRIER)
                 and self.detect(tick) is Scene.FOSTER_LIST):
             return super().ensure(Scene.FOSTER, tick)
@@ -257,24 +454,45 @@ def spirit_challenge_page(tick):
     return bool(tick.match(SpiritChallengeUI.spirit_title) and any_hit(tick, 'spirit_challenge', SPIRIT_CHALLENGE_BUTTONS))
 
 
+def explore_hub(tick):
+    badge = tick.match(locator('加成管理', '探索主界面加成'))
+    if not badge:
+        return False
+    # On the world map the badge follows the avatar. Dungeon pages repeat the
+    # same art after their page title. Check a map entrance for shifted layouts.
+    box = getattr(badge, 'box', None)
+    return not box or box[0] < 375 or any_hit(tick, 'explore', ('御魂入口', '御灵入口', '地鬼入口'))
+
+
+def solo_challenge_page(tick):
+    if not any_hit(tick, '单人挑战', SOLO_CHALLENGES):
+        return False
+    # The soul tabs and dedicated challenge pages share the generic challenge button.
+    return not (tick.match(SoulSelectionUI.御魂页标题) or otherworld_visible(tick)
+                or tick.match(locator('觉醒副本', '觉醒挑战界面'))
+                or tick.match(locator('业原火', '业原火式神录')) or spirit_challenge_page(tick))
+
+
 def create_navigator(settings):
-    navigator = SceneNavigator()
-    from .routes import register_scenes, register_links
+    from .routes import StableLink, close_agency_reward, courtyard_home, register_scenes, register_links
+    # The receipt may hide all the agency markers. Its own title and footer can
+    # still confirm it, so dismiss it before trying to identify the underlying page.
+    navigator = SceneNavigator(on_unknown=close_agency_reward)
     register_scenes(navigator, settings)
     from .routes import register_dungeon_scenes as dungeon_scenes, register_dungeon_links as dungeon_links
     navigator.scene(Scene.SKIN_PROMOTION, SkinPromotionUI.skin_promotion)
     navigator.scene(Scene.EXPLORE_EXIT_CONFIRM, lambda tick: bool(
         tick.match(locator('explore_exit_dialog', '探索退出战斗')) and tick.match(locator('explore_exit_dialog', '探索_退出确认'))
-    ))
+    ), anchors=screen_markers('explore_exit_dialog', '探索退出战斗'))
     navigator.scene(Scene.EXPLORE_CHAPTER, locator('explore_chapter', '探索按钮'))
     navigator.scene(Scene.EXPLORE_MAP, lambda tick: bool(
         tick.match(locator('explore_map', '探索界面')) and tick.match(locator('explore_map', '式神录'))
-    ))
+    ), anchors=screen_markers('explore_map', '探索界面'))
     navigator.scene(Scene.PERSONAL_BREAKTHROUGH, lambda tick: bool(
         tick.match(locator('personal_board', '达摩')) and tick.match(locator('personal_board', '进入突破界面_个人突破'))
-    ))
+    ), anchors=screen_markers('personal_board', '达摩'))
     navigator.scene(Scene.GUILD_BREAKTHROUGH, locator('personal_board', '进入突破界面_寮突一'))
-    navigator.scene(Scene.SPIRIT, spirit_challenge_page)
+    navigator.scene(Scene.SPIRIT, spirit_challenge_page, anchors=(SpiritChallengeUI.spirit_title,))
     # Reviewed exploration exit markers outrank the shared legacy team-exit title.
     dungeon_scenes(navigator)
     # Specific markers before generic challenge templates (which can overlap).
@@ -289,20 +507,30 @@ def create_navigator(settings):
     # The 御魂 tabs also display the same 加成 badge as the exploration map.
     legacy_soul_picker = locator('业原火', '御魂选择界面')
     navigator.scene(Scene.SOUL_SELECTION, lambda tick: bool(
-        tick.match(SoulSelectionUI.御魂页标题) or tick.match(legacy_soul_picker)
-    ))
-    navigator.scene(Scene.EXPLORE, locator('加成管理', '探索主界面加成'))
-    navigator.scene(Scene.COURTYARD, locator('庭院灯笼', '加成'))
-    navigator.scene(Scene.SOLO, lambda tick: any_hit(tick, '单人挑战', SOLO_CHALLENGES))
-    navigator.scene(Scene.CHAT_ORNAMENT_REWARD, chat_ornament_visible)
-    navigator.scene(Scene.DOJO_OVERVIEW, dojo_overview)
+        (tick.match(SoulSelectionUI.御魂页标题) or tick.match(legacy_soul_picker))
+        and not tick.match(locator('业原火', '业原火式神录'))
+    ), anchors=(SoulSelectionUI.御魂页标题, legacy_soul_picker))
+    navigator.scene(Scene.VEHICLE_WORKSHOP, locator('vehicle_workshop', '标题'))
+    navigator.scene(Scene.VEHICLE_LIBRARY, locator('vehicle_library', '标题'))
+    navigator.scene(Scene.VEHICLE_EXPLORE, locator('vehicle_explore', '标题'))
+    navigator.scene(Scene.DOJO_OVERVIEW, dojo_overview, anchors=(DOJO_COURTYARD_ICON,))
+    navigator.scene(Scene.EXPLORE, explore_hub, anchors=screen_markers('加成管理', '探索主界面加成'))
+    navigator.scene(Scene.COURTYARD, courtyard_home, anchors=screen_markers('庭院灯笼', '加成'))
+    navigator.scene(Scene.SOLO, solo_challenge_page, anchors=screen_markers('单人挑战', *SOLO_CHALLENGES))
+    navigator.scene(Scene.CHAT_ORNAMENT_REWARD, chat_ornament_visible, anchors=(locator(*CHAT_ORNAMENT_CLOSE),))
     navigator.link(Scene.SKIN_PROMOTION, Scene.COURTYARD, close_skin_promotion)
 
     def link(source, target, group, key):
         navigator.link(source, target, lambda tick: click(tick, group, key))
 
     link(Scene.CHAT_ORNAMENT_REWARD, Scene.COURTYARD, *CHAT_ORNAMENT_CLOSE)
-    navigator.link(Scene.COURTYARD, Scene.EXPLORE, lambda tick: click_any(tick, '庭院灯笼', LANTERNS))
+    from .ui.skin_calibration import click_courtyard_label
+    navigator.link(Scene.COURTYARD, Scene.EXPLORE, lambda tick:
+                   click_any(tick, '庭院灯笼', LANTERNS) or click_courtyard_label(tick))
+    for source, target in ((Scene.VEHICLE_WORKSHOP, Scene.VEHICLE_LIBRARY),
+                           (Scene.VEHICLE_LIBRARY, Scene.VEHICLE_EXPLORE),
+                           (Scene.VEHICLE_EXPLORE, Scene.EXPLORE)):
+        navigator.link(source, target, StableLink('explore', ('explore_back',), scope=source))
     link(Scene.EXPLORE, Scene.COURTYARD, '进入突破界面', '返回庭院')
     link(Scene.EXPLORE, Scene.PERSONAL_BREAKTHROUGH, '进入突破界面', '结界突破')
     link(Scene.PERSONAL_BREAKTHROUGH, Scene.GUILD_BREAKTHROUGH, '进入突破界面', '寮突')
@@ -320,12 +548,13 @@ def create_navigator(settings):
     link(Scene.SOUGENBI, Scene.EXPLORE, '业原火', '业原火返回')
     link(Scene.SOUL_SELECTION, Scene.EXPLORE, '业原火', '业原火返回')
     navigator.link(Scene.EXPLORE, Scene.SPIRIT_SELECTION, enter_spirit_selection)
-    spirit_panel = SPIRIT_BOSS_PANELS[settings.spirit.boss]
-    navigator.link(Scene.SPIRIT_SELECTION, Scene.SPIRIT, lambda tick: tick.click_area(spirit_panel))
+    navigator.link(Scene.SPIRIT_SELECTION, Scene.SPIRIT,
+                   lambda tick: tick.click_area(SPIRIT_BOSS_PANELS[tick.state.get('spirit_boss', settings.spirit.boss)]))
     link(Scene.SPIRIT, Scene.EXPLORE, '御灵', '御灵界面返回')
     link(Scene.SPIRIT_SELECTION, Scene.EXPLORE, '御灵', '御灵界面返回')
     link(Scene.EXPLORE, Scene.AWAKENING_TOWER, '觉醒副本', '觉醒入口')
-    link(Scene.AWAKENING_TOWER, Scene.AWAKENING, '觉醒副本', '选择' + settings.awakening.kirin)
+    navigator.link(Scene.AWAKENING_TOWER, Scene.AWAKENING,
+                   lambda tick: click(tick, '觉醒副本', '选择' + tick.state.get('awakening_kirin', settings.awakening.kirin)))
     link(Scene.AWAKENING, Scene.EXPLORE, '觉醒副本', '觉醒界面返回')
     link(Scene.AWAKENING_TOWER, Scene.EXPLORE, '觉醒副本', '觉醒界面返回')
     # Other manual solo stages have no shared exit. SOLO is not a preemption safe point.

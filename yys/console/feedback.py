@@ -28,7 +28,7 @@ MAX_BYTES = 20 * 1024 * 1024          # most mail providers refuse attachments o
 MAX_TRACE_BYTES = 60 * 1024 * 1024    # run.jsonl is text and shrinks ~15x; skip only absurd ones
 MAX_STEPS_BYTES = 256 * 1024          # keep the most recent decisions and terminal reason
 FILENAME = re.compile(r'yys-feedback-[0-9]{8}-[0-9]{6}(?:-[0-9a-f]{32})?\.zip')
-CONSOLE_STATE = ('history.json', 'queues.json', 'queue-progress.json', 'schedules.json')
+CONSOLE_STATE = ('queues.json', 'queue-progress.json', 'schedules.json')
 MAX_IMAGES_PER_FAILURE = 8            # frames are ~100 ms apart; the last few show where it stuck
 
 
@@ -161,6 +161,9 @@ def build_feedback(service, device_id: str, description: str = '', *, now: datet
                 add(config_path, f'config/{config_path.name}')
         except (ValueError, OSError, KeyError):
             pass
+        from .history import load_queue_history
+        selected = load_queue_history(workspace, device_id=device_id)
+        bundle.writestr('console/history.json', json.dumps({'items': selected}, ensure_ascii=False))
         for name in CONSOLE_STATE:
             path = workspace / '.maaplus/console' / name
             if path.is_file():
@@ -169,9 +172,14 @@ def build_feedback(service, device_id: str, description: str = '', *, now: datet
             run_dir = resolve_run_directory(workspace, run_id)
             if run_dir is None:
                 continue
+            profile = run_dir / 'profile.json'
+            if profile.is_file() and profile.resolve().parent == run_dir.resolve():
+                add(profile, f'runs/{run_id}/profile.json')
             developer_log = run_dir / DEVELOPER_LOG_FILE
+            if not developer_log.is_file():
+                developer_log = run_dir / 'developer-log.json'
             if developer_log.resolve() == developer_log and developer_log.is_file():
-                add(developer_log, f'runs/{run_id}/{DEVELOPER_LOG_FILE}')
+                add(developer_log, f'runs/{run_id}/{developer_log.name}')
             trace = run_dir / 'run.jsonl'
             if trace.is_file():
                 summary_name = f'runs/{run_id}/steps.txt'
@@ -186,16 +194,17 @@ def build_feedback(service, device_id: str, description: str = '', *, now: datet
                     skipped.append(f'runs/{run_id}/run.jsonl ({trace.stat().st_size // 1024} KB)')
                 else:
                     add(trace, f'runs/{run_id}/run.jsonl', cost=trace.stat().st_size // 10)
-            failures = run_dir / 'failures'
-            if failures.is_dir():
-                for report in sorted(p for p in failures.iterdir() if p.is_dir()):
-                    files = [p for p in report.rglob('*') if p.is_file()]
-                    images = sorted((p for p in files if p.suffix.lower() == '.png'), key=lambda p: p.name)
-                    keep = set(images[-MAX_IMAGES_PER_FAILURE:])
-                    if len(images) > len(keep):
-                        skipped.append(f'runs/{run_id}/failures/{report.name}: {len(images) - len(keep)} 张较早的截图')
-                    for path in sorted(p for p in files if p not in images) + sorted(keep, key=lambda p: p.name):
-                        add(path, f'runs/{run_id}/failures/{path.relative_to(failures).as_posix()}')
+            for section in ('failures', 'skips'):
+                failures = run_dir / section
+                if failures.is_dir():
+                    for report in sorted(p for p in failures.iterdir() if p.is_dir()):
+                        files = [p for p in report.rglob('*') if p.is_file()]
+                        images = sorted((p for p in files if p.suffix.lower() in ('.png', '.webp', '.jpg', '.jpeg')), key=lambda p: p.name)
+                        keep = set(images[-MAX_IMAGES_PER_FAILURE:])
+                        if len(images) > len(keep):
+                            skipped.append(f'runs/{run_id}/{section}/{report.name}: {len(images) - len(keep)} 张较早的截图')
+                        for path in sorted(p for p in files if p not in images) + sorted(keep, key=lambda p: p.name):
+                            add(path, f'runs/{run_id}/{section}/{path.relative_to(failures).as_posix()}')
 
         recent = []
         for item in history:

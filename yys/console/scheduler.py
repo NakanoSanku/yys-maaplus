@@ -1,19 +1,24 @@
 """Scheduling engine: daily/interval/once rules and DST-safe computation."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
 import logging
 import threading
 from typing import Any, Callable
+from . import arbitration
 
-from ..bootstrap import ROOT
+from ..decisions import GUILD_TZ
+from ..humanization import schedule_delay
 from .logs import EventBroadcaster
-from .models import ScheduleRule, now_dt, read_json, write_json
+from .models import QueueItem as QueueItem, ScheduleRule, now_dt, read_json, write_json
+from .schedule_rule_edits import ScheduleRuleEdits
 
 logger = logging.getLogger(__name__)
 UNDELIVERED_REASON = '计划已到点，但加入队列前控制台中断；没有自动补跑'
+MAX_MISSED_EVENTS = 200  # the notices are shown until the user clears them
 
 
 def parse_iso_dt(value: str, *, default_tz: Any = None) -> datetime | None:
@@ -49,9 +54,37 @@ def _auto_schedule_prefix(rule: ScheduleRule) -> str:
     return '单次 '
 
 
+def _countdown_rule_id(device_id: str, task: str, account_id='') -> str:
+    return f'renewal-{device_id}-{task}' + (f'-account-{account_id}' if account_id else '')
+
+
+def is_countdown_rule(rule: ScheduleRule) -> bool:
+    return (rule.kind == 'once' and rule.target_type == 'task'
+            and rule.id == _countdown_rule_id(rule.device_id, rule.target_key, rule.account_id))
+
+
 def same_instant(left: str, right: str) -> bool:
     a, b = parse_iso_dt(left), parse_iso_dt(right)
     return a is not None and b is not None and a.timestamp() == b.timestamp()
+
+
+def _same_schedule_timing(previous: ScheduleRule, updated: ScheduleRule) -> bool:
+    if (previous.timezone, previous.active_start, previous.active_end, previous.jitter_minutes) != (
+            updated.timezone, updated.active_start, updated.active_end, updated.jitter_minutes):
+        return False
+    if (previous.kind == updated.kind == 'once' and previous.enabled and updated.enabled
+            and previous.last_run_at and not previous.next_run_at):
+        # A consumed one-off may still be enabled for retries. Editing its target must not rearm it.
+        return previous.run_at == updated.run_at or same_instant(previous.run_at, updated.run_at)
+    if (previous.enabled, previous.device_id, previous.target_type, previous.target_key, previous.kind) != (
+        updated.enabled, updated.device_id, updated.target_type, updated.target_key, updated.kind,
+    ):
+        return False
+    if updated.kind == 'daily':
+        return previous.time_hhmm == updated.time_hhmm and set(previous.weekdays) == set(updated.weekdays)
+    if updated.kind == 'interval':
+        return previous.interval_minutes == updated.interval_minutes
+    return previous.run_at == updated.run_at or same_instant(previous.run_at, updated.run_at)
 
 
 def _resolve_wall_time(local_date: Any, target_time: dt_time, tz: Any) -> datetime:
@@ -67,6 +100,34 @@ def _resolve_wall_time(local_date: Any, target_time: dt_time, tz: Any) -> dateti
     return first
 
 
+def _next_in_active_hours(rule, target, tz):
+    if not rule.active_start:
+        return target
+    start, end = dt_time(*_parse_hhmm(rule.active_start)), dt_time(*_parse_hhmm(rule.active_end))
+    wall = target.time()
+    inside = start <= wall < end if start < end else wall >= start or wall < end
+    if inside:
+        return target
+    date = target.date() + timedelta(days=start < end and wall >= end)
+    return _resolve_wall_time(date, start, tz)
+
+
+def _active_target(rule, target, wall_zone):
+    return _next_in_active_hours(
+        rule, target.astimezone(None if wall_zone == 'local' else wall_zone), wall_zone,
+    )
+
+
+def _jittered(rule, nominal, wall_zone, cap=60):
+    """Delay by the rule's stable jitter, staying before its window end and inside its active hours."""
+    minutes = min(rule.jitter_minutes, cap)
+    if minutes <= 0:
+        return nominal
+    end = arbitration.deadline(nominal, rule.window_end_hhmm, rule.deadline_minutes, rule.timezone)
+    delayed = schedule_delay(rule.id, nominal, minutes, limit=datetime.fromisoformat(end) if end else None)
+    return delayed if _active_target(rule, delayed, wall_zone) == delayed else nominal
+
+
 def compute_next_run(
     rule: ScheduleRule,
     after: datetime,
@@ -76,25 +137,31 @@ def compute_next_run(
     """Compute next occurrence strictly after `after` (timezone-aware), DST-safe."""
     if not rule.enabled:
         return None
+    if rule.timezone == 'Asia/Shanghai':
+        tz = GUILD_TZ
+    elif rule.timezone != 'local':
+        raise ValueError('未知的计划时区')
     system_local = tz == 'local'
     target_tz = after.astimezone().tzinfo if system_local else (tz or after.tzinfo or now_dt().tzinfo)
     after_local = after.astimezone(target_tz) if after.tzinfo else after.replace(tzinfo=target_tz)
     after_utc = after_local.astimezone(timezone.utc)
+    wall_zone = 'local' if system_local else target_tz
 
     if rule.kind == 'once':
         target = parse_iso_dt(rule.run_at, default_tz='local' if system_local else target_tz)
         if target is None:
             raise ValueError('单次计划必须指定 run_at 时间')
+        target = _active_target(rule, target, wall_zone)
         if target.astimezone(timezone.utc) <= after_utc:
             return None
-        return target.astimezone(None if system_local else target_tz)
+        return target
 
     if rule.kind == 'interval':
         minutes = int(rule.interval_minutes)
         if minutes < 1:
             raise ValueError('interval_minutes 必须 >= 1')
         next_utc = after_utc + timedelta(minutes=minutes)
-        return next_utc.astimezone(None if system_local else target_tz)
+        return _jittered(rule, _active_target(rule, next_utc, wall_zone), wall_zone, minutes // 2)
 
     if rule.kind == 'daily':
         hour, minute = _parse_hhmm(rule.time_hhmm)
@@ -103,19 +170,23 @@ def compute_next_run(
             raise ValueError('至少选择一个执行星期')
         target_time = dt_time(hour, minute)
         base_date = after_local.date()
-        for offset in range(0, 8):
+        for offset in range(-1 if rule.active_start else 0, 8):
             cand_date = base_date + timedelta(days=offset)
             if cand_date.weekday() not in weekdays:
                 continue
-            cand = _resolve_wall_time(cand_date, target_time, 'local' if system_local else target_tz)
+            cand = _next_in_active_hours(rule, _resolve_wall_time(cand_date, target_time, wall_zone), wall_zone)
             if cand.astimezone(timezone.utc) > after_utc:
-                return cand
+                return _jittered(rule, cand, wall_zone)
         return None
 
     raise ValueError(f'未知计划类型: {rule.kind}')
 
 
-class ScheduleManager:
+class ScheduleDeferred(Exception):
+    """A device entered a durable wait during the schedule hand-off."""
+
+
+class ScheduleManager(ScheduleRuleEdits):
     """Manages persisted cron/interval/once rules and missed notices."""
 
     def __init__(
@@ -127,6 +198,8 @@ class ScheduleManager:
         clock: Callable[[], datetime] | None = None,
         is_delivered: Callable[[str], bool] | None = None,
         on_poll: Callable[[], None] | None = None,
+        held_devices: Callable[[], set[str]] | None = None,
+        account_turns: Callable[[], dict] | None = None,
     ) -> None:
         self._workspace_dir = workspace_dir
         self._path = workspace_dir / '.maaplus/console/schedules.json'
@@ -136,11 +209,15 @@ class ScheduleManager:
         self._custom_clock = clock is not None
         self._is_delivered = is_delivered or (lambda _occurrence_id: False)
         self._on_poll = on_poll
+        self._held_devices = held_devices or set
+        self._account_turns = account_turns or dict
         # Outbox: occurrences recorded as fired (same atomic write) but not yet handed to the queue.
         self._pending: list[dict[str, Any]] = []
         self._last_loop_error = ''
+        self._last_poll_error = ''
 
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._tick_lock = threading.Lock()
         self._rules: dict[str, ScheduleRule] = {}
         self._missed_events: list[dict[str, Any]] = []
         self._stop_event = threading.Event()
@@ -154,26 +231,64 @@ class ScheduleManager:
             return current.replace(tzinfo=now_dt().tzinfo)
         return current
 
+    def _scheduled_activation(self, rule: ScheduleRule, target: datetime) -> datetime:
+        if not rule.active_start:
+            return target
+        wall_zone = GUILD_TZ if rule.timezone == 'Asia/Shanghai' else (
+            target.tzinfo if self._custom_clock else 'local'
+        )
+        return _active_target(rule, target, wall_zone)
+
     def _save_locked(self) -> None:
-        payload = {
-            'rules': [rule.to_dict() for rule in self._rules.values()],
+        del self._missed_events[:-MAX_MISSED_EVENTS]
+        write_json(self._path, self.rules_payload(self._rules))
+
+    @contextmanager
+    def locked_rules(self):
+        with self._lock:
+            yield self._rules
+
+    def suspend_polling(self):
+        # Import must wait for a complete tick, including its queue hand-off.
+        return self._tick_lock
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def rules_payload(self, rules: dict[str, ScheduleRule]) -> dict[str, Any]:
+        return {
+            'rules': [rule.to_dict(persisted=True) for rule in rules.values()],
             'missed': self._missed_events,
             'pending': self._pending,
         }
-        write_json(self._path, payload)
+
+    def install_rules(self, rules: dict[str, ScheduleRule]) -> None:
+        with self._lock:
+            self._rules = rules
 
     def _load_and_check_missed(self) -> None:
-        raw = read_json(self._path, {'rules': []})
+        held = self._held_devices()
+        raw = read_json(self._path, {'rules': []}, quarantine=True)
         # The built-in foster auto-renewal was removed; drop its leftover notices.
-        self._missed_events = [entry for entry in raw.get('missed') or [] if entry.get('kind') != 'foster']
+        raw_missed = raw.get('missed')
+        self._missed_events = [
+            entry for entry in (raw_missed if isinstance(raw_missed, list) else [])
+            if isinstance(entry, dict) and entry.get('kind') != 'foster'
+        ]
         now = self._now()
         now_utc = now.astimezone(timezone.utc)
         loaded_rules: dict[str, ScheduleRule] = {}
-        for item in raw.get('rules') or []:
-            rule = ScheduleRule.from_dict(item)
+        raw_rules = raw.get('rules')
+        for item in (raw_rules if isinstance(raw_rules, list) else []):
+            try:
+                rule = ScheduleRule.from_dict(item)
+                prev_next = parse_iso_dt(rule.next_run_at, default_tz=now.tzinfo) if rule.enabled else None
+            except (KeyError, TypeError, ValueError, AttributeError):
+                logger.error('忽略无法读取的定时计划记录: %r', item)
+                continue
             if rule.enabled:
-                prev_next = parse_iso_dt(rule.next_run_at, default_tz=now.tzinfo)
-                if prev_next is not None and prev_next.astimezone(timezone.utc) < now_utc:
+                if prev_next is not None and prev_next.astimezone(timezone.utc) < now_utc and rule.device_id not in held:
                     rule.missed_at = rule.next_run_at
                     rule.missed_reason = f'控制台关闭期间错过了计划时间 {rule.next_run_at}'
                     self._missed_events.append({
@@ -185,14 +300,12 @@ class ScheduleManager:
                         'reason': rule.missed_reason,
                     })
                     if rule.kind == 'once':
-                        rule.enabled = False
+                        rule.enabled = is_countdown_rule(rule)
                         rule.next_run_at = ''
                     else:
-                        nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
-                        rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
+                        self._recompute_loaded_rule(rule, now)
                 elif prev_next is None:
-                    nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
-                    rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
+                    self._recompute_loaded_rule(rule, now)
             loaded_rules[rule.id] = rule
 
         # Occurrences that were recorded as fired but whose hand-off never finished (crash in
@@ -202,6 +315,9 @@ class ScheduleManager:
             if not occurrence_id or entry.get('kind') == 'foster' or self._is_delivered(occurrence_id):
                 continue
             rule = loaded_rules.get(str(entry.get('rule_id') or ''))
+            if rule and rule.device_id in held:
+                rule.enabled, rule.next_run_at = True, str(entry['due_at'])
+                continue
             if rule is not None:
                 rule.missed_at = str(entry.get('due_at') or '')
                 rule.missed_reason = UNDELIVERED_REASON
@@ -210,6 +326,18 @@ class ScheduleManager:
 
         self._rules = loaded_rules
         self._save_locked()
+
+    def _recompute_loaded_rule(self, rule: ScheduleRule, now: datetime) -> None:
+        if rule.kind == 'once' and rule.last_run_at and not rule.next_run_at:
+            return
+        try:
+            nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
+        except ValueError as exc:
+            # One unusable saved rule must not stop the others from loading.
+            rule.next_run_at, rule.last_error = '', f'计划时间无效: {exc}'
+            logger.error('定时计划 %s 的时间无效，已停止排期: %s', rule.name, exc)
+        else:
+            rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
 
     @staticmethod
     def _undelivered_notice(entry: dict[str, Any], reason: str) -> dict[str, Any]:
@@ -263,6 +391,11 @@ class ScheduleManager:
                 'missed': list(self._missed_events),
             }
 
+    def get_rule(self, rule_id: str) -> ScheduleRule | None:
+        with self._lock:
+            rule = self._rules.get(rule_id)
+            return replace(rule) if rule is not None else None
+
     def clear_missed(self) -> None:
         with self._lock:
             self._missed_events.clear()
@@ -271,121 +404,106 @@ class ScheduleManager:
                 rule.missed_reason = ''
             self._save_locked()
 
-    def _set_next_rule_run(self, rule: ScheduleRule) -> None:
-        if rule.enabled:
-            now = self._now()
-            nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
-            if rule.kind == 'once' and nxt is None:
-                raise ValueError('单次计划时间必须晚于当前时间')
-            rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
-        else:
-            rule.next_run_at = ''
-
-    def upsert_rule(self, rule: ScheduleRule) -> ScheduleRule:
-        if rule.kind not in ('daily', 'interval', 'once') or rule.target_type not in ('task', 'preset'):
-            raise ValueError('Invalid schedule kind or target type')
-        if rule.interval_minutes < 1 or not rule.weekdays or any(day not in range(7) for day in rule.weekdays):
-            raise ValueError('Invalid interval or weekday mask')
-        _parse_hhmm(rule.time_hhmm)
-        self._set_next_rule_run(rule)
+    def waiting_for_handoff(self, occurrence_id):
+        rule_id, _, due_at = occurrence_id.partition('@')
         with self._lock:
-            self._rules[rule.id] = rule
-            self._save_locked()
-        return rule
-
-    def replace_rule_options(self, rule_id: str, options: dict[str, Any]) -> None:
-        """Rewrite a rule's saved task options without moving its next run."""
-        with self._lock:
-            self._rules[rule_id].options = dict(options)
-            self._save_locked()
-
-    def sync_preset_rule_names(self, preset_id: str, new_name: str, *, old_name: str = '') -> bool:
-        """Keep auto-generated names of schedule rules targeting `preset_id` synced with its name."""
-        changed = False
-        with self._lock:
-            for rule_id, rule in list(self._rules.items()):
-                if rule.target_type != 'preset' or rule.target_key != preset_id:
-                    continue
-                prefix = _auto_schedule_prefix(rule)
-                expected = f'{prefix}{new_name}'
-                if rule.name == expected:
-                    continue
-                if rule.name.startswith(prefix) or (old_name and rule.name == old_name):
-                    self._rules[rule_id] = replace(rule, name=expected)
-                    changed = True
-            if changed:
-                self._save_locked()
-        return changed
-
-    def set_rule_enabled(self, rule_id: str, enabled: bool) -> dict[str, Any]:
-        if type(enabled) is not bool:
-            raise ValueError('enabled must be boolean')
-        with self._lock:
-            previous = self._rules.get(rule_id)
-            if previous is None:
-                raise KeyError(f'Unknown schedule: {rule_id}')
-            if previous.enabled == enabled:
-                return previous.to_dict()
-            updated = replace(previous, enabled=enabled)
-            self._set_next_rule_run(updated)
-            self._rules[rule_id] = updated
-            try:
-                self._save_locked()
-            except BaseException:
-                self._rules[rule_id] = previous
-                raise
-            return updated.to_dict()
-
-    def delete_rule(self, rule_id: str) -> None:
-        with self._lock:
-            if rule_id not in self._rules:
-                raise KeyError(f'Unknown schedule: {rule_id}')
-            del self._rules[rule_id]
-            self._save_locked()
+            rule = self._rules.get(rule_id)
+            return (bool(rule and rule.enabled and rule.auto_start and rule.next_run_at == due_at)
+                    or any(row['occurrence_id'] == occurrence_id for row in self._pending))
 
     def tick(self) -> list[str]:
-        if self._on_poll:
-            self._on_poll()
         """Evaluate due rules once; return fired IDs.
 
         Hand-off: "fired" and "pending delivery" are recorded in one atomic write, the queue
         de-duplicates by occurrence_id, and the pending entry is cleared after delivery. A crash
         anywhere in between is detected at the next start and shown as a notice (never re-run).
         """
+        with self._tick_lock:
+            return self._tick()
+
+    def fire_now(self, expected: ScheduleRule) -> None:
+        """Claim the occurrence shown on the console using the normal durable hand-off."""
+        with self._tick_lock:
+            fired = self._tick(expected)
+            if expected.id not in fired:
+                current = self.get_rule(expected.id)
+                raise ValueError((current and current.last_error) or '该计划已变更或已执行，请刷新倒计时。')
+
+    def _tick(self, requested: ScheduleRule | None = None) -> list[str]:
+        if self._on_poll and requested is None:
+            try:
+                self._on_poll()
+                self._last_poll_error = ''
+            except Exception as exc:
+                # Housekeeping of finished tasks must not stop the schedules from firing.
+                if repr(exc) != self._last_poll_error:
+                    self._last_poll_error = repr(exc)
+                    logger.exception('任务完成记录整理失败')
         now = self._now()
         now_utc = now.astimezone(timezone.utc)
         due_rules: list[tuple[ScheduleRule, dict[str, Any]]] = []
+        postponed = False
+        held = self._held_devices()
 
         with self._lock:
-            backup = ({key: rule.to_dict() for key, rule in self._rules.items()}, list(self._pending))
+            backup = ({key: replace(rule) for key, rule in self._rules.items()}, list(self._pending))
             for rule in self._rules.values():
+                if rule.device_id in held:
+                    continue
+                if requested is not None and rule != requested:
+                    continue
                 if not rule.enabled or not rule.next_run_at:
                     continue
-                target_dt = parse_iso_dt(rule.next_run_at, default_tz=now.tzinfo)
-                if target_dt is not None and target_dt.astimezone(timezone.utc) <= now_utc:
-                    entry = {'occurrence_id': f'{rule.id}@{rule.next_run_at}', 'kind': 'schedule',
-                             'rule_id': rule.id, 'name': rule.name, 'device_id': rule.device_id,
-                             'due_at': rule.next_run_at}
-                    rule.last_run_at = now.isoformat(timespec='seconds')
-                    if rule.kind == 'once':
-                        rule.enabled = False
-                        rule.next_run_at = ''
-                    else:
-                        nxt = compute_next_run(rule, now, tz=now.tzinfo if self._custom_clock else 'local')
-                        rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
-                    due_rules.append((ScheduleRule.from_dict(rule.to_dict()), entry))
+                try:
+                    target_dt = parse_iso_dt(rule.next_run_at, default_tz=now.tzinfo)
+                    if target_dt is None or (requested is None and target_dt.astimezone(timezone.utc) > now_utc):
+                        continue
+                    if requested is None and rule.active_start:
+                        activation = self._scheduled_activation(rule, now)
+                        if activation.astimezone(timezone.utc) > now_utc:
+                            rule.next_run_at = activation.isoformat(timespec='seconds')
+                            postponed = True
+                            continue
+                    nxt = None if rule.kind == 'once' else compute_next_run(
+                        rule, max(now, target_dt), tz=now.tzinfo if self._custom_clock else 'local')
+                except (ValueError, OverflowError) as exc:
+                    # One unusable rule must not keep the other rules from firing.
+                    error = f'计划时间无效: {exc}'
+                    if rule.last_error != error:
+                        rule.last_error = error
+                        logger.error('定时计划 %s 的时间无效，已跳过: %s', rule.name, exc)
+                    continue
+                entry = {'occurrence_id': f'{rule.id}@{rule.next_run_at}', 'kind': 'schedule',
+                         'rule_id': rule.id, 'name': rule.name, 'device_id': rule.device_id,
+                         'due_at': rule.next_run_at}
+                rule.last_run_at = now.isoformat(timespec='seconds')
+                if rule.kind == 'once':
+                    rule.enabled = is_countdown_rule(rule) or rule.retry_limit > 0
+                rule.next_run_at = nxt.isoformat(timespec='seconds') if nxt else ''
+                due_rules.append((replace(rule, auto_start=True) if requested else replace(rule), entry))
 
-            if due_rules:
+            if due_rules or postponed:
                 self._pending.extend(entry for _rule, entry in due_rules)
                 try:
                     self._save_locked()
                 except BaseException:
                     # Nothing was recorded, so nothing may be delivered: undo and retry next tick.
-                    self._rules = {key: ScheduleRule.from_dict(raw) for key, raw in backup[0].items()}
-                    self._pending = backup[1]
+                    self._rules, self._pending = backup
                     raise
 
         fired: list[str] = []
+        turns = self._account_turns()
+
+        def delivery_order(pair):
+            rule, entry = pair
+            due = datetime.fromisoformat(entry['due_at'])
+            end = arbitration.deadline(due, rule.window_end_hhmm, rule.deadline_minutes, rule.timezone)
+            return (rule.priority or arbitration.tier(rule.target_key),
+                    datetime.fromisoformat(end).timestamp() if end else float('inf'),
+                    turns.get(rule.device_id, {}).get(rule.account_id, 0))
+
+        if any(r.priority or r.window_end_hhmm or r.deadline_minutes for r, _ in due_rules):
+            due_rules.sort(key=delivery_order)
         for rule, entry in due_rules:
             if self._deliver(entry, lambda rule=rule, entry=entry: self._on_trigger(rule, entry['occurrence_id'])):
                 fired.append(rule.id)
@@ -406,6 +524,13 @@ class ScheduleManager:
         try:
             hand_off()
             delivered = True
+        except ScheduleDeferred:
+            with self._lock:
+                self._pending = [item for item in self._pending if item.get('occurrence_id') != occurrence_id]
+                if rule := self._rules.get(entry['rule_id']):
+                    rule.enabled, rule.next_run_at = True, entry['due_at']
+                self._save_locked()
+            return False
         except Exception as exc:
             error = str(exc) or type(exc).__name__
             delivered = self._is_delivered(occurrence_id)  # e.g. queued, but auto-start failed
@@ -422,7 +547,10 @@ class ScheduleManager:
                     rule.missed_at, rule.missed_reason = entry['due_at'], reason
                 notice = self._undelivered_notice(entry, reason)
                 self._missed_events.append(notice)
-            self._save_locked()
+            try:
+                self._save_locked()
+            except OSError:
+                logger.exception('保存计划 %s 的交付结果失败，将继续处理其余到期计划', entry['name'])
         if notice:
             self._broadcaster.publish({'type': 'schedule_missed', **notice})
         return delivered

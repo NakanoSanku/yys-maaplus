@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from maaplus import GuardResult, NavigationState
 
 from ..navigation import Scene
+from ..ui.titles import title_marker
 from ..ui.screens.activities.ultra_campaign import UltraCampaignUI
 from .activities import ManualHandler, Run, Screens, Spec
 from .common import HandlerResult, Status
@@ -81,7 +82,8 @@ class UltraScreens(Screens):
 
     def result_return(self):
         summon = bool(self.hit('召唤鬼王')) and self.label()
-        return self.page() or summon, self.count_result(summon)
+        fatigue = self.hit('疲劳满')
+        return self.page() or summon or fatigue, self.count_result(summon or fatigue)
 
     def count_result(self, summon=False):
         return self.r.result_seen and bool(summon)
@@ -105,6 +107,8 @@ class UltraHandler(ManualHandler):
 
     def __init__(self, spec, settings, navigator=None):
         super().__init__(spec, settings)
+        if settings.page_title.strip() == Scene.ULTRA_CAMPAIGN.value:
+            self.title = title_marker(spec.key, self.policy.label)
         self.navigator = navigator
 
     def make_screens(self, tick, run):
@@ -113,8 +117,8 @@ class UltraHandler(ManualHandler):
     @property
     def result(self):
         run = self.last_run
-        if run and run.campaign_ended and run.returned:
-            return HandlerResult(Status.SKIPPED, run.reason, {
+        if run and run.phase == 'LEAVE' and (not run.campaign_ended or run.returned):
+            return HandlerResult(Status.COMPLETED if run.attacks else Status.SKIPPED, run.reason, {
                 'completed': run.completed, 'attacks': run.attacks, 'target': self.settings.times,
             })
         return None

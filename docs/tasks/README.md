@@ -1,55 +1,64 @@
-# 任务逻辑说明（逐个任务重写用）
+# 任务索引
 
-每篇说明一个任务：**做什么、按什么顺序、每一步的判断规则、什么时候结束、用到哪些识别项、和旧版有什么不同、已知问题**，每一步都链接到对应的代码行。
+用任务键可在 CLI、方案、定时和运行记录中定位同一任务。各文档说明画面入口、可配置项和结束条件。标注截图取自实拍样本。
 
-建议阅读顺序：
-
-1. 先读 [00-公共机制.md](00-公共机制.md)，了解任务调度、阶段、导航、守卫、结算和日志。
-2. 再挑要重写的任务，对照说明读代码，对照「旧版」一栏读 `D:\UserData\Documents\打包版\src` 下的 Auto.js 原脚本。
-
-任务入口按键名放在 `yys/handlers/<任务键>.py`。同类任务从共享模块复用战斗、领奖和活动阶段。
-
-## 正在使用的任务
-
-| 任务 | 说明 | 主要代码 | 写法 | 状态（2026-11-16） |
-|---|---|---|---|---|
-| 探索 | [探索.md](探索.md) | [handlers/exploration.py](../../yys/handlers/exploration.py) | 状态机 | 真机跑过；只认第 1/28 章 |
-| 个人突破、寮突 | [突破（个人突破与寮突）.md](突破（个人突破与寮突）.md) | [personal.py](../../yys/handlers/personal.py)、[guild.py](../../yys/handlers/guild.py) | 状态机 | 真机跑过；格子识别有隐患 |
-| 业原火、御灵、单人觉醒、单人副本 | [单人副本（业原火、御灵、觉醒）.md](单人副本（业原火、御灵、觉醒）.md) | [sougenbi.py](../../yys/handlers/sougenbi.py)、[spirit.py](../../yys/handlers/spirit.py)、[awakening.py](../../yys/handlers/awakening.py)、[solo.py](../../yys/handlers/solo.py) | 状态机 | 真机跑过 |
-| 一键领取邮箱奖励 | [领取邮箱.md](领取邮箱.md) | [mail.py](../../yys/handlers/mail.py) | 显式状态机 | 已实测领取和无可领取附件。领取凭据及超时已回放 |
-| 一键完成庭院事务 | [庭院事务.md](庭院事务.md) | [handlers/agency.py](../../yys/handlers/agency.py) | 分阶段处理 | 实机确认领奖回执 |
-| 一键祝福吉闻 | [羁绊.md](羁绊.md) | [bond.py](../../yys/handlers/bond.py) | 分阶段处理 | 刚按旧版补上，**未真机验证**，中文输入存疑 |
-| 领取每日免费礼包 | [商店购买.md](商店购买.md) | [handlers/shop.py](../../yys/handlers/shop.py) | 分阶段处理 | 实测无免费礼包时回庭院，回放核对免费礼包领取印章 |
-| 每周商店购买 | [每周商店.md](每周商店.md) | [weekly_shop.py](../../yys/handlers/weekly_shop.py) | 分阶段处理 | 按勾选清单购买，已实机验证勋章、友情和功勋商品 |
-| 寄养 | [寄养.md](寄养.md) | [handlers/foster.py](../../yys/handlers/foster.py) | 分阶段处理 | MuMu 续签到太鼓 76，查找优化已用实拍回放验证 |
-| 放置结界卡 | [放置结界卡.md](放置结界卡.md) | [handlers/barrier_card.py](../../yys/handlers/barrier_card.py) | 分阶段处理 | 支持五种卡种，按优先级选卡并公开放置 |
-
-## 其他任务（尚未写详细说明）
-
-| 任务（键） | 代码 | 备注 |
+| 任务键 | 显示名称 | 说明 |
 |---|---|---|
-| 分享首领绘卷领取每日蓝票（share） | [share.py](../../yys/handlers/share.py) | 支持设置反馈等待时限和记录实际领取回执。 |
-| 读取队伍预设（roster_catalog） | [roster_catalog.py](../../yys/handlers/roster_catalog.py) | 从式神录读取分组和队名，供控制台搜索选择。 |
-| 悬赏封印（bounty） | [handlers/bounty.py](../../yys/handlers/bounty.py) | 可选仅领取奖励，或领奖并挑战已接取的勾玉悬赏。 |
-| 地域鬼王（digui） | [handlers/digui.py](../../yys/handlers/digui.py) | 自动选榜或固定热门榜第 1–5 名，可指定普通等级、极境和出战预设。 |
-| 阴界之门（yinjie） | [handlers/yinjie.py](../../yys/handlers/yinjie.py) | 从寮内待办进入狩猎战，应用指定的队伍预设，点击一次挑战后结束。 |
-| 组队战斗（team） | [handlers/team.py](../../yys/handlers/team.py) | |
-| 秘闻副本、英杰经验本、英杰技能本 | [secret.py](../../yys/handlers/secret.py)、[hero_experience.py](../../yys/handlers/hero_experience.py)、[hero_skill.py](../../yys/handlers/hero_skill.py) | 共用副本生命周期，识别项见 `DUNGEON_REGISTRY`。[tasks.py](../../yys/tasks.py) |
-| 契灵（qiling） | [handlers/qiling.py](../../yys/handlers/qiling.py) | |
-| 六道椒图（liudao） | [handlers/liudao.py](../../yys/handlers/liudao.py) | 需手动停在六道页 |
-| 六道觉（liudao_jue） | [handlers/liudao_jue.py](../../yys/handlers/liudao_jue.py) | |
-| 狭间暗域（dark_domain） | [handlers/dark_domain.py](../../yys/handlers/dark_domain.py) | |
-| 探查（investigation） | [investigation.py](../../yys/handlers/investigation.py) | 支持普通、五倍和发现指定契灵后提前结束 |
-| 斗技（duel） | [duel.py](../../yys/handlers/duel.py) | |
-| 百鬼夜行（hyakki） | [hyakki.py](../../yys/handlers/hyakki.py) | 支持随机或固定鬼王位置，可接续已入场的选鬼页 |
-| 超鬼王（ultra） | [ultra.py](../../yys/handlers/ultra.py) | |
-| 自动道馆（dojo） | [dojo.py](../../yys/handlers/dojo.py) | |
-| LBS 现世（lbs） | [lbs.py](../../yys/handlers/lbs.py) | |
-| 每月活动（monthly） | [monthly.py](../../yys/handlers/monthly.py) | |
+| `solo` | 单人副本 | [任务说明](单人副本.md) |
+| `sougenbi` | 业原火 | [任务说明](单人副本.md) |
+| `spirit` | 御灵 | [任务说明](单人副本.md) |
+| `awakening` | 单人觉醒 | [任务说明](单人副本.md) |
+| `personal` | 个人突破 | [任务说明](突破.md) |
+| `guild` | 寮突 | [任务说明](突破.md) |
+| `exploration` | 探索 | [任务说明](探索.md) |
+| `agency` | 一键完成庭院事务 | [任务说明](庭院事务.md) |
+| `mail` | 一键领取邮箱奖励 | [任务说明](领取邮箱.md) |
+| `share` | 分享首领绘卷领取每日蓝票 | [任务说明](分享绘卷.md) |
+| `bond` | 一键祝福吉闻 | [任务说明](祝福吉闻.md) |
+| `flower` | 花合战领奖 | [任务说明](flower.md) |
+| `demon_encounter` | 逢魔之时 | [任务说明](demon_encounter.md) |
+| `otherworld_demon` | 彼世逢魔 | [任务说明](otherworld_demon.md) |
+| `kirin` | 鬼王麒麟 | [任务说明](kirin.md) |
+| `guild_boss` | 首领退治 | [任务说明](guild_boss.md) |
+| `guild_feast` | 阴阳寮宴会 | [任务说明](guild_feast.md) |
+| `guild_daily` | 寮祈愿与捐献 | [任务说明](guild_daily.md) |
+| `soul_cleanup` | 御魂整理 | [任务说明](soul_cleanup.md) |
+| `courtyard_sweep` | 庭院免费奖励 | [任务说明](courtyard_sweep.md) |
+| `shrine_return` | 神龛返魂预览 | [任务说明](shrine_return.md) |
+| `shop` | 领取每日免费礼包 | [任务说明](每日礼包.md) |
+| `weekly_shop` | 每周商店购买 | [任务说明](每周商店.md) |
+| `foster` | 寄养 | [任务说明](寄养.md) |
+| `barrier_card` | 放置结界卡 | [任务说明](放置结界卡.md) |
+| `stamina_box` | 领取体力食盒 | [任务说明](stamina_box.md) |
+| `experience_box` | 领取经验酒壶 | [任务说明](experience_box.md) |
+| `delegation` | 式神委派 | [任务说明](delegation.md) |
+| `account_switch` | 切换账号 | [任务说明](account_switch.md) |
+| `barrier_synth` | 结界卡合成 | [任务说明](barrier_synth.md) |
+| `bet` | 对弈竞猜 | [任务说明](bet.md) |
+| `bounty` | 悬赏封印 | [任务说明](悬赏封印.md) |
+| `roster_catalog` | 读取队伍预设 | [任务说明](读取队伍预设.md) |
+| `yinjie` | 阴界之门 | [任务说明](阴界之门.md) |
+| `team` | 组队战斗 | [任务说明](组队战斗.md) |
+| `digui` | 地域鬼王 | [任务说明](地域鬼王.md) |
+| `secret` | 秘闻副本 | [任务说明](秘闻副本.md) |
+| `qiling` | 契灵 | [任务说明](契灵.md) |
+| `hero_experience` | 英杰经验本 | [任务说明](英杰试炼.md) |
+| `hero_skill` | 英杰技能本 | [任务说明](英杰试炼.md) |
+| `liudao` | 六道椒图 | [任务说明](六道椒图.md) |
+| `liudao_jue` | 六道觉 | [任务说明](六道觉.md) |
+| `dark_domain` | 狭间暗域 | [任务说明](狭间暗域.md) |
+| `investigation` | 探查 | [任务说明](探查.md) |
+| `duel` | 斗技 | [任务说明](斗技.md) |
+| `hyakki` | 百鬼夜行 | [任务说明](百鬼夜行.md) |
+| `ultra` | 超鬼王 | [任务说明](超鬼王.md) |
+| `dojo` | 自动道馆 | [任务说明](自动道馆.md) |
+| `lbs` | LBS现世 | [任务说明](LBS现世.md) |
+| `monthly` | 每月活动 | [任务说明](每月活动.md) |
+| `event_tower` | 活动爬塔 | [任务说明](event_tower.md) |
+| `true_orochi` | 真·八岐大蛇 | [任务说明](true_orochi.md) |
+| `yokai_seal` | 妖气封印 | [任务说明](yokai_seal.md) |
+| `six_paths_realms` | 六道进阶试炼 | [任务说明](six_paths_realms.md) |
 
-## 改写时的几条约定
+## 复现标注截图
 
-- UI 现在按画面放在 `yys/ui/screens/<场景>/*.py`。旧资源导入区由脚本生成；人工修正写在对应页面末尾的校正区，详见 [UI 维护说明](../UI.md)。
-- 任务注册会自动记录阶段和结果。用 `explain(...)` 补充观察到的关键证据或改变后续路径的决策。
-- 会花资源、会社交的新行为，请加配置开关并放进 [console/safety.py](../../yys/console/safety.py) 的 `RISKY_TRUE_FIELDS`，这样运行前必须确认。
-- 改完跑 `uv run pytest -q`；每个任务都有对应测试（见各篇「改写提示」）。
+将文档名传给 `uv run python tools/render_doc_shots.py 文档名`。规格在 `tools/doc_shots/`，使用仓库内的实拍。缺原始帧的历史图会在生成结果中标明。

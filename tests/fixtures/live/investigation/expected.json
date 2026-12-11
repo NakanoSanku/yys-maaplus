@@ -1,5 +1,6 @@
 {
   "investigation-team-picker-7.png": {
+    "visible_underlays": ["CONTRACT_SELECT"],
     "scene": "PRESET",
     "review": "从契灵之境打开队伍预设，实际使用契灵组的探查队伍。滑块、组和队的边框与探查同排换装图标都已核对。",
     "locators": {

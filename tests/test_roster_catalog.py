@@ -90,6 +90,29 @@ def test_team_read_rewinds_after_a_group_switch_and_keeps_overlapping_rows(fake_
                               ('start', tuple(roster_catalog.TEAM_SCROLL))]
 
 
+def test_roster_read_uses_the_majority_title_for_each_stationary_row(fake_clock):
+    def page(*names):
+        return preset_page(136, names, at_top=True, at_end=True)
+
+    device = FakeDevice([
+        Frame('first', page('觉醒５s', '阴界', '御灵'), after_captures=(1, 'second')),
+        Frame('second', page('覚醒5s', '阴界', '御灵'), after_captures=(1, 'third')),
+        Frame('third', page('觉醒5s', '阴畀', '御灵')),
+    ], 'first', fake_clock)
+    teams = []
+
+    @script
+    def capture(s):
+        teams.extend((yield from roster_catalog.read_group_teams(s)))
+        return DONE
+
+    with App.from_runtime(device) as app:
+        app.task('读取队伍预设', capture).submit()
+        app.run(interval=0, raise_on_failure=True)
+    assert teams == ['觉醒5s', '阴界', '御灵']
+    assert device.captures == 3 and device.actions == []
+
+
 def test_wide_scroll_rewinds_using_the_thumb_and_retries_with_a_shorter_scroll(fake_clock):
     head = preset_page(136, ['探索', '个突', '地鬼'], at_top=True)
     skipped = preset_page(179, ['经验', '觉醒', '御灵'], at_end=True)

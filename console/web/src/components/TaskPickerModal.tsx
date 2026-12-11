@@ -2,11 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { Heading } from '@astryxdesign/core/Heading';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
-import { HStack } from '@astryxdesign/core/Stack';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { HStack, VStack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Layers, Plus, Search } from 'lucide-react';
 import type { QueuePreset, TaskCatalogEntry } from '../api/types';
 import { hasTaskCustomization } from './TaskChallengeFields';
@@ -197,12 +200,7 @@ export function TaskPickerModal({
   };
 
   const dialogTitle = destination === 'plan' ? '添加任务到方案' : '添加任务到队列';
-  const dialogSubtitle = destination === 'plan'
-    ? '可连续添加任务或导入其他方案步骤，带参数的任务会自动进入参数设置'
-    : '可连续添加任务或方案，带参数的任务会自动进入参数设置';
-  const footerIdleHint = destination === 'plan'
-    ? '可重复添加同一任务并分别设置参数'
-    : '可连续添加多项任务，带参数的任务将进入参数设置';
+  const footerIdleHint = '可连续添加任务。带参数的任务会先打开设置。';
   const emptyTitle = visiblePresets.length > 0 ? '没有找到匹配的任务或方案' : '没有找到匹配的任务';
   const hasResults = filteredPresets.length > 0 || groupedTasks.length > 0;
 
@@ -214,71 +212,45 @@ export function TaskPickerModal({
       }}
       variant={isPhone ? 'fullscreen' : 'standard'}
       width={isPhone ? undefined : '620px'}
-      maxHeight={isPhone ? undefined : '84vh'}
+      maxHeight={isPhone ? undefined : '86dvh'}
       purpose="info"
       data-testid={destination === 'plan' ? 'plan-task-picker-modal' : 'all-tasks-modal'}
     >
       <Layout
         header={
-          <div className="yys-task-picker-header">
-            <DialogHeader
-              title={dialogTitle}
-              subtitle={dialogSubtitle}
-              onOpenChange={(open) => {
-                if (!open) onClose();
-              }}
-              hasDivider
-            />
+          <VStack>
+            <DialogHeader title={dialogTitle} hasDivider={false} />
             <div className="yys-task-picker-toolbar">
               <TextInput
                 label="搜索任务或方案"
                 isLabelHidden
                 placeholder="输入关键词，如 御魂、探索、寄养…"
-                startIcon={<Search size={15} aria-hidden="true" />}
+                startIcon={<Search size={16} aria-hidden="true" />}
                 value={search}
                 hasClear
                 onChange={setSearch}
               />
 
               {showCategoryChips && (
-                <div className="yys-chip-row" role="group" aria-label="任务分类">
-                  <button
-                    type="button"
-                    className={`yys-chip${effectiveGroup === 'all' ? ' is-active' : ''}`}
-                    aria-pressed={effectiveGroup === 'all'}
-                    onClick={() => setGroup('all')}
-                  >
-                    全部
-                  </button>
+                <HStack gap={1.5} wrap="wrap" role="group" aria-label="任务分类">
+                  <ToggleButton label="全部" size="sm" isPressed={effectiveGroup === 'all'}
+                    onPressedChange={() => setGroup('all')} />
                   {visiblePresets.length > 0 && (
-                    <button
-                      type="button"
-                      className={`yys-chip${effectiveGroup === 'presets' ? ' is-active' : ''}`}
-                      aria-pressed={effectiveGroup === 'presets'}
-                      onClick={() => setGroup('presets')}
-                    >
-                      任务方案
-                    </button>
+                    <ToggleButton label="任务方案" size="sm" isPressed={effectiveGroup === 'presets'}
+                      onPressedChange={() => setGroup('presets')} />
                   )}
                   {availableGroups.map((key) => (
-                    <button
-                      key={key}
-                      type="button"
-                      className={`yys-chip${effectiveGroup === key ? ' is-active' : ''}`}
-                      aria-pressed={effectiveGroup === key}
-                      onClick={() => setGroup(key)}
-                    >
-                      {TASK_GROUP_LABELS[key]}
-                    </button>
+                    <ToggleButton key={key} label={TASK_GROUP_LABELS[key]} size="sm" isPressed={effectiveGroup === key}
+                      onPressedChange={() => setGroup(key)} />
                   ))}
-                </div>
+                </HStack>
               )}
             </div>
-          </div>
+          </VStack>
         }
         content={
-          <LayoutContent>
-            <div className="yys-dialog-stack">
+          <LayoutContent padding={4} label="可选任务与方案">
+            <VStack gap={4}>
               {!hasResults ? (
                 <EmptyState
                   title={emptyTitle}
@@ -289,97 +261,87 @@ export function TaskPickerModal({
               ) : (
                 <>
                   {filteredPresets.length > 0 && (
-                    <div className="yys-all-group">
-                      <div className="yys-all-group-title">任务方案</div>
-                      <div className="yys-all-list">
+                    <VStack gap={1}>
+                      <Heading level={4} color="secondary">任务方案</Heading>
+                      <List edge="flush" hasDividers aria-label="可选任务方案">
                         {filteredPresets.map(({ preset, validCount }) => {
                           const rowKey = `preset:${preset.id}`;
                           const presetAddedCount = sessionPresetCounts[preset.id] ?? 0;
                           return (
-                            <div key={preset.id} className="yys-all-row">
-                              <div className="yys-all-row-main">
-                                <Layers size={16} aria-hidden="true" />
-                                <span className="yys-all-row-text">
-                                  <HStack gap={1.5} align="center" wrap="wrap">
-                                    <strong>{preset.name}</strong>
-                                    {presetAddedCount > 0 && (
-                                      <Token size="sm" color="green" label={`已添 ${presetAddedCount} 次`} />
-                                    )}
-                                  </HStack>
-                                  <small className="yys-muted">
-                                    {describePresetOption(preset, validCount, destination)}
-                                  </small>
-                                </span>
-                              </div>
-                              <div className="yys-all-row-actions">
+                            <ListItem key={preset.id} align="center"
+                              startContent={<Layers size={16} aria-hidden="true" />}
+                              label={<HStack gap={1.5} align="center" wrap="wrap">
+                                <Text weight="semibold">{preset.name}</Text>
+                                {presetAddedCount > 0 && (
+                                  <Token size="sm" color="green" label={`已添加 ${presetAddedCount} 次`} />
+                                )}
+                              </HStack>}
+                              description={<Text type="supporting" maxLines={2} textWrap="balance">
+                                {describePresetOption(preset, validCount, destination)}
+                              </Text>}
+                              endContent={
                                 <Button
                                   label={`添加 ${preset.name}`}
                                   size="sm"
                                   variant="secondary"
-                                  icon={<Plus size={13} />}
+                                  icon={<Plus size={16} />}
                                   isLoading={pendingKey === rowKey}
                                   isDisabled={actionDisabled}
                                   onClick={() => handlePresetAdd(preset, validCount)}
                                 >
                                   添加
                                 </Button>
-                              </div>
-                            </div>
+                              }
+                            />
                           );
                         })}
-                      </div>
-                    </div>
+                      </List>
+                    </VStack>
                   )}
 
                   {groupedTasks.map((section) => (
-                    <div key={section.key} className="yys-all-group">
-                      <div className="yys-all-group-title">{section.label}</div>
-                      <div className="yys-all-list">
+                    <VStack key={section.key} gap={1}>
+                      <Heading level={4} color="secondary">{section.label}</Heading>
+                      <List edge="flush" hasDividers aria-label={section.label}>
                         {section.items.map((task) => {
                           const rowKey = `task:${task.key}`;
                           const count = addedCounts.get(task.key) ?? 0;
                           const badgeLabel = destination === 'plan' ? `已选 ${count} 次` : `队列中 ${count}`;
                           return (
-                            <div key={task.key} className="yys-all-row">
-                              <div className="yys-all-row-main">
-                                <span className="yys-all-row-text">
-                                  <HStack gap={1.5} align="center" wrap="wrap">
-                                    <strong>{task.name}</strong>
-                                    {count > 0 && (
-                                      <Token size="sm" color="green" label={badgeLabel} />
-                                    )}
-                                  </HStack>
-                                  {task.summary && <small className="yys-muted">{task.summary}</small>}
-                                </span>
-                              </div>
-                              <div className="yys-all-row-actions">
+                            <ListItem key={task.key} align="center"
+                              label={<HStack gap={1.5} align="center" wrap="wrap">
+                                <Text weight="semibold">{task.name}</Text>
+                                {count > 0 && <Token size="sm" color="green" label={badgeLabel} />}
+                              </HStack>}
+                              description={task.summary && <Text type="supporting" maxLines={2} textWrap="balance">{task.summary}</Text>}
+                              endContent={
                                 <Button
                                   label={`添加 ${task.name}`}
                                   size="sm"
                                   variant="secondary"
-                                  icon={<Plus size={13} />}
+                                  icon={<Plus size={16} />}
                                   isLoading={pendingKey === rowKey}
                                   isDisabled={actionDisabled}
                                   onClick={() => handleTaskAdd(task)}
                                 >
                                   添加
                                 </Button>
-                              </div>
-                            </div>
+                              }
+                            />
                           );
                         })}
-                      </div>
-                    </div>
+                      </List>
+                    </VStack>
                   ))}
                 </>
               )}
-            </div>
+            </VStack>
           </LayoutContent>
         }
         footer={
-          <LayoutFooter hasDivider>
+          <LayoutFooter padding={4} hasDivider>
             <HStack justify="between" align="center" gap={2} wrap="wrap">
-              <Text type="supporting">
+              <Text type="supporting" textWrap="pretty">
                 {sessionAdded > 0 ? `本次已添加 ${sessionAdded} 项任务` : footerIdleHint}
               </Text>
               <Button
